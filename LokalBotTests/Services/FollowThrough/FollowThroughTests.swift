@@ -288,7 +288,15 @@ final class FollowThroughSessionTests: XCTestCase {
         XCTAssertTrue(first.system.hasPrefix(FollowThroughSession.system(now: Date()).prefix(40)))
         XCTAssertTrue(first.system.contains("draft_email: Propose an email"), "the tools are described in the system prompt")
         XCTAssertEqual(first.context, ["ACTION: Send the revised pricing deck to Marko"])
-        XCTAssertEqual(first.options, FollowThroughSession.turnOptions)
+        XCTAssertEqual(first.options?.maxTokens, FollowThroughSession.turnOptions.maxTokens)
+        XCTAssertEqual(first.options?.reasoning, FollowThroughSession.turnOptions.reasoning)
+        XCTAssertEqual(first.options?.temperature, FollowThroughSession.turnOptions.temperature)
+        let prefixes = try engine.requests.map { try XCTUnwrap($0.options?.localPrefix) }
+        XCTAssertTrue(prefixes.allSatisfy { $0.id == prefixes[0].id })
+        for (request, prefix) in zip(engine.requests, prefixes) {
+            XCTAssertEqual(prefix.userBytes, request.context.joined(separator: "\n\n").utf8.count)
+        }
+        XCTAssertGreaterThan(prefixes[2].userBytes, prefixes[0].userBytes)
         let last = try XCTUnwrap(engine.requests.last)
         let approval = try XCTUnwrap(last.context.first { $0.hasPrefix("Observation: Approved by the person") },
                                      "\(last.context)")

@@ -195,8 +195,10 @@ jobs:
         if: steps.prepared.outputs.reused != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: Vendor
-          key: vendor-${{ runner.os }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
+          path: |
+            Vendor/llama-cpp
+            Vendor/sherpa-onnx
+          key: runtimes-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
 
       # The phone and tablet sync library is a local Swift package that must
       # exist before generation and package resolution.

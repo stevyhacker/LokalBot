@@ -60,6 +60,8 @@ pub struct LlmEndpoint {
     pub reasoning_dialect: ReasoningDialect,
     pub api: ProviderApi,
     pub plan: Option<SubscriptionPlan>,
+    pub open_router_data_collection: Option<String>,
+    pub request_overrides: Option<String>,
 }
 
 impl std::fmt::Debug for LlmEndpoint {
@@ -72,11 +74,94 @@ impl std::fmt::Debug for LlmEndpoint {
             .field("reasoning_dialect", &self.reasoning_dialect)
             .field("api", &self.api)
             .field("plan", &self.plan)
+            .field(
+                "open_router_data_collection",
+                &self.open_router_data_collection,
+            )
+            .field("request_overrides", &self.request_overrides)
             .finish()
     }
 }
 
 pub const DEFAULT_CONTEXT_TOKENS: u32 = 32_768;
+
+pub fn encode_request_overrides(overrides: &[(&str, f64)]) -> Option<String> {
+    if overrides.is_empty() {
+        return None;
+    }
+    let mut map = std::collections::BTreeMap::new();
+    for &(key, value) in overrides {
+        if !value.is_finite() {
+            continue;
+        }
+        let number = if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64
+        {
+            serde_json::Number::from(value as i64)
+        } else if let Some(number) = serde_json::Number::from_f64(value) {
+            number
+        } else {
+            continue;
+        };
+        map.insert(key, number);
+    }
+    if map.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&map).ok()
+}
+
+fn openai_context_tokens(model: &str) -> Option<u32> {
+    let name = model.trim().to_ascii_lowercase();
+    if name.starts_with("gpt-4.1") {
+        return Some(1_000_000);
+    }
+    if name.starts_with("gpt-6") {
+        return Some(922_000);
+    }
+    ["gpt-5", "gpt-4o", "gpt-4-turbo", "o1", "o3", "o4"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        .then_some(128_000)
+}
+
+pub fn documented_context_tokens(
+    base_url: &str,
+    dialect: ReasoningDialect,
+    model: &str,
+) -> Option<u32> {
+    let lower = model.trim().to_ascii_lowercase();
+    match dialect {
+        ReasoningDialect::OpenRouter => match lower.as_str() {
+            "z-ai/glm-5.3" | "z-ai/glm-5.3-flash" => Some(262_144),
+            "qwen/qwen3.8-flash" => Some(1_000_000),
+            "qwen/qwen3.8-27b" => Some(65_536),
+            "openai/gpt-5.6-luna" => Some(922_000),
+            _ => {
+                if let Some(rest) = lower.strip_prefix("openai/") {
+                    openai_context_tokens(rest)
+                } else if let Some(rest) = lower.strip_prefix("anthropic/") {
+                    let normalized = rest.replace('.', "-");
+                    lokalbot_ai::anthropic::ModelTraits::new(&normalized).context_tokens
+                } else {
+                    None
+                }
+            }
+        },
+        ReasoningDialect::OpenAi => openai_context_tokens(&lower),
+        ReasoningDialect::Generic => match host(base_url).as_deref() {
+            Some("api.anthropic.com") => {
+                lokalbot_ai::anthropic::ModelTraits::new(&lower).context_tokens
+            }
+            Some("api.cerebras.ai") => match lower.as_str() {
+                "qwen-3.8-27b" => Some(64_000),
+                "gpt-oss-120b" => Some(65_000),
+                _ => None,
+            },
+            _ => None,
+        },
+        ReasoningDialect::LlamaServer | ReasoningDialect::Ollama => None,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolution {
@@ -126,6 +211,8 @@ pub fn resolve(settings: &Settings, api_key: Option<String>) -> Resolution {
                 reasoning_dialect: ReasoningDialect::Ollama,
                 api: ProviderApi::ChatCompletions,
                 plan: None,
+                open_router_data_collection: None,
+                request_overrides: None,
             })
         }
         SummarizerBackend::OpenAICompatible => {
@@ -146,14 +233,21 @@ pub fn resolve(settings: &Settings, api_key: Option<String>) -> Resolution {
                         .into(),
                 );
             }
+            let dialect = ReasoningDialect::inferred(base);
+            let context_tokens =
+                documented_context_tokens(base, dialect, model).unwrap_or(DEFAULT_CONTEXT_TOKENS);
+            let open_router_data_collection = (dialect == ReasoningDialect::OpenRouter)
+                .then(|| settings.open_router_data_policy.data_collection().to_string());
             Resolution::Ready(LlmEndpoint {
                 base_url: anthropic_chat_root(base),
                 model: model.to_string(),
-                context_tokens: DEFAULT_CONTEXT_TOKENS,
+                context_tokens,
                 api_key: api_key.filter(|key| !key.trim().is_empty()),
-                reasoning_dialect: ReasoningDialect::inferred(base),
+                reasoning_dialect: dialect,
                 api: ProviderApi::ChatCompletions,
                 plan: None,
+                open_router_data_collection,
+                request_overrides: None,
             })
         }
         SummarizerBackend::ChatGptPlan => {
@@ -375,6 +469,8 @@ mod tests {
             reasoning_dialect: ReasoningDialect::OpenAi,
             api: ProviderApi::Responses,
             plan: Some(SubscriptionPlan::ChatGpt),
+            open_router_data_collection: None,
+            request_overrides: None,
         };
         let context = ModelContext::from_endpoint(&endpoint, &Settings::default());
         assert_eq!(
@@ -530,5 +626,94 @@ mod tests {
         assert_eq!(context.destination, Destination::OnDevice);
         assert_eq!(context.destination.label(), "On this PC");
         assert!(!context.name.is_empty());
+    }
+
+    #[test]
+    fn remote_endpoints_use_documented_context_windows_and_openrouter_data_policy() {
+        use lokalbot_core::settings::OpenRouterDataPolicy;
+
+        let openai = settings(|s| {
+            s.summarizer_backend = SummarizerBackend::OpenAICompatible;
+            s.openai_base_url = "https://api.openai.com/v1".into();
+            s.openai_model = "gpt-6.1-sol".into();
+            s.approved_remote_inference_origins = vec!["https://api.openai.com".into()];
+        });
+        let Resolution::Ready(openai_ep) = resolve(&openai, None) else {
+            panic!("expected OpenAI endpoint");
+        };
+        assert_eq!(openai_ep.context_tokens, 922_000);
+        assert_eq!(openai_ep.open_router_data_collection, None);
+
+        let anthropic = settings(|s| {
+            s.summarizer_backend = SummarizerBackend::OpenAICompatible;
+            s.openai_base_url = "https://api.anthropic.com".into();
+            s.openai_model = "claude-opus-4-6".into();
+            s.approved_remote_inference_origins = vec!["https://api.anthropic.com".into()];
+        });
+        let Resolution::Ready(anthropic_ep) = resolve(&anthropic, None) else {
+            panic!("expected Anthropic endpoint");
+        };
+        assert_eq!(anthropic_ep.context_tokens, 1_000_000);
+        assert_eq!(anthropic_ep.open_router_data_collection, None);
+
+        let openrouter_default = settings(|s| {
+            s.summarizer_backend = SummarizerBackend::OpenAICompatible;
+            s.openai_base_url = "https://openrouter.ai/api/v1".into();
+            s.openai_model = "z-ai/glm-5.3".into();
+            s.approved_remote_inference_origins = vec!["https://openrouter.ai".into()];
+        });
+        let Resolution::Ready(or_default_ep) = resolve(&openrouter_default, None) else {
+            panic!("expected OpenRouter endpoint");
+        };
+        assert_eq!(or_default_ep.context_tokens, 262_144);
+        assert_eq!(
+            or_default_ep.open_router_data_collection.as_deref(),
+            Some("deny")
+        );
+
+        let openrouter_account = settings(|s| {
+            s.summarizer_backend = SummarizerBackend::OpenAICompatible;
+            s.openai_base_url = "https://openrouter.ai/api/v1".into();
+            s.openai_model = "openai/gpt-5.4-mini".into();
+            s.open_router_data_policy = OpenRouterDataPolicy::AccountPolicy;
+            s.approved_remote_inference_origins = vec!["https://openrouter.ai".into()];
+        });
+        let Resolution::Ready(or_account_ep) = resolve(&openrouter_account, None) else {
+            panic!("expected OpenRouter endpoint");
+        };
+        assert_eq!(or_account_ep.context_tokens, 128_000);
+        assert_eq!(
+            or_account_ep.open_router_data_collection.as_deref(),
+            Some("allow")
+        );
+
+        let unknown = settings(|s| {
+            s.summarizer_backend = SummarizerBackend::OpenAICompatible;
+            s.openai_base_url = "https://custom.example/v1".into();
+            s.openai_model = "custom-model".into();
+            s.approved_remote_inference_origins = vec!["https://custom.example".into()];
+        });
+        let Resolution::Ready(unknown_ep) = resolve(&unknown, None) else {
+            panic!("expected custom endpoint");
+        };
+        assert_eq!(unknown_ep.context_tokens, DEFAULT_CONTEXT_TOKENS);
+    }
+
+    #[test]
+    fn request_overrides_encode_clean_json_for_catalog_models() {
+        assert_eq!(encode_request_overrides(&[]), None);
+        assert_eq!(
+            encode_request_overrides(&[("min_p", 0.0), ("top_k", 20.0)]).as_deref(),
+            Some(r#"{"min_p":0,"top_k":20}"#)
+        );
+        assert_eq!(
+            encode_request_overrides(&[
+                ("temperature", 0.1),
+                ("top_k", 50.0),
+                ("repeat_penalty", 1.1)
+            ])
+            .as_deref(),
+            Some(r#"{"repeat_penalty":1.1,"temperature":0.1,"top_k":50}"#)
+        );
     }
 }

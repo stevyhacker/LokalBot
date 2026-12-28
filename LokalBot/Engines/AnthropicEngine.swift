@@ -78,7 +78,10 @@ struct AnthropicModelTraits: Equatable, Sendable {
     }
 
     var reasoningSupport: ReasoningSupport {
-        ReasoningSupport(levels: effortLevels, defaultLevel: defaultEffort)
+        if effortLevels.isEmpty && !thinksByDefault {
+            return .unavailable
+        }
+        return ReasoningSupport(levels: effortLevels, defaultLevel: defaultEffort)
     }
 }
 
@@ -262,9 +265,6 @@ struct AnthropicEngine: TextEngine {
         for text in context where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             blocks.append(["type": "text", "text": text])
         }
-        if !blocks.isEmpty {
-            blocks[blocks.count - 1]["cache_control"] = cacheBreakpoint
-        }
         for image in images {
             if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
                 blocks.append(["type": "text", "text": label])
@@ -277,6 +277,9 @@ struct AnthropicEngine: TextEngine {
                     "data": image.data.base64EncodedString(),
                 ],
             ])
+        }
+        if !blocks.isEmpty {
+            blocks[blocks.count - 1]["cache_control"] = cacheBreakpoint
         }
         if blocks.isEmpty || !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             blocks.append(["type": "text", "text": prompt])
@@ -447,19 +450,23 @@ struct AnthropicEngine: TextEngine {
             metric.cachedTokens = reply.usage?.cacheReadTokens
             metric.outcome = reply.truncated ? "truncated" : "complete"
             if let usage = reply.usage { logCache(usage) }
+            var text = strippingReasoning(reply.text)
             if reply.truncated {
-                let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: strippingReasoning(reply.text))
+                let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: text)
                 if visible.isEmpty, options?.reasoning != .off,
                    reasoningAllowance(for: options) > 0 {
                     throw ReasoningExhaustedReply()
                 }
-                if budget != nil { throw TruncatedStructuredResponse(content: strippingReasoning(reply.text)) }
-                throw TextEngineError.outputTruncated
+                if budget != nil { throw TruncatedStructuredResponse(content: text) }
+                guard options?.keepsTruncatedReply == true, !visible.isEmpty else {
+                    throw TextEngineError.outputTruncated
+                }
+                text = visible
             }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
             metric.log()
             if let reservation { await budget?.finish(reservation, metric: metric) }
-            return strippingReasoning(reply.text)
+            return text
         } catch {
             if error is CancellationError { metric.outcome = "cancelled" }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
@@ -490,7 +497,7 @@ struct AnthropicEngine: TextEngine {
         let request = try makeRequest(system: system, prompt: prompt, context: context,
                                       schema: nil, options: options, streaming: true, omitting: omitted)
         do {
-            return try await stream(request, onPartial: onPartial)
+            return try await stream(request, options: options, onPartial: onPartial)
         } catch is ReasoningExhaustedReply {
             guard !retriedReasoning, options.reasoning != .off,
                   reasoningAllowance(for: options) > 0 else { throw TextEngineError.outputTruncated }
@@ -510,11 +517,14 @@ struct AnthropicEngine: TextEngine {
     }
 
     private func stream(_ request: URLRequest,
+                        options: TextGenerationOptions,
                         onPartial: @escaping @MainActor (String) -> Void) async throws -> String {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
             (bytes, response) = try await llmSession.bytes(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
@@ -523,7 +533,10 @@ struct AnthropicEngine: TextEngine {
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             var body = Data()
-            for try await byte in bytes where body.count < 65_536 { body.append(byte) }
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count >= 65_536 { break }
+            }
             throw TextEngineError.fromHTTPResponse(response as? HTTPURLResponse, data: body)
         }
         var content = ""
@@ -559,8 +572,13 @@ struct AnthropicEngine: TextEngine {
         guard terminal else { throw TextEngineError.badResponse("Claude's stream ended before completion") }
         logCache(usage)
         if stopReason == "max_tokens" || stopReason == "model_context_window_exceeded" {
-            if OpenAICompatibleEngine.visibleText(ofTruncatedReply: strippingReasoning(content)).isEmpty {
+            let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: strippingReasoning(content))
+            if visible.isEmpty {
                 throw ReasoningExhaustedReply()
+            }
+            if options.keepsTruncatedReply {
+                await onPartial(visible)
+                return visible
             }
             throw TextEngineError.outputTruncated
         }

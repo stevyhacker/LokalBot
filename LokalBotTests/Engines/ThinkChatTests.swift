@@ -163,4 +163,43 @@ final class ThinkChatTests: XCTestCase {
         XCTAssertEqual(engine.requests.first?.system, "Read.")
         XCTAssertEqual(engine.requests.first?.prompt, "NEW LINES: none")
     }
+
+    func testToolCallAttachesLocalPrefixAndSupportsSchemaOnlyConstraint() async throws {
+        let messages: [[String: Any]] = [
+            ["role": "system", "content": "Find the answer."],
+            ["role": "user", "content": "QUESTION: Is the panel hidden?"],
+        ]
+        let prefixID = UUID()
+        let engine = RadarThinkEngine(replies: [
+            "Not valid JSON.",
+            #"{"call": {"tool": "answer", "arguments": {"text": "Yes.", "sources": [{"id": "R1", "quote": "true"}]}}}"#,
+        ])
+        let reply = try await ThinkChat.toolCall(
+            from: engine,
+            messages: messages,
+            tools: tools,
+            schemaTools: [tools[1]],
+            options: TextGenerationOptions(maxTokens: 100),
+            prefixID: prefixID)
+
+        XCTAssertEqual(reply.toolCalls.map(\.name), ["answer"])
+        XCTAssertEqual(engine.requests.count, 2)
+        XCTAssertTrue(engine.requests[0].system.contains("search_code: Search a repository."))
+        XCTAssertEqual(engine.requests[0].system, engine.requests[1].system)
+        let variants = try XCTUnwrap(
+            ((engine.requests[0].schema?["properties"] as? [String: Any])?["call"] as? [String: Any])?["anyOf"] as? [[String: Any]])
+        XCTAssertEqual(variants.count, 1)
+        let expectedPrefix = LocalPromptPrefix(id: prefixID, blocks: engine.requests[0].context)
+        XCTAssertEqual(engine.requests[0].options?.localPrefix, expectedPrefix)
+        XCTAssertEqual(engine.requests[1].options?.localPrefix, expectedPrefix)
+
+        let taskLocalID = UUID()
+        let scoped = RadarThinkEngine(reply: #"{"call": {"tool": "search_code", "arguments": {"repository": "Widget", "query": "panel"}}}"#)
+        _ = try await ThinkChat.$sessionPrefixID.withValue(taskLocalID) {
+            try await ThinkChat.toolCall(from: scoped, messages: messages, tools: tools,
+                                         options: TextGenerationOptions(maxTokens: 100))
+        }
+        XCTAssertEqual(scoped.requests.first?.options?.localPrefix,
+                       LocalPromptPrefix(id: taskLocalID, blocks: scoped.requests[0].context))
+    }
 }

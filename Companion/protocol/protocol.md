@@ -115,7 +115,7 @@ Client → host:
 
 | type | fields | meaning |
 | --- | --- | --- |
-| `hello` | `protocolVersion` (1), `schemaVersion` (1), `deviceId`, `cursor` (u64), `purpose` (`"sync"`, `"ask"` or `"upload"`), `deflate`? (bool) | First message of every session |
+| `hello` | `protocolVersion` (1), `schemaVersion` (1), `deviceId`, `cursor` (u64), `purpose` (`"sync"`, `"ask"` or `"upload"`), `resume`? (string, sync only), `deflate`? (bool, sync only) | First message of every session |
 | `op` | `op` (see records.md, Ops) | A change made on the phone |
 | `ask` | `request` (see records.md, Ask) | A question for the Mac |
 | `uploadBegin` | `uploadId` (UUID), `byteCount`, `sha256` (hex), `recording` | A recording this device wants to send |
@@ -129,7 +129,7 @@ Host → client:
 | type | fields | meaning |
 | --- | --- | --- |
 | `welcome` | `macName`, `serverTime` (ISO 8601), `manifest` (record body or null) | Reply to `hello` |
-| `records` | `items` (array of record envelopes), `lastSeq` (u64), `done` (bool) | A batch of changes; `done:true` marks the end of the catch-up |
+| `records` | `items` (array of record envelopes), `lastSeq` (u64), `done` (bool), `resume`? (string) | A batch of changes; `done:true` marks the end of the catch-up |
 | `opResult` | `opId`, `status` (`applied`, `unmatched`, `rejected`), `message`? | Outcome of one op |
 | `askDelta` | `requestId`, `text` | Next part of the answer |
 | `askDone` | `requestId`, `result` (see records.md, Ask) | Final answer |
@@ -159,12 +159,49 @@ Flow for `purpose: "sync"`:
    (`done: true`) as it publishes them, until either side sends `bye` or
    closes.
 
+**Resuming a catch-up.** A client that can continue an interrupted catch-up
+sends `resume` in a sync `hello`: the last value it stored, or `""`. The host
+then adds a `resume` string to every `records` batch of the catch-up before the
+last. The client stores it in the same database transaction as the batch's
+records, and erases it in the transaction that stores the cursor at
+`done: true`. Pairing, unpairing and `revoked` erase it with the rest of the
+library. `cursor` is unchanged until `done: true`, and becomes that message's
+`lastSeq`, never the `seq` of a record in it.
+
+`resume` is opaque to clients. The host reads it as JSON: `steps`, each a
+`snapshot` (the host's seq when that connection's list was made), a `mark` and
+`upto` (the place in the list of the last record sent: `sortKey`, kind rank,
+`seq`). On the next `hello` the host lists every record changed after `cursor`
+again, newest first, and leaves out those that some step covers: the record's
+`seq` is not above the step's `snapshot`, and its place is not after `upto`. A
+record that changed, moved or was deleted since has a higher `seq`, so it is
+always sent.
+
+**Confirming a resumed catch-up.** If the host left anything out, the `resume`
+of its `done: true` batch is a digest instead: SHA-256, in hex, of the JSON
+array of `[kind, key, seq]` for everything the client should now hold with `seq`
+above `cursor`, sorted, without the removed kinds `reviewDocument` and
+`reviewFollowUp`. In the transaction that applies that batch, the client
+computes the same from its own records. If they differ, it erases `resume`,
+leaves `cursor` where it was, closes the connection and syncs again at once,
+which sends everything after `cursor`. A `done: true` batch without `resume`
+means nothing was left out.
+
+`mark` is a random value the host stored beside that snapshot in its own
+database. A step whose mark the host doesn't hold is ignored, so a recreated
+library, one restored from before the snapshot, or a value the host can't read
+means everything after `cursor` is sent, as without `resume`. A host or client
+from before `resume` ignores the field, which has the same result.
+
 ### Compression
 
 A client whose cursor is 0 and that can read compressed messages says
 `"deflate": true` in its `sync` `hello`. A client with any other cursor doesn't
 offer. The host stores, for each paired device, its seq at that device's first
 sync `hello` with cursor 0, or 0 if the first one it sees has another cursor.
+The host sets this limit to 0 for all existing pairings when upgrading.
+A nonzero cursor always gets plain records, even if the client offers compression.
+Resuming with cursor 0 keeps that limit even as the position changes.
 The value never changes until the device is removed or pairs again. The host may
 compress a `records` message only if it is at least 16 KiB of JSON and every
 record in it has a `seq` no higher than that value. A record that changed since
@@ -174,7 +211,7 @@ in either direction and for every other purpose, stays plain.
 
 A compressed message is one complete zlib stream (RFC 1950), made before the
 message is split into frames and encrypted. Each message is compressed on its
-own; nothing carries over from one to the next.
+own. Nothing carries over from one to the next.
 
 The receiver closes the connection when a compressed message arrives that it
 didn't offer to read, expands past 64 MiB (the limit for a plain message), is

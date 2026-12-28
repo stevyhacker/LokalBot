@@ -38,6 +38,7 @@ final class MeetingImportFlowTests: XCTestCase {
     override func tearDown() async throws {
         gate.disable()
         app.settings = AppSettings()
+        await app.finishSearchIndexingForTesting()
         handler = nil
         gate = nil
         app = nil

@@ -172,7 +172,7 @@ fun AskScreen(repository: CompanionRepository) {
             viewModel.askWhenMacIsBack(id)
         },
         onHit = { hit -> hit.meetingId?.let { navigator.openMeeting(it, hit.at) } ?: hit.date?.let(navigator::openDay) },
-        onRetry = { question -> viewModel.ask(question) },
+        onRetry = viewModel::retry,
         isSample = viewModel.isSample,
     )
     val sideList = layout.widthClass == WidthClass.Expanded && layout.tabletopHinge == null
@@ -403,7 +403,7 @@ private fun TurnView(turn: AskTurnState, actions: TurnActions) {
             TurnPhase.Waiting -> Notice(stringResource(R.string.ask_waiting), palette.accentFill, palette.accentText)
             TurnPhase.Failed -> {
                 Notice(turn.error?.let { stringResource(R.string.ask_failed_with, it) } ?: stringResource(R.string.ask_stopped), palette.attention, palette.attentionText)
-                OutlinedButton(onClick = { actions.onRetry(turn.request.question) }) { Text(stringResource(R.string.ask_retry)) }
+                OutlinedButton(onClick = { actions.onRetry(turn.request.requestId) }) { Text(stringResource(R.string.ask_retry)) }
             }
             TurnPhase.Streaming -> Unit
         }

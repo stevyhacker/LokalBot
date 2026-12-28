@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 protocol CodingAgentFileSummary: Sendable {
     mutating func consume(_ lines: CodingAgentJSONLines, retainingFrom start: Date)
@@ -25,13 +26,30 @@ struct CodingAgentFileState<Summary: CodingAgentFileSummary>: Sendable {
 final class CodingAgentParseCache: @unchecked Sendable {
     private let lock = NSLock()
     private var states: [String: any Sendable] = [:]
+    private let keepsTranscripts: Bool
+    let consultedThreadIDs: OSAllocatedUnfairLock<Set<String>>
+
+    init() {
+        keepsTranscripts = true
+        consultedThreadIDs = OSAllocatedUnfairLock(initialState: [])
+    }
+
+    init(sharingOnlyConsultedThreadsOf other: CodingAgentParseCache) {
+        keepsTranscripts = false
+        consultedThreadIDs = other.consultedThreadIDs
+    }
 
     func state<Summary>(for path: String) -> CodingAgentFileState<Summary>? {
         lock.withLock { states[path] as? CodingAgentFileState<Summary> }
     }
 
-    func store<Summary>(_ state: CodingAgentFileState<Summary>, for path: String) {
-        lock.withLock { states[path] = state }
+    func value<Value: Sendable>(for path: String) -> Value? {
+        lock.withLock { states[path] as? Value }
+    }
+
+    func store<Value: Sendable>(_ value: Value, for path: String) {
+        guard keepsTranscripts else { return }
+        lock.withLock { states[path] = value }
     }
 
     func prune(keeping paths: Set<String>, under root: URL) {

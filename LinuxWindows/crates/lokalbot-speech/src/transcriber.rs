@@ -176,7 +176,6 @@ pub struct Transcriber {
     threads: usize,
     diarizer: Mutex<Option<Arc<Diarizer>>>,
     voices: Mutex<Option<Arc<VoiceExtractor>>>,
-    cancelled: AtomicBool,
     decoding: Mutex<()>,
 }
 
@@ -260,7 +259,6 @@ impl Transcriber {
             threads,
             diarizer: Mutex::new(None),
             voices: Mutex::new(None),
-            cancelled: AtomicBool::new(false),
             decoding: Mutex::new(()),
         }
     }
@@ -307,6 +305,7 @@ impl Transcriber {
         language: Option<&str>,
         vocabulary: &Vocabulary,
         word_timings: bool,
+        cancel: &AtomicBool,
     ) -> Result<Decoded> {
         match &self.recognizer {
             Recognizer::Local { asr, .. } => {
@@ -322,19 +321,9 @@ impl Transcriber {
                 let text = if samples.len() < LOCAL_SERVER_MINIMUM_SAMPLES {
                     let mut padded = samples.to_vec();
                     padded.resize(LOCAL_SERVER_MINIMUM_SAMPLES, 0.0);
-                    server.transcribe(
-                        &padded,
-                        language,
-                        vocabulary.prompt.as_deref(),
-                        &self.cancelled,
-                    )?
+                    server.transcribe(&padded, language, vocabulary.prompt.as_deref(), cancel)?
                 } else {
-                    server.transcribe(
-                        samples,
-                        language,
-                        vocabulary.prompt.as_deref(),
-                        &self.cancelled,
-                    )?
+                    server.transcribe(samples, language, vocabulary.prompt.as_deref(), cancel)?
                 };
                 Ok(Decoded {
                     text,
@@ -350,7 +339,7 @@ impl Transcriber {
                         samples,
                         language,
                         vocabulary.prompt.as_deref(),
-                        &self.cancelled,
+                        cancel,
                     )?;
                     return Ok(Decoded {
                         text: reply.text,
@@ -358,12 +347,8 @@ impl Transcriber {
                         ..Default::default()
                     });
                 }
-                let text = server.transcribe(
-                    samples,
-                    language,
-                    vocabulary.prompt.as_deref(),
-                    &self.cancelled,
-                )?;
+                let text =
+                    server.transcribe(samples, language, vocabulary.prompt.as_deref(), cancel)?;
                 Ok(Decoded {
                     text,
                     ..Default::default()
@@ -382,6 +367,7 @@ impl Transcriber {
         word_timings: bool,
         concurrency: usize,
         skip_short_errors: bool,
+        cancel: &AtomicBool,
         advance: &mut dyn FnMut(f64),
     ) -> Result<Vec<Decoded>> {
         let next = AtomicUsize::new(0);
@@ -397,7 +383,7 @@ impl Transcriber {
                         let index = next.fetch_add(1, Ordering::Relaxed);
                         if index >= pieces.len()
                             || failed.load(Ordering::Relaxed)
-                            || self.cancelled.load(Ordering::Relaxed)
+                            || cancel.load(Ordering::Relaxed)
                         {
                             return;
                         }
@@ -407,6 +393,7 @@ impl Transcriber {
                             language,
                             vocabulary,
                             word_timings,
+                            cancel,
                         ) {
                             Ok(decoded) => Ok(decoded),
                             Err(error) if skip_short_errors && piece.span.duration() < 1.0 => {
@@ -436,22 +423,10 @@ impl Transcriber {
                 }
             }
         });
-        self.check_cancelled()?;
+        check_cancelled(cancel)?;
         match first_error {
             Some(error) => Err(error),
             None => Ok(decoded),
-        }
-    }
-
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-
-    fn check_cancelled(&self) -> Result<()> {
-        if self.cancelled.load(Ordering::Relaxed) {
-            Err(SpeechError::Cancelled.into())
-        } else {
-            Ok(())
         }
     }
 
@@ -546,7 +521,17 @@ impl Transcriber {
         language: Option<&str>,
         prompt: Option<&str>,
     ) -> Result<Vec<RawSegment>> {
-        self.cancelled.store(false, Ordering::Relaxed);
+        self.transcribe_samples_cancellable(samples_16k, language, prompt, &AtomicBool::new(false))
+    }
+
+    pub fn transcribe_samples_cancellable(
+        &self,
+        samples_16k: &[f32],
+        language: Option<&str>,
+        prompt: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<RawSegment>> {
+        check_cancelled(cancel)?;
         self.check_language(language)?;
         let spans = self.vad.speech(samples_16k)?;
         let pieces: Vec<Piece> = split(&spans, self.max_span())
@@ -558,12 +543,13 @@ impl Transcriber {
         let echo = self.prompt_echo(prompt);
         let mut out = Vec::new();
         for piece in &pieces {
-            self.check_cancelled()?;
+            check_cancelled(cancel)?;
             let decoded = self.decode(
                 piece.span.samples(samples_16k),
                 language,
                 &vocabulary,
                 false,
+                cancel,
             )?;
             for (start, end, text, _) in self.segments_of(&decoded, piece.span) {
                 if !echo.as_ref().is_some_and(|e| e.matches(&text)) {
@@ -581,7 +567,18 @@ impl Transcriber {
         options: &TranscribeOptions,
         progress: &mut dyn FnMut(TranscribeProgress),
     ) -> Result<Transcript> {
-        self.transcribe_meeting_detailed(mic, system, options, progress)
+        self.transcribe_meeting_cancellable(mic, system, options, &AtomicBool::new(false), progress)
+    }
+
+    pub fn transcribe_meeting_cancellable(
+        &self,
+        mic: Option<&Path>,
+        system: Option<&Path>,
+        options: &TranscribeOptions,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(TranscribeProgress),
+    ) -> Result<Transcript> {
+        self.transcribe_meeting_detailed_cancellable(mic, system, options, cancel, progress)
             .map(|detailed| detailed.transcript)
     }
 
@@ -592,7 +589,24 @@ impl Transcriber {
         options: &TranscribeOptions,
         progress: &mut dyn FnMut(TranscribeProgress),
     ) -> Result<DetailedTranscript> {
-        self.cancelled.store(false, Ordering::Relaxed);
+        self.transcribe_meeting_detailed_cancellable(
+            mic,
+            system,
+            options,
+            &AtomicBool::new(false),
+            progress,
+        )
+    }
+
+    pub fn transcribe_meeting_detailed_cancellable(
+        &self,
+        mic: Option<&Path>,
+        system: Option<&Path>,
+        options: &TranscribeOptions,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(TranscribeProgress),
+    ) -> Result<DetailedTranscript> {
+        check_cancelled(cancel)?;
         self.check_language(options.language.as_deref())?;
         let started = Instant::now();
         let language = self.language(options.language.as_deref());
@@ -601,7 +615,7 @@ impl Transcriber {
         let mut first_error: Option<anyhow::Error> = None;
 
         progress(TranscribeProgress::DetectingSpeech);
-        let (cleaned, echo_report) = self.clean_microphone(mic, system, options)?;
+        let (cleaned, echo_report) = self.clean_microphone(mic, system, options, cancel)?;
         let gate = match (mic, system, &cleaned) {
             (Some(mic), Some(system), None) => detect_bleed(mic, system),
             _ => None,
@@ -613,7 +627,7 @@ impl Transcriber {
         ] {
             let Some(path) = path else { continue };
             let heard = Heard::of(source, gate.as_ref(), cleaned.as_deref());
-            match self.plan_track(source, path, options, heard, progress) {
+            match self.plan_track(source, path, options, heard, cancel, progress) {
                 Ok(Some(plan)) => plans.push(plan),
                 Ok(None) => {}
                 Err(error)
@@ -642,6 +656,7 @@ impl Transcriber {
                 &vocabulary,
                 options,
                 heard,
+                cancel,
                 &mut |seconds| {
                     done += seconds;
                     let fraction = if total_speech > 0.0 {
@@ -685,7 +700,7 @@ impl Transcriber {
             return Err(error);
         }
         segments.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.end.total_cmp(&b.end)));
-        self.check_for_echo(&mut segments, mic, system, options);
+        self.check_for_echo(&mut segments, mic, system, options, cancel);
         let mut transcript = Transcript {
             segments,
             engine: self.display_name().to_string(),
@@ -723,6 +738,7 @@ impl Transcriber {
         mic: Option<&Path>,
         system: Option<&Path>,
         options: &TranscribeOptions,
+        cancel: &AtomicBool,
     ) {
         let clock = options
             .clock
@@ -732,7 +748,7 @@ impl Transcriber {
         let analysis = match (mic, system) {
             (Some(mic), Some(system)) => {
                 crate::echo_evidence::analyze(segments, mic, system, clock, &|| {
-                    self.cancelled.load(Ordering::Relaxed)
+                    cancel.load(Ordering::Relaxed)
                 })
                 .unwrap_or_else(|error| {
                     log::warn!("speech: the echo check could not read the tracks: {error:#}");
@@ -760,6 +776,7 @@ impl Transcriber {
         mic: Option<&Path>,
         system: Option<&Path>,
         options: &TranscribeOptions,
+        cancel: &AtomicBool,
     ) -> Result<(Option<Vec<f32>>, Option<EchoReport>)> {
         let Some(mic) = mic else {
             return Ok((None, None));
@@ -779,9 +796,7 @@ impl Transcriber {
                 return Ok((None, Some(echo_failed())));
             }
         };
-        let removal = remove_echo(&mic, &system, clock, &|| {
-            self.cancelled.load(Ordering::Relaxed)
-        });
+        let removal = remove_echo(&mic, &system, clock, &|| cancel.load(Ordering::Relaxed));
         match removal {
             Some(EchoRemoval { cleaned, report }) => Ok((cleaned, Some(report))),
             None => Err(SpeechError::Cancelled.into()),
@@ -794,6 +809,7 @@ impl Transcriber {
         path: &Path,
         options: &TranscribeOptions,
         heard: Heard<'_>,
+        cancel: &AtomicBool,
         progress: &mut dyn FnMut(TranscribeProgress),
     ) -> Result<Option<TrackPlan>> {
         let samples = read_track(path, heard, options.content_range)?;
@@ -805,7 +821,7 @@ impl Transcriber {
             );
             return Ok(None);
         }
-        self.check_cancelled()?;
+        check_cancelled(cancel)?;
         let spans = self.vad.speech(&samples)?;
         let speech = speech_seconds(&spans);
         if speech < MIN_SPEECH_SECONDS {
@@ -823,7 +839,7 @@ impl Transcriber {
             && let Some(diarizer) = self.diarizer()
         {
             progress(TranscribeProgress::IdentifyingSpeakers);
-            self.check_cancelled()?;
+            check_cancelled(cancel)?;
             let started = Instant::now();
             match diarizer.turns(&samples) {
                 Ok(turns) => {
@@ -848,7 +864,7 @@ impl Transcriber {
                         && let Some(extractor) = self.voice_extractor()
                     {
                         voices = voice_samples(&extractor, &samples, &turns, source, &|| {
-                            self.cancelled.load(Ordering::Relaxed)
+                            cancel.load(Ordering::Relaxed)
                         });
                     }
                 }
@@ -870,6 +886,7 @@ impl Transcriber {
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decode_track(
         &self,
         plan: &TrackPlan,
@@ -877,6 +894,7 @@ impl Transcriber {
         vocabulary: &Vocabulary,
         options: &TranscribeOptions,
         heard: Heard<'_>,
+        cancel: &AtomicBool,
         advance: &mut dyn FnMut(f64),
     ) -> Result<Transcript> {
         let started = Instant::now();
@@ -920,6 +938,7 @@ impl Transcriber {
                     word_timed,
                     parallel_workers,
                     skip_short_errors,
+                    cancel,
                     advance,
                 )?)
             } else {
@@ -951,23 +970,28 @@ impl Transcriber {
         }
         let mut segments = Vec::new();
         for (index, piece) in pieces.iter().enumerate() {
-            self.check_cancelled()?;
+            check_cancelled(cancel)?;
             let decoded = if let Some(uploaded) = &uploaded {
                 uploaded[index].clone()
             } else {
-                let decoded =
-                    match self.decode(piece.span.samples(&samples), language, vocabulary, false) {
-                        Ok(decoded) => decoded,
-                        Err(error) if skip_short_errors && piece.span.duration() < 1.0 => {
-                            log::warn!(
-                                "speech: skipped a {:.2}s span the model rejected: {error:#}",
-                                piece.span.duration()
-                            );
-                            advance(piece.span.duration());
-                            continue;
-                        }
-                        Err(error) => return Err(error),
-                    };
+                let decoded = match self.decode(
+                    piece.span.samples(&samples),
+                    language,
+                    vocabulary,
+                    false,
+                    cancel,
+                ) {
+                    Ok(decoded) => decoded,
+                    Err(error) if skip_short_errors && piece.span.duration() < 1.0 => {
+                        log::warn!(
+                            "speech: skipped a {:.2}s span the model rejected: {error:#}",
+                            piece.span.duration()
+                        );
+                        advance(piece.span.duration());
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 advance(piece.span.duration());
                 decoded
             };
@@ -1049,6 +1073,15 @@ impl Transcriber {
         self.transcribe_dictation_with_prompt(samples_16k, language, None)
     }
 
+    pub fn transcribe_dictation_cancellable(
+        &self,
+        samples_16k: &[f32],
+        language: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        self.transcribe_dictation_with_prompt_cancellable(samples_16k, language, None, cancel)
+    }
+
     pub fn transcribe_dictation_with_prompt(
         &self,
         samples_16k: &[f32],
@@ -1060,13 +1093,45 @@ impl Transcriber {
             .text)
     }
 
+    pub fn transcribe_dictation_with_prompt_cancellable(
+        &self,
+        samples_16k: &[f32],
+        language: Option<&str>,
+        prompt: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        Ok(self
+            .transcribe_dictation_with_prompt_outcome_cancellable(
+                samples_16k,
+                language,
+                prompt,
+                cancel,
+            )?
+            .text)
+    }
+
     pub fn transcribe_dictation_with_prompt_outcome(
         &self,
         samples_16k: &[f32],
         language: Option<&str>,
         prompt: Option<&str>,
     ) -> Result<DictationTranscription> {
-        self.cancelled.store(false, Ordering::Relaxed);
+        self.transcribe_dictation_with_prompt_outcome_cancellable(
+            samples_16k,
+            language,
+            prompt,
+            &AtomicBool::new(false),
+        )
+    }
+
+    pub fn transcribe_dictation_with_prompt_outcome_cancellable(
+        &self,
+        samples_16k: &[f32],
+        language: Option<&str>,
+        prompt: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<DictationTranscription> {
+        check_cancelled(cancel)?;
         self.check_language(language)?;
         if (samples_16k.len() as f64) < MIN_AUDIO_SECONDS * SAMPLE_RATE as f64 {
             return Err(SpeechError::TooShort.into());
@@ -1081,10 +1146,16 @@ impl Transcriber {
         let decode = |vocabulary: &Vocabulary, echo: Option<&PromptEcho>| -> Result<String> {
             let mut texts = Vec::new();
             for window in &windows {
-                self.check_cancelled()?;
+                check_cancelled(cancel)?;
                 let text = normalized_text(
                     &self
-                        .decode(window.samples(samples_16k), language, vocabulary, false)?
+                        .decode(
+                            window.samples(samples_16k),
+                            language,
+                            vocabulary,
+                            false,
+                            cancel,
+                        )?
                         .text,
                 );
                 if !text.is_empty() && !echo.is_some_and(|e| e.matches(&text)) {
@@ -1105,6 +1176,14 @@ impl Transcriber {
             return Err(SpeechError::NoSpeech.into());
         }
         Ok(DictationTranscription { text, used_prompt })
+    }
+}
+
+fn check_cancelled(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(SpeechError::Cancelled.into())
+    } else {
+        Ok(())
     }
 }
 
@@ -1640,6 +1719,7 @@ mod server_tests {
             &Vocabulary::default(),
             &TranscribeOptions::default(),
             Heard::default(),
+            &AtomicBool::new(false),
             &mut |_| {},
         )
         .unwrap()
@@ -1961,7 +2041,13 @@ mod tests {
         assert!(uk.to_string().contains("Qwen3-ASR 1.7B (LokalBot v5)"));
         let vocab = transcriber.vocabulary(Some("  Mila Novak, Orion  "));
         let decoded = transcriber
-            .decode(&[0.1; 11], Some("sr"), &vocab, false)
+            .decode(
+                &[0.1; 11],
+                Some("sr"),
+                &vocab,
+                false,
+                &AtomicBool::new(false),
+            )
             .unwrap();
         assert_eq!(decoded.text, "hello world");
         let seen = server.seen.lock();
@@ -2023,5 +2109,84 @@ mod tests {
                 seen[0]
             );
         }
+    }
+
+    #[test]
+    fn per_request_cancellation_is_isolated_across_concurrent_jobs() {
+        struct GatedServer {
+            entered: std::sync::mpsc::Sender<()>,
+            release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        }
+
+        impl SpeechServer for GatedServer {
+            fn transcribe(
+                &self,
+                _samples: &[f32],
+                _language: Option<&str>,
+                prompt: Option<&str>,
+                cancel: &AtomicBool,
+            ) -> Result<String> {
+                if prompt == Some("job-a") {
+                    let _ = self.entered.send(());
+                    if let Some(rx) = self.release.lock().take() {
+                        let _ = rx.recv();
+                    }
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(SpeechError::Cancelled.into());
+                    }
+                    return Ok("job-a done".into());
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(SpeechError::Cancelled.into());
+                }
+                Ok("job-b done".into())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let server = Arc::new(GatedServer {
+            entered: entered_tx,
+            release: Mutex::new(Some(release_rx)),
+        });
+        let transcriber = Arc::new(Transcriber::with_server(
+            &paths,
+            1,
+            "test-server".into(),
+            server,
+        ));
+        let mut speech: Vec<f32> = (0..SAMPLE_RATE)
+            .map(|i| {
+                0.4 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / SAMPLE_RATE as f32).sin()
+            })
+            .collect();
+        speech.extend(std::iter::repeat_n(0.0, SAMPLE_RATE));
+
+        let cancel_a = Arc::new(AtomicBool::new(false));
+        let cancel_b = Arc::new(AtomicBool::new(false));
+        let t_a = Arc::clone(&transcriber);
+        let c_a = Arc::clone(&cancel_a);
+        let samples_a = speech.clone();
+        let handle_a = std::thread::spawn(move || {
+            t_a.transcribe_dictation_with_prompt_cancellable(&samples_a, None, Some("job-a"), &c_a)
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("job-a entered server");
+
+        cancel_a.store(true, Ordering::SeqCst);
+        let res_b = transcriber
+            .transcribe_dictation_with_prompt_cancellable(&speech, None, Some("job-b"), &cancel_b)
+            .unwrap();
+        assert_eq!(res_b, "job-b done");
+
+        release_tx.send(()).unwrap();
+        let err_a = handle_a.join().unwrap().unwrap_err();
+        assert!(matches!(
+            err_a.downcast_ref::<SpeechError>(),
+            Some(SpeechError::Cancelled)
+        ));
     }
 }

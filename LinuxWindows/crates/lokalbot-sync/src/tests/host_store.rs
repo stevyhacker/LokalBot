@@ -172,14 +172,20 @@ fn catch_up_order_is_newest_first_with_meetings_before_transcripts() {
     assert_eq!(keys.len(), 19);
     let sort_keys: Vec<String> = keys
         .iter()
-        .map(|(kind, key)| store.envelope(kind, key).unwrap().unwrap().sort_key)
+        .map(|changed| {
+            let envelope = store.envelope(&changed.kind, &changed.key).unwrap();
+            envelope.unwrap().sort_key
+        })
         .collect();
     assert!(
         sort_keys.windows(2).all(|pair| pair[0] >= pair[1]),
         "{sort_keys:?}"
     );
-    let position =
-        |kind: &str, key: &str| keys.iter().position(|k| k.0 == kind && k.1 == key).unwrap();
+    let position = |kind: &str, key: &str| {
+        keys.iter()
+            .position(|k| k.kind == kind && k.key == key)
+            .unwrap()
+    };
     assert!(position("meeting", DESIGN_REVIEW) < position("transcript", DESIGN_REVIEW));
     let oldest_day = fixture_days().pop().unwrap();
     assert!(position("meeting", super::STANDUP) < position("day", &oldest_day));
@@ -253,6 +259,51 @@ fn records_survive_a_restart_of_the_server() {
 }
 
 #[test]
+fn legacy_pairings_stay_plain_even_when_their_first_cursor_after_upgrade_is_zero() {
+    use crate::server::store::HostStore;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("companion.sqlite");
+    let now = "2026-12-01T10:00:00Z";
+    let mut store = HostStore::open(&path).unwrap();
+    store
+        .add_device("legacy", "Phone", "ios", &[1; 32], now)
+        .unwrap();
+    store
+        .publish("person", "p1", &json!({"id":"p1"}), now)
+        .unwrap();
+    drop(store);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("DROP TABLE first_syncs", [])
+        .unwrap();
+
+    let mut upgraded = HostStore::open(&path).unwrap();
+    assert_eq!(upgraded.first_sync_snapshot("legacy", 0).unwrap(), 0);
+    upgraded
+        .add_device("fresh", "Phone", "android", &[2; 32], now)
+        .unwrap();
+    drop(upgraded);
+
+    let mut reopened = HostStore::open(&path).unwrap();
+    let limit = reopened.current_seq().unwrap();
+    assert!(limit > 0);
+    assert_eq!(reopened.first_sync_snapshot("fresh", 0).unwrap(), limit);
+    reopened
+        .publish("person", "p2", &json!({"id":"p2"}), now)
+        .unwrap();
+    assert_eq!(reopened.first_sync_snapshot("fresh", 0).unwrap(), limit);
+    assert_eq!(reopened.first_sync_snapshot("legacy", 0).unwrap(), 0);
+    reopened
+        .add_device("legacy", "Phone", "ios", &[3; 32], now)
+        .unwrap();
+    assert_eq!(
+        reopened.first_sync_snapshot("legacy", 0).unwrap(),
+        limit + 1
+    );
+}
+
+#[test]
 fn host_open_tombstones_removed_review_desk_records() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("companion.sqlite");
@@ -320,6 +371,10 @@ impl crate::ServerDelegate for NoDelegate {
             status: "rejected".into(),
             message: None,
         }
+    }
+
+    fn accepts_questions(&self) -> bool {
+        false
     }
 
     fn ask(&self, _: String, sink: std::sync::Arc<crate::AskSink>) {

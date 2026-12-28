@@ -261,12 +261,30 @@ final class CotypingFocusTracker: ObservableObject {
         return capture.completed ? capture.focus : nil
     }
 
+    func probeForValidation(
+        includeSurface: Bool = false,
+        includeURL: Bool = false,
+        includeStyle: Bool = false,
+        includeLearningScope: Bool = false,
+        includeVisibleContext: Bool = false
+    ) async -> CotypingFocus? {
+        let capture = await captureFocus(
+            includeSurface: includeSurface,
+            includeURL: includeURL,
+            includeStyle: includeStyle,
+            includeLearningScope: includeLearningScope,
+            includeVisibleContext: includeVisibleContext,
+            publishChange: false)
+        return capture.completed ? capture.focus : nil
+    }
+
     private func captureFocus(
         includeSurface: Bool,
         includeURL: Bool,
         includeStyle: Bool,
         includeLearningScope: Bool = false,
-        includeVisibleContext: Bool = false
+        includeVisibleContext: Bool = false,
+        publishChange: Bool = true
     ) async -> (focus: CotypingFocus, completed: Bool) {
         var options: CotypingAXCaptureOptions = []
         if includeSurface { options.insert(.surface) }
@@ -280,6 +298,9 @@ final class CotypingFocusTracker: ObservableObject {
               !capture.timedOut,
               let latestRaw = capture.focus else {
             return (focus, false)
+        }
+        guard publishChange else {
+            return (latestRaw, true)
         }
         lastCaptureUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         let latest: CotypingFocus

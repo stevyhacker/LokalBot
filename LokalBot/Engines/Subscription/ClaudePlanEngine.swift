@@ -82,6 +82,23 @@ struct ClaudePlanEngine: TextEngine {
         return support.clamp(.off)
     }
 
+    func reasoningAllowance(for options: TextGenerationOptions?) -> Int {
+        let (_, thinksByDefault) = traits
+        guard thinksByDefault else { return 0 }
+        let reasoning = options?.reasoning ?? .modelDefault
+        if reasoning == .off {
+            if let chosen = effort(for: options), chosen > .off {
+                return max(0, chosen.budgetTokens ?? 0)
+            }
+            return 0
+        }
+        if let chosen = effort(for: options) {
+            return max(0, chosen.budgetTokens ?? 0)
+        }
+        let cap = MainLLMRuntimePolicy.highReasoningBudgetTokens
+        return min(cap, options?.maxTokens.map { max(1, $0) } ?? cap)
+    }
+
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
         try await request(system: system, prompt: prompt, context: context, schema: nil, options: nil, onPartial: nil)
     }
@@ -250,8 +267,9 @@ struct ClaudePlanEngine: TextEngine {
         if apiStatus == 429 || lowered.contains("usage limit") || lowered.contains("limit reached") {
             return ClaudePlanError.usageLimitReached(String(message.prefix(300)))
         }
-        if let apiStatus, apiStatus >= 500 || apiStatus == 408 {
-            return TextEngineError.httpStatus(code: apiStatus, detail: String(message.prefix(600)), retryAfter: nil)
+        if let apiStatus, (400...599).contains(apiStatus) {
+            let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
+            return TextEngineError.httpStatus(code: apiStatus, detail: detail, retryAfter: nil)
         }
         let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
         return TextEngineError.badResponse("Claude Code: \(detail)")
@@ -289,7 +307,8 @@ struct ClaudePlanEngine: TextEngine {
             ? Self.fallbackSystemPrompt : system
         let budget = MeetingGenerationBudget.current
         let reservation = try await budget?.reserve(input: MeetingGenerationBudget.promptTokens,
-                                                    output: options?.maxTokens ?? 4_096)
+                                                    output: (options?.maxTokens ?? 4_096)
+                                                        + reasoningAllowance(for: options))
         let started = ProcessInfo.processInfo.systemUptime
         var metric = GenerationCallTelemetry(stage: MeetingGenerationBudget.stage, outcome: "failed", wallSeconds: 0)
         do {
@@ -315,14 +334,19 @@ struct ClaudePlanEngine: TextEngine {
             metric.outputTokens = reply.outputTokens
             metric.cachedTokens = reply.cachedTokens
             metric.outcome = reply.truncated ? "truncated" : "complete"
+            var text = strippingReasoning(reply.text)
             if reply.truncated {
-                if budget != nil { throw TruncatedStructuredResponse(content: strippingReasoning(reply.text)) }
-                throw TextEngineError.outputTruncated
+                if budget != nil { throw TruncatedStructuredResponse(content: text) }
+                let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: text)
+                guard options?.keepsTruncatedReply == true, !visible.isEmpty else {
+                    throw TextEngineError.outputTruncated
+                }
+                text = visible
             }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
             metric.log()
             if let reservation { await budget?.finish(reservation, metric: metric) }
-            return strippingReasoning(reply.text)
+            return text
         } catch {
             if error is CancellationError { metric.outcome = "cancelled" }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started

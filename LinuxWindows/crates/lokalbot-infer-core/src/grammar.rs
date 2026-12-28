@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Result, anyhow};
 use llguidance::api::TopLevelGrammar;
@@ -98,9 +98,12 @@ impl GrammarCache {
     }
 }
 
+type PrefixBuckets = [Vec<(u32, Vec<u8>)>; 256];
+
 pub struct GrammarFactory {
-    factory: Arc<ParserFactory>,
+    factory: OnceLock<std::result::Result<Arc<ParserFactory>, String>>,
     vocab_bytes: Arc<Vec<Vec<u8>>>,
+    prefix_buckets: Arc<PrefixBuckets>,
     primary_eos: u32,
     eog_tokens: Vec<i32>,
 }
@@ -116,35 +119,57 @@ impl GrammarFactory {
             .filter(|&t| t >= 0 && (t as usize) < vocab_size)
             .collect();
         let primary_eos = valid_eogs.first().copied().unwrap_or(0) as u32;
-
-        let mut trie_words = Vec::with_capacity(vocab_size);
-        for (idx, raw) in vocab_bytes.iter().enumerate() {
-            let tok = idx as i32;
-            if idx as u32 == primary_eos {
-                trie_words.push(b"\xFF<eos>".to_vec());
-            } else if valid_eogs.contains(&tok)
-                || raw.first() == Some(&TokTrie::SPECIAL_TOKEN_MARKER)
-                || raw.len() > usize::from(u16::MAX)
+        let eog_set: HashSet<i32> = valid_eogs.iter().copied().collect();
+        let mut buckets: PrefixBuckets = std::array::from_fn(|_| Vec::new());
+        for (idx, piece) in vocab_bytes.iter().enumerate() {
+            if let Some(&first_byte) = piece.first()
+                && !eog_set.contains(&(idx as i32))
             {
-                trie_words.push(Vec::new());
-            } else {
-                trie_words.push(raw.clone());
+                buckets[usize::from(first_byte)].push((idx as u32, piece.clone()));
             }
         }
-        let mut info = TokRxInfo::new(vocab_size as u32, primary_eos);
-        if let Some(&second_eos) = valid_eogs.get(1) {
-            info.tok_end_of_turn = Some(second_eos as u32);
-        }
-        let trie = TokTrie::from(&info, &trie_words);
-        let tok_env: TokEnv = Arc::new(ApproximateTokEnv::new(trie));
-        let mut factory = ParserFactory::new_simple(&tok_env)?;
-        factory.quiet();
         Ok(Self {
-            factory: Arc::new(factory),
+            factory: OnceLock::new(),
             vocab_bytes,
+            prefix_buckets: Arc::new(buckets),
             primary_eos,
             eog_tokens: valid_eogs,
         })
+    }
+
+    fn parser_factory(&self) -> Result<&Arc<ParserFactory>> {
+        let initialized = self.factory.get_or_init(|| {
+            let vocab_size = self.vocab_bytes.len();
+            let eog_set: HashSet<i32> = self.eog_tokens.iter().copied().collect();
+            let mut trie_words = Vec::with_capacity(vocab_size);
+            for (idx, raw) in self.vocab_bytes.iter().enumerate() {
+                let tok = idx as i32;
+                if idx as u32 == self.primary_eos {
+                    trie_words.push(b"\xFF<eos>".to_vec());
+                } else if eog_set.contains(&tok)
+                    || raw.first() == Some(&TokTrie::SPECIAL_TOKEN_MARKER)
+                    || raw.len() > usize::from(u16::MAX)
+                {
+                    trie_words.push(Vec::new());
+                } else {
+                    trie_words.push(raw.clone());
+                }
+            }
+            let mut info = TokRxInfo::new(vocab_size as u32, self.primary_eos);
+            if let Some(&second_eos) = self.eog_tokens.get(1) {
+                info.tok_end_of_turn = Some(second_eos as u32);
+            }
+            let trie = TokTrie::from(&info, &trie_words);
+            let tok_env: TokEnv = Arc::new(ApproximateTokEnv::new(trie));
+            let mut factory = ParserFactory::new_simple(&tok_env).map_err(|err| err.to_string())?;
+            factory.quiet();
+            Ok(Arc::new(factory))
+        });
+        initialized.as_ref().map_err(|err| anyhow!("{err}"))
+    }
+
+    pub fn is_llg_initialized(&self) -> bool {
+        self.factory.get().is_some()
     }
 
     pub fn vocab_size(&self) -> usize {
@@ -171,6 +196,7 @@ pub enum GrammarMatcher {
     TokenHealPrefix {
         remaining: Vec<u8>,
         vocab_bytes: Arc<Vec<Vec<u8>>>,
+        prefix_buckets: Arc<PrefixBuckets>,
         eog_tokens: Vec<i32>,
     },
 }
@@ -188,7 +214,8 @@ impl GrammarMatcher {
                 let schema: serde_json::Value = serde_json::from_str(raw)
                     .map_err(|err| anyhow!("invalid JSON schema: {err}"))?;
                 let grammar = TopLevelGrammar::from_json_schema(schema);
-                let matcher = LlgMatcher::new(factory.factory.create_parser(grammar));
+                let parser_factory = factory.parser_factory()?;
+                let matcher = LlgMatcher::new(parser_factory.create_parser(grammar));
                 if let Some(err) = matcher.get_error() {
                     return Err(anyhow!("failed to compile JSON schema grammar: {err}"));
                 }
@@ -212,7 +239,8 @@ impl GrammarMatcher {
                     raw.to_string()
                 };
                 let grammar = TopLevelGrammar::from_lark(lark);
-                let matcher = LlgMatcher::new(factory.factory.create_parser(grammar));
+                let parser_factory = factory.parser_factory()?;
+                let matcher = LlgMatcher::new(parser_factory.create_parser(grammar));
                 if let Some(err) = matcher.get_error() {
                     return Err(anyhow!("failed to compile grammar: {err}"));
                 }
@@ -232,6 +260,7 @@ impl GrammarMatcher {
                 Ok(Some(Self::TokenHealPrefix {
                     remaining: prefix.as_bytes().to_vec(),
                     vocab_bytes: Arc::clone(&factory.vocab_bytes),
+                    prefix_buckets: Arc::clone(&factory.prefix_buckets),
                     eog_tokens: factory.eog_tokens.clone(),
                 }))
             }
@@ -304,8 +333,9 @@ impl GrammarMatcher {
             Self::TokenHealPrefix {
                 remaining,
                 vocab_bytes,
-                eog_tokens,
-            } => build_prefix_bitmask(remaining, vocab_bytes, eog_tokens),
+                prefix_buckets,
+                ..
+            } => build_prefix_bitmask(remaining, vocab_bytes.len(), prefix_buckets),
         }
     }
 
@@ -356,6 +386,7 @@ impl GrammarMatcher {
             Self::TokenHealPrefix {
                 remaining,
                 vocab_bytes,
+                prefix_buckets,
                 eog_tokens,
             } => {
                 let saved_remaining = remaining.clone();
@@ -373,7 +404,7 @@ impl GrammarMatcher {
                     if consume_prefix_bytes(remaining, piece).is_err() {
                         break;
                     }
-                    match build_prefix_bitmask(remaining, vocab_bytes, eog_tokens) {
+                    match build_prefix_bitmask(remaining, vocab_bytes.len(), prefix_buckets) {
                         Ok(next_mask) => {
                             accepted.push(tok);
                             masks.push(next_mask);
@@ -428,10 +459,9 @@ fn build_llg_bitmask(
 
 fn build_prefix_bitmask(
     remaining: &[u8],
-    vocab_bytes: &[Vec<u8>],
-    eog_tokens: &[i32],
+    vocab_size: usize,
+    prefix_buckets: &PrefixBuckets,
 ) -> Result<TokenBitmaskRef> {
-    let vocab_size = vocab_bytes.len();
     let word_count = vocab_size.div_ceil(32);
     let mut words = vec![0u32; word_count];
     if remaining.is_empty() {
@@ -448,11 +478,9 @@ fn build_prefix_bitmask(
         });
     }
     let mut any_allowed = false;
-    for (idx, piece) in vocab_bytes.iter().enumerate() {
-        if piece.is_empty() || eog_tokens.contains(&(idx as i32)) {
-            continue;
-        }
+    for &(tok_id, ref piece) in &prefix_buckets[usize::from(remaining[0])] {
         if remaining.starts_with(piece.as_slice()) || piece.as_slice().starts_with(remaining) {
+            let idx = tok_id as usize;
             words[idx / 32] |= 1u32 << (idx % 32);
             any_allowed = true;
         }
@@ -1126,5 +1154,59 @@ mod tests {
             matcher.consume_token(tok, &[tok as u8]).unwrap();
         }
         assert!(mask_allows(&matcher.build_bitmask().unwrap(), 255));
+    }
+
+    #[test]
+    fn token_heal_prefix_uses_bucket_index_without_initializing_llguidance() {
+        let mut vocab = vec![
+            b"<eos>".to_vec(),
+            Vec::new(),
+            b"he".to_vec(),
+            b"hello".to_vec(),
+            b"help".to_vec(),
+            b"world".to_vec(),
+            "школа".as_bytes().to_vec(),
+            "ш".as_bytes().to_vec(),
+        ];
+        for i in 0..2_000u32 {
+            vocab.push(format!("z{i}").into_bytes());
+        }
+        let factory = GrammarFactory::new(Arc::new(vocab), vec![0]).unwrap();
+        assert!(!factory.is_llg_initialized());
+
+        let spec = GrammarSpec {
+            kind: GrammarKind::TokenHealPrefix,
+            payload: Some("hel".into()),
+        };
+        let mut matcher = GrammarMatcher::from_spec(&factory, &spec).unwrap().unwrap();
+        let mask = matcher.build_bitmask().unwrap();
+        assert!(!factory.is_llg_initialized());
+        assert!(!mask_allows(&mask, 0));
+        assert!(!mask_allows(&mask, 1));
+        assert!(mask_allows(&mask, 2));
+        assert!(mask_allows(&mask, 3));
+        assert!(mask_allows(&mask, 4));
+        assert!(!mask_allows(&mask, 5));
+        assert!(!mask_allows(&mask, 8));
+
+        let utf8_spec = GrammarSpec {
+            kind: GrammarKind::TokenHealPrefix,
+            payload: Some("шк".into()),
+        };
+        let mut utf8_matcher = GrammarMatcher::from_spec(&factory, &utf8_spec)
+            .unwrap()
+            .unwrap();
+        let utf8_mask = utf8_matcher.build_bitmask().unwrap();
+        assert!(!factory.is_llg_initialized());
+        assert!(mask_allows(&utf8_mask, 6));
+        assert!(mask_allows(&utf8_mask, 7));
+        assert!(!mask_allows(&utf8_mask, 2));
+
+        let schema_spec = GrammarSpec {
+            kind: GrammarKind::JsonSchema,
+            payload: Some(r#"{"type":"object"}"#.into()),
+        };
+        let _ = GrammarMatcher::from_spec(&factory, &schema_spec).unwrap();
+        assert!(factory.is_llg_initialized());
     }
 }

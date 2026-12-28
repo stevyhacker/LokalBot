@@ -983,6 +983,42 @@ fn kept_answers_are_per_device_and_expire() {
 }
 
 #[test]
+fn revoking_ask_or_clearing_answers_prevents_cached_replay() {
+    let host = Host::new();
+    let asked = Arc::new(AtomicUsize::new(0));
+    host.delegate.on_ask(answer_slowly(&asked, Duration::ZERO));
+    let phone = Phone::paired(&host);
+    let ask = || {
+        phone
+            .client
+            .ask(question("q1"), vec![], Box::new(Collector(Arc::default())))
+    };
+    ask().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    host.delegate
+        .accepts_questions
+        .store(false, Ordering::SeqCst);
+    let refused = ask();
+    assert!(
+        matches!(refused, Err(SyncError::Protocol(ref msg)) if msg.contains("turned off")),
+        "{refused:?}"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    host.delegate
+        .accepts_questions
+        .store(true, Ordering::SeqCst);
+    host.server.clear_answers();
+    ask().unwrap();
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "clearing answers forces a fresh ask instead of replaying the cached answer"
+    );
+}
+
+#[test]
 fn queued_questions_leave_the_queue_only_once_answered() {
     let host = Host::new();
     let asked = Arc::new(AtomicUsize::new(0));
@@ -1089,6 +1125,7 @@ fn records_published_while_connected_are_pushed() {
         items,
         last_seq,
         done,
+        ..
     }) = seen.last()
     else {
         panic!("expected records")
@@ -1256,6 +1293,7 @@ fn a_newer_protocol_version_is_refused() {
             cursor: 0,
             purpose: "sync".into(),
             deflate: false,
+            resume: None,
         })
         .unwrap();
     let seen = recv_until(&channel, &mut inbox, |m| matches!(m, Message::Error { .. }));
@@ -1332,6 +1370,7 @@ fn say_hello(phone: &Phone, cursor: u64) -> (Arc<Channel>, Inbox) {
             cursor,
             purpose: "sync".into(),
             deflate: true,
+            resume: None,
         })
         .unwrap();
     (channel, inbox)
@@ -1344,7 +1383,12 @@ fn sends_compressed(phone: &Phone, cursor: u64) -> bool {
         match inbox.recv(&channel, &fast_tuning(), deadline) {
             Ok(Message::Records { done: true, .. }) => return false,
             Ok(_) => {}
-            Err(SyncError::Protocol(_)) => return true,
+            Err(SyncError::Protocol(reason))
+                if reason
+                    == "A compressed message arrived that this side did not offer to read." =>
+            {
+                return true;
+            }
             Err(other) => panic!("{other:?}"),
         }
     }
@@ -1363,10 +1407,13 @@ fn counting_proxy(host_port: u16) -> (String, Arc<AtomicUsize>) {
         std::thread::spawn(move || std::io::copy(&mut phone_in, &mut host_out));
         let mut buffer = [0u8; 16 * 1024];
         while let Ok(read) = host.read(&mut buffer) {
-            if read == 0 || phone.write_all(&buffer[..read]).is_err() {
+            if read == 0 {
                 break;
             }
             count.fetch_add(read, Ordering::SeqCst);
+            if phone.write_all(&buffer[..read]).is_err() {
+                break;
+            }
         }
     });
     (address, from_host)
@@ -1400,6 +1447,7 @@ fn a_phone_that_does_not_offer_compression_gets_plain_records() {
             cursor: 0,
             purpose: "sync".into(),
             deflate: false,
+            resume: None,
         })
         .unwrap();
     let seen = recv_until(&channel, &mut inbox, |m| {
@@ -1431,6 +1479,7 @@ fn a_device_that_always_claims_a_first_sync_gets_changed_records_plain() {
     publish_long_transcript(&host);
     let phone = Phone::paired(&host);
     assert!(sends_compressed(&phone, 0));
+    assert!(!sends_compressed(&phone, 1));
     assert!(sends_compressed(&phone, 0));
     publish_transcript(&host, DESIGN_REVIEW, "changed");
     assert!(!sends_compressed(&phone, 0));
@@ -1456,8 +1505,9 @@ fn a_cut_first_sync_retries_compressed_except_for_changed_records() {
     publish_long_transcript(&host);
     let phone = Phone::paired(&host);
     let (channel, mut inbox) = say_hello(&phone, 0);
+    inbox.accept_deflate();
     recv_until(&channel, &mut inbox, |m| {
-        matches!(m, Message::Welcome { .. })
+        matches!(m, Message::Records { done: false, .. })
     });
     channel.close();
     let changed = publish_transcript(&host, DESIGN_REVIEW, "changed");

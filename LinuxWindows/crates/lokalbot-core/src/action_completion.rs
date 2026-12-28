@@ -283,6 +283,14 @@ pub fn hint(
     None
 }
 
+pub(crate) const INDEXED_TEXT_SQL: &str = "SELECT ocr.text FROM ocr_metadata AS meta \
+    CROSS JOIN ocr_fts AS ocr ON ocr.rowid = meta.rowid \
+    WHERE meta.snapshot_id = ?1 AND CAST(ocr.snapshot_id AS INTEGER) = meta.snapshot_id \
+    ORDER BY meta.rowid LIMIT 1";
+
+const SCANNED_TEXT_SQL: &str =
+    "SELECT text FROM ocr_fts WHERE CAST(snapshot_id AS INTEGER) = ?1 ORDER BY rowid LIMIT 1";
+
 impl Library {
     pub fn action_completion_hints(
         &self,
@@ -339,12 +347,9 @@ impl Library {
 
     pub fn screen_text(&self, snapshot_id: i64, max_chars: usize) -> Option<String> {
         self.with_db(|db| {
-            let text: Option<String> = db
-                .query_row(
-                    "SELECT text FROM ocr_fts WHERE CAST(snapshot_id AS INTEGER) = ?1 LIMIT 1",
-                    [snapshot_id],
-                    |row| row.get(0),
-                )
+            let read = |sql| db.query_row(sql, [snapshot_id], |row| row.get::<_, String>(0));
+            let text = read(INDEXED_TEXT_SQL)
+                .or_else(|_| read(SCANNED_TEXT_SQL))
                 .ok();
             Ok(text.map(|text| text.chars().take(max_chars).collect()))
         })

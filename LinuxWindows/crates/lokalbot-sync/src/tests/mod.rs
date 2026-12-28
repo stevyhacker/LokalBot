@@ -6,6 +6,7 @@ mod keys;
 mod listen;
 mod pairing;
 mod recordings;
+mod resume;
 mod search;
 mod session;
 mod share;
@@ -105,6 +106,7 @@ pub(crate) struct TestDelegate {
     pub device_changes: AtomicUsize,
     pub ops: Mutex<Vec<Value>>,
     on_op: Mutex<Option<OpHandler>>,
+    pub accepts_questions: AtomicBool,
     on_ask: Mutex<Option<AskHandler>>,
     pub accepts_recordings: AtomicBool,
     pub recordings: Mutex<Vec<(Value, Vec<u8>)>>,
@@ -155,6 +157,10 @@ impl ServerDelegate for SharedDelegate {
                 message: None,
             },
         }
+    }
+
+    fn accepts_questions(&self) -> bool {
+        self.0.accepts_questions.load(Ordering::SeqCst)
     }
 
     fn ask(&self, request_json: String, sink: Arc<AskSink>) {
@@ -214,7 +220,11 @@ impl Host {
     }
 
     pub fn on_port(port: u16) -> crate::error::Result<Self> {
-        let dir = TempDir::new().unwrap();
+        let key = crate::generate_static_key().private_key;
+        Self::at(TempDir::new().unwrap(), key, port)
+    }
+
+    pub fn at(dir: TempDir, private_key: Vec<u8>, port: u16) -> crate::error::Result<Self> {
         let delegate = Arc::new(TestDelegate {
             approve: AtomicBool::new(true),
             approval_delay: Mutex::new(Duration::ZERO),
@@ -222,6 +232,7 @@ impl Host {
             device_changes: AtomicUsize::new(0),
             ops: Mutex::new(Vec::new()),
             on_op: Mutex::new(None),
+            accepts_questions: AtomicBool::new(true),
             on_ask: Mutex::new(None),
             accepts_recordings: AtomicBool::new(true),
             recordings: Mutex::new(Vec::new()),
@@ -236,7 +247,7 @@ impl Host {
                     .to_string_lossy()
                     .into_owned(),
                 mac_name: "Test Mac".into(),
-                static_private_key: crate::generate_static_key().private_key,
+                static_private_key: private_key,
                 port,
             },
             Box::new(SharedDelegate(Arc::clone(&delegate))),

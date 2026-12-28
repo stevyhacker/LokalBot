@@ -6,6 +6,8 @@ mod codex;
 mod scanner;
 mod t3code;
 #[cfg(test)]
+mod t3code_memory_tests;
+#[cfg(test)]
 mod tests;
 pub mod text;
 
@@ -149,7 +151,7 @@ pub fn apply_scan(
         .collect();
     if !revoked.is_empty() {
         let removed_ids: Vec<String> = removed.iter().map(|burst| burst.id()).collect();
-        evidence::with_screen_mutation(
+        let result = evidence::with_screen_mutation(
             library.paths().root(),
             &revoked,
             EvidenceChange::Revision,
@@ -157,7 +159,11 @@ pub fn apply_scan(
                 library.delete_coding_agent_bursts(&removed_ids)?;
                 library.upsert_coding_agent_bursts(&corrected)
             },
-        )?;
+        );
+        if !removed_ids.is_empty() {
+            evidence::record_removal(library.paths().root());
+        }
+        result?;
     }
     library.upsert_coding_agent_bursts(&added)?;
     let days: BTreeSet<NaiveDate> = added
@@ -213,13 +219,14 @@ impl Ingestor {
         );
         let today = local_day(now);
         let window_start = today - chrono::Duration::days(WINDOW_DAYS - 1);
-        let mut ranges = vec![(window_start, today, true)];
+        let consulted_only = self.cache.sharing_only_consulted_threads();
+        let mut ranges = vec![(window_start, today, &self.cache)];
         if let Some(day) = day.filter(|day| *day < window_start) {
-            ranges.push((day, day, false));
+            ranges.push((day, day, &consulted_only));
         }
         let mut changed = BTreeSet::new();
-        for (first, last, cached) in ranges {
-            let scan = scanner.scan(first, last, cached.then_some(&self.cache));
+        for (first, last, cache) in ranges {
+            let scan = scanner.scan(first, last, Some(cache));
             log::debug!(
                 "coding-agent scan: {} sessions, {} files, {} bytes, {} unreadable, {} excluded",
                 scan.session_count,
@@ -231,6 +238,7 @@ impl Ingestor {
             if Configuration::new(&settings()) != configuration {
                 break;
             }
+            let removals = evidence::removals(library.paths().root());
             match apply_scan(library, &scan, &configuration, now) {
                 Ok(days) => {
                     changed.extend(days);
@@ -238,6 +246,9 @@ impl Ingestor {
                 }
                 Err(err) => {
                     log::warn!("coding-agent evidence update failed: {err:#}");
+                    if evidence::removals(library.paths().root()) != removals {
+                        changed.extend(first.iter_days().take_while(|day| *day <= last));
+                    }
                     *self.last_error.lock() = Some(format!("{err:#}"));
                 }
             }

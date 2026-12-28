@@ -10,8 +10,11 @@ final class MeetingNotesGeneratorTests: XCTestCase {
             case wait
         }
         struct Call {
-            var prompt: String
+            var rawPrompt: String
+            var context: [String]
             var options: TextGenerationOptions
+
+            var prompt: String { (context + [rawPrompt]).joined(separator: "\n\n") }
         }
         var replies: [Reply]
         var calls: [Call] = []
@@ -19,8 +22,8 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         var tokenizations = 0
 
         init(_ replies: [Reply]) { self.replies = replies }
-        func next(prompt: String, options: TextGenerationOptions) async throws -> String {
-            calls.append(Call(prompt: prompt, options: options))
+        func next(prompt: String, context: [String] = [], options: TextGenerationOptions) async throws -> String {
+            calls.append(Call(rawPrompt: prompt, context: context, options: options))
             guard !replies.isEmpty else { throw TextEngineError.badResponse("script exhausted") }
             switch replies.removeFirst() {
             case .text(let text): return text
@@ -46,11 +49,11 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         }
         func tokenCount(_ text: String) async throws -> Int? { hasTokenizer ? await script.count(text) : nil }
         func generate(system: String, prompt: String, context: [String]) async throws -> String {
-            try await script.next(prompt: prompt, options: .init())
+            try await script.next(prompt: prompt, context: context, options: .init())
         }
         func generate(system: String, prompt: String, context: [String],
                       schema: [String: Any], options: TextGenerationOptions) async throws -> String {
-            try await script.next(prompt: prompt, options: options)
+            try await script.next(prompt: prompt, context: context, options: options)
         }
     }
 
@@ -756,15 +759,76 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let result = try await generate(script)
         let calls = await script.recorded()
         XCTAssertEqual(calls.count, 2)
-        XCTAssertTrue(calls[1].prompt.contains("Previously accepted records:"))
-        XCTAssertTrue(calls[1].prompt.contains("A first release takeaway."))
+        XCTAssertTrue(calls[0].rawPrompt.isEmpty)
+        XCTAssertEqual(calls[0].context, calls[1].context)
+        XCTAssertTrue(calls[1].rawPrompt.contains("Previously accepted records:"))
+        XCTAssertTrue(calls[1].rawPrompt.contains("A first release takeaway."))
         let prefix = try XCTUnwrap(calls[0].options.localPrefix)
-        XCTAssertEqual(prefix.userBytes, calls[0].prompt.utf8.count)
+        XCTAssertEqual(prefix.userBytes, calls[0].context.joined(separator: "\n\n").utf8.count)
         XCTAssertTrue(calls[1].prompt.hasPrefix(calls[0].prompt))
         XCTAssertEqual(calls[1].options.localPrefix, prefix)
         XCTAssertTrue(calls[1].prompt.contains("s1|"), "a source can contain another distinct fact")
+        let firstAnthropic = AnthropicEngine.userContent(prompt: calls[0].rawPrompt, context: calls[0].context)
+        let secondAnthropic = AnthropicEngine.userContent(prompt: calls[1].rawPrompt, context: calls[1].context)
+        XCTAssertEqual(firstAnthropic.count, 1)
+        XCTAssertEqual(secondAnthropic.count, 2)
+        XCTAssertEqual(firstAnthropic[0]["text"] as? String, secondAnthropic[0]["text"] as? String)
+        XCTAssertNotNil(firstAnthropic[0]["cache_control"])
+        XCTAssertNotNil(secondAnthropic[0]["cache_control"])
         XCTAssertEqual(result.claims.count, 2)
         XCTAssertEqual(result.outcomes.userActionItems.count, 1)
+    }
+
+    func testRepairCachesBaseContextAndSortsValidationFeedbackKeys() async throws {
+        let script = Script([
+            .text(try response(notes: [note(), note("s2", "Needs repair", section: "Wrong")], actions: [action()])),
+            .truncated(""),
+            .text(try response(notes: [note("s2", "Documentation needs review.")])),
+        ])
+        _ = try await generate(script, minimumOutputTokens: 2_048)
+        let calls = await script.recorded()
+        XCTAssertEqual(calls.count, 3)
+        XCTAssertTrue(calls[1].rawPrompt.isEmpty)
+        XCTAssertEqual(calls[1].context.count, 1)
+        XCTAssertEqual(calls[1].context, calls[2].context)
+        XCTAssertTrue(calls[2].rawPrompt.contains("Previously accepted records:"))
+        let base = try XCTUnwrap(calls[1].context.first)
+        XCTAssertTrue(base.contains(#"[{"kind":"notes","reason":"invalid_note","sources":"s2"}]"#), base)
+        XCTAssertEqual(calls[1].options.localPrefix?.userBytes, base.utf8.count)
+        XCTAssertEqual(calls[1].options.localPrefix, calls[2].options.localPrefix)
+    }
+
+    func testChunkPlanningAccountsForTrailingSeparatorBeforePassZero() async throws {
+        let evidence = MeetingNotesEvidence(transcript: transcript)
+        let system = MeetingNotesGenerator.systemPrompt(template: .meeting, language: .matchTranscript)
+        let rows = MeetingNotesGenerator.prompt(units: evidence.units, roster: evidence.roster)
+        let withoutTrailing = (system + "\n\n" + rows).utf8.count
+        let plannerEngine = Engine(script: Script([]), hasTokenizer: false)
+
+        let tightChunks = try await MeetingNotesGenerator.makeChunks(
+            evidence: evidence,
+            engine: plannerEngine,
+            system: system,
+            context: [],
+            contextTokens: withoutTrailing + 4_096 + 1_536)
+        XCTAssertGreaterThan(tightChunks.count, 1)
+
+        let exactChunks = try await MeetingNotesGenerator.makeChunks(
+            evidence: evidence,
+            engine: plannerEngine,
+            system: system,
+            context: [],
+            contextTokens: withoutTrailing + 2 + 4_096 + 1_536)
+        XCTAssertEqual(exactChunks.count, 1)
+
+        let script = Script([.text(try response(notes: [note()], actions: [action()]))])
+        _ = try await generate(
+            script,
+            contextTokens: withoutTrailing + 2 + 4_096 + 1_536,
+            engine: Engine(script: script, hasTokenizer: false))
+        let calls = await script.recorded()
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(calls[0].options.maxTokens, 4_096)
     }
 
     func testContinuationPersistsAcrossRequestLimitWithoutRepeatingTheFirstPage() async throws {
@@ -1736,7 +1800,8 @@ final class MeetingNotesGeneratorTests: XCTestCase {
             func generate(system: String, prompt: String, context: [String]) async throws -> String { "" }
             func generate(system: String, prompt: String, context: [String],
                           schema: [String: Any], options: TextGenerationOptions) async throws -> String {
-                let isRepair = prompt.hasPrefix("This is a targeted repair.")
+                let user = (context + [prompt]).joined(separator: "\n\n")
+                let isRepair = user.hasPrefix("This is a targeted repair.")
                 await tracker.begin(isRepair: isRepair)
                 try await Task.sleep(for: .milliseconds(60))
                 await tracker.end()
@@ -1747,7 +1812,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
                         "actions": [],
                         "has_more": false,
                     ]
-                } else if prompt.contains("s1|") {
+                } else if user.contains("s1|") {
                     payload = [
                         "notes": [
                             ["section": "Key points", "text": "Part one accepted finding.", "source": "s1"],
@@ -1757,7 +1822,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
                         "has_more": false,
                     ]
                 } else {
-                    let source = prompt.split(separator: "\n").reversed()
+                    let source = user.split(separator: "\n").reversed()
                         .compactMap { line -> String? in
                             guard line.contains("|"), let id = line.split(separator: "|").first else { return nil }
                             guard id.hasPrefix("s"), id.count > 1, id.dropFirst().allSatisfy(\.isNumber) else { return nil }
@@ -1817,7 +1882,8 @@ final class MeetingNotesGeneratorTests: XCTestCase {
                 await tracker.enter()
                 try await Task.sleep(for: .milliseconds(50))
                 await tracker.exit()
-                let source = prompt.split(separator: "\n").reversed()
+                let user = (context + [prompt]).joined(separator: "\n\n")
+                let source = user.split(separator: "\n").reversed()
                     .compactMap { line -> String? in
                         guard line.contains("|"), let id = line.split(separator: "|").first else { return nil }
                         guard id.hasPrefix("s"), id.count > 1, id.dropFirst().allSatisfy(\.isNumber) else { return nil }
@@ -1861,7 +1927,8 @@ final class MeetingNotesGeneratorTests: XCTestCase {
             func generate(system: String, prompt: String, context: [String],
                           schema: [String: Any], options: TextGenerationOptions) async throws -> String {
                 try await Task.sleep(for: .milliseconds(50))
-                let source = prompt.split(separator: "\n").reversed()
+                let user = (context + [prompt]).joined(separator: "\n\n")
+                let source = user.split(separator: "\n").reversed()
                     .compactMap { line -> String? in
                         guard line.contains("|"), let id = line.split(separator: "|").first else { return nil }
                         guard id.hasPrefix("s"), id.count > 1, id.dropFirst().allSatisfy(\.isNumber) else { return nil }
@@ -1921,7 +1988,8 @@ final class MeetingNotesGeneratorTests: XCTestCase {
             func generate(system: String, prompt: String, context: [String]) async throws -> String { "" }
             func generate(system: String, prompt: String, context: [String],
                           schema: [String: Any], options: TextGenerationOptions) async throws -> String {
-                if prompt.hasPrefix("This is a targeted repair.") {
+                let user = (context + [prompt]).joined(separator: "\n\n")
+                if user.hasPrefix("This is a targeted repair.") {
                     let payload: [String: Any] = [
                         "notes": [["section": "Key points", "text": "Repaired part one finding.", "source": "s2"]],
                         "actions": [],
@@ -1929,7 +1997,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
                     ]
                     return String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
                 }
-                if prompt.contains("s1|") {
+                if user.contains("s1|") {
                     let payload: [String: Any] = [
                         "notes": [
                             ["section": "Key points", "text": "Part one accepted finding.", "source": "s1"],

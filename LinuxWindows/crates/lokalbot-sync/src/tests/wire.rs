@@ -179,6 +179,7 @@ fn unknown_message_types_and_fields_are_ignored() {
             cursor: 7,
             purpose: "ask".into(),
             deflate: false,
+            resume: None,
         }
     );
     let plain = serde_json::to_string(&hello).unwrap();

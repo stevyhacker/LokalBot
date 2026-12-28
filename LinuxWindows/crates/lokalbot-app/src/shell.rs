@@ -12,8 +12,9 @@ use gpui_kit::{
 };
 
 use crate::pages::{
-    Page, actions::ActionsPage, agent::AgentPage, ask::AskPage, meetings::MeetingsPage,
-    people::PeoplePage, projects::ProjectsPage, timeline::TimelinePage, today::TodayPage,
+    Page, actions::ActionsPage, agent::AgentPage, ask::AskPage, library_profiles::LibraryProfiles,
+    meetings::MeetingsPage, people::PeoplePage, projects::ProjectsPage, timeline::TimelinePage,
+    today::TodayPage,
 };
 use crate::state::{AppData, BackgroundItem, BackgroundKind, PrivacyLine, RecordingState, Section};
 use crate::theme::UiFont as _;
@@ -31,6 +32,7 @@ pub struct Workspace {
     ask: Entity<AskPage>,
     agent: Entity<AgentPage>,
     recording_elapsed_secs: Option<u64>,
+    handoff_revision: u64,
     home_focus: ui::home_focus::HomeFocus,
     _subscriptions: Vec<Subscription>,
 }
@@ -43,6 +45,11 @@ impl Workspace {
             cx.observe(&data, |this, data, cx| {
                 if !data.read(cx).recording.is_active() {
                     this.recording_elapsed_secs = None;
+                }
+                let revision = data.read(cx).revision;
+                if this.handoff_revision != revision {
+                    this.handoff_revision = revision;
+                    crate::agent_handoff::refresh_in_background();
                 }
                 data.update(cx, |data, cx| data.refresh_open_action_count(cx));
                 cx.notify();
@@ -60,16 +67,19 @@ impl Workspace {
         ];
         data.update(cx, |data, cx| data.refresh_open_action_count(cx));
         crate::agent_handoff::refresh_in_background();
+        let profiles = cx.new(LibraryProfiles::new);
+        let handoff_revision = data.read(cx).revision;
         Self {
             today: cx.new(|cx| TodayPage::new(window, cx)),
             actions: cx.new(|cx| ActionsPage::new(window, cx)),
             meetings: cx.new(|cx| MeetingsPage::new(window, cx)),
             timeline: cx.new(|cx| TimelinePage::new(window, cx)),
-            people: cx.new(|cx| PeoplePage::new(window, cx)),
-            projects: cx.new(|cx| ProjectsPage::new(window, cx)),
+            people: cx.new(|cx| PeoplePage::new(profiles.clone(), window, cx)),
+            projects: cx.new(|cx| ProjectsPage::new(profiles, window, cx)),
             ask: cx.new(|cx| AskPage::new(window, cx)),
             agent: cx.new(|cx| AgentPage::new(window, cx)),
             recording_elapsed_secs: None,
+            handoff_revision,
             home_focus: ui::home_focus::HomeFocus::new(window, cx),
             data,
             _subscriptions: subscriptions,

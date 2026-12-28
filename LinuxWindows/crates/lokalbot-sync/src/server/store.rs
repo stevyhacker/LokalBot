@@ -4,7 +4,9 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::Value;
 
 use super::PairedDevice;
+use super::resume::{CatchUp, ChangedKey, Position, Resume};
 use crate::error::Result;
+use crate::keys;
 use crate::messages::Envelope;
 use crate::records::{
     self, DAY, MANIFEST, MANIFEST_KEY, MEETING, TRANSCRIPT, canonical_json, content_hash, str_field,
@@ -48,7 +50,18 @@ CREATE TABLE IF NOT EXISTS first_syncs (
     device_id TEXT PRIMARY KEY,
     snapshot INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sync_snapshots (
+    seq INTEGER PRIMARY KEY,
+    mark TEXT NOT NULL,
+    record_order TEXT NOT NULL
+);
 ";
+
+pub(crate) const KEPT_SNAPSHOTS: i64 = 64;
+
+fn record_order() -> String {
+    records::KINDS.join(",")
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct DeviceRow {
@@ -70,9 +83,22 @@ impl HostStore {
         db.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;",
         )?;
-        db.execute_batch(SCHEMA)?;
+        let tx = db.unchecked_transaction()?;
+        let had_first_syncs: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'first_syncs')",
+            [],
+            |row| row.get(0),
+        )?;
+        tx.execute_batch(SCHEMA)?;
+        if !had_first_syncs {
+            tx.execute(
+                "INSERT INTO first_syncs (device_id, snapshot) SELECT device_id, 0 FROM devices",
+                [],
+            )?;
+        }
+        tx.commit()?;
         let mut store = Self { db };
-        for kind in ["reviewDocument", "reviewFollowUp"] {
+        for kind in records::REMOVED_KINDS {
             for key in store.record_keys(kind)? {
                 store.remove(kind, &key)?;
             }
@@ -208,29 +234,79 @@ impl HostStore {
             .map(|envelope| envelope.body))
     }
 
-    pub fn changed_keys(&self, after: u64, upto: u64) -> Result<Vec<(String, String)>> {
+    pub fn changed_keys(&self, after: u64, upto: u64) -> Result<Vec<ChangedKey>> {
         let mut statement = self
             .db
             .prepare("SELECT kind, key, sort_key, seq FROM records WHERE seq > ?1 AND seq <= ?2")?;
         let mut rows = statement
             .query_map(params![after as i64, upto as i64], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
+                let kind: String = row.get(0)?;
+                Ok(ChangedKey {
+                    position: Position {
+                        sort_key: row.get(2)?,
+                        rank: records::kind_rank(&kind),
+                        seq: row.get::<_, i64>(3)? as u64,
+                    },
+                    kind,
+                    key: row.get(1)?,
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.sort_by(|a, b| {
-            b.2.cmp(&a.2)
-                .then_with(|| records::kind_rank(&a.0).cmp(&records::kind_rank(&b.0)))
-                .then_with(|| b.3.cmp(&a.3))
-        });
-        Ok(rows
+        rows.sort_by(|a, b| a.position.cmp(&b.position));
+        Ok(rows)
+    }
+
+    pub fn catch_up(&self, cursor: u64, token: Option<&str>) -> Result<CatchUp> {
+        let snapshot = self.current_seq()?;
+        let cursor = if cursor > snapshot { 0 } else { cursor };
+        let mut resume = Resume::default();
+        if let Some(offered) = token.and_then(Resume::parse) {
+            for step in offered.steps {
+                if self.snapshot_mark(step.snapshot)?.as_ref() == Some(&step.mark) {
+                    resume.steps.push(step);
+                }
+            }
+        }
+        let (skipped, keys) = self
+            .changed_keys(cursor, snapshot)?
             .into_iter()
-            .map(|(kind, key, ..)| (kind, key))
-            .collect())
+            .partition(|changed| resume.covers(&changed.position));
+        Ok(CatchUp {
+            snapshot,
+            resume,
+            keys,
+            skipped,
+        })
+    }
+
+    fn snapshot_mark(&self, seq: u64) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT mark FROM sync_snapshots WHERE seq = ?1 AND record_order = ?2",
+                params![seq as i64, record_order()],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn mark_snapshot(&self, seq: u64) -> Result<String> {
+        if let Some(mark) = self.snapshot_mark(seq)? {
+            return Ok(mark);
+        }
+        let mark = keys::b64url(&keys::random_bytes::<16>());
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_snapshots (seq, mark, record_order) VALUES (?1, ?2, ?3)",
+            params![seq as i64, mark, record_order()],
+        )?;
+        tx.execute(
+            "DELETE FROM sync_snapshots WHERE seq NOT IN \
+             (SELECT seq FROM sync_snapshots ORDER BY seq DESC LIMIT ?1)",
+            [KEPT_SNAPSHOTS],
+        )?;
+        tx.commit()?;
+        Ok(mark)
     }
 
     pub fn envelope(&self, kind: &str, key: &str) -> Result<Option<Envelope>> {
@@ -251,6 +327,15 @@ impl HostStore {
             sort_key,
             body: serde_json::from_str(&body).unwrap_or_else(|_| Value::Object(Default::default())),
         }))
+    }
+
+    pub fn envelopes<'a>(&self, keys: &'a [ChangedKey]) -> Result<Vec<(&'a Position, Envelope)>> {
+        let mut envelopes = Vec::with_capacity(keys.len());
+        for changed in keys {
+            let envelope = self.envelope(&changed.kind, &changed.key)?;
+            envelopes.extend(envelope.map(|envelope| (&changed.position, envelope)));
+        }
+        Ok(envelopes)
     }
 
     pub fn devices(&self) -> Result<Vec<PairedDevice>> {
@@ -312,10 +397,13 @@ impl HostStore {
     ) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         tx.execute(
+            "DELETE FROM first_syncs WHERE device_id = ?1 OR device_id IN (SELECT device_id FROM devices WHERE public_key = ?2)",
+            params![device_id, public_key],
+        )?;
+        tx.execute(
             "DELETE FROM devices WHERE device_id = ?1 OR public_key = ?2",
             params![device_id, public_key],
         )?;
-        tx.execute("DELETE FROM first_syncs WHERE device_id = ?1", [device_id])?;
         tx.execute(
             "INSERT INTO devices (device_id, name, platform, public_key, paired_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![device_id, name, platform, public_key, now],

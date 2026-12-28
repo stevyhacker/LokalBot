@@ -357,6 +357,12 @@ A follow-up email draft is written only when the user asks, only from the meetin
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/follow_up.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/follow_up.rs`, `LinuxWindows/crates/lokalbot-engine/src/ask.rs` (`AskWorker.write_follow_up`), `LokalBot/Services/Notes/FollowUpDraftGenerator.swift` (`FollowUpDraftGenerator`), `LokalBot/Views/Meetings/FollowUpDraftSheet.swift`.
 
+### An unsaved follow-up outline is dated by its meeting
+
+The outline shown before anyone saves a follow-up is rebuilt from the outcomes on every load, so it carries the meeting's start time. A fresh timestamp made two loads of the same files unequal, and the Mac's `OutcomeIndex` then regrouped every action in the library and redrew the app each time a meeting was opened. Saving a draft records the time of the save.
+
+Where: `LokalBot/Models/Meetings/MeetingOutcomeState.swift` (`FollowUpDraft.seeded`), `LokalBotTests/Services/Actions/OutcomeReloadTests.swift`.
+
 ### Exported meeting notes become the person's once they change them
 
 The optional one-note-per-meeting export writes to a folder the person picks, such as an Obsidian vault or a Logseq graph's `pages` folder, and a note keeps the name it was first written with, so links to it survive a renamed meeting. A note is refreshed only while it still holds the bytes LokalBot wrote (the same hash sidecar as the daily export). A note the person edited, deleted or moved is left alone, and that meeting is not written again. Deleting a meeting in LokalBot leaves its note in place, like every other export.

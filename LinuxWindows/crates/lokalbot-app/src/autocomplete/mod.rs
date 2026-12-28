@@ -659,7 +659,15 @@ impl Autocomplete {
     }
 
     pub fn force_activate(&mut self, cx: &mut Context<Self>) {
-        if !self.running || !self.settings(cx).cotyping_enabled {
+        let settings = self.settings(cx).clone();
+        if !self.running || !settings.cotyping_enabled {
+            return;
+        }
+        let blocked_by_audio = {
+            let data = self.data.read(cx);
+            data.dictation_phase != DictationPhase::Idle || data.recording.is_active()
+        };
+        if blocked_by_audio {
             return;
         }
         self.escape = EscapePause::default();
@@ -668,6 +676,10 @@ impl Autocomplete {
             && let Some(eligible) =
                 lokalbot_ai::autocomplete::synonyms::eligible_selection(&selection.selected_text)
         {
+            if !settings.cotyping_selection_synonyms || !self.selection_allowed(&selection, true) {
+                return;
+            }
+            self.force_activated_focus_key = Some(selection.focus_key.clone());
             self.next_id += 1;
             let field_id = self.next_id;
             self.current = Some(Current {
@@ -680,9 +692,14 @@ impl Autocomplete {
                     field_id,
                     app_name: selection.app_name,
                     app_id: selection.app_id,
+                    window_title: selection.window_title,
+                    url: lokalbot_platform::privacy::sanitized_url(selection.url.as_deref()),
                     before: selection.before,
                     selected: eligible.to_string(),
                     after: selection.after,
+                    is_integrated_terminal: selection.is_integrated_terminal,
+                    is_code_buffer: selection.is_code_buffer,
+                    force_activated: true,
                 }),
                 cx,
             );
@@ -726,13 +743,25 @@ impl Autocomplete {
             caret_exact: selection.caret_exact,
             field_frame: selection.field_frame,
             single_line: false,
-            is_integrated_terminal: false,
-            is_code_buffer: false,
-            url: None,
+            is_integrated_terminal: selection.is_integrated_terminal,
+            is_code_buffer: selection.is_code_buffer,
+            url: selection.url.clone(),
             visible_text: None,
             style: selection.style.clone(),
             target: selection.target.clone(),
         }
+    }
+
+    fn selection_allowed(&self, selection: &SelectionSnapshot, force_activated: bool) -> bool {
+        let focus = FocusSnapshot {
+            app_name: selection.app_name.clone(),
+            app_id: selection.app_id.clone(),
+            capability: Capability::Supported,
+            field: Some(Self::field_from_selection(selection)),
+            focus_key: Some(selection.focus_key.clone()),
+            selection: None,
+        };
+        policy::disabled_reason_with_force(&self.policy, &focus, force_activated).is_none()
     }
 
     fn schedule_synonyms_if_needed(
@@ -741,7 +770,11 @@ impl Autocomplete {
         cx: &mut Context<Self>,
     ) {
         let settings = self.settings(cx).clone();
-        if !settings.cotyping_selection_synonyms || self.paused || !self.running {
+        if !settings.cotyping_selection_synonyms
+            || self.paused
+            || !self.running
+            || !self.selection_allowed(&selection, false)
+        {
             self.synonym_task = None;
             return;
         }
@@ -772,6 +805,13 @@ impl Autocomplete {
                 let Some(live) = this.last_selection.clone() else {
                     return;
                 };
+                if !this.running
+                    || this.paused
+                    || !this.settings(cx).cotyping_selection_synonyms
+                    || !this.selection_allowed(&live, false)
+                {
+                    return;
+                }
                 if live.focus_key != selection.focus_key
                     || lokalbot_ai::autocomplete::synonyms::eligible_selection(&live.selected_text)
                         != Some(eligible.as_str())
@@ -790,9 +830,14 @@ impl Autocomplete {
                         field_id,
                         app_name: live.app_name,
                         app_id: live.app_id,
+                        window_title: live.window_title,
+                        url: lokalbot_platform::privacy::sanitized_url(live.url.as_deref()),
                         before: live.before,
                         selected: eligible,
                         after: live.after,
+                        is_integrated_terminal: live.is_integrated_terminal,
+                        is_code_buffer: live.is_code_buffer,
+                        force_activated: false,
                     }),
                     cx,
                 );
@@ -860,11 +905,27 @@ impl Autocomplete {
                     .field
                     .as_ref()
                     .is_some_and(|f| f.focus_key.as_str() == key.as_str())
+                || focus
+                    .selection
+                    .as_ref()
+                    .is_some_and(|s| s.focus_key.as_str() == key.as_str())
         });
         if !force_active {
             self.force_activated_focus_key = None;
         }
         if let Some(selection) = focus.selection.clone() {
+            if !self.selection_allowed(&selection, true) {
+                self.last_selection = None;
+                self.synonym_task = None;
+                self.leave_field(cx);
+                return;
+            }
+            if !self.selection_allowed(&selection, force_active) {
+                self.last_selection = Some(selection);
+                self.synonym_task = None;
+                self.clear_session(cx);
+                return;
+            }
             let keep_synonym = matches!(self.session_kind, SuggestionKind::Synonym { ref selected }
                 if lokalbot_ai::autocomplete::synonyms::eligible_selection(&selection.selected_text) == Some(selected.as_str())
                     && self.current.as_ref().is_some_and(|c| c.identity == selection.focus_key));
