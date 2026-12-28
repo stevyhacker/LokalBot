@@ -18,7 +18,7 @@ struct TodayScreen: View {
         }
         .navigationTitle("Today")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .toolbar {
             RecordToolbarItem()
             ToolbarItem(placement: .primaryAction) {

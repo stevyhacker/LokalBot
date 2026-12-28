@@ -302,6 +302,10 @@ public actor FixtureStore: CompanionStore {
 
     public func askHistory(limit: Int) -> [AskExchange] { Array(history.prefix(limit)) }
 
+    public func askExchanges(requestIDs: [String]) -> [AskExchange] {
+        requestIDs.compactMap { id in history.first { $0.id == id } }
+    }
+
     public func pair(payload: String) throws -> PairedMac {
         _ = try PairingPayload.parse(payload)
         throw CompanionStoreError.pairingUnavailable

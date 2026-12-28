@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ElementTree
+from itertools import groupby
 from pathlib import Path
 
 from harness import (
@@ -153,6 +154,10 @@ def tap(text, contains=False, then=None, then_contains=False, timeout=45):
     if then is None:
         press(bounds)
         return
+    tap_and_wait(text, before, bounds, then, then_contains, timeout)
+
+
+def tap_and_wait(text, before, bounds, then, then_contains=False, timeout=45):
     tap_until(
         f'"{then}" on screen after tapping "{text}"',
         lambda: press(bounds),
@@ -222,18 +227,32 @@ def pair_and_sync(host):
     tap("Pair")
     wait_until("the computer to approve the device", lambda: 'approved automatically' in host.text(), 45)
     tap("Meetings")
-    titles = {
-        record["body"]["title"]
-        for record in sample_library()
-        if record["kind"] == "meeting"
-    }
-    title = wait_until(
-        "a meeting from the computer",
-        lambda: next((label for label, _ in screen() if label in titles), None),
-        60,
+
+
+def open_newest_meeting():
+    meetings = sorted(
+        (record["body"] for record in sample_library() if record["kind"] == "meeting"),
+        key=lambda meeting: meeting["startedAt"],
+        reverse=True,
     )
-    check(True, f'the synced library shows "{title}"')
-    return title
+    titles = [meeting["title"] for meeting in meetings]
+
+    def ready():
+        found = screen()
+        bounds = newest_meeting_bounds(found, titles)
+        if bounds:
+            return found, bounds
+
+    before, bounds = wait_until("the newest meetings at the top", ready, 60)
+    check(True, f'the synced library starts with "{titles[0]}"')
+    tap_and_wait(titles[0], before, bounds, "Transcript")
+    return meetings[0]
+
+
+def newest_meeting_bounds(found, titles):
+    rows = sorted((node for node in found if node[0] in titles), key=lambda node: node[1][1])
+    if rows and [title for title, _ in groupby(rows, key=lambda node: node[0])][:2] == titles[:2]:
+        return rows[0][1]
 
 
 def go_to(section):
@@ -242,15 +261,20 @@ def go_to(section):
     tap(section)
 
 
-def open_every_screen(meeting_title):
+def open_every_screen():
     step("Open every screen, because code shrinking can break any of them")
-    tap(meeting_title, then="Transcript")
+    meeting = open_newest_meeting()
+    opening = next(
+        record["body"]["segments"][0]["text"]
+        for record in sample_library()
+        if record["kind"] == "transcript" and record["key"] == meeting["id"]
+    )
     tap("Share meeting", then="Copy")
     tap("Recap", then="HTML")
     tap("HTML", then="Include the transcript")
     wait_for("Export")
     tap("Done", then="Transcript")
-    tap("Transcript", then="Quick round", then_contains=True)
+    tap("Transcript", then=opening, then_contains=True)
     shell("input keyevent 4")
     for section in ("Today", "Actions", "Timeline", "People", "Projects", "Settings"):
         go_to(section)
@@ -373,8 +397,8 @@ def main():
         host.start()
         ready_the_app(apk)
         open_the_scanner()
-        meeting_title = pair_and_sync(host)
-        open_every_screen(meeting_title)
+        pair_and_sync(host)
+        open_every_screen()
         ask_a_question()
         record_and_send(host)
         recover_after_force_stop(host)

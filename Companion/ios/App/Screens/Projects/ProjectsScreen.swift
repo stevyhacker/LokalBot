@@ -56,7 +56,7 @@ struct ProjectsList: View {
         }
         .navigationTitle("Projects")
         .toolbarTitleDisplayMode(selection == nil ? .automatic : .inlineLarge)
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }
     }
 
@@ -195,7 +195,7 @@ struct ProjectDetailScreen: View {
                 }
             }
         }
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }
     }
 

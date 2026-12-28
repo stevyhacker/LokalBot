@@ -305,6 +305,10 @@ impl SyncClient {
         self.store.lock().ask_history(limit)
     }
 
+    pub fn ask_exchanges(&self, request_ids: Vec<String>) -> Result<Vec<String>> {
+        self.store.lock().ask_exchanges(&request_ids)
+    }
+
     pub fn manifest(&self) -> Result<Option<String>> {
         self.store.lock().manifest()
     }

@@ -23,6 +23,7 @@ public protocol CompanionStore: Sendable {
     func queueQuestion(_ request: AskRequest) async throws
     func queuedQuestions() async throws -> [AskRequest]
     func askHistory(limit: Int) async throws -> [AskExchange]
+    func askExchanges(requestIDs: [String]) async throws -> [AskExchange]
 
     func beginRecording(title: String?) async throws -> RecordingItem
     func finishRecording(id: String, durationSeconds: Double) async throws -> RecordingItem
