@@ -6,16 +6,22 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
+import struct
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / '.github/workflows'
+sys.path.insert(0, str(ROOT / 'Scripts/ci/mac-vm'))
 spec = importlib.util.spec_from_file_location('mac_vm', ROOT / 'Scripts/ci/mac-vm/mac-vm.py')
 mac_vm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mac_vm)
+vm_network = mac_vm.vm_network
 
 HOSTED = '"macos-26"'
 OWN = '["self-hosted","lokalbot-mac"]'
@@ -137,9 +143,9 @@ class PinTests(unittest.TestCase):
         self.assertIn(f'rustup/archive/{mac_vm.PINS["RUSTUP_VERSION"]}/', action)
 
     def test_the_vm_shares_nothing_with_the_mac(self):
-        arguments = mac_vm.run_arguments('job-1')
+        arguments = mac_vm.run_arguments('job-1', 7)
         self.assertLessEqual({'--no-audio', '--no-clipboard', '--no-usb-accessories'}, set(arguments))
-        self.assertFalse([argument for argument in arguments if argument.startswith(('--dir', '--net', '--disk'))])
+        self.assertEqual([argument for argument in arguments if argument.startswith(('--dir', '--net', '--disk'))], ['--net-fd=7'])
 
     def test_private_networks_are_blocked_before_anything_is_allowed_out(self):
         rules = (ROOT / 'Scripts/ci/mac-vm/guest/pf.conf').read_text()
@@ -147,6 +153,120 @@ class PinTests(unittest.TestCase):
             self.assertIn(network, rules)
         self.assertLess(rules.index('to <private4>'), rules.index('pass out quick all'))
         self.assertLess(rules.index('to <private6>'), rules.index('pass out quick all'))
+
+
+def frame(target, protocol=6, port=443, kind=b'\x08\x00', header=0x45, fragment=0):
+    packet = struct.pack('!BBHHHBBH4s4s', header, 0, 40, 1, fragment, 64, protocol, 0,
+                         socket.inet_aton('192.168.127.2'), socket.inet_aton(target))
+    return bytes(12) + kind + packet + struct.pack('!HH', 40000, port) + bytes(16)
+
+
+class NetworkFilterTests(unittest.TestCase):
+    def setUp(self):
+        self.rules = vm_network.Rules([vm_network.ipaddress.ip_network('8.8.4.4/32')])
+
+    def test_public_addresses_are_allowed(self):
+        for target in ('1.1.1.1', '140.82.121.4', '8.8.8.8'):
+            self.assertTrue(self.rules.allow(frame(target)), target)
+            self.assertTrue(self.rules.allow(frame(target, protocol=17, port=53)), target)
+        self.assertTrue(self.rules.allow(bytes(12) + b'\x08\x06' + bytes(28)))
+
+    def test_private_networks_the_mac_and_tailscale_are_not(self):
+        for target in ('192.168.1.1', '192.168.127.1', '192.168.127.254', '10.0.0.1', '172.16.0.1', '100.100.100.100', '127.0.0.1',
+                       '169.254.169.254', '0.0.0.0', '224.0.0.251', '239.255.255.250', '255.255.255.255', '198.18.0.1', '240.0.0.1'):
+            for protocol, port in ((6, 443), (17, 53), (17, 68)):
+                self.assertFalse(self.rules.allow(frame(target, protocol, port)), target)
+
+    def test_this_networks_own_public_address_is_not_and_changes_with_the_network(self):
+        self.assertFalse(self.rules.allow(frame('8.8.4.4')))
+        self.rules.replace([vm_network.ipaddress.ip_network('1.1.1.1/32')])
+        self.assertTrue(self.rules.allow(frame('8.8.4.4')))
+        self.assertFalse(self.rules.allow(frame('1.1.1.1')))
+
+    def test_only_the_first_fragment_of_a_dhcp_request_reaches_the_gateway(self):
+        for target in ('255.255.255.255', '192.168.127.1'):
+            self.assertTrue(self.rules.allow(frame(target, protocol=17, port=67)))
+            self.assertFalse(self.rules.allow(frame(target, protocol=6, port=67)))
+            self.assertFalse(self.rules.allow(frame(target, protocol=17, port=67, fragment=1)))
+        self.assertFalse(self.rules.allow(frame('192.168.1.1', protocol=17, port=67)))
+
+    def test_anything_the_filter_does_not_read_is_dropped(self):
+        for odd in (frame('1.1.1.1', kind=b'\x86\xdd'), frame('1.1.1.1', kind=b'\x81\x00'), frame('1.1.1.1', header=0x46),
+                    frame('1.1.1.1', header=0x65), frame('1.1.1.1', protocol=1), frame('1.1.1.1', protocol=4),
+                    frame('1.1.1.1', protocol=47), frame('1.1.1.1')[:37], b'', bytes(12)):
+            self.assertFalse(self.rules.allow(odd), odd)
+
+    def test_remembered_answers_do_not_grow_without_end(self):
+        with patch.object(vm_network, 'REMEMBERED_ADDRESSES', 4):
+            for last in range(20):
+                self.rules.allow(frame(f'1.1.1.{last}'))
+        self.assertLessEqual(len(self.rules.known), 4)
+
+    def test_the_macs_own_networks_are_read_from_its_interfaces(self):
+        interfaces = ('en0: flags\n\tinet 203.0.113.9 netmask 0xffffff00 broadcast 203.0.113.255\n'
+                      'utun4: flags\n\tinet 100.64.0.9 --> 100.64.0.9 netmask 0xffffffff\n')
+        self.assertEqual([str(found) for found in vm_network.own_networks(interfaces)], ['203.0.113.0/24', '100.64.0.9/32'])
+
+    def test_a_vm_does_not_start_without_knowing_the_public_address(self):
+        with patch.object(vm_network.subprocess, 'run', return_value=subprocess.CompletedProcess([], 9, '', '')), \
+                self.assertRaises(vm_network.NetworkFailure):
+            vm_network.public_address()
+
+    def test_a_changed_gvproxy_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / 'gvproxy'
+            program.write_text('something else')
+            with self.assertRaises(vm_network.NetworkFailure):
+                vm_network.verify(program)
+
+    def test_gvproxy_offers_the_vm_no_way_back_into_the_mac(self):
+        stack = vm_network.CONFIGURATION['stack']
+        self.assertEqual(set(stack['nat'].values()), {'192.0.2.1'})
+        self.assertFalse({'forwards', 'dns', 'dnsSearchDomains', 'ec2MetadataAccess'} & set(stack))
+        self.assertIn('(deny default)', vm_network.SANDBOX)
+        self.assertLess(vm_network.SANDBOX.index('(remote ip "*:*")'), vm_network.SANDBOX.index('(deny network-outbound (remote ip "localhost:*"))'))
+
+    def test_frames_pass_the_filter_on_their_way_out_and_all_of_it_ends_together(self):
+        class Proxy:
+            code = None
+
+            def poll(self):
+                return self.code
+
+            def terminate(self):
+                self.code = 0
+
+            def wait(self, timeout=None):
+                return self.code
+
+        far, near = vm_network.pair()
+        self.addCleanup(far.close)
+
+        def connect(network, program, output):
+            network.proxy = Proxy()
+            network.sockets.append(near)
+            return near
+        with patch.object(vm_network, 'verify'), patch.object(vm_network.Network, 'connect', connect):
+            network = vm_network.Network(Path('gvproxy'), None, self.rules)
+        self.addCleanup(network.close)
+        vm = network.machine.dup()
+        self.addCleanup(vm.close)
+        far.settimeout(5)
+        vm.settimeout(5)
+        allowed, blocked = frame('1.1.1.1'), frame('192.168.1.1')
+        vm.send(blocked)
+        vm.send(allowed)
+        self.assertEqual(far.recv(2048), allowed)
+        far.send(blocked)
+        self.assertEqual(vm.recv(2048), blocked)
+        network.follow(Proxy())
+        for _ in range(100):
+            if network.closed.is_set() and not network.folder.exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue(network.closed.is_set())
+        self.assertFalse(network.folder.exists())
+        self.assertEqual(network.proxy.code, 0)
 
 
 class FakeProcess:

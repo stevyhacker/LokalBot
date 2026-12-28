@@ -12,6 +12,9 @@ cd /
 as_admin() { sudo -u admin -H env PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 "$@"; }
 as_runner() { sudo -u runner -H env PATH="$RUNNER_HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$@"; }
 
+echo "== name lookups"
+networksetup -setdnsservers Ethernet 1.1.1.1 8.8.8.8
+
 echo "== Xcode $XCODE_VERSION"
 xcode-select -s "/Applications/Xcode_$XCODE_VERSION.app"
 xcodebuild -version
@@ -73,7 +76,6 @@ as_runner tee "$RUNNER_HOME/actions-runner/.path" >/dev/null \
 as_runner tee "$RUNNER_HOME/actions-runner/.env" >/dev/null <<<"LANG=en_US.UTF-8"
 
 echo "== network"
-networksetup -setdnsservers Ethernet 1.1.1.1 8.8.8.8
 install -o root -g wheel -m 644 "$HERE/com.lokalbot.ci.firewall.plist" /Library/LaunchDaemons/
 for service in com.openssh.sshd com.apple.screensharing com.apple.smbd com.apple.AppleFileServer; do
   launchctl disable "system/$service"

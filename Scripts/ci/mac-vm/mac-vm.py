@@ -29,6 +29,8 @@ import threading
 import time
 from pathlib import Path
 
+import vm_network
+
 ROOT = Path(__file__).resolve().parents[3]
 GUEST_SOURCE = Path(__file__).resolve().parent / "guest"
 GUEST = "/usr/local/lokalbot-ci"
@@ -65,8 +67,8 @@ def log(message):
     print(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {message}", flush=True)
 
 
-def run_arguments(name):
-    return ["run", name, "--no-graphics", "--no-audio", "--no-clipboard", "--no-usb-accessories"]
+def run_arguments(name, network):
+    return ["run", name, "--no-graphics", "--no-audio", "--no-clipboard", "--no-usb-accessories", f"--net-fd={network}"]
 
 
 def runner_request(name):
@@ -140,8 +142,19 @@ class Tart:
         return {vm["Name"] for vm in json.loads(self.check("list", "--source", "local", "--format", "json"))}
 
     def boot(self, name, output):
-        return subprocess.Popen(["tart", *run_arguments(name)], env=self.environment, stdin=subprocess.DEVNULL,
-                                stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            network = vm_network.Network(vm_network.install(self.home / "bin"), output)
+        except (vm_network.NetworkFailure, subprocess.CalledProcessError) as error:
+            raise Failure(str(error)) from None
+        try:
+            descriptor = network.machine.fileno()
+            process = subprocess.Popen(["tart", *run_arguments(name, descriptor)], env=self.environment, pass_fds=(descriptor,),
+                                       stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        except BaseException:
+            network.close()
+            raise
+        network.follow(process)
+        return process
 
     def wait_for_guest(self, name, process, seconds=300):
         deadline = time.monotonic() + seconds
@@ -182,13 +195,14 @@ def saved_home(chosen=None):
 
 def guest_probes():
     """Addresses this Mac reaches on its own networks, which a job must not."""
-    found = []
+    addresses = [str(vm_network.public_address())]
     route = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True).stdout
     if match := re.search(r"gateway: (\d+\.\d+\.\d+\.\d+)", route):
-        for port in (53, 80, 443):
-            if subprocess.run(["nc", "-z", "-G", "2", match[1], str(port)], capture_output=True).returncode == 0:
-                found.append(f"{match[1]}:{port}")
-    return found
+        addresses.append(match[1])
+    tries = {f"{address}:{port}": subprocess.Popen(["nc", "-z", "-G", "2", address, str(port)],
+                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             for address in addresses for port in (53, 80, 443)}
+    return [target for target, attempt in tries.items() if attempt.wait() == 0]
 
 
 def require_space(home):
@@ -225,6 +239,7 @@ def setup(home, image):
             try:
                 tart.wait_for_guest(building, process)
                 isolate(tart, building)
+                isolate(tart, building, "--without-packet-filter")
                 guest(tart, building, f"{GUEST}/run-as-runner.sh", f"{GUEST}/warm-up.sh")
             finally:
                 tart.shut_down(building, process)
@@ -254,8 +269,12 @@ def guest(tart, name, *command):
         raise Failure(f"{command[-1]} failed inside the VM")
 
 
-def isolate(tart, name):
-    guest(tart, name, f"{GUEST}/check-isolation.sh", *guest_probes())
+def isolate(tart, name, *options):
+    try:
+        probes = guest_probes()
+    except vm_network.NetworkFailure as error:
+        raise Failure(str(error)) from None
+    guest(tart, name, f"{GUEST}/check-isolation.sh", *options, *probes)
 
 
 class hold:
@@ -352,7 +371,12 @@ class Service:
         self.state("Starting a fresh VM")
         self.tart.check("clone", GOLDEN, name)
         output = open(self.home / "logs/vm.log", "a")
-        process = self.tart.boot(name, output)
+        try:
+            process = self.tart.boot(name, output)
+        except Failure:
+            self.tart.discard(name)
+            output.close()
+            raise
         try:
             self.tart.wait_for_guest(name, process)
             isolate(self.tart, name)

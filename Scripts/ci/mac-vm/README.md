@@ -49,9 +49,11 @@ Scripts/ci/mac-vm/mac-vm.py setup --home "/Volumes/DRIVE/LokalBot CI VM"
 
 `setup` downloads the pinned macOS and Xcode image (about 70 GB), adds the pinned
 Actions runner and Rust, locks the VM down, starts a Simulator once so later
-starts are quick, and saves the result as the copy every job starts from. Run it
-again after changing `IMAGE` or `PINS` in `mac-vm.py`, or
-`LinuxWindows/rust-toolchain.toml`. The Xcode version has to match `build.yml`.
+starts are quick, and saves the result as the copy every job starts from. It also
+downloads the pinned [gvproxy](https://github.com/containers/gvisor-tap-vsock),
+which carries the VM's traffic. Nothing needs administrator rights on the Mac. Run
+`setup` again after changing `IMAGE` or `PINS` in `mac-vm.py`, a script in `guest/`,
+or `LinuxWindows/rust-toolchain.toml`. The Xcode version has to match `build.yml`.
 
 To remove it, run `stop` and delete the folder.
 
@@ -65,8 +67,8 @@ before any outside contributor's workflow runs. Beyond that:
 |---|---|
 | Between jobs | Each job gets a new copy of the VM, which is deleted afterwards. Its runner is registered for one job only |
 | The Mac's files | Nothing is shared: no folders, clipboard, audio or USB devices |
-| Networks | The VM's packet filter blocks Tailscale, the home network and the Mac itself. Names resolve through public DNS servers |
-| Account | Jobs run as `runner`, which has no administrator rights, so a job can't turn the packet filter off. The image's default password is replaced with a random one nobody keeps |
+| Networks | The VM isn't connected to the Mac's network. A filter on the Mac passes on only its TCP and UDP traffic to public addresses, so Tailscale, the home network, the router and the Mac itself are out of reach. Names resolve through public DNS servers |
+| Account | Jobs run as `runner`, which has no administrator rights. The image's default password is replaced with a random one nobody keeps |
 | Secrets | None: neither job uses a repository secret |
 | GitHub's caches | Read only, because release builds restore some of the same caches |
 
@@ -74,7 +76,18 @@ before any outside contributor's workflow runs. Beyond that:
 before the VM registers with GitHub. If anything is reachable that shouldn't be,
 the VM is deleted and takes no job.
 
-The packet filter runs inside the VM. A job that got administrator rights through
-a flaw in macOS could turn it off and reach the home network. Blocking from
-outside the VM (`tart run --net-softnet`) would stop that too, but it needs
-Softnet installed with root rights on the Mac.
+### The network filter
+
+The VM's network card is one end of a socket on the Mac. `vm_network.py` reads every
+frame the VM sends and drops everything except TCP and UDP to public IPv4
+addresses. What it allows goes to gvproxy, which opens the connection as an ordinary
+program, in a sandbox that keeps it away from the Mac's files and local services.
+Nothing in the VM can change this, even a job that takes the VM over completely.
+
+The filter also blocks the network's own public address, which it looks up when a VM
+starts and every five minutes after that. Home routers often answer on that address
+from inside the house, admin page included.
+
+A second packet filter inside the VM blocks the same private networks. `setup` turns
+it off and runs `check-isolation.sh` again, so the filter on the Mac is proven on its
+own.
