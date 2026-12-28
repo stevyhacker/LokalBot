@@ -627,15 +627,15 @@ fn load_permitted_entities(
 }
 
 static AS_OF_ISO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:as of|before|prior to|by|until|on)\s+(\d{4}-\d{2}-\d{2})\b")
+    Regex::new(r"(?i)\b(?P<bound>as of|before|prior to|by|until|on)\s+(\d{4}-\d{2}-\d{2})\b")
         .expect("valid regex")
 });
 static AS_OF_MONTH_DAY_YEAR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:as of|before|prior to|by|until|on)\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+(\d{1,2}),?\s+(\d{4})\b")
+    Regex::new(r"(?i)\b(?P<bound>as of|before|prior to|by|until|on)\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+(\d{1,2}),?\s+(\d{4})\b")
         .expect("valid regex")
 });
 static AS_OF_MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:as of|before|prior to|by|until|on)\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+(\d{1,2})\b")
+    Regex::new(r"(?i)\b(?P<bound>as of|before|prior to|by|until|on)\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+(\d{1,2})\b")
         .expect("valid regex")
 });
 static MONTH_YEAR: LazyLock<Regex> = LazyLock::new(|| {
@@ -645,29 +645,37 @@ static MONTH_YEAR: LazyLock<Regex> = LazyLock::new(|| {
 static QUARTER_YEAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bQ([1-4])\s+(\d{4})\b").expect("valid regex"));
 
+fn exclusive_end(date: NaiveDate, bound: &str) -> Option<NaiveDate> {
+    if bound.eq_ignore_ascii_case("before") || bound.eq_ignore_ascii_case("prior to") {
+        Some(date)
+    } else {
+        date.succ_opt()
+    }
+}
+
 pub fn extract_temporal_bounds(
     query: &str,
     ref_time: Option<DateTime<Utc>>,
 ) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>, bool) {
     if let Some(caps) = AS_OF_ISO.captures(query)
-        && let Ok(date) = NaiveDate::parse_from_str(&caps[1], "%Y-%m-%d")
-        && let Some(next_day) = date.succ_opt()
-        && let Some(ndt) = next_day.and_hms_opt(0, 0, 0)
+        && let Ok(date) = NaiveDate::parse_from_str(&caps[2], "%Y-%m-%d")
+        && let Some(end) = exclusive_end(date, &caps["bound"])
+        && let Some(ndt) = end.and_hms_opt(0, 0, 0)
     {
         return (None, Some(Utc.from_utc_datetime(&ndt)), true);
     }
     if let Some(caps) = AS_OF_MONTH_DAY_YEAR.captures(query)
-        && let Some(month) = month_from_word(&caps[1].to_lowercase())
-        && let (Ok(day), Ok(year)) = (caps[2].parse::<u32>(), caps[3].parse::<i32>())
+        && let Some(month) = month_from_word(&caps[2].to_lowercase())
+        && let (Ok(day), Ok(year)) = (caps[3].parse::<u32>(), caps[4].parse::<i32>())
         && let Some(date) = NaiveDate::from_ymd_opt(year, month, day)
-        && let Some(next_day) = date.succ_opt()
-        && let Some(ndt) = next_day.and_hms_opt(0, 0, 0)
+        && let Some(end) = exclusive_end(date, &caps["bound"])
+        && let Some(ndt) = end.and_hms_opt(0, 0, 0)
     {
         return (None, Some(Utc.from_utc_datetime(&ndt)), true);
     }
     if let Some(caps) = AS_OF_MONTH_DAY.captures(query)
-        && let Some(month) = month_from_word(&caps[1].to_lowercase())
-        && let Ok(day) = caps[2].parse::<u32>()
+        && let Some(month) = month_from_word(&caps[2].to_lowercase())
+        && let Ok(day) = caps[3].parse::<u32>()
     {
         let ref_dt = ref_time.unwrap_or_else(Utc::now);
         let mut year = ref_dt.year();
@@ -677,8 +685,8 @@ pub fn extract_temporal_bounds(
             year -= 1;
         }
         if let Some(date) = NaiveDate::from_ymd_opt(year, month, day)
-            && let Some(next_day) = date.succ_opt()
-            && let Some(ndt) = next_day.and_hms_opt(0, 0, 0)
+            && let Some(end) = exclusive_end(date, &caps["bound"])
+            && let Some(ndt) = end.and_hms_opt(0, 0, 0)
         {
             return (None, Some(Utc.from_utc_datetime(&ndt)), true);
         }

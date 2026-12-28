@@ -1,0 +1,73 @@
+use super::*;
+use chrono::TimeZone;
+
+#[test]
+fn fact_credit_requires_the_right_meeting_and_rank() {
+    let query = CommitmentQuery {
+        question_id: "q".into(),
+        category: "commitments".into(),
+        question: "What did I promise?".into(),
+        required_source_ids: vec!["atlas".into(), "cinder".into()],
+        required_facts: vec!["draft".into(), "review".into()],
+    };
+    let mut context = vec![
+        ("unrelated".into(), "draft and review".into()),
+        ("atlas".into(), "review".into()),
+        ("cinder".into(), "review".into()),
+    ];
+    assert_eq!(query.facts_covered(&context, 2), 0);
+    assert_eq!(query.facts_covered(&context, 3), 1);
+    context[1].1 = "draft".into();
+    assert_eq!(query.facts_covered(&context, 3), 2);
+}
+
+#[test]
+fn strict_before_excludes_the_named_day() {
+    let start = Utc.with_ymd_and_hms(2026, 7, 15, 0, 0, 0).unwrap();
+    for date in ["2026-07-15", "July 15, 2026", "Jul 15"] {
+        for (prefix, end) in [
+            ("before", start),
+            ("PRIOR TO", start),
+            ("on", start + Duration::days(1)),
+            ("as of", start + Duration::days(1)),
+        ] {
+            let query = format!("Show decisions {prefix} {date}");
+            assert_eq!(
+                repeatmem::extract_temporal_bounds(&query, Some(start)).1,
+                Some(end),
+                "{query}"
+            );
+        }
+    }
+}
+
+#[test]
+fn out_of_scope_matches_cannot_fill_the_fts_limit() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let library = open_isolated_library(tmp.path())?;
+    let allowed = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    library.with_db(|db| {
+        let mut insert =
+            db.prepare("INSERT INTO docs(text,meeting_id,kind) VALUES (?1,?2,'summary')")?;
+        for _ in 0..125 {
+            insert.execute(("orion orion", lokalbot_core::ids::uuid_upper(&other)))?;
+        }
+        insert.execute(("orion update", lokalbot_core::ids::uuid_upper(&allowed)))?;
+        Ok(())
+    })?;
+    let hits = retrieval::search_cleaned(
+        &library,
+        "orion",
+        MatchMode::All,
+        30,
+        &HashSet::from([allowed]),
+    )?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].meeting_id, allowed);
+    assert!(
+        retrieval::search_cleaned(&library, "orion", MatchMode::All, 30, &HashSet::new())?
+            .is_empty()
+    );
+    Ok(())
+}

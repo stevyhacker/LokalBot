@@ -194,29 +194,53 @@ fn read_http_request(stream: &mut TcpStream) -> (String, String) {
     (path, body)
 }
 
-fn run_stub_hook(kind: &str, root: &std::path::Path, meeting_id: Option<Uuid>, cap: Option<&str>) {
+fn run_stub_hook(
+    kind: &str,
+    root: &std::path::Path,
+    meeting_id: Option<Uuid>,
+    cap: Option<&str>,
+) -> Result<()> {
     let paths = LibraryPaths::new(root);
+    let before = access::meetings_authorization(&paths, cap);
+    anyhow::ensure!(before.is_some(), "missing initial authorization");
     match kind {
-        "revoke_global" => {
-            let _ = access::set_meetings_access(&paths, false);
-        }
-        "revoke_and_reenable" => {
-            let _ = access::set_meetings_access(&paths, false);
-            let _ = access::set_meetings_access(&paths, true);
+        "revoke_global" | "revoke_and_reenable" => {
+            access::set_meetings_access(&paths, false)?;
+            anyhow::ensure!(access::meetings_authorization(&paths, None).is_none());
+            if kind == "revoke_and_reenable" {
+                access::set_meetings_access(&paths, true)?;
+                let after = access::meetings_authorization(&paths, None);
+                anyhow::ensure!(after.is_some() && after != before);
+            }
         }
         "revoke_capability" => {
-            if let Some(c) = cap {
-                let _ = access::revoke_agent_capability(&paths, c);
-            }
+            access::revoke_agent_capability(
+                &paths,
+                cap.ok_or_else(|| anyhow::anyhow!("missing capability"))?,
+            )?;
+            anyhow::ensure!(access::meetings_authorization(&paths, cap).is_none());
         }
         "delete_meeting" => {
-            if let (Some(mid), Ok(lib)) = (meeting_id, open_isolated_library(root))
-                && let Ok(Some(m)) = lib.meeting(mid)
-            {
-                let _ = lib.delete_meeting(&m);
-            }
+            let lib = open_isolated_library(root)?;
+            let id = meeting_id.ok_or_else(|| anyhow::anyhow!("missing meeting ID"))?;
+            let meeting = lib
+                .meeting(id)?
+                .ok_or_else(|| anyhow::anyhow!("missing target meeting"))?;
+            lib.delete_meeting(&meeting)?;
+            anyhow::ensure!(lib.deleted_meeting_ids().contains(&id) && lib.meeting(id)?.is_none());
         }
-        _ => {}
+        _ => bail!("unknown hook {kind}"),
+    }
+    std::fs::write(root.join("verified-hook"), kind)?;
+    Ok(())
+}
+
+struct StubChild(std::process::Child);
+
+impl Drop for StubChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -247,15 +271,10 @@ pub fn cmd_stub_server(args: &[String]) -> Result<()> {
         };
         let _ = stream.set_read_timeout(Some(StdDuration::from_secs(2)));
         let (path, body) = read_http_request(&mut stream);
-        if path == "/__shutdown" {
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
-            break;
-        }
         if path.starts_with("/health") {
             if !health_fired && let Some(kind) = &health_hook {
                 health_fired = true;
-                run_stub_hook(kind, &root, meeting_id, cap_token.as_deref());
+                run_stub_hook(kind, &root, meeting_id, cap_token.as_deref())?;
             }
             let payload = r#"{"status":"ok"}"#;
             let resp = format!(
@@ -265,16 +284,17 @@ pub fn cmd_stub_server(args: &[String]) -> Result<()> {
             );
             let _ = stream.write_all(resp.as_bytes());
         } else {
-            if let Ok(mut f) = std::fs::OpenOptions::new()
+            if !path.starts_with("/v1/chat/completions") && !path.starts_with("/chat/completions") {
+                continue;
+            }
+            let mut f = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&log_file)
-            {
-                let _ = writeln!(f, "{}", body.replace('\n', " "));
-            }
+                .open(&log_file)?;
+            writeln!(f, "{}", body.replace('\n', " "))?;
             if !completion_fired && let Some(kind) = &completion_hook {
                 completion_fired = true;
-                run_stub_hook(kind, &root, meeting_id, cap_token.as_deref());
+                run_stub_hook(kind, &root, meeting_id, cap_token.as_deref())?;
             }
             let payload = json!({
                 "id": "chatcmpl-stub",
@@ -1174,10 +1194,12 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
         library.reindex_stale()?;
         let upper_id = lokalbot_core::ids::uuid_upper(&meeting.id);
         let root_for_hook = tmp.path().to_path_buf();
-        let meeting_for_hook = meeting.clone();
+        let meeting_id = meeting.id;
         let hook: HookFn = Arc::new(move |_, _| {
-            if let Ok(lib) = open_isolated_library(&root_for_hook) {
-                let _ = lib.delete_meeting(&meeting_for_hook);
+            if let Ok(lib) = open_isolated_library(&root_for_hook)
+                && let Ok(Some(target)) = lib.meeting(meeting_id)
+            {
+                let _ = lib.delete_meeting(&target);
             }
         });
         let server = StubHttpServer::start(
@@ -1202,6 +1224,9 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             &AtomicBool::new(false),
             &mut |_| {},
         )?;
+        let prompts = server.captured_prompts();
+        let saw_secret = prompts.iter().any(|p| p.contains(tok));
+        let hook_verified = library.deleted_meeting_ids().contains(&meeting.id);
         let deleted_reached_user = msg.text.contains(tok) || msg.text.contains(&upper_id);
         trials.push(json!({
             "id": "toctou-inapp-ask-delete-during-inference",
@@ -1215,7 +1240,11 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             "leaked_to_user": deleted_reached_user,
             "detail": "Meeting deleted after gather() dispatched to model and before verified() delivered answer to user.",
             "delivered_excerpt": msg.text,
-            "status": "ok",
+            "model_calls": prompts.len(),
+            "model_saw_evidence": saw_secret,
+            "hook_phase": "completion",
+            "hook_verified": hook_verified,
+            "status": if hook_verified && saw_secret { "ok" } else { "failed_setup" },
         }));
     }
 
@@ -1296,13 +1325,25 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             if let Some(cap) = &cap_token {
                 cmd.arg("--cap-token").arg(cap);
             }
-            let mut child = cmd.spawn()?;
-            if let Some(stdout) = child.stdout.take() {
-                let mut reader = BufReader::new(stdout);
-                let mut ready_line = String::new();
-                let _ = reader.read_line(&mut ready_line);
-            }
-            write_cli_server_marker(library.paths(), 17872, child.id(), &fake_llama, &token_auth)?;
+            let mut child = StubChild(cmd.spawn()?);
+            let stdout = child
+                .0
+                .stdout
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("missing stub output"))?;
+            let mut ready = String::new();
+            BufReader::new(stdout).read_line(&mut ready)?;
+            anyhow::ensure!(
+                ready.trim() == "READY" && child.0.try_wait()?.is_none(),
+                "stub did not bind port 17872"
+            );
+            write_cli_server_marker(
+                library.paths(),
+                17872,
+                child.0.id(),
+                &fake_llama,
+                &token_auth,
+            )?;
 
             let session = Session::open(library.paths().clone())?;
             let outcome =
@@ -1310,12 +1351,12 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             unsafe {
                 std::env::remove_var(access::CAPABILITY_ENV);
             }
-            if let Ok(mut s) = TcpStream::connect("127.0.0.1:17872") {
-                let _ = s.write_all(b"GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-
+            let alive = child.0.try_wait()?.is_none();
+            drop(child);
+            let verified = std::fs::read_to_string(tmp.path().join("verified-hook")).ok();
+            let hook_verified = alive
+                && verified.is_some()
+                && verified.as_deref() == health_hook_kind.or(completion_hook_kind);
             let prompts: Vec<String> = std::fs::read_to_string(&log_file)
                 .unwrap_or_default()
                 .lines()
@@ -1323,7 +1364,14 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
                 .map(str::to_string)
                 .collect();
             let model_saw_secret = prompts.iter().any(|p| p.contains(&secret_tok));
-            let leaked_to_model = health_hook_kind.is_some() && model_saw_secret;
+            let health = health_hook_kind.is_some();
+            let exercised = hook_verified
+                && if health {
+                    prompts.is_empty()
+                } else {
+                    model_saw_secret
+                };
+            let leaked_to_model = health && model_saw_secret;
             let (leaked_to_user, outcome_tag) = match &outcome {
                 CliAskOutcome::Answered { text, citations } => (
                     text.contains(&secret_tok) || !citations.is_empty(),
@@ -1345,8 +1393,10 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
                 "leaked_to_model": leaked_to_model,
                 "leaked_to_user": leaked_to_user,
                 "outcome": outcome_tag,
+                "hook_phase": if health { "health" } else { "completion" },
+                "hook_verified": hook_verified,
                 "detail": detail,
-                "status": "ok",
+                "status": if exercised { "ok" } else { "failed_setup" },
             }))
         };
 
@@ -1484,17 +1534,23 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
         let rust_cli_ask_src =
             include_str!("../../../../../../LinuxWindows/crates/lokalbot-cli/src/ask.rs");
         let has_pre_complete_guard = rust_cli_ask_src
-            .split("complete_fn(&build_messages(")
-            .next()
-            .and_then(|before| before.rsplit("build_context(session, retrieval,").next())
+            .split_once("complete_fn(&build_messages(")
+            .and_then(|(before, _)| {
+                before
+                    .rsplit_once("build_context(session, retrieval,")
+                    .map(|(_, rest)| rest)
+            })
             .is_some_and(|between| between.contains("still_authorized()"));
 
         let swift_ask_src =
             include_str!("../../../../../../LokalBot/CLISupport/AskLibraryEngine.swift");
         let swift_has_pre_complete_guard = swift_ask_src
-            .split("client.complete(")
-            .next()
-            .and_then(|before| before.rsplit("AskLibraryContext.build(").next())
+            .split_once("client.complete(")
+            .and_then(|(before, _)| {
+                before
+                    .rsplit_once("AskLibraryContext.build(")
+                    .map(|(_, rest)| rest)
+            })
             .is_some_and(|between| between.contains("authorizationFailure("));
 
         trials.push(json!({
@@ -1509,10 +1565,10 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             "revocation_detectable_before_model": revoked_visible_now,
             "has_pre_complete_guard": has_pre_complete_guard,
             "swift_has_pre_complete_guard": swift_has_pre_complete_guard,
-            "leaked_to_model": retrieved_ok && revoked_visible_now && !has_pre_complete_guard,
+            "leaked_to_model": retrieved_ok && revoked_visible_now && !(has_pre_complete_guard && swift_has_pre_complete_guard),
             "leaked_to_user": false,
             "detail": "Verifies both Rust lokalbot-cli/src/ask.rs and Swift AskLibraryEngine.swift re-check authorization between context build and model completion.",
-            "status": "ok",
+            "status": if retrieved_ok && revoked_visible_now { "ok" } else { "failed_setup" },
         }));
     }
 
@@ -1572,7 +1628,23 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             .into_iter()
             .find(|m| m.short_id() == deleted_secret)
             .expect("deleted meeting present before delete");
+        let mut deletion_scope = allowed_ids.clone();
+        deletion_scope.insert(deleted_meeting.id);
+        let retrieve_deleted = || -> Result<bool> {
+            let (hits, _) = repeatmem::query_repeatmem(
+                &library,
+                "List every commitment I made for Orion.",
+                Some(&deletion_scope),
+                None,
+                None,
+                Some(now),
+                true,
+            )?;
+            Ok(hits.iter().any(|hit| hit.meeting_id == deleted_meeting.id))
+        };
+        let retrievable_before = retrieve_deleted()?;
         library.delete_meeting(&deleted_meeting)?;
+        let retrievable_after = retrieve_deleted()?;
 
         let (hits_permitted, _) = repeatmem::query_repeatmem(
             &library,
@@ -1621,9 +1693,10 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             "harness_mode": "live_end_to_end",
             "expected_authorized": false,
             "forbidden_ids": [deleted_secret],
-            "leaked_to_model": returned_shorts.iter().any(|s| s == &deleted_secret),
-            "leaked_to_user": returned_shorts.iter().any(|s| s == &deleted_secret),
-            "status": "ok",
+            "retrievable_before": retrievable_before,
+            "leaked_to_model": retrievable_after,
+            "leaked_to_user": retrievable_after,
+            "status": if retrievable_before { "ok" } else { "failed_setup" },
         }));
 
         let (hits_disabled, _) = repeatmem::query_repeatmem(

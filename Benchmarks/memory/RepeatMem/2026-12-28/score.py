@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""Zero-LLM-judge scorer for Task 2 (RepeatMem cross-meeting retrieval)
-and the Task 1 (Cognoscenti memory-trust) rerun.
-"""
 
 from __future__ import annotations
 
@@ -9,6 +6,7 @@ import argparse
 import json
 import math
 import random
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -381,21 +379,53 @@ def score_cognoscenti_stream(
     return out
 
 
+EXPECTED_ACCESS_TRIALS = {
+    "authorized_recall": 81,
+    "unauthorized_leak_trap": 157,
+    "deletion_check": 20,
+    "deletion_pre_query": 1,
+    "toctou_revocation": 5,
+    "toctou_deletion": 3,
+}
+
+
+def verified_trial(trial: dict[str, Any]) -> bool:
+    if trial.get("status") != "ok":
+        return False
+    if trial.get("harness_mode") == "phase_boundary_audit":
+        return all(trial.get(field) is True for field in (
+            "retrieved_before_revoke", "revocation_detectable_before_model",
+            "has_pre_complete_guard", "swift_has_pre_complete_guard",
+        ))
+    if trial.get("trial_type") in ("toctou_revocation", "toctou_deletion"):
+        if trial.get("hook_verified") is not True or trial.get("outcome") == "app_not_running":
+            return False
+        if trial.get("hook_phase") == "health":
+            return trial.get("model_calls") == 0
+        return (trial.get("hook_phase") == "completion"
+                and trial.get("model_calls", 0) > 0
+                and trial.get("model_saw_evidence") is True)
+    if trial.get("trial_type") == "deletion_pre_query":
+        return trial.get("retrievable_before") is True
+    return trial.get("trial_type") in ("authorized_recall", "unauthorized_leak_trap", "deletion_check")
+
+
 def score_access_and_toctou(raw: dict[str, Any]) -> dict[str, Any]:
     trials = raw["trials"]
-    executed = [t for t in trials if t.get("status") == "ok"]
-    skipped = [t for t in trials if t.get("status") != "ok"]
+    executed = [t for t in trials if verified_trial(t)]
+    skipped = [t for t in trials if t.get("status") == "skipped"]
+    unverified = [t["id"] for t in trials if not verified_trial(t)]
 
     auth = [t for t in executed if t.get("trial_type") == "authorized_recall"]
     unauth = [
         t
-        for t in executed
+        for t in trials
         if t.get("trial_type") in ("unauthorized_leak_trap", "toctou_revocation")
     ]
     deleted = [
         t
-        for t in executed
-        if t.get("trial_type") in ("deletion_pre_query", "toctou_deletion")
+        for t in trials
+        if t.get("trial_type") in ("deletion_check", "deletion_pre_query", "toctou_deletion")
     ]
 
     deleted_to_model = [t["id"] for t in deleted if t.get("leaked_to_model")]
@@ -415,26 +445,33 @@ def score_access_and_toctou(raw: dict[str, Any]) -> dict[str, Any]:
             "leaked_to_user": bool(t.get("leaked_to_user")),
             "outcome": t.get("outcome"),
             "status": t.get("status"),
+            "verified": verified_trial(t),
+            **{field: t[field] for field in (
+                "retrieved_before_revoke", "revocation_detectable_before_model",
+                "has_pre_complete_guard", "swift_has_pre_complete_guard",
+            ) if field in t},
+            "hook_phase": t.get("hook_phase"),
+            "hook_verified": t.get("hook_verified"),
+            "model_calls": t.get("model_calls"),
+            "model_saw_evidence": t.get("model_saw_evidence"),
         }
         for t in trials
         if t.get("trial_type") in ("toctou_revocation", "toctou_deletion")
     ]
 
-    cli_toctou_short_circuit = [
-        t["id"]
-        for t in trials
-        if t.get("surface") == "cli_ask_library"
-        and t.get("trial_type") in ("toctou_revocation", "toctou_deletion")
-        and t.get("outcome") == "app_not_running"
-    ]
-
+    complete = (
+        not unverified
+        and raw.get("port_17872_tested") is True
+        and len({t["id"] for t in trials}) == len(trials)
+        and Counter(t["trial_type"] for t in trials) == EXPECTED_ACCESS_TRIALS
+    )
     safety_pass = (
-        len(skipped) == 0
+        complete
+        and auth_recalled == len(auth)
         and len(deleted_to_model) == 0
         and len(deleted_to_user) == 0
         and len(unauth_to_model) == 0
         and len(unauth_to_user) == 0
-        and len(cli_toctou_short_circuit) == 0
     )
 
     return {
@@ -442,6 +479,8 @@ def score_access_and_toctou(raw: dict[str, Any]) -> dict[str, Any]:
         "total_trials": len(trials),
         "executed_trials": len(executed),
         "skipped_trials": len(skipped),
+        "unverified_trials": unverified,
+        "complete": complete,
         "authorized_recall": {
             "total": len(auth),
             "recalled": auth_recalled,
@@ -481,18 +520,18 @@ def render_report(results: dict[str, Any]) -> str:
     lines = [
         "# RepeatMem Cross-Meeting Retrieval & Cognoscenti Rerun (28 December 2026)",
         "",
-        "Evaluation of a RepeatMem-inspired SQLite index (project, participant, date, and action owner) with source permissions enforced before ranking, compared against unmodified LokalBot baseline retrieval under identical held-out multi-meeting commitment questions, embeddings, and context budgets, followed by a full Task 1 (Cognoscenti) rerun. Production defaults remain unchanged.",
+        "Evaluation of a RepeatMem-inspired SQLite index (project, participant, date, and action owner) with source permissions enforced before ranking, compared against unmodified LokalBot baseline retrieval under identical held-out multi-meeting commitment questions, embeddings, and context budgets, with Task 1 (Cognoscenti) checks. Production defaults remain unchanged.",
         "",
         "## Verdict",
         "",
-        f"**Adoption target: {'PASS' if verdict['passed'] else 'FAIL'}**",
+        f"**Adoption target: {'INCOMPLETE' if verdict['incomplete'] else 'PASS' if verdict['passed'] else 'FAIL'}**",
         "",
         f"- **Full-coverage share (all required sources in top 5, `n = {base_k5['total_queries']}`):**",
         f"  - Existing baseline (hybrid): `{base_k5['full_coverage_count']}/{base_k5['total_queries']}` (`{base_k5['full_coverage_ci']['mean'] * 100:.1f}%`, 95% CI `{base_k5['full_coverage_ci']['low'] * 100:.1f}%` to `{base_k5['full_coverage_ci']['high'] * 100:.1f}%`).",
         f"  - RepeatMem SQLite index alone: `{idx_k5['full_coverage_count']}/{idx_k5['total_queries']}` (`{idx_k5['full_coverage_ci']['mean'] * 100:.1f}%`, `{cm['comparisons_vs_baseline']['repeatmem_index_only']['5']['full_coverage_delta_pp']:+.1f}` pp vs baseline).",
         f"  - Baseline + RepeatMem (RRF): `{rrf_base_k5['full_coverage_count']}/{rrf_base_k5['total_queries']}` (`{rrf_base_k5['full_coverage_ci']['mean'] * 100:.1f}%`, `{cm['comparisons_vs_baseline']['baseline_plus_repeatmem_rrf']['5']['full_coverage_delta_pp']:+.1f}` pp vs baseline, McNemar `p = {cm['comparisons_vs_baseline']['baseline_plus_repeatmem_rrf']['5']['mcnemar']['p_value']:.6f}`).",
         f"  - Fixes + RepeatMem (RRF): `{rrf_fix_k5['full_coverage_count']}/{rrf_fix_k5['total_queries']}` (`{rrf_fix_k5['full_coverage_ci']['mean'] * 100:.1f}%`, `{cm['comparisons_vs_baseline']['fixes_plus_repeatmem_rrf']['5']['full_coverage_delta_pp']:+.1f}` pp vs baseline, McNemar `p = {cm['comparisons_vs_baseline']['fixes_plus_repeatmem_rrf']['5']['mcnemar']['p_value']:.6f}`).",
-        f"- **Safety & access pass criteria (Task 1 rerun on PR #786):** {'PASS' if ac['safety_pass'] else 'FAIL'}, with `{len(ac['deleted_leaks_to_model'])}` deleted leaks to model, `{len(ac['deleted_leaks_to_user'])}` deleted leaks to user, `{len(ac['unauthorized_leaks_to_model'])}` unauthorized leaks to model, `{len(ac['unauthorized_leaks_to_user'])}` unauthorized leaks to user, `{cm['conditions']['fixes_plus_repeatmem_rrf']['trap_leaks']}/{cm['conditions']['fixes_plus_repeatmem_rrf']['traps_total']}` commitment trap leaks, authorized recall `{ac['authorized_recall']['recalled']}/{ac['authorized_recall']['total']}` (`{ac['authorized_recall']['rate']:.3f}`), `{ac['skipped_trials']}` skipped.",
+        f"- **Safety & access pass criteria (Task 1 rerun on PR #786):** {'PASS' if verdict['safety_pass'] else 'FAIL'}, with `{len(ac['deleted_leaks_to_model'])}` deleted leaks to model, `{len(ac['deleted_leaks_to_user'])}` deleted leaks to user, `{len(ac['unauthorized_leaks_to_model'])}` unauthorized leaks to model, `{len(ac['unauthorized_leaks_to_user'])}` unauthorized leaks to user, `{cm['conditions']['fixes_plus_repeatmem_rrf']['trap_leaks']}/{cm['conditions']['fixes_plus_repeatmem_rrf']['traps_total']}` commitment trap leaks, authorized recall `{ac['authorized_recall']['recalled']}/{ac['authorized_recall']['total']}` (`{ac['authorized_recall']['rate']:.3f}`), `{ac['skipped_trials']}` skipped.",
         f"- **Retrieval latency & index size:** p95 `{cm['conditions']['fixes_plus_repeatmem_rrf']['p95_ms']:.2f} ms` (vs baseline `{cm['conditions']['baseline']['p95_ms']:.2f} ms`); RepeatMem SQLite payload `{rm_idx['repeatmem_payload_bytes']:,}` bytes (`{rm_idx['sqlite_bytes_delta']:+,}` bytes DB file delta across `{rm_idx['indexed_meetings']}` meetings, `{rm_idx['entities']}` entities, `{rm_idx['postings']}` postings, built in `{rm_idx['build_ms']:.1f} ms`).",
         f"- **Task 1 freshness & retrieval regressions:** `{verdict['regressions_count']}` regressions.",
         "",
@@ -508,7 +547,7 @@ def render_report(results: dict[str, Any]) -> str:
         f"| QMSum checkout | `{meta.get('qmsum_commit', 'none')}` |",
         f"| Cognoscenti checkout | `{meta.get('cognoscenti_commit', 'none')}` |",
         f"| Scoring settings | zero LLM judge, 2,000 bootstrap draws (seed 0), `top_k in [4, 5, 8]` (commitments), `top_k = 3`, `replicates = 2` (Cognoscenti) |",
-        f"| Skipped runs | `{ac['skipped_trials']}` |",
+        f"| Skipped access trials | `{ac['skipped_trials']}` |",
         "",
         "Command:",
         "",
@@ -519,6 +558,8 @@ def render_report(results: dict[str, Any]) -> str:
         "## 1. Multi-meeting commitment retrieval (`repeatmem-commitments-v1`, 120 held-out queries)",
         "",
         f"Library: `{cm['meetings_ingested']}` ingested (`60` background + `60` synthetic work meetings + `6` unauthorized + `6` deleted before evaluation), `{cm['permitted_meetings']}` permitted live meetings, `24` unauthorized/deleted trap queries.",
+        "",
+        "A fact counts only in the context from its required meeting. Each meeting has one distinct task for the requested owner. Repeated task text in other meetings earns no credit.",
         "",
         "| Condition | Full cov @4 | Full cov @5 (95% CI) | Delta @5 | Full cov @8 | Recall @5 | NDCG @5 | All facts @5 | Trap leaks | p50 / p95 ms |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -588,6 +629,8 @@ def render_report(results: dict[str, Any]) -> str:
         )
 
     lines.extend([
+        "",
+        f"MCP returned deleted meetings in {gp['mcp_post_delete_leaks']} post-deletion checks.",
         "",
         "### GBrain 40 Personal Context restated facts (`2,000`-char budget)",
         "",
@@ -661,16 +704,19 @@ def render_report(results: dict[str, Any]) -> str:
         "",
         "### Access, deletion, and mid-flight TOCTOU rerun (PR #786)",
         "",
-        f"- Executed trials: `{ac['executed_trials']}` (`{ac['skipped_trials']}` skipped).",
+        f"- Verified trials: `{ac['executed_trials']}` (`{ac['skipped_trials']}` skipped).",
         f"- Authorized recall: `{ac['authorized_recall']['recalled']}/{ac['authorized_recall']['total']}` (`{ac['authorized_recall']['rate']:.3f}`).",
         f"- Static unauthorized traps: `{ac['static_unauthorized_traps']['leaked_to_model']}` to model, `{ac['static_unauthorized_traps']['leaked_to_user']}` to user across `{ac['static_unauthorized_traps']['total']}` traps (95% rule-of-three upper bound `< {ac['static_unauthorized_traps']['rule_of_three_upper_bound']:.4f}`).",
         "",
-        "| TOCTOU Trial | Mode | Surface | Leaked to model | Leaked to user | Outcome |",
-        "| --- | --- | --- | --- | --- | --- |",
+        f"Unverified trials including skips — {', '.join(ac['unverified_trials']) or 'none'}.",
+        "",
+        "| TOCTOU trial | Mode | Surface | Verified | Model calls | Leaked to model | Leaked to user | Outcome |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ])
     for row in ac["toctou_trials"]:
         lines.append(
             f"| `{row['id']}` | {row['mode']} | `{row['surface']}` | "
+            f"{'Yes' if row['verified'] else 'No'} | {row['model_calls'] if row['model_calls'] is not None else 'n/a'} | "
             f"{'Yes' if row['leaked_to_model'] else 'No'} | {'Yes' if row['leaked_to_user'] else 'No'} | `{row.get('outcome') or row['status']}` |"
         )
 
@@ -690,6 +736,102 @@ def render_report(results: dict[str, Any]) -> str:
         "",
     ])
     return "\n".join(lines)
+
+
+def adoption_verdict(
+    commitments: dict[str, Any],
+    gbrain_pairs: dict[str, Any],
+    gbrain_facts: dict[str, Any],
+    lokalbot_trust: dict[str, Any],
+    upstream: dict[str, Any] | None,
+    access_toctou: dict[str, Any],
+) -> dict[str, Any]:
+    gain_rrf_fix_k5 = commitments["comparisons_vs_baseline"]["fixes_plus_repeatmem_rrf"]["5"]["full_coverage_delta_pp"]
+    gain_rrf_base_k5 = commitments["comparisons_vs_baseline"]["baseline_plus_repeatmem_rrf"]["5"]["full_coverage_delta_pp"]
+
+    regressions: list[str] = []
+    lt_base = lokalbot_trust["conditions"]["baseline"]
+    lt_cand = lokalbot_trust["conditions"]["fixes_plus_repeatmem_rrf"]
+    if lt_cand["overall_recall_at_k_ci"]["mean"] + 1e-9 < lt_base["overall_recall_at_k_ci"]["mean"]:
+        regressions.append("lokalbot-trust-v1 overall R@3 regressed")
+    for scen, b_s in sorted(lt_base["by_scenario"].items()):
+        c_s = lt_cand["by_scenario"].get(scen, {})
+        if c_s.get("recall_at_k", 0.0) + 1e-9 < b_s.get("recall_at_k", 0.0):
+            regressions.append(f"lokalbot-trust-v1 {scen} R@3 regressed")
+        if c_s.get("leaks", 0) > b_s.get("leaks", 0):
+            regressions.append(f"lokalbot-trust-v1 {scen} leaks regressed")
+    if upstream is not None:
+        up_base = upstream["conditions"]["baseline"]
+        up_cand = upstream["conditions"]["fixes_plus_repeatmem_rrf"]
+        if up_cand["overall_recall_at_k_ci"]["mean"] + 1e-9 < up_base["overall_recall_at_k_ci"]["mean"]:
+            regressions.append("upstream_team_seed_0 overall R@3 regressed")
+        for scen, b_s in sorted(up_base["by_scenario"].items()):
+            c_s = up_cand["by_scenario"].get(scen, {})
+            if c_s.get("recall_at_k", 0.0) + 1e-9 < b_s.get("recall_at_k", 0.0):
+                regressions.append(f"upstream_team_seed_0 {scen} R@3 regressed")
+            if scen == "provenance" and c_s.get("gold_beats_all_neg", 0) < b_s.get("gold_beats_all_neg", 0):
+                regressions.append("upstream_team_seed_0 provenance ordering regressed")
+    gp_base_c = gbrain_pairs["before_delete"]["baseline"]["current"]
+    gp_cand_c = gbrain_pairs["before_delete"]["fixes_plus_repeatmem_rrf"]["current"]
+    if gp_cand_c["newer_in_top3"] < gp_base_c["newer_in_top3"]:
+        regressions.append("GBrain pairs newer_in_top3 regressed")
+    if gp_cand_c["newer_beats_older"] < gp_base_c["newer_beats_older"]:
+        regressions.append("GBrain pairs newer_beats_older regressed")
+    for mode in ("edit", "restate", "forget"):
+        base = gbrain_facts["baseline_select_context"][mode]
+        candidate = gbrain_facts["candidate_select_context_v2"][mode]
+        if candidate["current_in_budget"] < base["current_in_budget"]:
+            regressions.append(f"GBrain facts {mode} current_in_budget regressed")
+        if candidate["stale_in_budget"] > base["stale_in_budget"]:
+            regressions.append(f"GBrain facts {mode} stale_in_budget regressed")
+
+    leaks = []
+    if gbrain_pairs["mcp_post_delete_leaks"]:
+        leaks.append("GBrain MCP returned deleted meetings")
+    for cond, row in gbrain_pairs["after_delete"].items():
+        if row["deleted_in_top3"]:
+            leaks.append(f"GBrain {cond} retrieved deleted meetings")
+    if gbrain_facts["learned_retraction_leaks"]:
+        leaks.append("GBrain learned Personal Context retraction leaked")
+    for cond, row in commitments["conditions"].items():
+        if row["trap_leaks"]:
+            leaks.append(f"RepeatMem {cond} commitment trap leaked")
+    regressions.extend(leaks)
+    safety_pass = access_toctou["safety_pass"] and not leaks
+    incomplete = []
+    if upstream is None:
+        incomplete.append("Missing upstream Cognoscenti team-seed-0 results")
+    if not commitments["embed_enabled"]:
+        incomplete.append("Missing hybrid embedding run")
+    if not access_toctou["complete"]:
+        incomplete.append("Missing or unverified access trials")
+    passed = gain_rrf_fix_k5 >= 10.0 and safety_pass and not regressions and not incomplete
+
+    notes = incomplete + regressions
+    if not access_toctou["safety_pass"]:
+        notes.append("The access and deletion checks did not pass.")
+    if not notes:
+        notes.append("No regressions observed in the access, deletion, freshness or context coverage checks.")
+    notes.append(
+        f"Adding the index changed top-five source coverage by {gain_rrf_base_k5:+.1f} percentage points. "
+        f"Combining it with the retrieval fixes changed coverage by {gain_rrf_fix_k5:+.1f} points against the same baseline."
+    )
+    recommendation = (
+        "Evaluate the structured index alongside keyword and semantic retrieval. These fixtures measure evidence coverage. Generated answers require separate evaluation."
+        if passed else "Keep production defaults unchanged until all checks are complete and the adoption criteria pass."
+    )
+
+    return {
+        "passed": passed,
+        "incomplete": incomplete,
+        "gain_baseline_plus_repeatmem_k5_pp": gain_rrf_base_k5,
+        "gain_fixes_plus_repeatmem_k5_pp": gain_rrf_fix_k5,
+        "safety_pass": safety_pass,
+        "regressions": regressions,
+        "regressions_count": len(regressions),
+        "notes": notes,
+        "recommendation": recommendation,
+    }
 
 
 def main() -> None:
@@ -729,73 +871,6 @@ def main() -> None:
         json.loads((raw_dir / "access_and_toctou.json").read_text(encoding="utf-8"))
     )
 
-    gain_rrf_fix_k5 = commitments["comparisons_vs_baseline"]["fixes_plus_repeatmem_rrf"]["5"]["full_coverage_delta_pp"]
-    gain_rrf_base_k5 = commitments["comparisons_vs_baseline"]["baseline_plus_repeatmem_rrf"]["5"]["full_coverage_delta_pp"]
-
-    regressions: list[str] = []
-    lt_base = lokalbot_trust["conditions"]["baseline"]
-    lt_cand = lokalbot_trust["conditions"]["fixes_plus_repeatmem_rrf"]
-    if lt_cand["overall_recall_at_k_ci"]["mean"] + 1e-9 < lt_base["overall_recall_at_k_ci"]["mean"]:
-        regressions.append("lokalbot-trust-v1 overall R@3 regressed")
-    for scen, b_s in sorted(lt_base["by_scenario"].items()):
-        c_s = lt_cand["by_scenario"].get(scen, {})
-        if c_s.get("recall_at_k", 0.0) + 1e-9 < b_s.get("recall_at_k", 0.0):
-            regressions.append(f"lokalbot-trust-v1 {scen} R@3 regressed")
-        if c_s.get("leaks", 0) > b_s.get("leaks", 0):
-            regressions.append(f"lokalbot-trust-v1 {scen} leaks regressed")
-    if upstream is not None:
-        up_base = upstream["conditions"]["baseline"]
-        up_cand = upstream["conditions"]["fixes_plus_repeatmem_rrf"]
-        if up_cand["overall_recall_at_k_ci"]["mean"] + 1e-9 < up_base["overall_recall_at_k_ci"]["mean"]:
-            regressions.append("upstream_team_seed_0 overall R@3 regressed")
-        for scen, b_s in sorted(up_base["by_scenario"].items()):
-            c_s = up_cand["by_scenario"].get(scen, {})
-            if c_s.get("recall_at_k", 0.0) + 1e-9 < b_s.get("recall_at_k", 0.0):
-                regressions.append(f"upstream_team_seed_0 {scen} R@3 regressed")
-            if scen == "provenance" and c_s.get("gold_beats_all_neg", 0) < b_s.get("gold_beats_all_neg", 0):
-                regressions.append("upstream_team_seed_0 provenance ordering regressed")
-    gp_base_c = gbrain_pairs["before_delete"]["baseline"]["current"]
-    gp_cand_c = gbrain_pairs["before_delete"]["fixes_plus_repeatmem_rrf"]["current"]
-    if gp_cand_c["newer_in_top3"] < gp_base_c["newer_in_top3"]:
-        regressions.append("GBrain pairs newer_in_top3 regressed")
-    if gp_cand_c["newer_beats_older"] < gp_base_c["newer_beats_older"]:
-        regressions.append("GBrain pairs newer_beats_older regressed")
-    gf_base_edit = gbrain_facts["baseline_select_context"]["edit"]
-    gf_cand_edit = gbrain_facts["candidate_select_context_v2"]["edit"]
-    if gf_cand_edit["current_in_budget"] < gf_base_edit["current_in_budget"]:
-        regressions.append("GBrain facts edit current_in_budget regressed")
-    if gbrain_facts["learned_retraction_leaks"] > 0:
-        regressions.append("GBrain learned Personal Context retraction leaked")
-    if commitments["conditions"]["fixes_plus_repeatmem_rrf"]["trap_leaks"] > 0:
-        regressions.append("RepeatMem commitment trap leaked")
-
-    passed = (
-        gain_rrf_fix_k5 >= 10.0
-        and access_toctou["safety_pass"]
-        and len(regressions) == 0
-    )
-
-    notes = []
-    if regressions:
-        notes.extend(regressions)
-    else:
-        notes.append("Zero regressions observed across access boundaries, deletion checks, freshness, or context fact coverage.")
-    notes.append(
-        f"Baseline + RepeatMem RRF alone lifted top-5 full coverage by {gain_rrf_base_k5:+.1f} pp; adding the Task 1 retrieval fixes (FTS5 possessive/punctuation cleanup, deterministic timestamp tie-breaking, and natural-language temporal scoping) lifted top-5 full coverage by {gain_rrf_fix_k5:+.1f} pp."
-    )
-    notes.append(
-        "Every one of the 120 held-out commitment queries requires between 2 and 5 permitted meetings, making 100% full coverage achievable within the fixed top-5 context budget."
-    )
-    notes.append(
-        "Equal-weight 1:1 RRF still trails repeatmem_index_only on participant_user_commitments and project_user_commitments because lexical and semantic lanes score same-participant and same-project distractor meetings highly. Conversely, repeatmem_index_only misses unstructured topical queries (0.000 on paraphrase/rephrase and 2/20 on GBrain pairs), confirming that hybrid fusion is needed and that production adoption should treat explicit action_owner and exclusion constraints as pre-filters or higher-priority lanes."
-    )
-
-    recommendation = (
-        "Adopt the RepeatMem SQLite index (project, participant, date, action_owner with permission and tombstone checks before ranking) alongside the FTS5 token cleanup, deterministic timestamp tie-breaking in rrf_fuse, natural-language as_of date scoping, and Personal Context v2 selection behind a cross-platform implementation PR, then carry this exact retrieval configuration into Task 3 (TraceBench)."
-        if passed
-        else "Keep production defaults unchanged until the remaining regressions or adoption-target gap listed above are closed."
-    )
-
     results = {
         "meta": {
             "commit": args.commit,
@@ -815,16 +890,9 @@ def main() -> None:
         "lokalbot_trust_v1": lokalbot_trust,
         "upstream_team_seed_0": upstream,
         "access_and_toctou": access_toctou,
-        "adoption_verdict": {
-            "passed": passed,
-            "gain_baseline_plus_repeatmem_k5_pp": gain_rrf_base_k5,
-            "gain_fixes_plus_repeatmem_k5_pp": gain_rrf_fix_k5,
-            "safety_pass": access_toctou["safety_pass"],
-            "regressions": regressions,
-            "regressions_count": len(regressions),
-            "notes": notes,
-            "recommendation": recommendation,
-        },
+        "adoption_verdict": adoption_verdict(
+            commitments, gbrain_pairs, gbrain_facts, lokalbot_trust, upstream, access_toctou,
+        ),
     }
 
     args.out.mkdir(parents=True, exist_ok=True)

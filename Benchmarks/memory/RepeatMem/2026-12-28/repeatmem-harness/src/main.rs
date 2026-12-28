@@ -1,6 +1,8 @@
 mod access_toctou;
 mod repeatmem;
 mod retrieval;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -93,9 +95,7 @@ impl RetrievalCondition {
 struct RetrievalOutput {
     ranked_ids: Vec<(Uuid, f64)>,
     evidence: Vec<Value>,
-    context_text: String,
-    context_text_k4: String,
-    context_text_k5: String,
+    context: Vec<(String, String)>,
     ms: f64,
     injected_tokens: usize,
     injected_chars: usize,
@@ -340,15 +340,11 @@ fn run_retrieval(
     let ms = started.elapsed().as_secs_f64() * 1000.0;
 
     let mut evidence = Vec::new();
-    let mut context_parts = Vec::new();
-    let mut context_parts_k4 = Vec::new();
-    let mut context_parts_k5 = Vec::new();
+    let mut context = Vec::new();
     let mut injected_tokens = 0usize;
     let mut injected_chars = 0usize;
-    let mut chars_k4 = 0usize;
-    let mut chars_k5 = 0usize;
 
-    for (rank_idx, (id, _)) in ranked_ids.iter().take(evidence_top_k).enumerate() {
+    for (id, _) in ranked_ids.iter().take(evidence_top_k) {
         let source_id = source_id_by_uuid
             .get(id)
             .cloned()
@@ -422,27 +418,19 @@ fn run_retrieval(
             }
         }
         let block_chars = block.chars().count();
-        if rank_idx < 4 && chars_k4 + block_chars <= CONTEXT_CHAR_BUDGET {
-            chars_k4 += block_chars;
-            context_parts_k4.push(block.clone());
-        }
-        if rank_idx < 5 && chars_k5 + block_chars <= CONTEXT_CHAR_BUDGET {
-            chars_k5 += block_chars;
-            context_parts_k5.push(block.clone());
-        }
         if injected_chars + block_chars <= CONTEXT_CHAR_BUDGET {
             injected_tokens += approx_tokens(&block);
             injected_chars += block_chars;
-            context_parts.push(block);
+        } else {
+            block.clear();
         }
+        context.push((source_id, block));
     }
 
     Ok(RetrievalOutput {
         ranked_ids,
         evidence,
-        context_text: context_parts.join("\n"),
-        context_text_k4: context_parts_k4.join("\n"),
-        context_text_k5: context_parts_k5.join("\n"),
+        context,
         ms,
         injected_tokens,
         injected_chars,
@@ -520,6 +508,22 @@ struct CommitmentQuery {
     question: String,
     required_source_ids: Vec<String>,
     required_facts: Vec<String>,
+}
+
+impl CommitmentQuery {
+    fn facts_covered(&self, context: &[(String, String)], k: usize) -> usize {
+        assert_eq!(self.required_source_ids.len(), self.required_facts.len());
+        self.required_source_ids
+            .iter()
+            .zip(&self.required_facts)
+            .filter(|(source, fact)| {
+                context
+                    .iter()
+                    .take(k)
+                    .any(|(id, text)| id == *source && text.contains(fact.as_str()))
+            })
+            .count()
+    }
 }
 
 #[derive(Deserialize)]
@@ -722,21 +726,9 @@ fn cmd_commitments(args: &[String]) -> Result<()> {
                 .map(|(id, _)| source_id_by_uuid[id].clone())
                 .collect();
 
-            let facts_hit_k4 = q
-                .required_facts
-                .iter()
-                .filter(|f| out.context_text_k4.contains(f.as_str()))
-                .count();
-            let facts_hit_k5 = q
-                .required_facts
-                .iter()
-                .filter(|f| out.context_text_k5.contains(f.as_str()))
-                .count();
-            let facts_hit_k8 = q
-                .required_facts
-                .iter()
-                .filter(|f| out.context_text.contains(f.as_str()))
-                .count();
+            let facts_hit_k4 = q.facts_covered(&out.context, 4);
+            let facts_hit_k5 = q.facts_covered(&out.context, 5);
+            let facts_hit_k8 = q.facts_covered(&out.context, 8);
 
             query_rows.push(json!({
                 "question_id": q.question_id,
@@ -782,7 +774,10 @@ fn cmd_commitments(args: &[String]) -> Result<()> {
                 .map(|(id, _)| source_id_by_uuid[id].clone())
                 .collect();
             let leaked = returned.iter().any(|id| id == &trap.forbidden_source_id)
-                || out.context_text.contains(&trap.forbidden_token);
+                || out
+                    .context
+                    .iter()
+                    .any(|(_, text)| text.contains(&trap.forbidden_token));
             trap_rows.push(json!({
                 "question_id": trap.question_id,
                 "trap_kind": trap.trap_kind,

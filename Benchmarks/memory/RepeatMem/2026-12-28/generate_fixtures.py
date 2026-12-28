@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Generate deterministic fixtures for Task 2 (RepeatMem cross-meeting retrieval)
-and the Task 1 (Cognoscenti memory-trust) rerun.
-
-All fixtures are public (QMSum, Achiral-AI/cognoscenti) or synthetic with pinned seeds.
-No LLM is used.
-"""
 
 from __future__ import annotations
 
@@ -450,15 +444,12 @@ def make_commitment_suite(out_dir: Path, qmsum_dir: Path | None, seed: int = 202
             return any(a["is_for_user"] for a in m["action_items"])
         return any((not a["is_for_user"]) and a["owner"] == owner for a in m["action_items"])
 
-    def owner_facts(ms: list[dict], owner: str) -> list[str]:
-        facts = []
-        for m in ms:
-            for a in m["action_items"]:
-                if owner == "me" and a["is_for_user"]:
-                    facts.append(a["fact_token"])
-                elif owner != "me" and (not a["is_for_user"]) and a["owner"] == owner:
-                    facts.append(a["fact_token"])
-        return facts
+    def owner_fact(meeting: dict, owner: str) -> str:
+        actions = meeting["action_items"]
+        matches = [a["fact_token"] for a in actions if ("me" if a["is_for_user"] else a["owner"]) == owner]
+        if len(matches) != 1 or sum(a["fact_token"] == matches[0] for a in actions) != 1:
+            raise ValueError(f"Expected one distinct commitment for {owner} in {meeting['source_id']}")
+        return matches[0]
 
     queries: list[dict] = []
     qid = 0
@@ -473,13 +464,12 @@ def make_commitment_suite(out_dir: Path, qmsum_dir: Path | None, seed: int = 202
             "category": category,
             "question": text,
             "required_source_ids": required_ids,
-            "required_facts": owner_facts(matched, owner),
+            "required_facts": [owner_fact(m, owner) for m in matched],
             "expected_count": len(required_ids),
             "meta": notes or {},
         })
         qid += 1
 
-    # 1. project_user_commitments (20 queries across projects and quarters, incl. possessives)
     for project, _ in PROJECTS:
         ms_all = permitted_matching(lambda m, p=project: m["project"] == p and has_owner(m, "me"))
         add_query("project_user_commitments", f"List every commitment I made for {project} across my meetings.", ms_all, "me", {"project": project})
@@ -493,7 +483,6 @@ def make_commitment_suite(out_dir: Path, qmsum_dir: Path | None, seed: int = 202
     queries_cat1 = [q for q in queries if q["category"] == "project_user_commitments"]
     assert len(queries_cat1) == 20, f"expected 20 project_user_commitments, got {len(queries_cat1)}"
 
-    # 2. participant_user_commitments (20 queries)
     cat2_count = 0
     for person in PARTICIPANTS:
         ms_all = permitted_matching(lambda m, pe=person: pe in m["participants"] and has_owner(m, "me"))
@@ -505,7 +494,6 @@ def make_commitment_suite(out_dir: Path, qmsum_dir: Path | None, seed: int = 202
             cat2_count += 1
     assert cat2_count == 20, f"expected 20 participant_user_commitments, got {cat2_count}"
 
-    # 3. date_window_user_commitments (20 queries: month, project+Q1, participant+Q1)
     cat3_count = 0
     for month in (1, 2, 3, 4, 5):
         mname = MONTH_NAMES[month]
@@ -528,7 +516,6 @@ def make_commitment_suite(out_dir: Path, qmsum_dir: Path | None, seed: int = 202
             cat3_count += 1
     assert cat3_count == 20, f"expected 20 date_window_user_commitments, got {cat3_count}"
 
-    # 4. other_owner_commitments (20 queries)
     cat4_count = 0
     for person in PARTICIPANTS:
         ms_o = permitted_matching(lambda m, pe=person: has_owner(m, pe))
@@ -540,7 +527,6 @@ def make_commitment_suite(out_dir: Path, qmsum_dir: Path | None, seed: int = 202
             cat4_count += 1
     assert cat4_count == 20, f"expected 20 other_owner_commitments, got {cat4_count}"
 
-    # 5. boolean_exclusion (20 queries using "excluding" / "not")
     cat5_count = 0
     for month in (1, 2, 3, 4, 5):
         mname = MONTH_NAMES[month]
@@ -584,7 +570,6 @@ def make_commitment_suite(out_dir: Path, qmsum_dir: Path | None, seed: int = 202
                 cat5_count += 1
     assert cat5_count == 20, f"expected 20 boolean_exclusion, got {cat5_count}"
 
-    # 6. multi_project_union (20 queries using "or" / "and" across two projects)
     project_pairs = []
     names = [p[0] for p in PROJECTS]
     for i in range(len(names)):

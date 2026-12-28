@@ -30,6 +30,25 @@ if [[ -z "$WORK" || -z "$OUT" ]]; then
   exit 2
 fi
 
+if [[ -n "$LLAMA_SERVER" || -n "$MODEL" ]]; then
+  if [[ ! -x "$LLAMA_SERVER" || ! -f "$MODEL" ]] || ! command -v lsof >/dev/null; then
+    echo "Embedding runs require an executable llama-server, a model file and lsof." >&2
+    exit 2
+  fi
+  python3 - "$EMBED_PORT" <<'PYTHON'
+import socket
+import sys
+port = int(sys.argv[1])
+if not 1 <= port <= 65535:
+    sys.exit("Invalid embedding port")
+with socket.socket() as sock:
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError as error:
+        sys.exit(f"Embedding port {port} unavailable ({error})")
+PYTHON
+fi
+
 mkdir -p "$WORK/raw" "$OUT"
 
 GEN_ARGS=(--out "$WORK")
@@ -37,7 +56,7 @@ GEN_ARGS=(--out "$WORK")
 [[ -n "$COGNOSCENTI_REPO" ]] && GEN_ARGS+=(--cognoscenti-repo "$COGNOSCENTI_REPO")
 python3 "$HERE/generate_fixtures.py" "${GEN_ARGS[@]}"
 
-cargo build --release --manifest-path "$HERE/repeatmem-harness/Cargo.toml"
+cargo build --locked --release --manifest-path "$HERE/repeatmem-harness/Cargo.toml"
 TARGET_DIR="${CARGO_TARGET_DIR:-$HERE/repeatmem-harness/target}"
 BIN="$TARGET_DIR/release/lokalbot-repeatmem-bench"
 
@@ -60,7 +79,7 @@ if [[ -n "$LLAMA_SERVER" && -n "$MODEL" ]]; then
   EMBED_MODEL_SHA="$(sha256sum "$MODEL" 2>/dev/null | awk '{print $1}' || shasum -a 256 "$MODEL" | awk '{print $1}')"
   LLAMA_VER="$("$LLAMA_SERVER" --version 2>&1 | head -n 1 || echo unknown)"
   "$LLAMA_SERVER" \
-    -m "$MODEL" \
+    -m "$MODEL" --alias "$EMBED_MODEL_NAME" \
     --embeddings \
     --host 127.0.0.1 \
     --port "$EMBED_PORT" \
@@ -70,7 +89,12 @@ if [[ -n "$LLAMA_SERVER" && -n "$MODEL" ]]; then
 
   READY=0
   for _ in $(seq 1 90); do
-    if curl -fsS "http://127.0.0.1:${EMBED_PORT}/health" >/dev/null 2>&1; then
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    if lsof -nP -a -p "$SERVER_PID" -iTCP:"$EMBED_PORT" -sTCP:LISTEN -t >/dev/null &&
+      curl --noproxy '*' --max-time 3 -fsS "http://127.0.0.1:$EMBED_PORT/health" >/dev/null 2>&1 &&
+      curl --noproxy '*' --max-time 3 -fsS "http://127.0.0.1:$EMBED_PORT/v1/models" |
+        python3 -c 'import sys, json; sys.exit(not any(m["id"] == sys.argv[1] for m in json.load(sys.stdin)["data"]))' "$EMBED_MODEL_NAME" &&
+      kill -0 "$SERVER_PID" 2>/dev/null; then
       READY=1
       break
     fi
@@ -103,7 +127,7 @@ RUSTC_VER="$(rustc --version 2>/dev/null || echo unknown)"
 CMD_STR="bash Benchmarks/memory/RepeatMem/2026-12-28/run.sh --work $WORK --out $OUT"
 [[ -n "$QMSUM" ]] && CMD_STR+=" --qmsum $QMSUM"
 [[ -n "$COGNOSCENTI_REPO" ]] && CMD_STR+=" --cognoscenti-repo $COGNOSCENTI_REPO"
-[[ -n "$LLAMA_SERVER" ]] && CMD_STR+=" --llama-server $LLAMA_SERVER --model $MODEL"
+[[ -n "$LLAMA_SERVER" ]] && CMD_STR+=" --llama-server $LLAMA_SERVER --model $MODEL --embed-port $EMBED_PORT"
 
 python3 "$HERE/score.py" \
   --work "$WORK" \

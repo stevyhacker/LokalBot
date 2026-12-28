@@ -81,12 +81,16 @@ pub fn search_cleaned(
     let Some(match_expr) = cleaned_fts_query(raw_query, mode) else {
         return Ok(Vec::new());
     };
-    let fetch_limit = (limit * 4).max(40) as i64;
+    if limit == 0 || allowed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let scope = serde_json::to_string(&allowed.iter().map(ids::uuid_upper).collect::<Vec<_>>())?;
     let rows = library.with_db(|db| {
         let mut stmt = db.prepare(
             "SELECT meeting_id, kind, start, speaker, snippet(docs, 0, '«', '»', '…', 14), text, bm25(docs)
              FROM docs
              WHERE docs MATCH ?1
+               AND meeting_id IN (SELECT value FROM json_each(?3))
                AND NOT EXISTS (
                    SELECT 1 FROM deleted_meetings AS deleted
                    WHERE deleted.meeting_id = docs.meeting_id
@@ -94,7 +98,7 @@ pub fn search_cleaned(
              ORDER BY bm25(docs)
              LIMIT ?2",
         )?;
-        let mapped = stmt.query_map(rusqlite::params![match_expr, fetch_limit], |row| {
+        let mapped = stmt.query_map(rusqlite::params![match_expr, i64::try_from(limit)?, scope], |row| {
             let mid: String = row.get(0)?;
             let kind_str: String = row.get(1)?;
             let start: Option<f64> = row.get(2)?;
@@ -105,13 +109,11 @@ pub fn search_cleaned(
             Ok((mid, kind_str, start, speaker, snippet, text, rank))
         })?;
         let mut out = Vec::new();
-        for item in mapped.flatten() {
+        for item in mapped {
+            let item = item?;
             let Ok(uuid) = Uuid::parse_str(&item.0) else {
                 continue;
             };
-            if !allowed.contains(&uuid) {
-                continue;
-            }
             let kind = match item.1.as_str() {
                 "title" => DocKind::Title,
                 "segment" => DocKind::Segment,
@@ -129,9 +131,6 @@ pub fn search_cleaned(
                 text: item.5,
                 rank: item.6,
             });
-            if out.len() >= limit {
-                break;
-            }
         }
         Ok(out)
     })?;
