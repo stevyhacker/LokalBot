@@ -111,6 +111,7 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
             ".github/workflows/release.yml",
             ".github/workflows/lint.yml",
             ".github/workflows/windows-sign.yml",
+            ".github/workflows/microsoft-store.yml",
             ".github/workflows/mcp-registry.yml",
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
