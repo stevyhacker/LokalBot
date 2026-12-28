@@ -95,6 +95,8 @@ claude mcp add lokalbot -- lokalbot-cli mcp
 
 **Codex:** `codex plugin marketplace add stevyhacker/lokalbot --sparse .agents/plugins --sparse Distribution/openai-plugin`, then `codex plugin add lokalbot@lokalbot`. See the [ChatGPT and Codex plugin](Distribution/openai-plugin/README.md).
 
+**Hermes Agent:** [Install the plugin](https://www.lokalbot.com/hermes) and run `/lokalbot demo` for a synthetic API decision with timestamps. Use `/lokalbot setup` to search your meetings, read one summary or check your open commitments. [Source and permissions](Distribution/hermes-plugin/README.md).
+
 Access is off by default: you turn it on in LokalBot and choose what agents may read. External clients may send results to their own model providers.
 
 **Ready to act on a meeting?** Open any action item in Claude Code or Codex, and the prompt is already typed in with the task and where it came from, for you to review and send.
