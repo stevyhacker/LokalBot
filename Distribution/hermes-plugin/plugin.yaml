@@ -1,0 +1,8 @@
+name: lokalbot
+version: "0.1.0"
+description: Find decisions in local meeting notes, cite the moment, and check your open commitments.
+requires_hermes: ">=1.1.0"
+provides_tools:
+  - lokalbot_meeting_summary
+  - lokalbot_my_actions
+  - lokalbot_search_meetings

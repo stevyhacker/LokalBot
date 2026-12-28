@@ -1,0 +1,68 @@
+name: Hermes plugin
+
+on:
+  pull_request:
+    paths:
+      - "Distribution/hermes-plugin/**"
+      - "Scripts/tests/test_hermes_plugin.py"
+      - "Scripts/release/prepare-hermes-catalog.py"
+      - "LokalBot/Resources/SampleMeeting/reference.*.md"
+      - ".github/workflows/hermes-plugin.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hermes-plugin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "1.1.0"
+            revision: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
+          - version: "1.1.2"
+            revision: d8778557d325ba4ad5c7da02ec9717c7e7b72e66
+    name: Hermes ${{ matrix.version }} with LokalBot 0.17.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Distribution/hermes-plugin
+            Scripts/tests
+            Scripts/release
+            LokalBot/Resources/SampleMeeting
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ matrix.revision }}
+          path: Local/hermes-agent
+          persist-credentials: false
+      - name: Install locked Hermes runtime
+        working-directory: Local/hermes-agent
+        run: |
+          python3 -m pip install --user uv
+          python3 -m uv sync --frozen --no-dev --python 3.12
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Extract pinned Linux CLI
+        run: |
+          curl -fsSL https://github.com/stevyhacker/LokalBot/releases/download/v0.17.0/LokalBot-0.17.0-linux-x86_64.tar.gz -o Local/linux.tar.gz
+          echo "0d371baef18f77188fd98c59cb3d89e4f04db01373a667473531e330a0b9ee55  Local/linux.tar.gz" | sha256sum -c -
+          tar -xzf Local/linux.tar.gz -C Local --wildcards '*/lokalbot-cli'
+          echo "HERMES_TEST_CLI=$(find "$PWD/Local" -name lokalbot-cli -type f -print -quit)" >> "$GITHUB_ENV"
+      - name: Validate declarations and run offline tests
+        env:
+          HERMES_HOME: ${{ runner.temp }}/Hermes home
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          test -x "$HERMES_TEST_CLI"
+          python -c 'import hermes_sdk; print(hermes_sdk.API_VERSION)'
+          python -m unittest discover -s Scripts/tests -p test_hermes_plugin.py -v
+          hermes plugins manifest ./Distribution/hermes-plugin --check
+          hermes plugins validate ./Distribution/hermes-plugin --require-sdk --install-deps
