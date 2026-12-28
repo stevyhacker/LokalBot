@@ -2091,7 +2091,10 @@ final class AppState: ObservableObject {
             cachedMeetingRadar?.stop()
             cachedChat?.stop()
             await flushCotypingPersistence()
-            await meetingDeletion?.value
+            while let deletion = meetingDeletion {
+                await deletion.value
+                if meetingDeletion == deletion { meetingDeletion = nil }
+            }
             cachedSettingsControl?.stop()
             companionHost?.stop()
             agentInstaller.cancel()
@@ -3578,12 +3581,21 @@ final class AppState: ObservableObject {
     private var meetingDeletion: Task<Void, Never>?
 
     @discardableResult
-    func deleteMeetings(_ ids: Set<Meeting.ID>) -> Task<Void, Never> {
-        let candidates = (settlingMeetings + meetings).filter { ids.contains($0.id) }
-        recording.holdSettlements(forDeleting: ids)
+    func enqueueMeetingDeletion(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let previous = meetingDeletion
         let deletion = Task {
             await previous?.value
+            await operation()
+        }
+        meetingDeletion = deletion
+        return deletion
+    }
+
+    @discardableResult
+    func deleteMeetings(_ ids: Set<Meeting.ID>) -> Task<Void, Never> {
+        let candidates = (settlingMeetings + meetings).filter { ids.contains($0.id) }
+        recording.holdSettlements(forDeleting: ids)
+        return enqueueMeetingDeletion { [self] in
             var deletedIDs: Set<Meeting.ID> = []
             var deletedMeetings: [Meeting] = []
             for meeting in candidates {
@@ -3618,7 +3630,5 @@ final class AppState: ObservableObject {
             outcomeIndex.refresh(meetings: meetings)
             primaryEvidenceDidChange(for: deletedMeetings)
         }
-        meetingDeletion = deletion
-        return deletion
     }
 }

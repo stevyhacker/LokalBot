@@ -156,10 +156,27 @@ final class RecordingSaveFaultTests: XCTestCase {
         let app = AppState(storage: library.storage)
         app.pipeline.setCaptureActive(true)
 
+        let gate = AsyncStream<Void>.makeStream()
+        let blocked = expectation(description: "A prior deletion is still running")
+        app.enqueueMeetingDeletion {
+            blocked.fulfill()
+            for await _ in gate.stream {}
+        }
+        await fulfillment(of: [blocked], timeout: 5)
         app.recording.settle(library.meeting, process: true)
         app.deleteMeetings([library.meeting.id])
         XCTAssertTrue(app.prepareRecordingForTermination())
-        let finished = await app.prepareForTermination()
+        let earlyQuit = expectation(description: "Quit returned with the confirmed deletion blocked")
+        earlyQuit.isInverted = true
+        let quit = Task { @MainActor in
+            let finished = await app.prepareForTermination()
+            if FileManager.default.fileExists(atPath: library.folder.path) { earlyQuit.fulfill() }
+            return finished
+        }
+        await fulfillment(of: [earlyQuit], timeout: 0.5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.folder.path))
+        gate.continuation.finish()
+        let finished = await quit.value
 
         XCTAssertTrue(finished)
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.folder.path))
