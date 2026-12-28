@@ -607,8 +607,8 @@ static MODELS: [SpeechModel; 14] = [
         languages: &[],
         source: ModelSource::Sherpa(DownloadInfo {
             url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
-            sha256: "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
-            size: 349_886_476,
+            sha256: "554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c",
+            size: 349_894_751,
             archive_root: Some("kokoro-multi-lang-v1_0"),
         }),
         files: &[
@@ -807,6 +807,7 @@ fn earlier_archives(model: &SpeechModel) -> &'static [&'static str] {
         "sense-voice" => &["7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"],
         "gigaam-russian" => &["e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52"],
         SEGMENTATION_MODEL => &["24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"],
+        KOKORO_MODEL => &["60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4"],
         _ => &[],
     }
 }
@@ -1099,6 +1100,10 @@ mod tests {
             (
                 SEGMENTATION_MODEL,
                 "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+            ),
+            (
+                KOKORO_MODEL,
+                "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
             ),
         ] {
             let model = find(id).unwrap();
