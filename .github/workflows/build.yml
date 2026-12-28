@@ -309,11 +309,21 @@ jobs:
       - name: Wait for the compiler cache and evidence
         wait-all:
 
+  pick-tests:
+    name: Pick a Mac for unit tests
+    needs: [build, pick]
+    if: ${{ !cancelled() && needs.build.result == 'success' && !inputs.products_only }}
+    uses: ./.github/workflows/pick-mac-runner.yml
+    with:
+      after_vm_build: ${{ contains(needs.pick.outputs.runner, 'self-hosted') }}
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
   tests:
     name: xcodebuild test (macOS)
-    needs: build
-    if: ${{ !inputs.products_only }}
-    runs-on: macos-26
+    needs: [build, pick-tests]
+    if: ${{ !cancelled() && needs.build.result == 'success' && !inputs.products_only }}
+    runs-on: ${{ fromJSON(needs.pick-tests.outputs.runner || '"macos-26"') }}
     timeout-minutes: 30
     outputs:
       workday: ${{ steps.workday.outcome }}

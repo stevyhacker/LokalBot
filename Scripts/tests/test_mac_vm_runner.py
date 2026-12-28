@@ -37,7 +37,7 @@ def steps(text):
 
 
 class PickerTests(unittest.TestCase):
-    def pick(self, runners=None, fails=False, **variables):
+    def pick(self, runners=None, fails=False, replacement=None, waits=0, **variables):
         script = (WORKFLOWS / 'pick-mac-runner.yml').read_text().split('        run: |\n', 1)[1]
         script = '\n'.join(line[10:] for line in script.splitlines())
         with tempfile.TemporaryDirectory() as folder:
@@ -47,10 +47,16 @@ class PickerTests(unittest.TestCase):
             gh.write_text('#!/bin/bash\n' + ('echo "HTTP 403" >&2; exit 1\n' if fails else
                                              f'shift 3; exec jq -c "$1" "{folder}/runners.json"\n'))
             gh.chmod(0o755)
+            sleep = folder / 'sleep'
+            sleep.write_text('#!/bin/bash\necho "$1" >> waits\ncp replacement.json runners.json\n')
+            sleep.chmod(0o755)
+            (folder / 'replacement.json').write_text(json.dumps(dict(runners=replacement or [])))
             environment = dict(os.environ, PATH=f'{folder}:{os.environ["PATH"]}', GITHUB_REPOSITORY='owner/repository',
                                GITHUB_OUTPUT=str(folder / 'output'), GITHUB_STEP_SUMMARY=str(folder / 'summary'),
-                               GH_TOKEN='token', FROM_FORK='false', SWITCH='') | variables
-            subprocess.run(['bash', '-e', '-c', script], check=True, capture_output=True, env=environment)
+                               GH_TOKEN='token', FROM_FORK='false', SWITCH='', AFTER_VM_BUILD='false') | variables
+            subprocess.run(['bash', '-e', '-c', script], check=True, capture_output=True, env=environment, cwd=folder, timeout=10)
+            delays = (folder / 'waits').read_text().splitlines() if (folder / 'waits').exists() else []
+            self.assertEqual(delays, ['15'] * waits)
             return (folder / 'output').read_text().strip().removeprefix('runner=')
 
     def runner(self, status='online', busy=False, label='lokalbot-mac'):
@@ -58,6 +64,16 @@ class PickerTests(unittest.TestCase):
 
     def test_an_idle_vm_gets_the_job(self):
         self.assertEqual(self.pick([self.runner()]), OWN)
+
+    def test_only_a_vm_build_gives_the_replacement_time_to_register(self):
+        self.assertEqual(self.pick(replacement=[self.runner()]), HOSTED)
+        self.assertEqual(self.pick(AFTER_VM_BUILD='true', replacement=[self.runner()], waits=1), OWN)
+        self.assertEqual(self.pick([], AFTER_VM_BUILD='true', waits=6), HOSTED)
+        self.assertEqual(self.pick([self.runner()], AFTER_VM_BUILD='true'), OWN)
+        self.assertEqual(self.pick(fails=True, AFTER_VM_BUILD='true'), HOSTED)
+        self.assertEqual(self.pick(AFTER_VM_BUILD='true', FROM_FORK='true'), HOSTED)
+        self.assertEqual(self.pick(AFTER_VM_BUILD='true', SWITCH='off'), HOSTED)
+        self.assertEqual(self.pick(AFTER_VM_BUILD='true', GH_TOKEN=''), HOSTED)
 
     def test_everything_else_goes_to_github(self):
         idle = [self.runner()]
@@ -72,20 +88,32 @@ class PickerTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    picked = [('build.yml', 'build'), ('companion-ios.yml', 'ios')]
+    picked = {('build.yml', 'build'): 'pick', ('build.yml', 'tests'): 'pick-tests', ('companion-ios.yml', 'ios'): 'pick'}
 
-    def test_only_the_two_jobs_without_secrets_can_reach_the_mac(self):
+    def test_only_the_three_jobs_without_secrets_can_reach_the_mac(self):
         users = {path.name for path in WORKFLOWS.glob('*.yml') if 'uses: ./.github/workflows/pick-mac-runner.yml' in path.read_text()}
         self.assertEqual(users, {workflow for workflow, _ in self.picked})
         for path in WORKFLOWS.glob('*.yml'):
             if path.name != 'pick-mac-runner.yml':
                 self.assertNotIn('lokalbot-mac', path.read_text(), path.name)
-        for workflow, name in self.picked:
+        for workflow in users:
+            routes = re.findall(r'^    runs-on: .*needs\.([\w-]+)\.outputs\.runner', (WORKFLOWS / workflow).read_text(), re.M)
+            self.assertCountEqual(routes, [picker for (path, _), picker in self.picked.items() if path == workflow])
+        for (workflow, name), picker in self.picked.items():
             text = job(workflow, name)
-            self.assertIn("runs-on: ${{ fromJSON(needs.pick.outputs.runner || '\"macos-26\"') }}", text)
+            self.assertIn("runs-on: ${{ fromJSON(needs." + picker + ".outputs.runner || '\"macos-26\"') }}", text)
+            self.assertIn("uses: ./.github/workflows/pick-mac-runner.yml", job(workflow, picker))
             self.assertNotIn('secrets.', text)
-            others = (WORKFLOWS / workflow).read_text().replace(text, '')
-            self.assertEqual(others.count('needs.pick.outputs.runner'), 0, workflow)
+
+    def test_unit_tests_recheck_availability_only_after_a_successful_build(self):
+        pick = job('build.yml', 'pick-tests')
+        self.assertIn('needs: [build, pick]', pick)
+        self.assertIn("after_vm_build: ${{ contains(needs.pick.outputs.runner, 'self-hosted') }}", pick)
+        self.assertIn('RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}', pick)
+        tests = job('build.yml', 'tests')
+        self.assertIn('needs: [build, pick-tests]', tests)
+        for gate in (pick, tests):
+            self.assertIn("if: ${{ !cancelled() && needs.build.result == 'success' && !inputs.products_only }}", gate)
 
     def test_a_failed_pick_does_not_skip_a_required_check(self):
         self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.relevant == 'true' }}", job('build.yml', 'build'))
@@ -137,7 +165,8 @@ class WorkflowTests(unittest.TestCase):
 class PinTests(unittest.TestCase):
     def test_pins_match_the_workflows(self):
         self.assertRegex(mac_vm.IMAGE, r'@sha256:[0-9a-f]{64}$')
-        self.assertIn(f'xcode-version: "{mac_vm.PINS["XCODE_VERSION"]}"', job('build.yml', 'build'))
+        for workflow, name in WorkflowTests.picked:
+            self.assertIn(f'xcode-version: "{mac_vm.PINS["XCODE_VERSION"]}"', job(workflow, name))
         action = (ROOT / '.github/actions/lokalbot-sync/action.yml').read_text()
         self.assertIn(mac_vm.PINS['RUSTUP_SHA256'], action)
         self.assertIn(f'rustup/archive/{mac_vm.PINS["RUSTUP_VERSION"]}/', action)
