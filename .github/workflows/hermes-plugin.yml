@@ -5,6 +5,8 @@ on:
     paths:
       - "Distribution/hermes-plugin/**"
       - "Scripts/tests/test_hermes_plugin.py"
+      - "Scripts/test/hermes-guide.py"
+      - "Website/public/hermes.html"
       - "Scripts/release/prepare-hermes-catalog.py"
       - "LokalBot/Resources/SampleMeeting/reference.*.md"
       - ".github/workflows/hermes-plugin.yml"
@@ -37,6 +39,9 @@ jobs:
             Distribution/hermes-plugin
             Scripts/tests
             Scripts/release
+            Scripts/test
+            Website/generator
+            Website/public
             LokalBot/Resources/SampleMeeting
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -66,3 +71,27 @@ jobs:
           python -m unittest discover -s Scripts/tests -p test_hermes_plugin.py -v
           hermes plugins manifest ./Distribution/hermes-plugin --check
           hermes plugins validate ./Distribution/hermes-plugin --require-sdk --install-deps
+      - name: Check the offline catalog draft against the upstream schema
+        run: |
+          python Scripts/release/prepare-hermes-catalog.py "$(git rev-parse HEAD)" --tested-platform linux
+          python Local/hermes-agent/scripts/validate_plugin_catalog.py Local/hermes/plugin-catalog/lokalbot.yaml
+      - name: Smoke test the guide's pinned Git installation
+        if: matrix.version == '1.1.2'
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          pin=$(python -c 'import sys; sys.path.insert(0, "Website/generator"); from guide_pages import HERMES_PIN; print(HERMES_PIN)')
+          for mode in host in_process; do
+            export HERMES_HOME="$RUNNER_TEMP/Hermes test $mode"
+            mkdir -p "$HERMES_HOME"
+            printf 'plugins:\n  isolation: %s\n' "$mode" > "$HERMES_HOME/config.yaml"
+            hermes plugins install stevyhacker/LokalBot/Distribution/hermes-plugin --ref "$pin" --no-enable
+            hermes plugins enable lokalbot
+            hermes plugins show lokalbot
+            hermes plugins disable lokalbot
+            hermes plugins remove lokalbot
+            test ! -e "$HERMES_HOME/plugins/lokalbot"
+          done
+      - name: Check the guide in Chrome
+        if: matrix.version == '1.1.0'
+        run: ~/.local/bin/uv run --no-project --python 3.12 --with playwright==1.56.0 Scripts/test/hermes-guide.py
