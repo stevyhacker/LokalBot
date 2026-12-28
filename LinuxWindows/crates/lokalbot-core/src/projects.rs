@@ -706,11 +706,61 @@ struct ParsedDayDigest {
     digest: DayDigest,
 }
 
+struct AttributedBlock {
+    block: ActivityBlock,
+    shares: Vec<(String, f64)>,
+}
+
+fn attributed_blocks(
+    activity: &[ActivityBlock],
+    attribution: &Attribution,
+    window_start: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Vec<AttributedBlock> {
+    let clipped: Vec<ActivityBlock> = activity
+        .iter()
+        .filter(|b| {
+            b.end > window_start && b.start < now && !crate::timeline::is_system_app(&b.app)
+        })
+        .map(|b| ActivityBlock {
+            id: b.id,
+            app: b.app.clone(),
+            title: b.title.clone(),
+            start: b.start.max(window_start),
+            end: b.end.min(now),
+        })
+        .filter(|b| b.end > b.start)
+        .collect();
+    let shares = if attribution.is_empty() {
+        vec![Vec::new(); clipped.len()]
+    } else {
+        attribution.shares_of(&clipped.iter().collect::<Vec<_>>())
+    };
+    let mut keys: HashMap<String, String> = HashMap::new();
+    clipped
+        .into_iter()
+        .zip(shares)
+        .map(|(block, shares)| AttributedBlock {
+            block,
+            shares: shares
+                .into_iter()
+                .map(|share| {
+                    let key = keys
+                        .entry(share.project)
+                        .or_insert_with_key(|project| normalized(project));
+                    (key.clone(), share.seconds)
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 struct Context<'a> {
     texts: Vec<MeetingText<'a>>,
     threads: Vec<ActionThread>,
     projections: &'a [OutcomeProjection],
-    activity: Vec<ActivityBlock>,
+    activity: &'a [ActivityBlock],
+    attributed: std::cell::OnceCell<Vec<AttributedBlock>>,
     curation: &'a ProjectCuration,
     attribution: &'a Attribution,
     day_sessions: Vec<DaySessionEntry>,
@@ -722,6 +772,14 @@ struct Context<'a> {
     recent_work_start: DateTime<Utc>,
     now: DateTime<Utc>,
     today: NaiveDate,
+}
+
+impl Context<'_> {
+    fn attributed_activity(&self) -> &[AttributedBlock] {
+        self.attributed.get_or_init(|| {
+            attributed_blocks(self.activity, self.attribution, self.window_start, self.now)
+        })
+    }
 }
 
 fn summary_mentions(
@@ -855,29 +913,13 @@ fn profile(
     let project_key = normalized(&name);
     let mut per_day: BTreeMap<String, f64> = BTreeMap::new();
     let mut per_window: HashMap<(String, String), f64> = HashMap::new();
-    for block in context.activity.iter().filter(|b| {
-        b.end > context.window_start
-            && b.start < context.now
-            && !crate::timeline::is_system_app(&b.app)
-    }) {
-        let start = block.start.max(context.window_start);
-        let end = block.end.min(context.now);
-        if end <= start {
-            continue;
-        }
-        let clipped = ActivityBlock {
-            id: block.id,
-            app: block.app.clone(),
-            title: block.title.clone(),
-            start,
-            end,
-        };
+    for AttributedBlock { block, shares } in context.attributed_activity() {
+        let (start, end) = (block.start, block.end);
         let seconds = if !context.attribution.is_empty() {
-            let shares = context.attribution.shares(&clipped);
             let matched = shares
                 .iter()
-                .find(|s| normalized(&s.project) == project_key)
-                .map_or(0.0, |s| s.seconds);
+                .find(|(key, _)| key == &project_key)
+                .map_or(0.0, |(_, seconds)| *seconds);
             if matched > 0.0 {
                 matched
             } else if tracked_id.is_none()
@@ -1782,7 +1824,8 @@ pub fn build_people_and_projects_with_options(
         texts,
         threads,
         projections: &projections,
-        activity: activity.clone(),
+        activity: &activity,
+        attributed: Default::default(),
         curation: &project_curation,
         attribution: &attribution,
         day_sessions,
@@ -2429,7 +2472,8 @@ mod tests {
             texts: Vec::new(),
             threads: Vec::new(),
             projections: &[],
-            activity,
+            activity: &activity,
+            attributed: Default::default(),
             curation: &curation,
             attribution: &attribution,
             day_sessions: Vec::new(),
@@ -2685,6 +2729,88 @@ mod tests {
                 .iter()
                 .any(|p| p.name == "standalone-cli" && p.kind == ProjectKind::SuggestedWork)
         );
+    }
+
+    #[test]
+    fn one_build_shares_activity_and_burst_names_between_projects() {
+        use crate::coding_agents::{CodingAgentBurst, CodingAgentKind, attribution::linking_work};
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let start = crate::time::local_day_bounds(Local::now().date_naive()).0;
+        let names = ["atlas", "borealis", "cobalt", "dynamo", "ember"];
+        let blocks = 60;
+        for index in 0..blocks {
+            let at = start - chrono::Duration::minutes(40 * (index + 1));
+            let title = if index % 3 == 0 { "Cobalt plan" } else { "" };
+            let app = if index % 3 == 0 { "Firefox" } else { "claude" };
+            library
+                .append_activity(app, title, at, at + chrono::Duration::minutes(20))
+                .unwrap();
+        }
+        let bursts: Vec<CodingAgentBurst> = (0..40)
+            .map(|index| {
+                let at = start - chrono::Duration::hours(index + 1);
+                CodingAgentBurst {
+                    agent: CodingAgentKind::ClaudeCode,
+                    session_id: format!("session-{index}"),
+                    title: format!("Synthetic task {index}"),
+                    project: names[index as usize % names.len()].into(),
+                    branch: None,
+                    start: at,
+                    end: at + chrono::Duration::minutes(30),
+                    active_duration: 1800.0,
+                    prompts: vec!["Synthetic request".into()],
+                    prompt_count: 1,
+                    final_reply: None,
+                    changed_files: Vec::new(),
+                    changed_file_count: 0,
+                    actions: Vec::new(),
+                    pull_requests: Vec::new(),
+                    tool_call_count: 1,
+                }
+            })
+            .collect();
+        library.upsert_coding_agent_bursts(&bursts).unwrap();
+        let build = |tracked: &[&str]| {
+            library
+                .save_project_curation(&ProjectCuration {
+                    tracked: tracked
+                        .iter()
+                        .map(|name| TrackedProject {
+                            id: Uuid::new_v4(),
+                            name: (*name).into(),
+                            other_names: Vec::new(),
+                            created_at: start,
+                        })
+                        .collect(),
+                    ..Default::default()
+                })
+                .unwrap();
+            linking_work::take();
+            let projects = library.projects().unwrap();
+            (projects, linking_work::take())
+        };
+
+        let (_, one) = build(&["Atlas"]);
+        let (projects, five) = build(&["Atlas", "Borealis", "Cobalt", "Dynamo", "Ember"]);
+        assert_eq!(one, (2 * blocks as usize, names.len()));
+        assert_eq!(five, one, "more projects ask for no more work");
+        let tracked: Vec<&ProjectProfile> = projects.iter().filter(|p| p.is_tracked()).collect();
+        assert_eq!(tracked.len(), 5);
+        let attribution = Attribution::with_curation(&bursts, &library.project_curation().unwrap());
+        let activity = library
+            .activity_blocks(start - chrono::Duration::days(2), start)
+            .unwrap();
+        for project in tracked {
+            let expected: f64 = activity
+                .iter()
+                .flat_map(|block| attribution.shares(block))
+                .filter(|share| share.project == project.name)
+                .map(|share| share.seconds)
+                .sum();
+            assert!(expected > 0.0);
+            assert!((project.week_seconds - expected).abs() < 0.001);
+        }
     }
 
     #[test]

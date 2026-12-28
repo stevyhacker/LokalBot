@@ -45,14 +45,35 @@ enum CompanionAskCitations {
 }
 
 final class CompanionAnswerStream {
+    private static let markerPrefixes = ["[meeting:", "[meetings:", "[screen:", "[file:", "[note:"]
+
     private(set) var sent = ""
 
     func next(_ partial: String) -> String? {
-        let display = ChatCitationParser.extract(partial).display
-        guard display.count > sent.count, display.hasPrefix(sent) else { return nil }
-        let delta = String(display.dropFirst(sent.count))
+        let stripped = Self.withoutPartialMarker(partial)
+        let extracted = ChatCitationParser.extract(stripped).display
+        let display = Self.cleanedForStreaming(extracted)
+        let displayUTF8 = display.utf8
+        let sentUTF8 = sent.utf8
+        guard displayUTF8.count > sentUTF8.count, displayUTF8.starts(with: sentUTF8) else { return nil }
+        let startIndex = displayUTF8.index(displayUTF8.startIndex, offsetBy: sentUTF8.count)
+        let delta = String(decoding: displayUTF8[startIndex...], as: UTF8.self)
         sent = display
         return delta
+    }
+
+    private static func withoutPartialMarker(_ text: String) -> String {
+        guard let bracket = text.lastIndex(of: "[") else { return text }
+        let suffix = text[bracket...]
+        guard !suffix.contains("]") else { return text }
+        let writing = markerPrefixes.contains { $0.hasPrefix(suffix) || suffix.hasPrefix($0) }
+        return writing ? String(text[..<bracket]) : text
+    }
+
+    private static func cleanedForStreaming(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[ \t]+([.,;:!?])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"(?<=\S)[ \t]{2,}"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -66,8 +87,13 @@ final class CompanionAskResponder {
         var now: () -> Date = Date.init
     }
 
+    private struct ActiveTask {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
     private let dependencies: Dependencies
-    private var tasks: [String: Task<Void, Never>] = [:]
+    private var tasks: [String: ActiveTask] = [:]
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -98,9 +124,12 @@ final class CompanionAskResponder {
             return
         }
         let now = dependencies.now()
-        let meetingIDs = Set(dependencies.meetings()
-            .filter { CompanionLibrary.isShared($0, history: sharing.history, now: now, calendar: .current) }
-            .map(\.id))
+        let includeMeetings = scopes.contains(.meetings)
+        let meetingIDs: Set<UUID> = includeMeetings
+            ? Set(dependencies.meetings()
+                .filter { CompanionLibrary.isShared($0, history: sharing.history, now: now, calendar: .current) }
+                .map(\.id))
+            : []
         let historyIsLimited = sharing.history != .all
         let meetingScope = historyIsLimited
             ? "meetings from the \(sharing.history.displayName.lowercased()), "
@@ -109,7 +138,7 @@ final class CompanionAskResponder {
         let activityNotBefore = sharing.history.startOfWindow(now: now)
         var focus: [String] = []
         if let raw = request.scope?.meetingId {
-            guard let id = UUID(uuidString: raw), meetingIDs.contains(id),
+            guard includeMeetings, let id = UUID(uuidString: raw), meetingIDs.contains(id),
                   let meeting = dependencies.meetings().first(where: { $0.id == id }) else {
                 output.failed("That meeting is not shared with this device.")
                 return
@@ -132,9 +161,14 @@ final class CompanionAskResponder {
         let presentation = InferencePresentation(settings: settings)
         let engineLabel = settings.thinkModelDisplayName
         let dependencies = dependencies
-        tasks[request.requestId]?.cancel()
-        tasks[request.requestId] = Task { [weak self] in
-            defer { self?.tasks[request.requestId] = nil }
+        let tokenID = UUID()
+        tasks[request.requestId]?.task.cancel()
+        let task = Task { [weak self] in
+            defer {
+                if self?.tasks[request.requestId]?.id == tokenID {
+                    self?.tasks.removeValue(forKey: request.requestId)
+                }
+            }
             do {
                 let engine = try await dependencies.makeEngine()
                 try Task.checkCancellation()
@@ -147,11 +181,14 @@ final class CompanionAskResponder {
                 agent.adaptLimits(to: engine)
                 let stream = CompanionAnswerStream()
                 let answer = try await agent.respond(history: history, latest: request.question) { event in
-                    guard case .answerPartial(let text) = event, let delta = stream.next(text) else { return }
+                    guard !Task.isCancelled, case .answerPartial(let text) = event, let delta = stream.next(text) else {
+                        return
+                    }
                     output.delta(delta)
                 }
                 try Task.checkCancellation()
-                let mapped = CompanionAskCitations.map(answer, meetings: dependencies.meetings())
+                let sharedMeetings = dependencies.meetings().filter { meetingIDs.contains($0.id) }
+                let mapped = CompanionAskCitations.map(answer, meetings: sharedMeetings)
                 let result = CompanionAskResult(
                     requestId: request.requestId,
                     answer: mapped.answer,
@@ -167,10 +204,11 @@ final class CompanionAskResponder {
                 output.failed(ChatViewModel.friendlyFailureMessage(for: error))
             }
         }
+        tasks[request.requestId] = ActiveTask(id: tokenID, task: task)
     }
 
     func cancelAll() {
-        for task in tasks.values { task.cancel() }
+        for entry in tasks.values { entry.task.cancel() }
         tasks = [:]
     }
 }

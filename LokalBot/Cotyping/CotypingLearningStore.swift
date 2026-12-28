@@ -332,6 +332,7 @@ actor EncryptedCotypingLearningPersistence: CotypingLearningPersisting {
 final class CotypingLearningStore: ObservableObject {
     private static let keychainAccount = "cotyping-learning-key"
     private static let fileName = "cotyping-learning.enc"
+    static let readPruneInterval: TimeInterval = 60 * 60
 
     @Published private(set) var exampleCount = 0
     @Published private(set) var isForgetting = false
@@ -343,6 +344,7 @@ final class CotypingLearningStore: ObservableObject {
     private var persistenceTask: Task<Void, Never>?
     private var revision = 0
     private var enqueuedRevision = 0
+    private var lastPrunedAt: Date?
     private(set) var learned: [CotypingLearnedExample] {
         didSet { exampleCount = learned.count }
     }
@@ -383,10 +385,9 @@ final class CotypingLearningStore: ObservableObject {
             isIntegratedTerminal: field.isIntegratedTerminal)
         var changed = false
         if surface != .terminal,
-           let cleanedAccepted = CotypingLearningRanker.acceptedText(rawText) {
-            let beforeBooster = booster.snapshot
-            booster.record(precedingText: field.precedingText, acceptedText: cleanedAccepted, now: now())
-            if booster.snapshot != beforeBooster { changed = true }
+           let cleanedAccepted = CotypingLearningRanker.acceptedText(rawText),
+           booster.record(precedingText: field.precedingText, acceptedText: cleanedAccepted, now: now()) {
+            changed = true
         }
         if CotypingLearningRanker.canLearn(from: field),
            let acceptedText = CotypingLearningRanker.acceptedText(rawText) {
@@ -418,12 +419,12 @@ final class CotypingLearningStore: ObservableObject {
     }
 
     func examples(for field: CotypingField, limit: Int) -> [String] {
-        pruneExpiredExamples()
+        pruneExpiredExamplesIfDue()
         return CotypingLearningRanker.rankedExamples(learned, for: field, limit: limit, now: now())
     }
 
     func logitBoosts(for precedingText: String, memoryText: String? = nil) -> [CotypingLogitBoost] {
-        pruneExpiredExamples()
+        pruneExpiredExamplesIfDue()
         let memoryVocab = CotypingPersonalizationBooster.memoryVocabulary(from: memoryText)
         return booster.logitBoosts(for: precedingText, memoryVocabulary: memoryVocab, now: now())
     }
@@ -437,6 +438,7 @@ final class CotypingLearningStore: ObservableObject {
         isForgetting = true
         learned = []
         booster.reset()
+        lastPrunedAt = nil
         revision &+= 1
         enqueuedRevision = revision
         let previous = persistenceTask
@@ -451,10 +453,22 @@ final class CotypingLearningStore: ObservableObject {
         try await deletion.value
     }
 
-    private func pruneExpiredExamples() {
-        let retained = learned.filter { CotypingLearningRanker.isRetained($0.example, now: now()) }
+    private func pruneExpiredExamplesIfDue() {
+        let current = now()
+        if let lastPrunedAt,
+           current >= lastPrunedAt,
+           current.timeIntervalSince(lastPrunedAt) < Self.readPruneInterval {
+            return
+        }
+        pruneExpiredExamples(at: current)
+    }
+
+    private func pruneExpiredExamples(at current: Date? = nil) {
+        let current = current ?? now()
+        lastPrunedAt = current
+        let retained = learned.filter { CotypingLearningRanker.isRetained($0.example, now: current) }
         let examplesChanged = retained.count != learned.count
-        let boosterChanged = booster.prune(now: now())
+        let boosterChanged = booster.prune(now: current)
         guard examplesChanged || boosterChanged else { return }
         learned = retained
         revision &+= 1

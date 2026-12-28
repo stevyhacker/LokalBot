@@ -268,7 +268,7 @@ impl Gate {
         priority: Priority,
         wait: Wait<'_>,
     ) -> Result<Ticket<'_>, Blocked> {
-        if wait.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        if wait.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
             return Err(Blocked::Cancelled);
         }
         let mut state = self.state.lock();
@@ -283,6 +283,14 @@ impl Gate {
         loop {
             self.pump(&mut state, origin);
             if state.admitted.remove(&id) {
+                if wait.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                    let now = self.now();
+                    if let Some(queue) = state.queues.get_mut(origin) {
+                        queue.finish(id, false, None, now);
+                    }
+                    self.pump(&mut state, origin);
+                    return Err(Blocked::Cancelled);
+                }
                 return Ok(Ticket {
                     gate: self,
                     origin: origin.to_string(),
@@ -290,7 +298,7 @@ impl Gate {
                     finished: false,
                 });
             }
-            let gave_up = if wait.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            let gave_up = if wait.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
                 Some(Blocked::Cancelled)
             } else if wait.deadline.is_some_and(|d| Instant::now() >= d) {
                 Some(Blocked::TimedOut)
@@ -334,6 +342,10 @@ impl Gate {
                 },
             )
             .map_err(|_| AiError::Cancelled)?;
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            drop(ticket);
+            return Err(AiError::Cancelled.into());
+        }
         let result = operation();
         finish(ticket, &result);
         result
@@ -344,14 +356,36 @@ impl Gate {
         origin: &str,
         priority: Priority,
         purpose: &str,
+        operation: impl FnMut() -> Result<T>,
+    ) -> Result<T> {
+        self.replaying_cancellable(origin, priority, purpose, None, operation)
+    }
+
+    pub fn replaying_cancellable<T>(
+        &self,
+        origin: &str,
+        priority: Priority,
+        purpose: &str,
+        cancel: Option<&AtomicBool>,
         mut operation: impl FnMut() -> Result<T>,
     ) -> Result<T> {
         let attempts = maximum_attempts(priority);
         let mut attempt = 0;
         loop {
             let ticket = self
-                .acquire(origin, priority, Wait::default())
+                .acquire(
+                    origin,
+                    priority,
+                    Wait {
+                        cancel,
+                        deadline: None,
+                    },
+                )
                 .map_err(|_| AiError::Cancelled)?;
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                drop(ticket);
+                return Err(AiError::Cancelled.into());
+            }
             let result = operation();
             finish(ticket, &result);
             let error = match result {
@@ -370,10 +404,29 @@ impl Gate {
                 priority.label(),
                 attempt + 1,
             );
-            if !rate_limited {
-                (self.pause)(backoff(attempt - 1, retry_after, jitter()));
+            if !rate_limited
+                && self.sleep_cancellable(backoff(attempt - 1, retry_after, jitter()), cancel)
+            {
+                return Err(AiError::Cancelled.into());
             }
         }
+    }
+
+    fn sleep_cancellable(&self, delay: Duration, cancel: Option<&AtomicBool>) -> bool {
+        let Some(cancel) = cancel else {
+            (self.pause)(delay);
+            return false;
+        };
+        let mut remaining = delay;
+        while !remaining.is_zero() {
+            if cancel.load(Ordering::Acquire) {
+                return true;
+            }
+            let step = remaining.min(WAIT_TICK);
+            (self.pause)(step);
+            remaining = remaining.saturating_sub(step);
+        }
+        cancel.load(Ordering::Acquire)
     }
 }
 
@@ -669,5 +722,95 @@ mod tests {
         });
         assert_eq!(result.unwrap(), "done");
         assert!(started.elapsed() >= Duration::from_millis(900));
+    }
+
+    #[test]
+    fn replaying_cancellable_stops_during_backoff_and_cooldown() {
+        let gate = Gate::new(Limits::default(), std::thread::sleep);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let calls = AtomicU32::new(0);
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let result: Result<()> =
+            gate.replaying_cancellable("o", Priority::Pipeline, "test", Some(&cancel), || {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Err(status(503, Some(Duration::from_secs(30))))
+            });
+        let err = result.unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AiError>(),
+            Some(AiError::Cancelled)
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        let gate = Gate::new(Limits::default(), std::thread::sleep);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let calls = AtomicU32::new(0);
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let result: Result<()> =
+            gate.replaying_cancellable("o2", Priority::Pipeline, "test", Some(&cancel), || {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Err(status(429, Some(Duration::from_secs(30))))
+            });
+        let err = result.unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AiError>(),
+            Some(AiError::Cancelled)
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn replaying_cancellable_aborts_if_cancelled_while_queued_for_admission() {
+        let gate = Arc::new(Gate::new(
+            Limits {
+                maximum_concurrent: 1,
+                maximum_background: 1,
+            },
+            std::thread::sleep,
+        ));
+        let holder = gate
+            .acquire("o", Priority::Background, Wait::default())
+            .unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let calls = Arc::new(AtomicU32::new(0));
+        let gate_thread = gate.clone();
+        let cancel_thread = cancel.clone();
+        let calls_thread = calls.clone();
+        let handle = std::thread::spawn(move || {
+            gate_thread.replaying_cancellable(
+                "o",
+                Priority::Background,
+                "test",
+                Some(&cancel_thread),
+                || {
+                    calls_thread.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+        });
+        while gate.snapshot("o").1 == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cancel.store(true, Ordering::Release);
+        holder.finish(false, None);
+        let err = handle.join().unwrap().unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AiError>(),
+            Some(AiError::Cancelled)
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(gate.snapshot("o"), (0, 0));
     }
 }

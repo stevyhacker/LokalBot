@@ -316,6 +316,9 @@ final class AppState: ObservableObject {
                     agentSessions.remoteApprovalsDidChange()
                     shadow.remoteApprovalsDidChange()
                 }
+                if settings.openRouterDataPolicy != oldValue.openRouterDataPolicy {
+                    agentSessions.openRouterDataPolicyDidChange()
+                }
             }
         }
     }

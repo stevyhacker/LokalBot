@@ -90,6 +90,8 @@ jobs:
       # references that local package, so it must exist before generation.
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
+        with:
+          cache-package: "true"
 
       - name: Wait for XcodeGen and the kit tests
         wait: [xcodegen, kit]

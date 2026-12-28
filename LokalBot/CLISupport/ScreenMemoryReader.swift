@@ -703,10 +703,16 @@ struct SQLiteScreenMemoryReader: ScreenMemoryReading {
         -> [ScreenMemorySavedMoment] {
         try withConnection { connection in
             guard try connection.tableExists("screen_bookmarks") else { return [] }
+            let indexedText = try connection.tableExists("ocr_metadata") ? """
+                (SELECT o.text FROM ocr_metadata m CROSS JOIN ocr_fts o ON o.rowid = m.rowid
+                 WHERE m.snapshot_id = s.id AND CAST(o.snapshot_id AS INTEGER) = m.snapshot_id
+                 ORDER BY m.rowid LIMIT 1)
+                """ : "NULL"
             return try connection.query("""
                 SELECT b.snapshot_id, s.ts, s.app, s.window_title, s.capture_trigger,
                        b.note, b.created_at,
-                       COALESCE((SELECT o.text FROM ocr_fts o
+                       COALESCE(\(indexedText),
+                                (SELECT o.text FROM ocr_fts o
                                  WHERE CAST(o.snapshot_id AS INTEGER) = s.id
                                  ORDER BY o.rowid LIMIT 1), '')
                 FROM screen_bookmarks b

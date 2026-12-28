@@ -301,17 +301,35 @@ impl AgentModel {
 
     fn sync_settings(&mut self, data: &Entity<AppData>, cx: &mut Context<Self>) {
         let latest = data.read(cx).settings.clone();
-        let changed_reasoning = {
+        let (changed_reasoning, changed_approvals, changed_open_router_policy) = {
             let current = self.settings.read();
             if *current == latest {
                 return;
             }
-            current.effective_agent_reasoning_level() != latest.effective_agent_reasoning_level()
+            (
+                current.effective_agent_reasoning_level()
+                    != latest.effective_agent_reasoning_level(),
+                current.approved_remote_inference_origins
+                    != latest.approved_remote_inference_origins,
+                current.open_router_data_policy != latest.open_router_data_policy,
+            )
         };
         *self.settings.write() = latest;
-        if changed_reasoning && let Some(tasks) = self.tasks.as_mut() {
-            for tab in &mut tasks.tabs {
-                tab.session.reasoning_level_did_change();
+        if let Some(tasks) = self.tasks.as_mut() {
+            if changed_reasoning {
+                for tab in &mut tasks.tabs {
+                    tab.session.reasoning_level_did_change();
+                }
+            }
+            if changed_approvals {
+                for tab in &mut tasks.tabs {
+                    tab.session.remote_approvals_did_change();
+                }
+            }
+            if changed_open_router_policy {
+                for tab in &mut tasks.tabs {
+                    tab.session.open_router_data_policy_did_change();
+                }
             }
         }
         cx.notify();

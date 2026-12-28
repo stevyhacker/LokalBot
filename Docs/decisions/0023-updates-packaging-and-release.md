@@ -247,9 +247,9 @@ UI products are built with the release toolchain on macOS 26 and run on the olde
 
 Where: `Scripts/ci/test-products.py` (`CROSS_TOOLCHAIN_KEYS`).
 
-### The UI suite runs as two shards, with Reduce Motion last
+### Reduce Motion runs last on the critical runner
 
-The complete suite runs on two macOS runners after the build, about 30 and 35 minutes each (2026-11-18 timings): every runner is another job GitHub can fail to place when hosted macOS capacity is short, and a failed-jobs-only rerun repeats one group, not the suite. Each phase still writes its own report for `verify()` to check. Reduce Motion runs last so its preference can't reach another phase even if restoring it fails.
+The [four-runner plan](0024-testing.md#balance-whole-ui-jobs-by-measured-test-duration) keeps a separate report per phase and a separate artifact per runner. Failed jobs can reuse passing results from the same run. Reduce Motion runs last on its runner so a failed preference reset cannot affect another phase.
 
 Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
@@ -258,6 +258,14 @@ Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 `project.yml` is the generated project and scheme authority in both workflows, and raw PBX bytes are unstable because XcodeGen can assign different object IDs to equivalent copy phases, so the key pins the specification and the generator; build scripts and workflows cover every argument, and dependency pins stay exact. CI always builds the checked-out revision: the cache can never supply a stamp, xctestrun, executable or incremental build database from another run.
 
 Where: `Scripts/ci/compiler-cache.py` (`prepare`, `clean_products`).
+
+### Validation jobs cache each native Swift dependency separately
+
+The Rust sync and inference packages share a Cargo target directory. Restoring it once per package copied many of the same files twice and still required Cargo work. Build, UI Tests and Companion iOS can instead restore the generated package for the selected Xcode build, architecture, toolchain, workspace, crate and build script. They remove the copy from the broader vendor cache before lookup so a hit cannot mix two packages. On a miss they restore Cargo's build cache. In either case the package builder checks its source stamp and required files before XcodeGen runs.
+
+Build, UI Tests, Mac Release and the landing demo host share only `Vendor/llama-cpp` and `Vendor/sherpa-onnx`. Saving the whole directory after a validation job would copy the generated packages into a cache that release builds can read without checking which Xcode built them. On a runtime cache miss, only Build and UI Tests may read the previous whole-directory cache to avoid rebuilding llama.cpp. Both discard any generated packages before their separate lookups. No job writes the previous cache.
+
+Mac Release, the demo host and App Store leave package reuse disabled. App builds, test bundles and results stay outside these caches.
 
 ### A website push never cancels a release candidate's gate runs
 

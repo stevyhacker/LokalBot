@@ -109,6 +109,7 @@ enum AttributedTrackTranscriber {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("lokalbot-speaker-asr-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        let track = RegionAudioExtractor(url: url)
         var segments: [Transcript.Segment] = []
         var engineName = engine.displayName
         var silentRegions = 0
@@ -126,10 +127,7 @@ enum AttributedTrackTranscriber {
             }
             let audio = directory.appendingPathComponent("\(index).wav")
             let worker = Task.detached(priority: .utility) {
-                let samples = try SpanAudioReader(url: url).samples(from: region.start, to: region.end)
-                let writer = try WavWriter(url: audio, sampleRate: 16_000)
-                try writer.append(samples)
-                try writer.finish()
+                try await track.write(from: region.start, to: region.end, into: audio)
             }
             try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             try Task.checkCancellation()
@@ -165,6 +163,25 @@ enum AttributedTrackTranscriber {
             try? FileManager.default.removeItem(at: audio)
         }
         return Transcript(segments: segments, engine: engineName)
+    }
+
+    private actor RegionAudioExtractor {
+        private let url: URL
+        private var openReader: SpanAudioReader?
+
+        init(url: URL) {
+            self.url = url
+        }
+
+        func write(from start: TimeInterval, to end: TimeInterval, into destination: URL) throws {
+            let reader = try openReader ?? SpanAudioReader(url: url)
+            openReader = reader
+            let samples = try reader.samples(from: start, to: end)
+            try Task.checkCancellation()
+            let writer = try WavWriter(url: destination, sampleRate: 16_000)
+            try writer.append(samples)
+            try writer.finish()
+        }
     }
 
     struct AlignedSegment: Sendable {

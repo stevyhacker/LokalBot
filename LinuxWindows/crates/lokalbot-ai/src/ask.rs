@@ -178,10 +178,6 @@ pub(crate) fn ambient_block(scope: &AskScope) -> String {
         block.push_str("\n\nQuestion scope:\n");
         block.push_str(&notes.join("\n"));
     }
-    if !scope.personal_context.is_empty() {
-        block.push_str("\n\n");
-        block.push_str(&scope.personal_context);
-    }
     if !scope.work_memory.is_empty() {
         block.push_str("\n\n");
         block.push_str(prompts::ASK_WORK_MEMORY_HEADER);
@@ -933,11 +929,17 @@ pub fn answer(
     } else {
         format!("Conversation so far:\n{past}\n\n")
     };
+    let personal_context = scope.personal_context.trim();
+    let personal = if personal_context.is_empty() {
+        String::new()
+    } else {
+        format!("{personal_context}\n\n")
+    };
     let user = format!(
-        "Current local time: {} ({}). Resolve relative dates such as \"yesterday\" or \"last Tuesday\" from it.\n\nSources:\n{}\n\n{conversation}Question: {}",
+        "Sources:\n{}\n\n{conversation}Current local time: {} ({}). Resolve relative dates such as \"yesterday\" or \"last Tuesday\" from it.\n\n{personal}Question: {}",
+        sources.text,
         now.format("%A, %-d %B %Y, %H:%M"),
         time_zone_name(),
-        sources.text,
         question.trim()
     );
     let system = format!(
@@ -1176,7 +1178,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn personal_context_and_work_memory_join_the_system_prompt_only_when_given() {
+    fn ambient_block_holds_work_memory_and_excludes_personal_context() {
         assert_eq!(ambient_block(&AskScope::default()), "");
         let scope = AskScope {
             personal_context: "What LokalBot knows about the user.".into(),
@@ -1184,7 +1186,7 @@ mod tests {
             ..AskScope::default()
         };
         let block = ambient_block(&scope);
-        assert!(block.starts_with("\n\nWhat LokalBot knows about the user."));
+        assert!(!block.contains("What LokalBot knows about the user."));
         assert!(block.contains("may lag reality, so verify with tools"));
         assert!(block.ends_with("# Work memory"));
     }
@@ -1461,5 +1463,60 @@ mod tests {
     fn markers_use_minutes_and_hours() {
         assert_eq!(marker_time(75.0), "00:01:15");
         assert_eq!(marker_time(3_725.0), "01:02:05");
+    }
+
+    #[test]
+    fn answer_places_clock_and_personal_context_after_sources_and_history() {
+        let Some((_dir, library)) = crate::test_support::fixture_library() else {
+            return;
+        };
+        let seen = Arc::new(parking_lot::Mutex::new((String::new(), String::new())));
+        let captured = seen.clone();
+        let server = StubServer::start(move |request| {
+            let body = request.json();
+            *captured.lock() = (
+                body["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                body["messages"][1]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            sse("Northwind needs SSO.")
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+        let scope = AskScope {
+            personal_context: "About the user: prefers concise answers.".into(),
+            ..AskScope::default()
+        };
+        let history = vec![
+            ChatMessage::new(ChatRole::User, "Tell me about Northwind."),
+            ChatMessage::new(ChatRole::Assistant, "They asked about SSO."),
+        ];
+        let _ = answer(
+            &think,
+            &library,
+            "What does Northwind need before rollout?",
+            &history,
+            &scope,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        let (system, user) = seen.lock().clone();
+        assert!(!system.contains("prefers concise answers"));
+        let sources_pos = user.find("Sources:\n").expect("sources");
+        let history_pos = user.find("Conversation so far:\n").expect("history");
+        let clock_pos = user.find("Current local time:").expect("clock");
+        let personal_pos = user
+            .find("About the user: prefers concise answers.")
+            .expect("personal");
+        let question_pos = user.find("Question:").expect("question");
+        assert!(sources_pos < history_pos);
+        assert!(history_pos < clock_pos);
+        assert!(clock_pos < personal_pos);
+        assert!(personal_pos < question_pos);
     }
 }

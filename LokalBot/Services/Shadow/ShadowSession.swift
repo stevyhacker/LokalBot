@@ -191,11 +191,15 @@ enum ShadowSession {
         var toolsUsed: [String] = []
         var memoryCalls = 0
         var activeImages = images
+        let prefixID = UUID()
 
-        for step in 0...(maximumMemoryToolCalls + 1) {
+        for step in 0...maximumMemoryToolCalls {
             try Task.checkCancellation()
-            let availableTools = memoryCalls >= maximumMemoryToolCalls || step == maximumMemoryToolCalls
-                ? respondOnlyTools : allTools
+            let mustRespond = memoryCalls >= maximumMemoryToolCalls || step == maximumMemoryToolCalls
+            let availableTools = mustRespond ? respondOnlyTools : allTools
+            let finalTurnDirective: [[String: Any]] = mustRespond
+                ? [["role": "user", "content": "No more memory tool calls are available; call respond now."]]
+                : []
             let options = TextGenerationOptions(
                 maxTokens: responseMaxTokens,
                 reasoning: .off,
@@ -206,9 +210,11 @@ enum ShadowSession {
             do {
                 reply = try await ThinkChat.toolCall(
                     from: engine,
-                    messages: messages,
-                    tools: availableTools,
-                    options: options)
+                    messages: messages + finalTurnDirective,
+                    tools: allTools,
+                    schemaTools: availableTools,
+                    options: options,
+                    prefixID: prefixID)
             } catch where useVision && isVisionRejectedError(error) {
                 lokalbotLog("shadow mode vision input rejected by model=\(engine.displayName); retrying text-only")
                 useVision = false
@@ -223,9 +229,11 @@ enum ShadowSession {
                 ]
                 reply = try await ThinkChat.toolCall(
                     from: engine,
-                    messages: messages,
-                    tools: availableTools,
-                    options: TextGenerationOptions(maxTokens: responseMaxTokens, reasoning: .off, temperature: 0.2))
+                    messages: messages + finalTurnDirective,
+                    tools: allTools,
+                    schemaTools: availableTools,
+                    options: TextGenerationOptions(maxTokens: responseMaxTokens, reasoning: .off, temperature: 0.2),
+                    prefixID: prefixID)
             }
 
             guard let call = reply.toolCalls.first else {
