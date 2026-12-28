@@ -46,6 +46,18 @@ CREATE TABLE IF NOT EXISTS received_uploads (
     meeting_id TEXT,
     received_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sync_pairings (
+    pairing_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL UNIQUE,
+    snapshot INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS forget_sync_pairing AFTER DELETE ON devices
+BEGIN
+    DELETE FROM sync_pairings WHERE device_id = OLD.device_id;
+END;
+INSERT INTO sync_pairings (device_id, snapshot)
+    SELECT device_id, 0 FROM devices
+    WHERE NOT EXISTS (SELECT 1 FROM sync_pairings WHERE device_id = devices.device_id);
 CREATE TABLE IF NOT EXISTS sync_snapshots (
     seq INTEGER PRIMARY KEY,
     mark TEXT NOT NULL,
@@ -61,6 +73,7 @@ fn record_order() -> String {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DeviceRow {
+    pub pairing_id: i64,
     pub device_id: String,
     pub name: String,
     pub platform: String,
@@ -79,7 +92,9 @@ impl HostStore {
         db.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;",
         )?;
-        db.execute_batch(SCHEMA)?;
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch(SCHEMA)?;
+        tx.commit()?;
         let mut store = Self { db };
         for kind in records::REMOVED_KINDS {
             for key in store.record_keys(kind)? {
@@ -345,10 +360,12 @@ impl HostStore {
         Ok(self
             .db
             .query_row(
-                "SELECT device_id, name, platform FROM devices WHERE public_key = ?1",
+                "SELECT device_id, name, platform, pairing_id FROM devices \
+                 JOIN sync_pairings USING (device_id) WHERE public_key = ?1",
                 [public_key],
                 |row| {
                     Ok(DeviceRow {
+                        pairing_id: row.get(3)?,
                         device_id: row.get(0)?,
                         name: row.get(1)?,
                         platform: row.get(2)?,
@@ -388,6 +405,10 @@ impl HostStore {
             params![device_id, name, platform, public_key, now],
         )?;
         tx.execute(
+            "INSERT INTO sync_pairings (device_id) VALUES (?1)",
+            [device_id],
+        )?;
+        tx.execute(
             "DELETE FROM revoked_keys WHERE public_key = ?1",
             [public_key],
         )?;
@@ -415,6 +436,32 @@ impl HostStore {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    pub fn has_pairing(&self, device: &DeviceRow) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_pairings WHERE pairing_id = ?1)",
+            [device.pairing_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn first_sync_snapshot(&self, device: &DeviceRow, cursor: u64) -> Result<u64> {
+        let saved: Option<i64> = self.db.query_row(
+            "SELECT snapshot FROM sync_pairings WHERE pairing_id = ?1",
+            [device.pairing_id],
+            |row| row.get(0),
+        )?;
+        if let Some(snapshot) = saved {
+            return Ok(snapshot as u64);
+        }
+        let snapshot = if cursor == 0 { self.current_seq()? } else { 0 };
+        let frozen: i64 = self.db.query_row(
+            "UPDATE sync_pairings SET snapshot = COALESCE(snapshot, ?1) WHERE pairing_id = ?2 RETURNING snapshot",
+            params![snapshot as i64, device.pairing_id],
+            |row| row.get(0),
+        )?;
+        Ok(frozen as u64)
     }
 
     pub fn received_upload(&self, upload_id: &str) -> Result<Option<Option<String>>> {

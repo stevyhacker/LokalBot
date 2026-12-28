@@ -96,13 +96,18 @@ fn pair_device(
     }
     let approved = await_approval(inner, channel, &device_name, &platform, tuning);
     if approved {
-        inner.store.lock().add_device(
-            &device_id,
-            &device_name,
-            &platform,
-            device_key,
-            &now_iso(),
-        )?;
+        let mut store = inner.store.lock();
+        let previous = store.device_by_key(device_key)?;
+        store.add_device(&device_id, &device_name, &platform, device_key, &now_iso())?;
+        for session in inner.sessions.lock().values() {
+            if session.device_id == device_id
+                || previous
+                    .as_ref()
+                    .is_some_and(|old| old.device_id == session.device_id)
+            {
+                session.channel.close();
+            }
+        }
     }
     channel.send(&Message::PairResult {
         approved,
@@ -192,7 +197,14 @@ fn run_session(
 ) -> Result<()> {
     let device_id = device.device_id.clone();
     let (events, received) = mpsc::channel();
-    let session_id = inner.register(&device_id, events.clone(), Arc::clone(&channel));
+    let session_id = {
+        let store = inner.store.lock();
+        if !store.has_pairing(&device)? {
+            channel.close();
+            return Ok(());
+        }
+        inner.register(&device_id, events.clone(), Arc::clone(&channel))
+    };
     if !inner.running() {
         inner.unregister(session_id);
         channel.close();
@@ -222,6 +234,7 @@ fn run_session(
         tuning: tuning.clone(),
         sent_seq: 0,
         syncing: false,
+        deflate_upto: 0,
         asked: false,
         uploading: false,
         incoming: None,
@@ -285,6 +298,7 @@ struct Worker<'a> {
     tuning: Tuning,
     sent_seq: u64,
     syncing: bool,
+    deflate_upto: u64,
     asked: bool,
     uploading: bool,
     incoming: Option<Incoming>,
@@ -293,13 +307,14 @@ struct Worker<'a> {
 impl Worker<'_> {
     fn run(&mut self) -> Result<()> {
         let deadline = Instant::now() + self.tuning.handshake_timeout;
-        let (cursor, purpose, resume) = loop {
+        let (cursor, purpose, deflate, resume) = loop {
             match self.next(Some(deadline)) {
                 Some(Event::Message(Message::Hello {
                     protocol_version,
                     schema_version,
                     cursor,
                     purpose,
+                    deflate,
                     resume,
                     ..
                 })) => {
@@ -310,7 +325,7 @@ impl Worker<'_> {
                         );
                         return Ok(());
                     }
-                    break (cursor, purpose, resume);
+                    break (cursor, purpose, deflate, resume);
                 }
                 Some(
                     Event::Message(Message::Ping | Message::Unknown)
@@ -335,7 +350,16 @@ impl Worker<'_> {
                 Some(Event::Closed) | None => return Ok(()),
             }
         };
-        let manifest = self.inner.store.lock().manifest()?;
+        let manifest = {
+            let store = self.inner.store.lock();
+            if purpose == "sync" {
+                let first_sync = store.first_sync_snapshot(&self.device, cursor)?;
+                if deflate && cursor == 0 {
+                    self.deflate_upto = first_sync;
+                }
+            }
+            store.manifest()?
+        };
         self.channel.send(&Message::Welcome {
             mac_name: self.inner.mac_name.clone(),
             server_time: now_iso(),
@@ -492,6 +516,7 @@ impl Worker<'_> {
         let mut batch: Vec<String> = Vec::new();
         let mut batched_upto: Option<&Position> = None;
         let mut size = 0;
+        let mut newest = 0;
         for chunk in keys.chunks(64) {
             let envelopes = self.inner.store.lock().envelopes(chunk)?;
             for (position, envelope) in envelopes {
@@ -501,20 +526,22 @@ impl Worker<'_> {
                     let token = resume
                         .zip(batched_upto)
                         .and_then(|((resume, _), upto)| self.resume_token(resume, last_seq, upto));
-                    self.send_batch(&batch, last_seq, false, token.as_deref())?;
+                    self.send_batch(&batch, last_seq, false, token.as_deref(), newest)?;
                     batch.clear();
                     size = 0;
+                    newest = 0;
                 }
                 if confirm {
                     held.push((envelope.kind, envelope.key, envelope.seq));
                 }
                 size += json.len() + 1;
+                newest = envelope.seq.max(newest);
                 batch.push(json);
                 batched_upto = Some(position);
             }
         }
         let digest = confirm.then(|| holdings_digest(held));
-        self.send_batch(&batch, last_seq, true, digest.as_deref())
+        self.send_batch(&batch, last_seq, true, digest.as_deref(), newest)
     }
 
     fn send_batch(
@@ -523,6 +550,7 @@ impl Worker<'_> {
         last_seq: u64,
         done: bool,
         resume: Option<&str>,
+        newest: u64,
     ) -> Result<()> {
         let resume = resume.map_or_else(String::new, |token| {
             format!(r#","resume":{}"#, Value::from(token))
@@ -531,7 +559,11 @@ impl Worker<'_> {
             r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}{resume}}}"#,
             items.join(",")
         );
-        self.channel.send_json(json.as_bytes())
+        if self.deflate_upto > 0 && newest <= self.deflate_upto {
+            self.channel.send_bulk_json(json.as_bytes())
+        } else {
+            self.channel.send_json(json.as_bytes())
+        }
     }
 
     fn apply(&mut self, op: Value) -> Result<()> {
