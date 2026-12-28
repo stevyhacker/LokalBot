@@ -87,6 +87,8 @@ class RustRepository(
 
     override fun zone(): ZoneId = ZoneId.systemDefault()
 
+    private val reloads = ReloadGate(today(), zone())
+
     @Volatile
     private var closed = false
 
@@ -225,6 +227,7 @@ class RustRepository(
 
     override suspend fun sync(): SyncOutcome {
         val outcome = syncLock.withLock {
+            val startingRevision = _revision.value
             val startingStatus = statusInfo()
             _syncState.value = SyncState.Syncing(startingStatus)
             var settled = false
@@ -232,10 +235,13 @@ class RustRepository(
                 val outcome = try {
                     val addresses = discover(fingerprint())
                     val report = coreCancellable { token -> client.syncCancellable(addresses, token) }
-                    if (startingStatus.pendingOps > 0 || report.received > 0u || report.deleted > 0u || report.opsApplied > 0u) changed()
+                    val changed = startingStatus.pendingOps > 0 || _revision.value != startingRevision ||
+                        report.received > 0u || report.deleted > 0u || report.opsApplied > 0u
+                    if (reloads.syncSucceeded(changed, today(), zone())) changed()
                     SyncOutcome.Synced(report.received.toInt(), report.deleted.toInt(), report.address)
                 } catch (e: SyncException) {
                     Log.w(TAG, "sync failed: ${e::class.simpleName}: ${e.message}")
+                    reloads.syncFailed()
                     SyncOutcome.Failed(failureOf(e), e.message.orEmpty())
                 }
                 _syncState.value = when (outcome) {
@@ -246,7 +252,10 @@ class RustRepository(
                 refreshRecordings()
                 outcome
             } finally {
-                if (!settled) _syncState.value = SyncState.Idle(startingStatus)
+                if (!settled) {
+                    reloads.syncFailed()
+                    _syncState.value = SyncState.Idle(startingStatus)
+                }
             }
         }
         if (outcome is SyncOutcome.Synced) {

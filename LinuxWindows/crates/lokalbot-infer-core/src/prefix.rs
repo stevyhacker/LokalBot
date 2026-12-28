@@ -30,6 +30,10 @@ impl PrefixAnchorStore {
         }
     }
 
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes
+    }
+
     pub fn used_bytes(&self) -> u64 {
         self.used_bytes
     }
@@ -102,6 +106,16 @@ impl PrefixAnchorStore {
             },
         );
         evicted
+    }
+
+    pub fn peek(&self, key: &AnchorKey) -> Option<&PrefixAnchor> {
+        self.entries.get(key)
+    }
+
+    pub fn remove(&mut self, key: &AnchorKey) -> Option<AnchorId> {
+        let removed = self.entries.remove(key)?;
+        self.used_bytes = self.used_bytes.saturating_sub(removed.approx_bytes);
+        Some(removed.id)
     }
 
     pub fn lookup(&mut self, key: &AnchorKey) -> Option<&PrefixAnchor> {

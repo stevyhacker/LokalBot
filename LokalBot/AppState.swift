@@ -1508,6 +1508,7 @@ final class AppState: ObservableObject {
 
     var isRecording: Bool { cachedRecording?.isRecording ?? false }
     var currentMeeting: Meeting? { cachedRecording?.currentMeeting }
+    var settlingMeetings: [Meeting] { cachedRecording?.settlingMeetings ?? [] }
 
     func startRecording(
         context: MeetingDetectionContext? = nil,
@@ -1552,6 +1553,7 @@ final class AppState: ObservableObject {
             meetingRadarFinishTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 await self.cachedMeetingRadar?.finish()
+                await self.recording.waitForSettlements()
                 guard !Task.isCancelled else { return }
                 if let finished = self.meetings.first(where: { $0.id == radarMeetingID }) {
                     self.searchIndex.reindex(finished, storage: self.storage)
@@ -2084,6 +2086,15 @@ final class AppState: ObservableObject {
             guard prepareRecordingForTermination() else { return false }
             interactive = false
             settingsStore.flush()
+            meetingRadarFinishTask?.cancel()
+            meetingRadarFinishTask = nil
+            cachedMeetingRadar?.stop()
+            cachedChat?.stop()
+            await flushCotypingPersistence()
+            while let deletion = meetingDeletion {
+                await deletion.value
+                if meetingDeletion == deletion { meetingDeletion = nil }
+            }
             cachedSettingsControl?.stop()
             companionHost?.stop()
             agentInstaller.cancel()
@@ -2096,8 +2107,6 @@ final class AppState: ObservableObject {
             libraryLoadTask = nil
             outcomeRefreshTask?.cancel()
             outcomeRefreshTask = nil
-            meetingRadarFinishTask?.cancel()
-            meetingRadarFinishTask = nil
             modelChecksRefreshTask?.cancel()
             modelChecksRefreshTask = nil
 #if DEBUG
@@ -2146,15 +2155,10 @@ final class AppState: ObservableObject {
             cachedCodingAgentEvidence?.stop()
             cachedDayDigest?.stopAutomaticGeneration()
             cachedHealthScheduler?.stop()
-            cachedMeetingRadar?.stop()
             cachedScreenImages?.stop()
-            cachedChat?.stop()
             cachedDictation?.stop()
             cachedCotyping?.stop()
-            await cachedCotypingLearning?.flushPersistence()
-            if cachedCotyping != nil {
-                await CotypingStatsStore.shared.flushPersistence()
-            }
+            await flushCotypingPersistence()
             await cachedAgentSessions?.shutdownAll()
             await cachedCotypingEngine?.unload()
             await LlamaServer.shared.stop()
@@ -2170,6 +2174,11 @@ final class AppState: ObservableObject {
         let completed = await task.value
         if !completed { terminationCleanupTask = nil }
         return completed
+    }
+
+    private func flushCotypingPersistence() async {
+        await cachedCotypingLearning?.flushPersistence()
+        if cachedCotyping != nil { await CotypingStatsStore.shared.flushPersistence() }
     }
 
     func recordingContext(for detectedApp: MeetingDetector.DetectedApp?) -> MeetingDetectionContext? {
@@ -3569,9 +3578,24 @@ final class AppState: ObservableObject {
         openMeeting(meeting.id, seek: citation.seconds)
     }
 
-    func deleteMeetings(_ ids: Set<Meeting.ID>) {
-        let candidates = meetings.filter { ids.contains($0.id) }
-        Task {
+    private var meetingDeletion: Task<Void, Never>?
+
+    @discardableResult
+    func enqueueMeetingDeletion(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = meetingDeletion
+        let deletion = Task {
+            await previous?.value
+            await operation()
+        }
+        meetingDeletion = deletion
+        return deletion
+    }
+
+    @discardableResult
+    func deleteMeetings(_ ids: Set<Meeting.ID>) -> Task<Void, Never> {
+        let candidates = (settlingMeetings + meetings).filter { ids.contains($0.id) }
+        recording.holdSettlements(forDeleting: ids)
+        return enqueueMeetingDeletion { [self] in
             var deletedIDs: Set<Meeting.ID> = []
             var deletedMeetings: [Meeting] = []
             for meeting in candidates {
@@ -3585,6 +3609,7 @@ final class AppState: ObservableObject {
                         try withPrimaryEvidenceChange(for: [item], .removal) {
                             try storage.deleteMeeting(item)
                         }
+                        recording.forgetFinalization(meetingIDs: [item.id])
                         embeddingIndexTasks.removeValue(forKey: item.id)?.task.cancel()
                         excludedMeetingIDs.insert(item.id)
                         cachedSearchIndex?.noteDeletion(item.id)
@@ -3600,7 +3625,7 @@ final class AppState: ObservableObject {
                 }
             }
             meetings.removeAll { deletedIDs.contains($0.id) }
-            recording.forgetFinalization(meetingIDs: deletedIDs)
+            recording.resumeSettlements(afterFailedDeletionOf: ids.subtracting(deletedIDs))
             selectedMeetingIDs.subtract(deletedIDs)
             outcomeIndex.refresh(meetings: meetings)
             primaryEvidenceDidChange(for: deletedMeetings)

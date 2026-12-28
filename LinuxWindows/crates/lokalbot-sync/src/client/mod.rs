@@ -305,6 +305,10 @@ impl SyncClient {
         self.store.lock().ask_history(limit)
     }
 
+    pub fn ask_exchanges(&self, request_ids: Vec<String>) -> Result<Vec<String>> {
+        self.store.lock().ask_exchanges(&request_ids)
+    }
+
     pub fn manifest(&self) -> Result<Option<String>> {
         self.store.lock().manifest()
     }
@@ -722,6 +726,10 @@ impl SyncClient {
         purpose: &str,
         cancel: Option<&CancelToken>,
     ) -> Result<String> {
+        let deflate = purpose == "sync" && cursor == 0;
+        if deflate {
+            inbox.accept_deflate();
+        }
         let resume = match purpose {
             "sync" => Some(self.store.lock().resume()?.unwrap_or_default()),
             _ => None,
@@ -732,6 +740,7 @@ impl SyncClient {
             device_id: self.device_id.clone(),
             cursor,
             purpose: purpose.into(),
+            deflate,
             resume,
         })?;
         let deadline = Instant::now() + tuning.handshake_timeout;
@@ -847,6 +856,7 @@ fn run_ask(
         device_id: device_id.to_owned(),
         cursor: 0,
         purpose: "ask".into(),
+        deflate: false,
         resume: None,
     })?;
     let mut asked = false;

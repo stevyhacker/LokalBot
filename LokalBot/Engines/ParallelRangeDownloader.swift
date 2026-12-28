@@ -71,6 +71,34 @@ enum ParallelRangeDownloader {
     static let defaultPartSize: Int64 = 64 * 1024 * 1024
     static let defaultMaxConcurrentParts = 6
 
+    struct RetryPolicy: Sendable {
+        var idleTimeout: TimeInterval = 20
+        var triesWithoutProgress = 8
+        var firstDelay: TimeInterval = 0.5
+        var longestDelay: TimeInterval = 16
+        var longestServerDelay: TimeInterval = 60
+
+        func delay(fruitlessTries: Int, retryAfter: TimeInterval?,
+                   jitter: Double = .random(in: 0.8...1.2)) -> TimeInterval {
+            let backoff = min(longestDelay, firstDelay * pow(2, Double(max(0, fruitlessTries - 1)))) * jitter
+            return max(backoff, min(longestServerDelay, retryAfter ?? 0))
+        }
+
+        static func isTransient(_ error: Error) -> Bool {
+            switch error {
+            case DownloadError.unexpectedRangeStatus(let status):
+                [408, 429, 502, 503, 504].contains(status)
+            case DownloadError.wrongPartSize(let expected, let actual):
+                actual < expected
+            case let error as URLError:
+                [.networkConnectionLost, .timedOut, .cannotConnectToHost, .notConnectedToInternet,
+                 .dnsLookupFailed, .cannotFindHost, .secureConnectionFailed].contains(error.code)
+            default:
+                false
+            }
+        }
+    }
+
     static func ranges(totalBytes: Int64, partSize: Int64 = defaultPartSize) -> [ByteRange] {
         guard totalBytes > 0, partSize > 0 else { return [] }
         var out: [ByteRange] = []
@@ -92,6 +120,7 @@ enum ParallelRangeDownloader {
         maxConcurrentParts: Int = defaultMaxConcurrentParts,
         minimumRangedBytes: Int64 = ParallelRangeDownloader.minimumAcceleratedSize,
         stashDirectory: URL? = nil,
+        retry: RetryPolicy = .init(),
         progress: @escaping @Sendable (Progress) -> Void
     ) async throws -> URL {
         do {
@@ -99,7 +128,7 @@ enum ParallelRangeDownloader {
                 from: url, session: session, partSize: partSize,
                 maxConcurrentParts: maxConcurrentParts,
                 minimumRangedBytes: minimumRangedBytes,
-                stashDirectory: stashDirectory, progress: progress)
+                stashDirectory: stashDirectory, retry: retry, progress: progress)
         } catch is FallbackRequired {
             return try await downloadWhole(from: url, session: session, progress: progress)
         }
@@ -137,6 +166,7 @@ enum ParallelRangeDownloader {
         maxConcurrentParts: Int,
         minimumRangedBytes: Int64,
         stashDirectory: URL?,
+        retry: RetryPolicy,
         progress: @escaping @Sendable (Progress) -> Void
     ) async throws -> URL {
         try Task.checkCancellation()
@@ -178,14 +208,17 @@ enum ParallelRangeDownloader {
         var state = ResumeState(url: url.absoluteString, totalBytes: probe.totalBytes,
                                 partSize: partSize, validator: probe.validator,
                                 completedParts: completed.sorted())
+        let partSession = DownloadURLSession.failingFast(like: session)
+        defer { partSession.finishTasksAndInvalidate() }
         try await downloadParts(
             byteRanges,
             skipping: completed,
             url: url,
-            session: session,
+            session: partSession,
             fileDescriptor: output.fileDescriptor,
             totalBytes: probe.totalBytes,
             maxConcurrentParts: max(1, maxConcurrentParts),
+            retry: retry,
             progress: progress,
             partCompleted: { index in
                 state.completedParts.append(index)
@@ -311,6 +344,7 @@ enum ParallelRangeDownloader {
         fileDescriptor: Int32,
         totalBytes: Int64,
         maxConcurrentParts: Int,
+        retry: RetryPolicy,
         progress: @escaping @Sendable (Progress) -> Void,
         partCompleted: (Int) -> Void = { _ in }
     ) async throws {
@@ -330,7 +364,7 @@ enum ParallelRangeDownloader {
                 group.addTask {
                     try await downloadPart(
                         range, totalBytes: totalBytes,
-                        from: url, into: fileDescriptor, session: session)
+                        from: url, into: fileDescriptor, session: session, retry: retry)
                     return range
                 }
             }
@@ -362,24 +396,58 @@ enum ParallelRangeDownloader {
         totalBytes: Int64,
         from url: URL,
         into fileDescriptor: Int32,
-        session: URLSession
+        session: URLSession,
+        retry: RetryPolicy
     ) async throws {
-        try Task.checkCancellation()
+        var kept: Int64 = 0
+        var version: String?
+        var fruitlessTries = 0
+        var restarts = 0
+        while true {
+            try Task.checkCancellation()
 
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 600
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(AppIdentifiers.bundleID, forHTTPHeaderField: "User-Agent")
-        request.setValue("bytes=\(range.start)-\(range.end)", forHTTPHeaderField: "Range")
+            let rest = ByteRange(index: range.index, start: range.start + kept, end: range.end)
+            var request = URLRequest(url: url)
+            request.timeoutInterval = retry.idleTimeout
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue(AppIdentifiers.bundleID, forHTTPHeaderField: "User-Agent")
+            request.setValue("bytes=\(rest.start)-\(rest.end)", forHTTPHeaderField: "Range")
 
-        let writer = RangeWriter(range: range, totalBytes: totalBytes, fileDescriptor: fileDescriptor)
-        let task = session.dataTask(with: request)
-        task.delegate = writer
-        try await withTaskCancellationHandler {
-            try await writer.run(task)
-        } onCancel: {
-            task.cancel()
+            let writer = RangeWriter(range: rest, totalBytes: totalBytes, fileDescriptor: fileDescriptor,
+                                     expectedVersion: kept > 0 ? version : nil)
+            let task = session.dataTask(with: request)
+            task.delegate = writer
+            do {
+                try await withTaskCancellationHandler {
+                    try await writer.run(task)
+                } onCancel: {
+                    task.cancel()
+                }
+                return
+            } catch is VersionChanged {
+                kept = 0
+                restarts += 1
+                guard restarts < 3 else { throw DownloadError.invalidResponse }
+            } catch {
+                guard RetryPolicy.isTransient(error) else { throw error }
+                if writer.written > 0 { version = writer.version }
+                kept = version == nil ? 0 : kept + writer.written
+                if kept == range.length { return }
+                fruitlessTries = writer.written > 0 && kept > 0 ? 0 : fruitlessTries + 1
+                guard fruitlessTries < retry.triesWithoutProgress else { throw error }
+                try await Task.sleep(for: .seconds(
+                    retry.delay(fruitlessTries: fruitlessTries, retryAfter: writer.retryAfter)))
+            }
         }
+    }
+
+    private struct VersionChanged: Error {}
+
+    private static func fileVersion(_ response: HTTPURLResponse) -> String? {
+        if let etag = response.value(forHTTPHeaderField: "ETag"), !etag.isEmpty, !etag.hasPrefix("W/") {
+            return etag
+        }
+        return response.value(forHTTPHeaderField: "Last-Modified")
     }
 
     private static func rangeResponseError(
@@ -430,16 +498,24 @@ enum ParallelRangeDownloader {
         private let range: ByteRange
         private let totalBytes: Int64
         private let fileDescriptor: Int32
+        private let expectedVersion: String?
         private let lock = NSLock()
+        private var responseVersion: String?
+        private var serverDelay: TimeInterval?
         private var received: Int64 = 0
         private var failure: Error?
         private var continuation: CheckedContinuation<Void, Error>?
         private var outcome: Result<Void, Error>?
 
-        init(range: ByteRange, totalBytes: Int64, fileDescriptor: Int32) {
+        var written: Int64 { lock.withLock { received } }
+        var version: String? { lock.withLock { responseVersion } }
+        var retryAfter: TimeInterval? { lock.withLock { serverDelay } }
+
+        init(range: ByteRange, totalBytes: Int64, fileDescriptor: Int32, expectedVersion: String?) {
             self.range = range
             self.totalBytes = totalBytes
             self.fileDescriptor = fileDescriptor
+            self.expectedVersion = expectedVersion
             super.init()
         }
 
@@ -474,11 +550,20 @@ enum ParallelRangeDownloader {
             didReceive response: URLResponse,
             completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
         ) {
+            let http = response as? HTTPURLResponse
+            let version = http.flatMap(ParallelRangeDownloader.fileVersion)
             if let error = ParallelRangeDownloader.rangeResponseError(
                 response, range: range, totalBytes: totalBytes) {
                 record(error)
+                lock.withLock {
+                    serverDelay = http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                }
+                completionHandler(.cancel)
+            } else if let expectedVersion, version != expectedVersion {
+                record(VersionChanged())
                 completionHandler(.cancel)
             } else {
+                lock.withLock { responseVersion = version }
                 completionHandler(.allow)
             }
         }
@@ -491,9 +576,7 @@ enum ParallelRangeDownloader {
                     failure = DownloadError.wrongPartSize(expected: range.length, actual: end)
                     return nil
                 }
-                let start = range.start + received
-                received = end
-                return start
+                return range.start + received
             }
             guard let offset else {
                 dataTask.cancel()
@@ -503,6 +586,7 @@ enum ParallelRangeDownloader {
                 try data.withUnsafeBytes {
                     try ParallelRangeDownloader.writeFully($0, to: fileDescriptor, at: offset)
                 }
+                lock.withLock { received += Int64(data.count) }
             } catch {
                 record(error)
                 dataTask.cancel()

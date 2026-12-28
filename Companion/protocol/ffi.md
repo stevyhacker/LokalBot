@@ -123,6 +123,7 @@ ask_cancellable(request_json: string, extra_addresses: [string], listener: AskLi
 queue_question(request_json: string)    // keep for the next time the Mac is reachable; the same requestId replaces it
 queued_questions() -> [string]          // request JSON, oldest first
 ask_history(limit: u32) -> [string]     // [{ request, result }] newest first
+ask_exchanges(request_ids: [string]) -> [string]     // saved exchanges in request order, missing IDs omitted
 
 object CancelToken { new() -> CancelToken; cancel(); is_cancelled() -> bool }
 callback interface AskListener { on_delta(text: string) }

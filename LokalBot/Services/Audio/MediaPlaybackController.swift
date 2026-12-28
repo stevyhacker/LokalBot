@@ -5,7 +5,7 @@ import os
 
 enum MediaPlaybackController {
     struct PauseSession: Sendable {
-        fileprivate let targets: [PausedTarget]
+        let targets: [PausedTarget]
 
         static let empty = PauseSession(targets: [])
         var isEmpty: Bool { targets.isEmpty }

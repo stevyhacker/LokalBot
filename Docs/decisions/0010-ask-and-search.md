@@ -181,6 +181,16 @@ The Meetings list filter shows every meeting with a row matching the query. Rank
 
 Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDs`).
 
+### The Meetings filter takes meeting IDs from FTS5's stored rows
+
+Reading a column of `docs` makes FTS5 load the full text for each match. On the Mac this runs on the main thread. The filter joins matching rowids to `docs_content`, where FTS5 keeps those rows, and reads the meeting ID from `c1`. The Chinese, Japanese and Korean substring scan reads that table directly too. These queries depend on the column order in `CREATE VIRTUAL TABLE docs`.
+
+The slightly faster `search_document_rows` mapping is a separate copy. A library opened by a version older than 0.2.0 after an upgrade can have missing or stale mappings, which would cause the filter to miss meetings.
+
+`CROSS JOIN` puts the FTS matches first. If the planner still believes that `docs_content` has one row, it can scan that entire table for each match. The filter checks `EXPLAIN QUERY PLAN` before each lookup and uses the original `docs` query unless SQLite reports an integer primary key lookup on the stored row. This also handles unrecognized plan output. A correlated subquery avoided repeated scans in testing but gave up about half the measured speedup.
+
+Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDsSQL`, `SearchIndex.substringMeetingIDsSQL`), `LinuxWindows/crates/lokalbot-core/src/search.rs` (`matching_meeting_ids_sql`), `LokalBotTests/Services/Search/MeetingContentLookupTests.swift`.
+
 ### Index writes recheck deletion and freshness inside their write transaction
 
 Deletion and indexing use independent SQLite connections, and embedding can suspend for minutes. The indexer checks the durable deletion tombstone inside its write transaction, so either indexing commits first and deletion removes it, or deletion commits first and the late worker is a no-op; the embedding index rechecks freshness under `BEGIN IMMEDIATE` so an older request cannot replace a newer snapshot after it finally receives vectors. A deletion that committed first wins, and an older snapshot never overwrites a newer one.
