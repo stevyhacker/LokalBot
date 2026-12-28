@@ -347,6 +347,16 @@ A minimized window keeps its page, so People or Projects still rebuild there if 
 
 Where: `LinuxWindows/crates/lokalbot-app/src/pages/library_profiles.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/timeline/mod.rs` (`TimelinePage.on_data_changed`), `LinuxWindows/crates/lokalbot-core/src/evidence.rs` (`removals`).
 
+### On the Mac, People and Projects are built before they are opened
+
+People, Projects and the links in Actions come from one build (`WorkMemoryConnections`). It used to start when one of those pages opened, and nothing showed until the whole build finished, about four seconds with 140 meetings and a month of Timeline. It is now loaded three seconds after the library and its outcomes are ready, as on Windows and Linux, so a page shows its last contents at once and replaces them when the new build arrives.
+
+One build runs at a time, and changes that arrive meanwhile cause a single later build. A change used to cancel the build in progress and start over, so steady changes could hold the first contents back. If a page opens before the first build finishes, the people list shows as soon as it is ready, a small part of the work, and notes and projects follow. Later builds replace everything together, so notes on screen don't disappear and return.
+
+A deletion (`EvidenceChange.removal`), scheduled retention and cleared work memory drop the contents and the build in progress at once, whichever page is showing. An edit keeps the last contents until the next build.
+
+Where: `LokalBot/Services/People/WorkMemoryConnections.swift` (`refresh`, `discard`), `LokalBot/AppState.swift` (`preloadConnections`, `discardConnections`).
+
 ## Consequences
 
 - A menu-bar-only launch must show no window and closing the window must not quit; changes to the launch path have to keep window restoration off before SwiftUI starts and the eviction backstop in place.

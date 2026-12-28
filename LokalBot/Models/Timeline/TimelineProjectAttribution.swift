@@ -26,6 +26,7 @@ struct TimelineProjectAttribution: Sendable {
     let bursts: [CodingAgentBurst]
     private let projects: [(name: String, termSets: [Set<String>])]
     private let burstProjects: [String?]
+    private let latestBurstEnds: [Date]
     private let canonicalNames: [Data: String?]
     private let assignments: [AssignmentEntry]
     private let windowRules: [WindowRule]
@@ -97,6 +98,11 @@ struct TimelineProjectAttribution: Sendable {
         }
         canonicalNames = names
         burstProjects = resolvedBurstProjects
+        var latestEnd = Date.distantPast
+        latestBurstEnds = bursts.map { burst in
+            latestEnd = max(latestEnd, burst.end)
+            return latestEnd
+        }
         var activeByProject: [String: TimeInterval] = [:]
         var linksByRepository: [Set<String>: [String: Int]] = [:]
         for (burst, project) in zip(bursts, resolvedBurstProjects) {
@@ -313,6 +319,15 @@ struct TimelineProjectAttribution: Sendable {
         return rawProject
     }
 
+    private func firstBurst(endingAfter date: Date) -> Int {
+        var low = 0, high = latestBurstEnds.count
+        while low < high {
+            let middle = (low + high) / 2
+            if latestBurstEnds[middle] > date { high = middle } else { low = middle + 1 }
+        }
+        return low
+    }
+
     private func agentShares(for block: ActivityBlock, duration: TimeInterval) -> [Share] {
         let hostedAgents = Set(CodingAgentKind.allCases.filter { Self.hosts(app: block.app, agent: $0) })
         guard !hostedAgents.isEmpty else { return [] }
@@ -320,9 +335,10 @@ struct TimelineProjectAttribution: Sendable {
                                   end: block.end.addingTimeInterval(Self.edgeMargin))
         var weights: [String: TimeInterval] = [:]
         var covered: [DateInterval] = []
-        for (burst, project) in zip(bursts, burstProjects) {
+        for index in firstBurst(endingAfter: window.start.addingTimeInterval(-Self.edgeMargin))..<bursts.count {
+            let burst = bursts[index]
             if burst.start.addingTimeInterval(-Self.edgeMargin) >= window.end { break }
-            guard let project, hostedAgents.contains(burst.agent) else { continue }
+            guard let project = burstProjects[index], hostedAgents.contains(burst.agent) else { continue }
             let start = max(burst.start.addingTimeInterval(-Self.edgeMargin), window.start)
             let end = min(burst.end.addingTimeInterval(Self.edgeMargin), window.end)
             guard end > start else { continue }

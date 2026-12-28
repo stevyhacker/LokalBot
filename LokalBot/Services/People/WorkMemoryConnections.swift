@@ -4,6 +4,7 @@ import Foundation
 final class WorkMemoryConnections: ObservableObject {
     @Published private(set) var people: [PersonProfile] = []
     @Published private(set) var projects: [ProjectProfile] = []
+    @Published private(set) var hasLoadedPeople = false
     @Published private(set) var hasLoaded = false
 
     nonisolated static let transcriptLookbackDays = 180
@@ -32,47 +33,90 @@ final class WorkMemoryConnections: ObservableObject {
         var text: ProjectLinks.TranscriptText
     }
 
+    private struct CachedSummary: Sendable {
+        var text: String
+        var lines: [PersonNotes.SummaryLine]
+    }
+
     private struct Caches: Sendable {
         var names: [UUID: CachedNames] = [:]
         var transcripts: [UUID: CachedTranscript] = [:]
+        var summaries: [UUID: CachedSummary] = [:]
+        var digests: [String: ProjectLinks.PreparedDigest] = [:]
+    }
+
+    private struct Directory: Sendable {
+        var people: [PersonProfile]
+        var appliedNames: [UUID: MeetingAppliedSpeakerNames]
+        var names: [UUID: CachedNames]
     }
 
     nonisolated static let maximumSummaryCharacters = 100_000
 
-    private var task: Task<Void, Never>?
+    private var pending: Input?
+    private var build: Task<Void, Never>?
+    private var generation = 0
     private var caches = Caches()
 
+    var isLoading: Bool { build != nil }
+
     func refresh(_ input: Input) {
-        task?.cancel()
-        let cache = caches
-        task = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let result = await Task.detached(priority: .utility) {
-                Self.compute(input, cache: cache)
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            self.caches = result.cache
-            if self.people != result.people { self.people = result.people }
-            if self.projects != result.projects { self.projects = result.projects }
-            self.hasLoaded = true
+        pending = input
+        guard build == nil else { return }
+        let settling: Duration = hasLoaded ? .milliseconds(250) : .milliseconds(50)
+        build = Task { [weak self, generation] in
+            try? await Task.sleep(for: settling)
+            while self?.generation == generation, let next = self?.takePending() { await self?.run(next) }
+            if self?.generation == generation { self?.build = nil }
         }
     }
 
+    func discard() {
+        generation &+= 1
+        build = nil
+        pending = nil
+        caches = Caches()
+        if !people.isEmpty { people = [] }
+        if !projects.isEmpty { projects = [] }
+        if hasLoadedPeople { hasLoadedPeople = false }
+        if hasLoaded { hasLoaded = false }
+    }
+
+    private func takePending() -> Input? {
+        defer { pending = nil }
+        return pending
+    }
+
+    private func run(_ input: Input) async {
+        let started = generation, cache = caches
+        let directory = await Task.detached(priority: .utility) { Self.directory(input, cache: cache) }.value
+        guard started == generation else { return }
+        if !hasLoaded {
+            people = directory.people
+            hasLoadedPeople = true
+        }
+        let result = await Task.detached(priority: .utility) {
+            Self.compute(input, directory: directory, cache: cache)
+        }.value
+        guard started == generation else { return }
+        caches = result.cache
+        if people != result.people { people = result.people }
+        if projects != result.projects { projects = result.projects }
+        if !hasLoaded { hasLoaded = true }
+    }
+
     nonisolated static func projects(for input: Input) -> [ProjectProfile] {
-        compute(input, cache: Caches()).projects
+        profiles(for: input).projects
     }
 
     nonisolated static func profiles(for input: Input) -> (people: [PersonProfile], projects: [ProjectProfile]) {
-        let result = compute(input, cache: Caches())
+        let result = compute(input, directory: directory(input, cache: Caches()), cache: Caches())
         return (result.people, result.projects)
     }
 
-    private nonisolated static func compute(
-        _ input: Input, cache: Caches
-    ) -> (people: [PersonProfile], projects: [ProjectProfile], cache: Caches) {
+    private nonisolated static func directory(_ input: Input, cache: Caches) -> Directory {
         let cutoff = input.now.addingTimeInterval(-TimeInterval(transcriptLookbackDays) * 86_400)
-        var nextCache = Caches()
+        var cachedNames: [UUID: CachedNames] = [:]
         var appliedNames: [UUID: MeetingAppliedSpeakerNames] = [:]
         for meeting in input.meetings where meeting.startedAt >= cutoff && meeting.mergedIntoMeetingID == nil {
             let folder = input.root.appendingPathComponent(meeting.relativePath, isDirectory: true)
@@ -82,24 +126,39 @@ final class WorkMemoryConnections: ObservableObject {
             }
             let names = cache.names[meeting.id].flatMap { $0.modifiedAt == modifiedAt ? $0.names : nil }
                 ?? MeetingAppliedSpeakerNames.load(from: folder)
-            nextCache.names[meeting.id] = CachedNames(modifiedAt: modifiedAt, names: names)
+            cachedNames[meeting.id] = CachedNames(modifiedAt: modifiedAt, names: names)
             if !names.names.isEmpty { appliedNames[meeting.id] = names }
         }
 
-        var people = PeopleDirectory.build(
+        let people = PeopleDirectory.build(
             .init(meetings: input.meetings, projections: input.projections, appliedNames: appliedNames,
                   curation: input.peopleCuration),
             now: input.now)
+        return Directory(people: people, appliedNames: appliedNames, names: cachedNames)
+    }
 
+    private nonisolated static func compute(
+        _ input: Input, directory: Directory, cache: Caches
+    ) -> (people: [PersonProfile], projects: [ProjectProfile], cache: Caches) {
+        var people = directory.people
+        let appliedNames = directory.appliedNames
+        var nextCache = Caches()
+        nextCache.names = directory.names
         let meetingCutoff = input.now.addingTimeInterval(-TimeInterval(projectMeetingLookbackDays) * 86_400)
         let recent = input.meetings.filter { $0.startedAt >= meetingCutoff }
         let recentIDs = Set(recent.map(\.id))
         var summaries: [UUID: String] = [:]
+        var summaryLines: [UUID: [PersonNotes.SummaryLine]] = [:]
         var transcripts: [UUID: ProjectLinks.TranscriptText] = [:]
         for meeting in recent {
             let folder = input.root.appendingPathComponent(meeting.relativePath, isDirectory: true)
-            if let text = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8) {
-                summaries[meeting.id] = String(text.prefix(maximumSummaryCharacters))
+            if let markdown = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8) {
+                let text = String(markdown.prefix(maximumSummaryCharacters))
+                let cached = cache.summaries[meeting.id].flatMap { $0.text == text ? $0 : nil }
+                    ?? CachedSummary(text: text, lines: PersonNotes.lines(fromSummary: text))
+                nextCache.summaries[meeting.id] = cached
+                summaries[meeting.id] = text
+                summaryLines[meeting.id] = cached.lines
             }
             let transcriptURL = folder.appendingPathComponent("transcript.md")
             guard let modifiedAt = (try? FileManager.default.attributesOfItem(
@@ -123,7 +182,11 @@ final class WorkMemoryConnections: ObservableObject {
         let activity = store.blocks(in: recentInterval)
         let agentBursts = store.codingAgentBursts(in: recentInterval)
         let savedMoments = store.savedMoments(in: recentInterval)
-        let digests = loadRecentDigests(root: input.root, now: input.now, calendar: calendar)
+        let digests = loadRecentDigests(root: input.root, now: input.now, calendar: calendar).map { digest in
+            cache.digests[digest.dayKey].flatMap { $0.markdown == digest.markdown && $0.date == digest.date ? $0 : nil }
+                ?? ProjectLinks.PreparedDigest(digest)
+        }
+        for digest in digests { nextCache.digests[digest.dayKey] = digest }
         let screenExcerpts: [UUID: [ProjectProfile.ScreenMomentRef]] = input.includeScreenText
             ? loadScreenExcerpts(curation: input.curation, store: store, interval: recentInterval, calendar: calendar)
             : [:]
@@ -131,7 +194,7 @@ final class WorkMemoryConnections: ObservableObject {
             curation: input.curation, memory: input.memory, meetings: recent, summaries: summaries,
             transcripts: transcripts,
             projections: input.projections.filter { recentIDs.contains($0.meeting.id) },
-            activity: activity, agentBursts: agentBursts, digests: digests,
+            activity: activity, agentBursts: agentBursts, preparedDigests: digests,
             savedMoments: savedMoments, screenExcerpts: screenExcerpts, people: people,
             excludedTopicWords: excludedTopicWords(people: people, activity: activity)), now: input.now)
         if let evidenceEpoch = input.evidenceEpoch {
@@ -140,8 +203,6 @@ final class WorkMemoryConnections: ObservableObject {
             }
         }
 
-        var summaryLines: [UUID: [PersonNotes.SummaryLine]] = [:]
-        for (id, summary) in summaries { summaryLines[id] = PersonNotes.lines(fromSummary: summary) }
         for index in people.indices {
             people[index].recentNotes = PersonNotes.recentNotes(
                 for: people[index], lines: summaryLines, appliedNames: appliedNames)

@@ -513,6 +513,28 @@ final class AppState: ObservableObject {
         actionCompletionHints[hint.threadID] = nil
     }
 
+    private var connectionsPreloadTask: Task<Void, Never>?
+
+    private func preloadConnections() {
+        connectionsPreloadTask?.cancel()
+        connectionsPreloadTask = Task(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled, self.interactive, self.libraryReady,
+                  !self.connections.hasLoaded, !self.connections.isLoading else { return }
+            self.refreshDreamMemory()
+            self.refreshConnections()
+        }
+    }
+
+    private func discardConnections() {
+        connections.discard()
+        if navSection == .projects || navSection == .people {
+            refreshConnections()
+        } else {
+            preloadConnections()
+        }
+    }
+
     func refreshConnections() {
         let library = meetings.filter(\.isOwnWork)
         if libraryReady { projectStore.withdrawSummaries(missingFrom: Set(meetings.map(\.id))) }
@@ -1847,6 +1869,7 @@ final class AppState: ObservableObject {
             self.outcomeRefreshTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 await self.outcomeIndex.refreshInBackground(meetings: merged)
+                if !Task.isCancelled { self.preloadConnections() }
             }
             self.pipeline.resumePending(meetings: merged)
             if self.settings.autoTranscribe {
@@ -2491,7 +2514,7 @@ final class AppState: ObservableObject {
                 meetings.append(contentsOf: restoredSources)
                 meetings.sort { $0.startedAt > $1.startedAt }
                 outcomeIndex.refresh(meetings: meetings)
-                primaryEvidenceDidChange(for: [mergedMeeting] + restoredSources)
+                primaryEvidenceDidChange(for: [mergedMeeting] + restoredSources, .removal)
                 selectedMeetingIDs = restoredSources
                     .sorted { $0.startedAt < $1.startedAt }
                     .first.map { [$0.id] } ?? []
@@ -2708,15 +2731,15 @@ final class AppState: ObservableObject {
         primaryEvidenceDidChange(for: [meeting])
     }
 
-    private func primaryEvidenceDidChange(for meetings: [Meeting]) {
-        primaryEvidenceDidChange(on: meetings.map(\.startedAt), meetingIDs: Set(meetings.map(\.id)))
+    private func primaryEvidenceDidChange(for meetings: [Meeting], _ change: EvidenceChange = .revision) {
+        primaryEvidenceDidChange(on: meetings.map(\.startedAt), meetingIDs: Set(meetings.map(\.id)), change)
     }
 
     func primaryEvidenceDidChange(on days: [Date]) {
-        primaryEvidenceDidChange(on: days, meetingIDs: [])
+        primaryEvidenceDidChange(on: days, meetingIDs: [], .revision)
     }
 
-    private func primaryEvidenceDidChange(on days: [Date], meetingIDs: Set<UUID>) {
+    private func primaryEvidenceDidChange(on days: [Date], meetingIDs: Set<UUID>, _ change: EvidenceChange) {
         guard !days.isEmpty else { return }
         dayDigest.reconsiderEvidence(for: days)
         dailyMemoryExportScheduler.reconsider(days: days)
@@ -2727,7 +2750,11 @@ final class AppState: ObservableObject {
                          comparisonWindowDays: activityOnly ? 1 : DreamCompiler.comparisonWindowDays,
                          activityOnly: activityOnly)
         if !meetingIDs.isEmpty { personalModel.retractIfLoaded() }
-        if navSection == .projects || navSection == .people { refreshConnections() }
+        if change == .removal {
+            discardConnections()
+        } else if navSection == .projects || navSection == .people {
+            refreshConnections()
+        }
         companionHost?.evidenceChanged(days: days, meetingIDs: meetingIDs)
     }
 
@@ -2755,7 +2782,7 @@ final class AppState: ObservableObject {
     func withPrimaryEvidenceChange<T>(on days: [Date], _ change: EvidenceChange,
                                       _ mutation: () throws -> T) throws -> T {
         if settings.cotypingUseMeetingMemory || settings.cotypingUseScreenMemory { cotyping.invalidateMemoryContext() }
-        defer { primaryEvidenceDidChange(on: days) }
+        defer { primaryEvidenceDidChange(on: days, meetingIDs: [], change) }
         purgeDigestSegmentAnswers(for: days)
         let result = try dreamStore.withScreenEvidenceMutation(on: days) {
             if change == .removal {
@@ -2779,13 +2806,14 @@ final class AppState: ObservableObject {
         guard !days.isEmpty else { return }
         dailyMemoryExportScheduler.reconsider(days: days)
         memoryRoutines.reconsiderEvidence()
+        discardConnections()
         companionHost?.evidenceChanged(days: days, meetingIDs: [])
     }
 
     func withPrimaryEvidenceChange<T>(for meetings: [Meeting], _ change: EvidenceChange,
                                       _ mutation: () throws -> T) throws -> T {
         if settings.cotypingUseMeetingMemory || settings.cotypingUseScreenMemory { cotyping.invalidateMemoryContext() }
-        defer { primaryEvidenceDidChange(for: meetings) }
+        defer { primaryEvidenceDidChange(for: meetings, change) }
         purgeDigestSegmentAnswers(for: meetings.map(\.startedAt))
         let result = try dreamStore.withMeetingEvidenceMutation(for: meetings) {
             if change == .removal {
@@ -3498,6 +3526,7 @@ final class AppState: ObservableObject {
         }
         latestDreamReport = nil
         refreshDreamMemory()
+        discardConnections()
         let today = DreamDay.key(for: Date(), calendar: .current)
         if settings.dreamingEnabled, settings.dreamingFirstEligibleDayKey != today {
             var updated = settings
@@ -3603,7 +3632,7 @@ final class AppState: ObservableObject {
             recording.forgetFinalization(meetingIDs: deletedIDs)
             selectedMeetingIDs.subtract(deletedIDs)
             outcomeIndex.refresh(meetings: meetings)
-            primaryEvidenceDidChange(for: deletedMeetings)
+            primaryEvidenceDidChange(for: deletedMeetings, .removal)
         }
     }
 }

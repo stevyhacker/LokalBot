@@ -19,7 +19,7 @@ struct PeopleWorkspaceView: View {
             people: connections.people, upcoming: upcoming, query: query, now: Date(), language: language)
         let selected = selectedPerson(content)
         return HSplitView {
-            PeopleListColumn(content: content, people: connections.people, hasLoaded: connections.hasLoaded,
+            PeopleListColumn(content: content, people: connections.people, hasLoaded: connections.hasLoadedPeople,
                              store: store, query: $query,
                              onRename: { renaming = $0 }, onMerge: { merging = $0 })
                 .frame(minWidth: LBTokens.Metric.contentColumnMinWidth,
@@ -83,7 +83,7 @@ struct PeopleWorkspaceView: View {
             PersonDetailView(person: person, nextMeeting: upcoming[person.id])
                 .id(person.id)
         } else {
-            Text(connections.hasLoaded ? "Select a person." : "Loading people…")
+            Text(connections.hasLoadedPeople ? "Select a person." : "Loading people…")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
