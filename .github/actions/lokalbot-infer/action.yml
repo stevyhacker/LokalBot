@@ -46,16 +46,37 @@ runs:
         rm -rf Vendor/lokalbot-infer
 
     - name: Cache the generated Swift package
-      if: inputs.cache-package == 'true'
+      if: inputs.cache-package == 'true' && runner.environment == 'github-hosted'
       id: package
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: Vendor/lokalbot-infer
         key: swift-infer-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/.cargo/**', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
 
+    - name: Restore the generated Swift package
+      if: inputs.cache-package == 'true' && runner.environment == 'self-hosted'
+      id: package-copy
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: Vendor/lokalbot-infer
+        key: swift-infer-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/.cargo/**', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
+
     - name: Cache Rust build
-      if: steps.package.outputs.cache-hit != 'true'
+      if: steps.package.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          LinuxWindows/target
+        key: lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
+        restore-keys: |
+          lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore Rust build
+      if: steps.package-copy.outputs.cache-hit != 'true' && runner.environment == 'self-hosted'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           ~/.cargo/registry/index

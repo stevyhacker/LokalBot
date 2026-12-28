@@ -1,0 +1,45 @@
+name: Pick a Mac runner
+
+on:
+  workflow_call:
+    secrets:
+      RUNNER_STATUS_TOKEN:
+        required: false
+    outputs:
+      runner:
+        value: ${{ jobs.pick.outputs.runner }}
+
+permissions: {}
+
+jobs:
+  pick:
+    name: Pick a Mac runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - name: Prefer an idle VM on the maintainer's Mac
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          SWITCH: ${{ vars.SELF_HOSTED_RUNNERS }}
+        run: |
+          runner='"macos-26"'
+          if [ "$FROM_FORK" = true ]; then
+            why="pull request from a fork"
+          elif [ "$SWITCH" = off ]; then
+            why="SELF_HOSTED_RUNNERS is off"
+          elif [ -z "$GH_TOKEN" ]; then
+            why="no RUNNER_STATUS_TOKEN secret"
+          elif ! idle=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners" \
+              --jq '[.runners[] | select(.status == "online" and (.busy | not)) | .labels[].name]' 2>&1); then
+            why="couldn't list runners: $idle"
+            echo "::warning::$why"
+          else
+            why="labels of idle self-hosted runners: $idle"
+            if jq -e 'index("lokalbot-mac")' <<<"$idle" >/dev/null; then runner='["self-hosted","lokalbot-mac"]'; fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          echo "Mac: $runner ($why)" | tee -a "$GITHUB_STEP_SUMMARY"
