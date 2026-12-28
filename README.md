@@ -63,7 +63,7 @@ npx lokalbot
 
 <sub>Built by <a href="https://stevan.bogosavljevic.me/">Stevan Bogosavljević</a>. Available for senior applied AI, post-training, and evaluation engineering roles (remote European hours, or relocation) · <a href="https://x.com/stevyhacker">X</a> · <a href="https://www.linkedin.com/in/stevan-bogosavljevic/">LinkedIn</a></sub>
 
-**English** · [简体中文](README.zh-CN.md) · [Türkçe](README.tr.md)
+**English** · [简体中文](README.zh-CN.md) · [Türkçe](README.tr.md) · [Deutsch](README.de.md)
 
 [Agents & CLI](#for-developers--agents) · [Features](#features) · [Windows & Linux](#windows-and-linux) · [iOS & Android](#on-your-phone) · [Compare](#how-it-compares) · [Performance](#performance) · [Benchmarks](https://www.lokalbot.com/benchmarks) · [Hardware calculator](https://www.lokalbot.com/hardware) · [Cost calculator](https://www.lokalbot.com/calculator) · [Agent Wrapped](https://www.lokalbot.com/wrapped) · [Privacy](#privacy) · [Get started](#get-started) · [Models](#local-ai-your-choice) · [Discussions](https://github.com/stevyhacker/lokalbot/discussions) · [Website](https://www.lokalbot.com/)
 
