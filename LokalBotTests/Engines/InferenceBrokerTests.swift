@@ -311,4 +311,116 @@ final class InferenceBrokerTests: XCTestCase {
         XCTAssertEqual(active, 1)
         await broker.release(first)
     }
+
+    func testToolCallingLeaseWaitsForActiveThinkLeaseOnSameModel() async throws {
+        let recorder = HookRecorder()
+        let sink = SinkRecorder()
+        var hooks: [InferenceRole: InferenceBroker.RuntimeHooks] = [:]
+        for role in InferenceRole.allCases {
+            hooks[role] = InferenceBroker.RuntimeHooks(
+                ensureWithRequirements: { _, _, requiresToolCalling in
+                    let contextValue = LlamaServer.requiresToolCallingContext
+                    await recorder.record(
+                        "ensure:\(role.rawValue):tools=\(requiresToolCalling):ctx=\(contextValue)")
+                },
+                stop: { await recorder.record("stop:\(role.rawValue)") })
+        }
+        let broker = InferenceBroker(
+            hooks: hooks,
+            lingerSeconds: [.mainLLM: 0.05],
+            leaseStateSink: { pinned, descriptions in
+                sink.record(pinned: pinned, descriptions: descriptions)
+            })
+
+        let thinkLease = try await broker.lease(
+            .mainLLM, model: modelURL, priority: .interactive, purpose: "think")
+        let waitingAgent = Task {
+            try await broker.lease(
+                .mainLLM,
+                model: modelURL,
+                requiresToolCalling: true,
+                priority: .interactive,
+                purpose: "agent session")
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let eventsBeforeRelease = await recorder.events
+        XCTAssertEqual(eventsBeforeRelease, ["ensure:mainLLM:tools=false:ctx=false"])
+
+        await broker.release(thinkLease)
+        let agentLease = try await waitingAgent.value
+        let eventsAfterRelease = await recorder.events
+        XCTAssertEqual(eventsAfterRelease, [
+            "ensure:mainLLM:tools=false:ctx=false",
+            "ensure:mainLLM:tools=true:ctx=true",
+        ])
+        XCTAssertEqual(
+            agentLease.modelPath,
+            modelURL.standardizedFileURL.resolvingSymlinksInPath().path)
+        await broker.release(agentLease)
+    }
+
+    func testToolCallingLeaseAdmitsImmediatelyWhenActiveRuntimeAlreadySupportsToolCalling() async throws {
+        let recorder = HookRecorder()
+        let sink = SinkRecorder()
+        let gate = EnsureGate()
+        var hooks: [InferenceRole: InferenceBroker.RuntimeHooks] = [:]
+        for role in InferenceRole.allCases {
+            hooks[role] = InferenceBroker.RuntimeHooks(
+                ensureWithRequirements: { _, _, requiresToolCalling in
+                    await recorder.record("ensure:\(role.rawValue):tools=\(requiresToolCalling)")
+                    if role == .mainLLM && !requiresToolCalling {
+                        await gate.wait()
+                    }
+                },
+                stop: { await recorder.record("stop:\(role.rawValue)") },
+                supportsToolCalling: { true })
+        }
+        let broker = InferenceBroker(
+            hooks: hooks,
+            lingerSeconds: [.mainLLM: 0.05],
+            leaseStateSink: { pinned, descriptions in
+                sink.record(pinned: pinned, descriptions: descriptions)
+            })
+
+        let askLibraryTask = Task {
+            try await broker.lease(
+                .mainLLM,
+                model: modelURL,
+                priority: .agent,
+                purpose: "ask_library",
+                expiresAfter: 600)
+        }
+        await gate.waitUntilStarted()
+
+        let waitingAgent = Task {
+            try await broker.lease(
+                .mainLLM,
+                model: modelURL,
+                requiresToolCalling: true,
+                priority: .interactive,
+                purpose: "agent session")
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let eventsDuringEnsure = await recorder.events
+        XCTAssertEqual(eventsDuringEnsure, ["ensure:mainLLM:tools=false"])
+
+        await gate.release()
+        let askLibraryLease = try await askLibraryTask.value
+        let agentLease = try await waitingAgent.value
+        let activeDuringOverlap = await broker.activeLeaseCount(.mainLLM)
+        XCTAssertEqual(activeDuringOverlap, 2)
+
+        let secondAgentLease = try await broker.lease(
+            .mainLLM,
+            model: modelURL,
+            requiresToolCalling: true,
+            priority: .interactive,
+            purpose: "second agent session")
+        let activeWithSecond = await broker.activeLeaseCount(.mainLLM)
+        XCTAssertEqual(activeWithSecond, 3)
+
+        await broker.release(secondAgentLease)
+        await broker.release(agentLease)
+        await broker.release(askLibraryLease)
+    }
 }

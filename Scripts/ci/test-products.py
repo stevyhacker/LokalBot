@@ -36,8 +36,8 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def transfer(mode, kind):
-    folder = Path('.build/transfer')
+def transfer(mode, kind, directory='.build/transfer'):
+    folder = Path(directory)
     archive = folder / f'{kind}.tar'
     manifest = folder / f'{kind}.json'
     products = Path('.build/dd/Build/Products')

@@ -322,4 +322,87 @@ final class AskLibraryEngineTests: XCTestCase {
         XCTAssertNil(validate(binaryPath: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd", alive: false))
         XCTAssertNil(validate(binaryPath: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd", listening: [9999]))
     }
+
+    func testLoopbackSessionDisablesProxiesAndCookies() {
+        let config = URLSessionLlamaChatClient.loopbackSession.configuration
+        XCTAssertEqual(config.connectionProxyDictionary?.isEmpty, true)
+        XCTAssertFalse(config.httpShouldSetCookies)
+        XCTAssertNil(config.urlCache)
+    }
+
+    @MainActor
+    func testBodyAdaptsForEffortTemplateAndQwen4Models() throws {
+        let messages = [["role": "user", "content": "hi"]]
+
+        let inkling = URLSessionLlamaChatClient.body(
+            messages: messages,
+            modelPath: "/models/Inkling-2-Mini-IQ4_NL.gguf")
+        XCTAssertEqual(inkling["max_tokens"] as? Int, 1024)
+        XCTAssertEqual(inkling["thinking_budget_tokens"] as? Int, 0)
+        let inklingKwargs = try XCTUnwrap(inkling["chat_template_kwargs"] as? [String: Any])
+        XCTAssertEqual(inklingKwargs["enable_thinking"] as? Bool, false)
+        XCTAssertEqual(inklingKwargs["reasoning_effort"] as? String, "none")
+
+        let glimmer = URLSessionLlamaChatClient.body(
+            messages: messages,
+            modelPath: "/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        XCTAssertEqual(glimmer["max_tokens"] as? Int, 1536)
+        XCTAssertEqual(glimmer["thinking_budget_tokens"] as? Int, 512)
+        let glimmerKwargs = try XCTUnwrap(glimmer["chat_template_kwargs"] as? [String: Any])
+        XCTAssertEqual(glimmerKwargs["reasoning_effort"] as? String, "low")
+        XCTAssertNil(glimmerKwargs["enable_thinking"])
+
+        let qwen4 = URLSessionLlamaChatClient.body(
+            messages: messages,
+            modelPath: "/models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf")
+        XCTAssertEqual(qwen4["max_tokens"] as? Int, 1024)
+        XCTAssertEqual(qwen4["thinking_budget_tokens"] as? Int, 0)
+        XCTAssertEqual(qwen4["min_p"] as? Double, 0.0)
+        XCTAssertEqual(qwen4["top_k"] as? Int, 20)
+    }
+
+    func testValidatedMarkerPreservesModelPath() throws {
+        let token = String(repeating: "b", count: 64)
+        let marker = LocalLlamaServerMarker(
+            pid: 101,
+            port: 17_872,
+            binaryPath: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd",
+            modelPath: "/models/Inkling-2-Mini-IQ4_NL.gguf",
+            authenticationToken: token)
+        let validated = try XCTUnwrap(LocalLlamaServerAuthentication.validatedMarker(
+            marker: marker,
+            port: 17_872,
+            processExists: { _ in true },
+            processPath: { _ in marker.binaryPath },
+            listeningPIDs: { _ in [101] }))
+        XCTAssertEqual(validated.modelPath, "/models/Inkling-2-Mini-IQ4_NL.gguf")
+    }
+
+    func testIPv4LoopbackListeningPIDsRejectsIPv6AndWildcardListeners() {
+        let output = """
+        p1001
+        f5
+        n[::1]:17872
+        p1002
+        f6
+        n*:17872
+        p1003
+        f7
+        n192.168.1.5:17872
+        p1004
+        f8
+        n127.0.0.1:17872
+        p1005
+        f9
+        n127.0.0.1:17873
+        """
+        XCTAssertEqual(
+            LocalLlamaServerAuthentication.ipv4LoopbackListeningPIDs(fromLsofOutput: output, port: 17_872),
+            [1004])
+        XCTAssertEqual(
+            LocalLlamaServerAuthentication.ipv4LoopbackListeningPIDs(
+                fromLsofOutput: "p1001\nn[::1]:17872\n",
+                port: 17_872),
+            [])
+    }
 }

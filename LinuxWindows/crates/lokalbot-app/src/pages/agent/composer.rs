@@ -52,6 +52,7 @@ struct View {
     state: SessionState,
     stopping: bool,
     sending: bool,
+    acquiring_lease: bool,
 }
 
 #[derive(Clone)]
@@ -90,6 +91,7 @@ impl AgentPage {
             state: session.state.clone(),
             stopping: session.is_stopping,
             sending: session.is_sending || session.is_waiting_to_send(),
+            acquiring_lease: session.is_acquiring_lease(),
         })
     }
 
@@ -364,7 +366,7 @@ impl AgentPage {
         let send = h_flex()
             .gap(px(8.))
             .items_center()
-            .when(working, |this| {
+            .when(working || view.acquiring_lease, |this| {
                 this.child(
                     Button::new("agent-stop")
                         .outline()

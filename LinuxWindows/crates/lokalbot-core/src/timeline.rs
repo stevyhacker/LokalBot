@@ -868,12 +868,14 @@ impl Library {
         if self.is_read_only() {
             bail!("the library is open read-only");
         }
-        self.with_moment_revision(id, || {
+        let result = self.with_moment_revision(id, || {
             self.with_db(|db| {
                 db.execute("DELETE FROM screen_bookmarks WHERE snapshot_id = ?1", [id])?;
                 Ok(())
             })
-        })
+        });
+        crate::evidence::record_removal(self.paths().root());
+        result
     }
 
     fn with_moment_revision(&self, id: i64, change: impl FnOnce() -> Result<()>) -> Result<()> {

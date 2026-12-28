@@ -46,14 +46,14 @@ fn claude_assistant(at: DateTime<Utc>, uuid: &str, blocks: serde_json::Value) ->
     })
 }
 
-fn chosen() -> Settings {
+pub(super) fn chosen() -> Settings {
     Settings {
         coding_agent_evidence_confirmed: true,
         ..Settings::default()
     }
 }
 
-fn library(dir: &Path) -> Library {
+pub(super) fn library(dir: &Path) -> Library {
     Library::open(LibraryPaths::new(dir.join("library"))).unwrap()
 }
 
@@ -326,6 +326,39 @@ fn only_settled_work_is_stored_and_additions_dont_touch_a_digest() {
             .revision,
         0
     );
+}
+
+#[test]
+fn a_removal_is_reported_when_a_later_write_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let at = whole_second_now();
+    let session = claude_session(&home, "session-1");
+    write_lines(&session, &[claude_user(at, "u1", "Do the work")]);
+    let library = library(dir.path());
+    let ingestor = Ingestor::default();
+    let now = at + Duration::minutes(11);
+    ingestor.refresh_from(&library, &home, chosen, None, now);
+    assert_eq!(library.coding_agent_bursts(at, now).unwrap().len(), 1);
+
+    fs::remove_file(&session).unwrap();
+    write_lines(
+        &claude_session(&home, "session-2"),
+        &[claude_user(at, "u2", "Other work")],
+    );
+    library
+        .with_db(|db| {
+            db.execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON coding_agent_bursts \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let changed = ingestor.refresh_from(&library, &home, chosen, None, now);
+    assert!(ingestor.last_error().is_some());
+    assert!(library.coding_agent_bursts(at, now).unwrap().is_empty());
+    assert!(changed.contains(&local_day(at)));
 }
 
 #[test]
@@ -798,6 +831,64 @@ fn lines_are_classified_without_decoding_them() {
     );
     assert_eq!(text::timestamp("yesterday"), None);
     assert!(text::Line(b"[1,2]").object().is_none());
+}
+
+#[test]
+fn marker_search_matches_a_window_by_window_search() {
+    fn reference(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        if needle.is_empty() || haystack.len() < needle.len() {
+            return None;
+        }
+        haystack.windows(needle.len()).position(|w| w == needle)
+    }
+    fn reference_value(line: &[u8], key: &str) -> Option<String> {
+        let marker = format!("\"{key}\":\"");
+        let start = reference(line, marker.as_bytes())? + marker.len();
+        let length = line[start..].iter().position(|byte| *byte == b'"')?;
+        String::from_utf8(line[start..start + length].to_vec()).ok()
+    }
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    let pieces: [&[u8]; 10] = [
+        b"\"k\":\"",
+        b"\"k\":",
+        b"\"",
+        b"k",
+        b"\0",
+        b"\r",
+        b"\n",
+        b"\xff",
+        "\u{e9}".as_bytes(),
+        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ];
+    let mut found = 0;
+    for _ in 0..20_000 {
+        let mut bytes = Vec::new();
+        for _ in 0..next(24) {
+            bytes.extend_from_slice(pieces[next(pieces.len())]);
+        }
+        let line = text::Line(&bytes);
+        assert_eq!(line.string_value("k"), reference_value(&bytes, "k"));
+        found += usize::from(line.string_value("k").is_some());
+        for needle in ["", "k", "\"k\":\"", "aaaa\"", "\0"] {
+            let limit = next(bytes.len() + 8);
+            assert_eq!(
+                line.prefix_contains(limit, needle),
+                reference(&bytes[..limit.min(bytes.len())], needle.as_bytes()).is_some()
+            );
+        }
+    }
+    assert!(found > 1_000);
+
+    let mut long = vec![b'"'; 4 * 1024 * 1024];
+    assert_eq!(text::Line(&long).string_value("k"), None);
+    long.extend_from_slice(b"\"k\":\"end\"");
+    assert_eq!(text::Line(&long).string_value("k").as_deref(), Some("end"));
 }
 
 #[test]

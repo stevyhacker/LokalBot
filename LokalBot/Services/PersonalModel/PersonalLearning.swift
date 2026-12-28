@@ -302,11 +302,13 @@ enum PersonalLearning {
     static var schema: [String: Any] {
         [
             "type": "object",
+            "additionalProperties": false,
             "properties": [
                 "items": [
                     "type": "array",
                     "items": [
                         "type": "object",
+                        "additionalProperties": false,
                         "properties": [
                             "line": ["type": "string"],
                             "kind": ["type": "string", "enum": ["fact", "goal", "preference"]],
@@ -336,8 +338,8 @@ enum PersonalLearning {
     }
 
     static func proposals(from output: String, utterances: [Utterance]) -> [Proposal] {
-        guard let start = output.firstIndex(of: "{"), let end = output.lastIndex(of: "}"),
-              let reply = try? JSONDecoder().decode(Reply.self, from: Data(output[start...end].utf8)) else {
+        guard let json = ChatPrompt.extractJSONObject(strippingReasoning(output)),
+              let reply = try? JSONDecoder().decode(Reply.self, from: Data(json.utf8)) else {
             return []
         }
         var byHandle: [String: Utterance] = [:]

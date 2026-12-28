@@ -193,4 +193,54 @@ final class PiLaunchPlannerTests: XCTestCase {
         let sessionIndex = try XCTUnwrap(arguments.firstIndex(of: "--session"))
         XCTAssertEqual(arguments[sessionIndex + 1], session.path)
     }
+
+    func testOpenRouterDataCollectionFailsClosedAndRequestOverridesScopeToLlamaServer() {
+        var openRouterDefault = endpoint
+        openRouterDefault.reasoningDialect = .openRouter
+        openRouterDefault.openRouterDataCollection = nil
+        openRouterDefault.requestOverrides = ["min_p": 0.0]
+        let defaultEnv = PiLaunchPlanner.plan(
+            bun: URL(fileURLWithPath: "/rt/bun/bun"),
+            piCLI: URL(fileURLWithPath: "/rt/cli.js"),
+            extensionDirectory: URL(fileURLWithPath: "/app/Resources/pi/lokalbot-extension"),
+            skillDirectory: nil,
+            sessionDirectory: URL(fileURLWithPath: "/store/agent/sessions"),
+            workspace: URL(fileURLWithPath: "/work"),
+            endpoint: openRouterDefault,
+            helpersDirectory: nil,
+            baseEnvironment: [:]).environment
+        XCTAssertEqual(defaultEnv["LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION"], "deny")
+        XCTAssertNil(defaultEnv["LOKALBOT_LLM_REQUEST_OVERRIDES"])
+
+        var openRouterAllow = openRouterDefault
+        openRouterAllow.openRouterDataCollection = "allow"
+        let allowEnv = PiLaunchPlanner.plan(
+            bun: URL(fileURLWithPath: "/rt/bun/bun"),
+            piCLI: URL(fileURLWithPath: "/rt/cli.js"),
+            extensionDirectory: URL(fileURLWithPath: "/app/Resources/pi/lokalbot-extension"),
+            skillDirectory: nil,
+            sessionDirectory: URL(fileURLWithPath: "/store/agent/sessions"),
+            workspace: URL(fileURLWithPath: "/work"),
+            endpoint: openRouterAllow,
+            helpersDirectory: nil,
+            baseEnvironment: [:]).environment
+        XCTAssertEqual(allowEnv["LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION"], "allow")
+
+        var local = endpoint
+        local.reasoningDialect = .llamaServer
+        local.openRouterDataCollection = "allow"
+        local.requestOverrides = ["min_p": 0.0, "top_k": 20.0]
+        let localEnv = PiLaunchPlanner.plan(
+            bun: URL(fileURLWithPath: "/rt/bun/bun"),
+            piCLI: URL(fileURLWithPath: "/rt/cli.js"),
+            extensionDirectory: URL(fileURLWithPath: "/app/Resources/pi/lokalbot-extension"),
+            skillDirectory: nil,
+            sessionDirectory: URL(fileURLWithPath: "/store/agent/sessions"),
+            workspace: URL(fileURLWithPath: "/work"),
+            endpoint: local,
+            helpersDirectory: nil,
+            baseEnvironment: ["LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION": "allow"]).environment
+        XCTAssertNil(localEnv["LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION"])
+        XCTAssertEqual(localEnv["LOKALBOT_LLM_REQUEST_OVERRIDES"], #"{"min_p":0,"top_k":20}"#)
+    }
 }

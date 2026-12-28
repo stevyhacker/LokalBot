@@ -110,6 +110,15 @@ class Block:
         return self.end_line - self.line + 1 if self.full_line else 1
 
 
+TOKEN_START = {
+    "swift": re.compile(r'[/#"]'),
+    "rust": re.compile(r"""[/"']|[bc](?=["'r])|r(?=[#"])"""),
+    "kotlin": re.compile(r"""[/"']"""),
+    "js": re.compile(r"""[/"'`]"""),
+    "shell": re.compile(r"""[#\\'"<]"""),
+}
+
+
 class Lexer:
     """Finds comments in C-family languages and shell, stepping over string literals."""
 
@@ -325,7 +334,17 @@ class Lexer:
         return False
 
     def run(self) -> list[tuple[int, int, str]]:
+        token_start = TOKEN_START.get(self.lang)
         while self.i < self.n:
+            if token_start:
+                match = token_start.search(self.s, self.i)
+                if not match:
+                    break
+                if self.lang == "js":
+                    before = self.s[self.i:match.start()].rstrip(" \t\r\n")
+                    if before:
+                        self.prev = before[-1]
+                self.i = match.start()
             c = self.s[self.i]
             if c in " \t\r\n":
                 self.i += 1
@@ -384,6 +403,8 @@ def clap_ranges(src: str) -> list[tuple[int, int]]:
 
 
 def comments_in(src: str, lang: str, rel: str) -> list[Comment]:
+    if lang in ("swift", "rust", "kotlin", "js") and "//" not in src and "/*" not in src:
+        return []
     raw = python_comments(src) if lang == "python" else None
     if raw is None:
         raw = Lexer(src, lang).run()

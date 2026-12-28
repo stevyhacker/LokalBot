@@ -102,7 +102,11 @@ impl ModelTraits {
     }
 
     pub(crate) fn reasoning_support(&self) -> ReasoningSupport {
-        ReasoningSupport::new(&self.effort_levels, self.default_effort)
+        if self.effort_levels.is_empty() && !self.thinks_by_default {
+            ReasoningSupport::unavailable()
+        } else {
+            ReasoningSupport::new(&self.effort_levels, self.default_effort)
+        }
     }
 
     pub(crate) fn effort(
@@ -371,8 +375,8 @@ impl Engine {
         let attempt = |omitted: &BTreeSet<OptionalField>| -> Result<Completion> {
             let (body, fallbacks) = self.body(request, false, omitted)?;
             let headers = self.headers(fallbacks);
-            let agent = http::reuse::agent(&self.base, TIMEOUT);
-            let reply = http::post_json_with(&agent, &self.url(), &headers, &body)?;
+            let client = http::client(&self.base, TIMEOUT);
+            let reply = http::post_json_with(&client, &self.url(), &headers, &body)?;
             if !reply.ok() {
                 return Err(reply.status_error().into());
             }
@@ -425,9 +429,9 @@ impl Engine {
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<Completion> {
         let (body, fallbacks) = self.body(request, true, omitted)?;
-        let agent = http::agent(&self.base, TIMEOUT);
+        let client = http::client(&self.base, TIMEOUT);
         let mut stream =
-            http::post_stream_with(&agent, &self.url(), &self.headers(fallbacks), &body)?;
+            http::post_stream_with(&client, &self.url(), &self.headers(fallbacks), &body)?;
         if let Some(error) = stream.error.take() {
             return Err(error.status_error().into());
         }
@@ -495,20 +499,35 @@ impl Engine {
         })
     }
 
-    pub fn discover_context(&self) -> Option<u32> {
-        let agent = http::agent(&self.base, Duration::from_secs(5));
+    pub(crate) fn discover_context_live(&self) -> Option<u32> {
+        let model = self.model.trim();
+        if model.is_empty()
+            || model == "."
+            || model == ".."
+            || !model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@'))
+        {
+            return None;
+        }
+        let client = http::client(&self.base, Duration::from_secs(5));
         let url = format!(
             "{}/models/{}",
             versioned_root(&self.base),
-            http::form_escaped(self.model.trim())
+            http::form_escaped(model)
         );
-        http::get_with(&agent, &url, &self.headers(false))
+        http::get_with(&client, &url, &self.headers(false))
             .ok()
             .filter(|reply| reply.ok())
             .and_then(|reply| reply.json().ok())
             .and_then(|json| json.get("max_input_tokens").and_then(Value::as_u64))
             .filter(|tokens| *tokens > 0)
             .map(|tokens| tokens.min(u64::from(u32::MAX)) as u32)
+    }
+
+    #[cfg(test)]
+    pub fn discover_context(&self) -> Option<u32> {
+        self.discover_context_live()
             .or(self.traits().context_tokens)
     }
 }

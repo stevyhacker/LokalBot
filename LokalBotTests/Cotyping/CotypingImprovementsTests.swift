@@ -176,6 +176,19 @@ final class CotypingImprovementsTests: XCTestCase {
             now: now))
     }
 
+    func testPersonalizationBoosterPruneTracksRemovalsInPlace() {
+        var booster = CotypingPersonalizationBooster()
+        let now = Date()
+        let stale = now.addingTimeInterval(-31 * 24 * 60 * 60)
+        XCTAssertFalse(booster.prune(now: now))
+        XCTAssertTrue(booster.record(precedingText: "Deploy to ", acceptedText: "OldCluster now", now: stale))
+        XCTAssertTrue(booster.record(precedingText: "Deploy to ", acceptedText: "FreshCluster now", now: now))
+        XCTAssertTrue(booster.prune(now: now))
+        XCTAssertFalse(booster.prune(now: now))
+        XCTAssertNil(booster.snapshot.unigrams["oldcluster"])
+        XCTAssertNotNil(booster.snapshot.unigrams["freshcluster"])
+    }
+
     func testEmojiIncludesMacKeySymbolsAndMultiMatchHighlighting() {
         XCTAssertEqual(CotypingEmoji.match(trailing: "Press :cmd")?.glyph, "⌘")
         XCTAssertEqual(CotypingEmoji.match(trailing: "Press :opt")?.glyph, "⌥")

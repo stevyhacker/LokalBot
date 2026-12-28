@@ -64,7 +64,7 @@ struct ActionThread: Identifiable, Equatable, Sendable {
         }
     }
 
-    fileprivate init(references: [OutcomeActionReference]) {
+    fileprivate init(references: [OutcomeActionReference], memo: inout ActionThreadMemo) {
         precondition(!references.isEmpty)
         let sorted = references.sorted {
             if $0.meetingStartedAt != $1.meetingStartedAt {
@@ -93,7 +93,7 @@ struct ActionThread: Identifiable, Equatable, Sendable {
         due = dueReference?.due
         dueSourceMeetingDate = dueReference?.meetingStartedAt
         dueReferenceDate = dueReference?.dueReferenceDate
-        resolvedDueDate = dueReference?.resolvedDueDate
+        resolvedDueDate = dueReference.flatMap { memo.dueDate(for: $0) }
         id = Self.stableID(for: sorted)
     }
 
@@ -141,14 +141,79 @@ enum ActionAttentionOrder {
     }
 }
 
-enum ActionThreadClusterer {
-    static let maximumMeetingSpan: TimeInterval = 30 * 86_400
-
-    private struct SourceKey: Hashable {
+struct ActionThreadMemo: Sendable {
+    fileprivate struct SourceKey: Hashable, Sendable {
         var text: String
         var owner: String
         var isForUser: Bool
     }
+
+    private struct Source: Hashable, Sendable {
+        let text: String
+        let owner: String?
+        let isForUser: Bool
+        let isRequest: Bool
+    }
+
+    private struct Due: Hashable, Sendable {
+        let phrase: String
+        let spokenAt: Date
+    }
+
+    private(set) var computations = 0
+    private var calendar: Calendar?
+    private var savedKeys: [Source: SourceKey?] = [:]
+    private var savedDues: [Due: Date?] = [:]
+    private var usedKeys: [Source: SourceKey?] = [:]
+    private var usedDues: [Due: Date?] = [:]
+
+    fileprivate mutating func begin(calendar: Calendar) {
+        if self.calendar != calendar { savedDues = [:] }
+        self.calendar = calendar
+    }
+
+    fileprivate mutating func finish() {
+        savedKeys = usedKeys
+        savedDues = usedDues
+        usedKeys = [:]
+        usedDues = [:]
+    }
+
+    fileprivate mutating func sourceKey(for reference: OutcomeActionReference) -> SourceKey? {
+        guard !reference.isThreadExcluded else { return nil }
+        let action = reference.action
+        let source = Source(text: action.text, owner: action.owner, isForUser: action.isForUser,
+                            isRequest: action.attribution?.basis == .request)
+        if let used = usedKeys[source] { return used }
+        let key: SourceKey?
+        if let saved = savedKeys[source] {
+            key = saved
+        } else {
+            key = ActionThreadClusterer.sourceKey(action)
+            computations += 1
+        }
+        usedKeys[source] = .some(key)
+        return key
+    }
+
+    fileprivate mutating func dueDate(for reference: OutcomeActionReference) -> Date? {
+        guard let phrase = reference.due, let calendar else { return nil }
+        let due = Due(phrase: phrase, spokenAt: reference.dueReferenceDate)
+        if let used = usedDues[due] { return used }
+        let date: Date?
+        if let saved = savedDues[due] {
+            date = saved
+        } else {
+            date = ActionDueResolver.resolve(phrase, spokenAt: due.spokenAt, calendar: calendar)
+            computations += 1
+        }
+        usedDues[due] = .some(date)
+        return date
+    }
+}
+
+enum ActionThreadClusterer {
+    static let maximumMeetingSpan: TimeInterval = 30 * 86_400
 
     private struct Group {
         var references: [OutcomeActionReference]
@@ -157,6 +222,14 @@ enum ActionThreadClusterer {
     }
 
     static func cluster(_ references: [OutcomeActionReference]) -> [ActionThread] {
+        var memo = ActionThreadMemo()
+        return cluster(references, memo: &memo)
+    }
+
+    static func cluster(_ references: [OutcomeActionReference], memo: inout ActionThreadMemo,
+                        calendar: Calendar = .current) -> [ActionThread] {
+        memo.begin(calendar: calendar)
+        defer { memo.finish() }
         let sorted = references.sorted {
             if $0.meetingStartedAt != $1.meetingStartedAt {
                 return $0.meetingStartedAt > $1.meetingStartedAt
@@ -164,10 +237,10 @@ enum ActionThreadClusterer {
             return $0.id < $1.id
         }
         var groups: [Group] = []
-        var candidates: [SourceKey: [Int]] = [:]
+        var candidates: [ActionThreadMemo.SourceKey: [Int]] = [:]
 
         for reference in sorted {
-            let key = sourceKey(reference)
+            let key = memo.sourceKey(for: reference)
             var matching = key.flatMap { candidates[$0] } ?? []
             matching.removeAll {
                 groups[$0].latestDate.timeIntervalSince(reference.meetingStartedAt) > maximumMeetingSpan
@@ -183,7 +256,7 @@ enum ActionThreadClusterer {
             if let key { candidates[key] = matching }
         }
 
-        return groups.map { ActionThread(references: $0.references) }.sorted {
+        return groups.map { ActionThread(references: $0.references, memo: &memo) }.sorted {
             if $0.latestReference.meetingStartedAt != $1.latestReference.meetingStartedAt {
                 return $0.latestReference.meetingStartedAt > $1.latestReference.meetingStartedAt
             }
@@ -191,15 +264,14 @@ enum ActionThreadClusterer {
         }
     }
 
-    private static func sourceKey(_ reference: OutcomeActionReference) -> SourceKey? {
-        guard !reference.isThreadExcluded else { return nil }
-        let text = canonicalSourceText(reference.action.displayText)
+    fileprivate static func sourceKey(_ action: MeetingOutcomes.ActionItem) -> ActionThreadMemo.SourceKey? {
+        let text = canonicalSourceText(action.displayText)
         guard OutcomeTextSimilarity.significantTokens(text).count >= 3 else { return nil }
-        if reference.action.isForUser { return SourceKey(text: text, owner: "", isForUser: true) }
-        guard let owner = reference.action.owner.map(OutcomeTextSimilarity.normalized), !owner.isEmpty else {
+        if action.isForUser { return .init(text: text, owner: "", isForUser: true) }
+        guard let owner = action.owner.map(OutcomeTextSimilarity.normalized), !owner.isEmpty else {
             return nil
         }
-        return SourceKey(text: text, owner: owner, isForUser: false)
+        return .init(text: text, owner: owner, isForUser: false)
     }
 
     private static func canonicalSourceText(_ text: String) -> String {
