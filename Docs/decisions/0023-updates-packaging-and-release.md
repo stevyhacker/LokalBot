@@ -313,6 +313,38 @@ CI jobs run code from pull requests, so the runner blocks the Tailscale network 
 
 Where: `LinuxWindows/scripts/ci/runners/setup-linux-runner.sh` (`DENY`).
 
+### Mac jobs run on the maintainer's Mac only inside a throwaway VM
+
+GitHub dropped 24 of 111 Mac jobs between 2026-12-20 and 2026-12-25 because no runner was free. The Mac that could take them is the maintainer's everyday laptop, so a runner installed on it directly would hand pull-request code their files, Keychain and Tailscale network. Each job gets its own copy of a Tart VM and a runner registered for that job only, and the copy is deleted afterwards. Only the Build compile job and Companion iOS go there: neither uses a secret, and nothing they build is released. UI tests, unit tests, nightly runs and release jobs stay on GitHub.
+
+Where: `Scripts/ci/mac-vm/mac-vm.py`, `.github/workflows/pick-mac-runner.yml`, `Scripts/tests/test_mac_vm_runner.py`.
+
+### The Mac VM's network filter runs on the Mac, where a job cannot reach it
+
+A packet filter inside the VM holds only as long as macOS keeps a job from becoming root there. Softnet, Tart's filter outside the VM, needs root on the Mac. Tart's `--net-fd` needs neither: the VM's network card becomes one end of a socket pair, `vm_network.py` drops every frame that isn't TCP or UDP to a public IPv4 address, and gvproxy opens the remaining connections as an ordinary sandboxed program. IPv6, other protocols and headers with options are dropped rather than interpreted. gvproxy normally offers the VM a DNS server, a control API and an address that leads to the Mac's `localhost`; the filter blocks its gateway except for DHCP, and the configuration points that address nowhere.
+
+The filter also blocks the network's own public address. On the maintainer's home network the router answered on it from inside, on ports 80 and 443, so a filter of private ranges alone let a job reach the router. A VM doesn't start when that address can't be found.
+
+Where: `Scripts/ci/mac-vm/vm_network.py`, `Scripts/tests/test_mac_vm_runner.py` (`NetworkFilterTests`).
+
+### The Mac VM's jobs run as an account without administrator rights, behind a second filter
+
+The image ships an `admin` account with the password `admin` and passwordless `sudo`. Setup replaces that password with a random one and jobs run as `runner`, which is not an administrator, so a job can't change the runner, the scripts or the VM's own packet filter. That filter blocks the same networks as the Linux runner, as a second layer. Commands from the Mac reach the VM over a virtual socket that only the Mac can use, so it can block every incoming connection. `check-isolation.sh` proves the block as the job's account before each VM registers with GitHub, and `setup` proves it with the inner filter switched off.
+
+Where: `Scripts/ci/mac-vm/guest/pf.conf`, `Scripts/ci/mac-vm/guest/provision.sh`, `Scripts/ci/mac-vm/guest/check-isolation.sh`.
+
+### Self-hosted Macs read GitHub's caches but never write them
+
+`release.yml` restores the same `runtimes-`, `packages-` and `lokalbot-sync-`/`lokalbot-infer-` caches as Build, and their keys don't name the machine that built them. Anything saved from a self-hosted Mac could end up in a release, so those steps use `actions/cache/restore` there and `actions/cache` only when `runner.environment` is `github-hosted`. The generated Swift packages and the compiler cache, which only validation jobs restore, follow the same rule.
+
+Where: `.github/workflows/build.yml`, `.github/actions/lokalbot-sync/action.yml`, `.github/actions/lokalbot-infer/action.yml`.
+
+### A failed runner pick falls back to GitHub instead of skipping the check
+
+GitHub counts a skipped required check as passed. If the Build job simply needed the pick job, a pick that failed or was dropped would skip `xcodebuild (macOS)` and let a pull request merge without compiling. The job therefore runs unless cancelled, and uses `macos-26` when there is no pick.
+
+Where: `.github/workflows/build.yml` (`build`), `.github/workflows/companion-ios.yml` (`ios`).
+
 ## Plugin directories
 
 ### The Claude plugin starts no local MCP server
