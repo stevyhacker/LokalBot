@@ -61,6 +61,21 @@ The daemon restores a snapshot only for the same model and key when every saved 
 
 Snapshots stay in the daemon's byte-limited, least-recently-used cache until replacement, eviction or model unload. The key contains no meeting, conversation or device identifier and is never written to the notes recovery ledger.
 
+### Ask reuses a matching system prefix at selected batch boundaries
+
+Each question gets its own key, so its first request used to read the whole prompt again. While reading a keyed interactive Think prompt on a hybrid model, the daemon also saves the state near the end of the system prompt. The next request whose key misses can start from that state if every saved token matches. The shared state must end before the question’s own prefix boundary. At an exact tie the daemon reads the prompt to that point and saves the question’s keyed state, so later steps can reuse it after the shared state is evicted. To find a shared boundary when the system prompt changes, the daemon remembers up to four recent prompt cache IDs. Evicting a prompt removes its tokens from consideration without keeping another copy of them.
+
+Batch sizes can change the logits and the wording of a reply. The daemon keeps later batch boundaries where they were. The rules below come from tests on llama.cpp b13604 with Qwen3.5 0.8B and 4B.
+
+- CPU runs matched at multiples of 64 tokens with at least 64 tokens before the next boundary. Shorter pieces could change the logits. The tests covered x86 CPU kernels. Other CPUs and models may behave differently.
+- On Vulkan, adding a new cut changed 4B logits by about 0.3 in the probe. Saving at an existing 2,048-token batch boundary preserved them. The daemon therefore limits all GPU profiles to existing boundaries and reads shorter system prompts again. It uses the runtime profile because the RPC plugin alone can make `llama_supports_gpu_offload` return true on a CPU runtime.
+
+Saving during the first question copies a state that already exists. The copy costs time on that request and needs no idle work.
+
+The daemon keeps at most two system snapshots in memory, together limited to the smaller of 256 MiB or half the existing prefix cache budget. The limit applies to retained state after serialization. Switching the interactive Think model drops both snapshots even if the previous model stays loaded. Unloading the model also frees them. A failed restore drops the snapshot and reads the whole prompt.
+
+Where: `LinuxWindows/crates/lokalbot-inferd/src/system_prefix.rs`, `LinuxWindows/crates/lokalbot-inferd/src/engine.rs` (`restore_system_prefix`, `save_system_prefix`), `LinuxWindows/crates/lokalbot-infer-ggml/src/backend.rs` (`prefill_splits_are_exact`).
+
 ### Large MoE models enable n-gram speculation and automatic MoE expert caching when memory is tight
 
 On Main, catalog large MoE models (`qwen4-35b-a3b`, `qwen3.6-35b-a3b`, and `inkling-2-mini`) pass `--spec-type ngram-mod`. In the 2026-12-09 L4 benchmark, `ngram-mod` raised `Qwen4-35B-A3B` median decode speed by 31.3% (28.94 to 38.00 tok/s) with identical quality (`Memory120` 118/120, `SparkX26` identical), and up to 4.25x on verbatim JSON quoting. Small hybrid Gated DeltaNet models (`Qwen3.5-4B`, `2B`, `0.8B`) deliberately skip `--spec-type ngram-mod`: on paraphrased `Private28` notes, `Qwen3.5-4B` only accepted 12.4% of drafted tokens (1,658/13,333), and recurrent GDN state rollbacks negated the speedup.
