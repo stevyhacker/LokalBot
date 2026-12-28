@@ -16,7 +16,9 @@ def check(browser, url, width):
     assert page.goto(url + "hermes").status == 200
     assert page.locator("link[rel=canonical]").get_attribute("href") == "https://www.lokalbot.com/hermes"
     json.loads(page.locator('script[type="application/ld+json"]').inner_text())
-    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    assert page.evaluate("document.documentElement.scrollWidth") <= width, page.evaluate("""() =>
+        [...document.querySelectorAll("body *")].filter(el => el.getBoundingClientRect().right > innerWidth)
+            .map(el => [el.tagName, el.className, el.getBoundingClientRect().right]).slice(0, 12)""")
     assert page.locator("article a[data-download]").is_visible()
     assert page.locator("footer [href='/hermes']").count() == 1
     page.locator("[data-copy-text]").click()

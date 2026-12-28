@@ -95,3 +95,62 @@ jobs:
       - name: Check the guide in Chrome
         if: matrix.version == '1.1.0'
         run: ~/.local/bin/uv run --no-project --python 3.12 --with playwright==1.56.0 Scripts/test/hermes-guide.py
+
+  native:
+    name: Hermes SDK 1.1.2 with LokalBot 0.17.0 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Distribution/hermes-plugin
+            Scripts/tests
+            LokalBot/Resources/SampleMeeting
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: d8778557d325ba4ad5c7da02ec9717c7e7b72e66
+          path: Local/hermes-agent
+          sparse-checkout: hermes_sdk
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - name: Install SDK dependency
+        run: python -m pip install pydantic==2.13.4
+      - name: Extract pinned Windows CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'LokalBot.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'LokalBot test'
+          Invoke-WebRequest https://github.com/stevyhacker/LokalBot/releases/download/v0.17.0/LokalBot-0.17.0-windows-x86_64.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'ec0de02d1c5b34c1475ac4b48ac34caf2d4ed978cf8a16c232a3fb6d9e74388f') { throw 'Unexpected Windows release digest' }
+          Expand-Archive -Path $zip -DestinationPath $dest
+          $cli = @(Get-ChildItem $dest -Filter lokalbot-cli.exe -Recurse -File)
+          if ($cli.Count -ne 1) { throw 'Expected one LokalBot CLI' }
+          "HERMES_TEST_CLI=$($cli[0].FullName)" >> $env:GITHUB_ENV
+      - name: Extract pinned macOS CLI
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/stevyhacker/LokalBot/releases/download/v0.17.0/LokalBot-0.17.0-macos-arm64.dmg -o LokalBot.dmg
+          echo "ff2648b95e2d69f9af5511c79483d479e666dc8f2311cac4ee58f4945f61eecb  LokalBot.dmg" | shasum -a 256 -c -
+          mkdir "LokalBot test"
+          hdiutil attach LokalBot.dmg -readonly -nobrowse -mountpoint "$PWD/LokalBot test"
+          trap 'hdiutil detach "$PWD/LokalBot test"' EXIT
+          ditto "LokalBot test/LokalBot.app" LokalBot.app
+          test -x LokalBot.app/Contents/Helpers/lokalbot-cli
+          echo "HERMES_TEST_CLI=$PWD/LokalBot.app/Contents/Helpers/lokalbot-cli" >> "$GITHUB_ENV"
+      - name: Check SDK tools against the released helper in a disposable library
+        env:
+          PYTHONPATH: ${{ github.workspace }}/Local/hermes-agent
+          PYTHONUTF8: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python -m unittest discover -s Scripts/tests -p test_hermes_plugin.py -v

@@ -100,6 +100,15 @@ class HermesPlugin(unittest.TestCase):
         self.which.assert_not_called()
         self.run.assert_not_called()
 
+    def test_interactive_surfaces(self):
+        self.run.return_value = []
+        for surface, source in [("cli", "cli"), ("tui", "tui"), ("desktop", "gui")]:
+            with self.subTest(surface=surface), host(self.module, surface=surface, source=source) as other:
+                self.assertEqual(other.call_tool(ACTIONS)["results"], [])
+        with patch.object(FakeSession, "_cron", return_value=object()), host(self.module) as scheduled:
+            self.assertEqual(scheduled.call_tool(ACTIONS).details["reason"], "session")
+        self.assertEqual(self.run.call_count, 3)
+
     def test_refuse_before_spawn(self):
         for args in [{"query": q} for q in ["", "   ", " --help", "e\0", "a\nb", "q" * 257]] + [
             {"query": "test", "limit": 11}, {"query": "test", "limit": 0}
@@ -206,14 +215,23 @@ class HermesPlugin(unittest.TestCase):
             self.invoke(Path(sys.executable), ["-c", "import time; time.sleep(5)"], Cancel())
         self.assertEqual(failure.exception.reason, "cancelled")
 
-    @unittest.skipUnless(sys.platform == "linux" and os.environ.get("HERMES_TEST_CLI"), "Linux release fixture")
+    @unittest.skipUnless(os.environ.get("HERMES_TEST_CLI"), "Native release fixture")
     def test_released_cli_in_disposable_home(self):
         with tempfile.TemporaryDirectory(prefix="Hermes demo ") as tmp:
             home = Path(tmp)
-            binary = home / ".local/bin/lokalbot-cli"
-            binary.parent.mkdir(parents=True)
-            shutil.copy2(os.environ["HERMES_TEST_CLI"], binary)
             root = home / ".local/share/LokalBot"
+            release = Path(os.environ["HERMES_TEST_CLI"]).resolve(strict=True)
+            if sys.platform == "linux":
+                binary = home / ".local/bin/lokalbot-cli"
+                binary.parent.mkdir(parents=True)
+                shutil.copy2(release, binary)
+                env = {"HOME": tmp, "XDG_DATA_HOME": str(home / ".local/share")}
+                self.enterContext(patch.dict(os.environ, env, clear=True))
+            else:
+                binary = release
+                env = self.bridge.environment() | {"LOKALBOT_STORAGE_ROOT": str(root)}
+                self.enterContext(patch.object(self.bridge, "environment", return_value=env))
+                self.enterContext(patch.object(self.bridge, "candidates", return_value=[binary]))
             grant = root / "control/agent-access-enabled"
             grant.parent.mkdir(parents=True)
             folder = root / "meetings/2026/12/orders"
@@ -225,20 +243,19 @@ class HermesPlugin(unittest.TestCase):
             }))
             self.which.side_effect = self.resolve
             self.run.side_effect = self.invoke
-            with patch.dict(os.environ, {"HOME": tmp, "XDG_DATA_HOME": str(home / ".local/share")}, clear=True):
-                self.assertEqual(self.resolve(FakePolicy()), binary)
-                def ask(term):
-                    return self.call(SEARCH, {"query": term})
-                self.assertEqual(ask("ETA").details["reason"], "access_disabled")
-                grant.write_text("synthetic")
-                for language, stamp, query in [("en", "01:59", "ETA"), ("sr-Latn", "02:07", "opciono")]:
-                    source = ROOT / f"LokalBot/Resources/SampleMeeting/reference.{language}.md"
-                    line = next(s for s in source.read_text().splitlines() if f"[{stamp}]" in s)
-                    (folder / "summary.md").write_text(line)
-                    self.assertIn(query, ask(query)["results"][0]["snippet"])
-                    self.assertEqual(self.call(GET, {"meeting_id": REF["id"]})["summary"].strip(), line)
-                self.assertEqual(self.call(ACTIONS)["results"], [])
-                shutil.rmtree(folder)
-                self.assertEqual(ask("ETA")["results"], [])
-                grant.unlink()
-                self.assertEqual(ask("ETA").details["reason"], "access_disabled")
+            self.assertEqual(self.resolve(FakePolicy()), binary)
+            def ask(term):
+                return self.call(SEARCH, {"query": term})
+            self.assertEqual(ask("ETA").details["reason"], "access_disabled")
+            grant.write_text("synthetic")
+            for language, stamp, query in [("en", "01:59", "ETA"), ("sr-Latn", "02:07", "opciono")]:
+                source = ROOT / f"LokalBot/Resources/SampleMeeting/reference.{language}.md"
+                line = next(s for s in source.read_text(encoding="utf-8").splitlines() if f"[{stamp}]" in s)
+                (folder / "summary.md").write_text(line, encoding="utf-8")
+                self.assertIn(query, ask(query)["results"][0]["snippet"])
+                self.assertEqual(self.call(GET, {"meeting_id": REF["id"]})["summary"].strip(), line)
+            self.assertEqual(self.call(ACTIONS)["results"], [])
+            shutil.rmtree(folder)
+            self.assertEqual(ask("ETA")["results"], [])
+            grant.unlink()
+            self.assertEqual(ask("ETA").details["reason"], "access_disabled")

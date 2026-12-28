@@ -4,7 +4,7 @@ The [package](../../Distribution/hermes-plugin/README.md) uses the Python SDK bu
 
 ## Verify a candidate
 
-Run in the Hermes environment, with a disposable profile and only synthetic meetings. The plugin CI matrix checks both pinned SDK versions and the Linux release. Record the actual OS, Hermes version, SDK API version, Python version, native CLI version and isolation mode for each additional check.
+Run in the Hermes environment, with a disposable profile and only synthetic meetings. The plugin CI matrix checks two pinned Hermes releases on Linux and the newer SDK with native macOS and Windows helpers. Record the actual OS, Hermes version, SDK API version, Python version, native CLI version and isolation mode for each additional check.
 
 ```sh
 hermes plugins manifest ./Distribution/hermes-plugin --check
@@ -12,7 +12,7 @@ hermes plugins validate ./Distribution/hermes-plugin --require-sdk --install-dep
 python -m unittest discover -s Scripts/tests -p test_hermes_plugin.py -v
 ```
 
-When declarations change, run the manifest command without `--check`, inspect the change and bump the plugin version. For the Linux release test, set `HERMES_TEST_CLI` to the absolute path of a verified native executable. The test copies it to a temporary home. Keep real libraries out of tests.
+When declarations change, run the manifest command without `--check`, inspect the change and bump the plugin version. In a disposable CI environment, set `HERMES_TEST_CLI` to the absolute path of a verified native executable. Linux tests discover the binary in a temporary home. On macOS and Windows the test supplies the extracted helper path and a temporary storage root so the helper keeps its bundled dependencies. Production calls never forward this override. Keep real libraries out of tests.
 
 1. For each of `plugins.isolation: host` and `plugins.isolation: in_process`, start with a fresh profile and install from the exact candidate pin. Check CLI, TUI and Desktop separately. Verify that a second viewer, messaging and scheduled calls are refused. Test native Windows separately from WSL.
 2. Run the demo without the app. Install the app and try a live search before and after granting meeting access. In the English Orders API sample, expect the reversal around 01:59–02:38. Backfill remains open around 02:54–03:26. Check the actual returned timestamps. Repeat in a second sample language.
