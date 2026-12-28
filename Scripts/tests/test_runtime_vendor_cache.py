@@ -69,7 +69,9 @@ done
         for name in names:
             path = destination / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("#!/bin/sh\necho '--model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn --kokoro-model --kokoro-voices --kokoro-tokens --kokoro-data-dir'\n")
+            path.write_text("#!/bin/sh\necho '--model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn "
+                            "--encoder --decoder --joiner --decoding-method --max-active-paths "
+                            "--kokoro-model --kokoro-voices --kokoro-tokens --kokoro-data-dir'\n")
             path.chmod(0o755)
         if runtime == "llama-cpp":
             manifest = destination / ".lokalbot-runtime.sha256"
@@ -205,6 +207,9 @@ exit 0
         destination = self.prepare("sherpa-onnx")
         self.assertNotEqual(self.run_script("fetch-sherpa.sh", TEST_MINOS="26.0").returncode, 0)
         self.assertEqual(self.run_script("fetch-sherpa.sh").returncode, 0)
+        recognizer = destination / "sherpa-onnx-offline"
+        recognizer.write_text(recognizer.read_text().replace("--joiner", ""))
+        self.assertNotEqual(self.run_script("fetch-sherpa.sh").returncode, 0)
         (destination / "sherpa-onnx-offline").write_text("#!/bin/sh\necho obsolete-options\n")
         self.assertNotEqual(self.run_script("fetch-sherpa.sh").returncode, 0)
 

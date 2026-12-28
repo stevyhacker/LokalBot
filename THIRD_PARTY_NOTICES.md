@@ -211,7 +211,8 @@ protect them at least as much as Microsoft's own terms.
 
 The app doesn't include any AI model. It downloads the ones below when you
 choose them, or when you turn on a feature that needs them, and each stays
-under the license of the model it comes from. The speech models are
+under the license of the model it comes from. The speech models include
+Peel Listen 1 from BananaPeelLabs and
 sherpa-onnx's ONNX conversions pinned by commit on Hugging Face (`csukuangfj`
 and `csukuangfj2`) plus `silero_vad.onnx` and `kokoro-multi-lang-v1_0` from
 sherpa-onnx's `asr-models` and `tts-models` releases
@@ -223,6 +224,7 @@ itself is not included: on Linux, LokalBot runs the copy your system installed.
 | Model | Used for | License | Source |
 | --- | --- | --- | --- |
 | Qwen3-ASR 0.6B (int8) | transcription (default) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-ASR-0.6B |
+| Peel Listen 1 (int8, 71 MB), BananaPeelLabs | English transcription (optional) | Apache-2.0 | https://huggingface.co/BananaPeelLabs/peel-listen-1 |
 | Parakeet TDT 0.6B v3 (int8), NVIDIA | transcription (optional) | CC-BY-4.0 | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3 |
 | Parakeet TDT 0.6B v2 (int8), NVIDIA | transcription (optional) | CC-BY-4.0 | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2 |
 | SenseVoice Small Yue (int8), ASLP-lab's fine-tune of FunAudioLLM's SenseVoice Small | transcription (optional) | WSYue-ASR's model card states Apache-2.0; SenseVoice Small is under the FunASR Model Open Source License Agreement 1.1, which also covers fine-tuned models | https://huggingface.co/ASLP-lab/WSYue-ASR, https://huggingface.co/FunAudioLLM/SenseVoiceSmall, https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE |

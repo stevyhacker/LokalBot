@@ -9,6 +9,12 @@ Transcription turns a meeting's microphone and system tracks, and dictation, int
 
 ## Engines and models
 
+### Peel Listen 1 runs as an optional English recognizer
+
+The three desktop apps use the same pinned INT8 encoder, decoder, joiner and token list with sherpa-onnx's offline transducer and four active beam paths. The decoder emits punctuation and capitalization as separate markers. We apply them to the preceding word and use the original speech regions for timing and speaker labels. Auto-detect assumes English. An explicit language other than English needs a different model.
+
+We split speech at 15 seconds to bound decoder memory and pad inputs shorter than a second with silence for the encoder, keeping the original region times. The Mac command decodes its input files together, so each invocation takes at most four regions. Windows and Linux reuse an in-process recognizer. No model preset or companion transfer protocol changes.
+
 ### Qwen3-ASR runs on the bundled llama.cpp server through `/completion`
 
 Both tiers, 1.7B (`LlamaServerRole.qwenASR`) and 0.6B (`LlamaServerRole.qwenASRCompact`), run ggml-org's Q8_0 GGUFs. Against speech-swift's MLX builds on identical windows (Benchmarks/transcribe/QwenLlamaCpp), 1.7B scored AMI WER 17.76% vs 17.80% and Serbian with `sr` and a vocabulary list 12.4% vs 13.4%, about 10–17% slower, in a 2.3 GB server instead of up to 8.5 GB of MLX allocations; 0.6B against MLX 4-bit scored AMI WER 19.47% vs 20.90% (cpWER −0.74), FLEURS 3–4 points and Serbian 11 points better, about 30% slower, in a 1.6 GB server instead of a 2.5 GB process. llama-server's own `/v1/audio/transcriptions` is not used: it puts the language in a user instruction, ignores the system turn and leaves the `language X<asr_text>` prefix in the text. Each window goes to `/completion` with speech-swift's prompt instead, token for token.
