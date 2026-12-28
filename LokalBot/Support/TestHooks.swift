@@ -1,5 +1,6 @@
 #if LOKALBOT_TEST_HOOKS
 import Foundation
+import os
 
 enum TestHooks {
     private static func value(_ key: String) -> String? {
@@ -59,5 +60,20 @@ struct GoldenTranscriptionEngine: TranscriptionEngine {
         }
         return transcript
     }
+}
+
+final class ProjectLinkingWork: Sendable {
+    struct Counts: Equatable, Sendable {
+        var shareComputations = 0
+        var nameLookups = 0
+    }
+
+    @TaskLocal static var current: ProjectLinkingWork?
+
+    private let state = OSAllocatedUnfairLock(initialState: Counts())
+
+    var counts: Counts { state.withLock { $0 } }
+    func recordShareComputation() { state.withLock { $0.shareComputations += 1 } }
+    func recordNameLookup() { state.withLock { $0.nameLookups += 1 } }
 }
 #endif

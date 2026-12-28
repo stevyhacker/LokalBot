@@ -33,6 +33,18 @@ The llama smoke test runs in the shared test process, and freeing the global bac
 
 Where: `LokalBotTests/Engines/LlamaCoreSmokeTests.swift` (`testBackendInitAndDefaultParamsLink`).
 
+### Two XCTest processes share one CI Mac
+
+Build asks Xcode to distribute unit test classes across two workers in a single test invocation. This leaves capacity for the synthetic workday, recovery probe and script tests that already run on the same machine. A single result bundle keeps the full list of opt-in skips enforceable. Local schemes and UI test scheduling are independent of this setting.
+
+Meeting imports can finish before the background search indexer opens its SQLite database. `MeetingImportFlowTests` waits for indexing to finish and the connection to close before deleting its temporary library. Otherwise the worker can crash during the next test's setup.
+
+The installed Silero speech test can run before anything else has populated FluidAudio's model directory. On the fresh hosted Mac, Build prepares the model alongside test product retrieval. XCTest requires every file to match the app's pinned speech catalog so the test stays offline and runs regardless of class order.
+
+The audio recovery probe, helper tests and Agent Mode checks start independently of Silero. The synthetic workday uses the app's transcription pipeline, which can populate that same directory and can also transcribe without voice detection. Build waits for the installer to finish to avoid competing writes. If the compiled products passed verification, the workday runs even after a model failure. The [final wait](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepswait) runs after failures too, so the reporter and failed-library upload see the workday's outcome. A failed Silero check still blocks XCTest and fails the unit job.
+
+Build prefers the Bun version pinned by the app. Only the Build test job opts into a warning and an executable Bun on `PATH` if the download fails. If setup fails outright, including on a checksum mismatch, the job stays failed and exports no path. The workday and standalone Agent Mode scripts can still look on `PATH`, and `ModelStubServer` can find an installation outside `PATH`. A successful XCTest run always goes through the strict skip audit.
+
 ### Unit tests build outside the checkout, one folder per checkout
 
 A test host inside `~/Documents` makes macOS ask for access to Documents after every build.
@@ -58,6 +70,12 @@ Where: `LokalBotUITests/HostedDisplay.swift` (`HostedDisplay.prepareForModelLayo
 AppKit invokes key-equivalent handling inside its event dispatch. Publishing the SwiftUI request from inside it lets the host consume Command-F without invalidating the meeting detail's state on macOS 15.
 
 Where: `LokalBot/AppLifecycle.swift` (`AppDelegate.openUITestWindow`).
+
+### Balance whole UI jobs by measured test duration
+
+The critical group and Reduce Motion took about six minutes on macOS 26, and background flows took two. Dividing only the remaining tests evenly left the first runner on the critical path. The planner assigns the longest remaining test to the lightest of four runners, counting each runner's fixed work first. This leaves one of the five standard macOS slots available for the unit job when a single PR is running. Additional PRs can queue. Each runner has separate evidence so a failed job can reuse the original build.
+
+Refresh `Scripts/ci/ui-durations.json` with `python3 Scripts/ci/ui-shards.py timings` followed by all smoke, functional, background and Reduce Motion logs from passing `ui-results-runner-*` artifacts. The initial weights use [run 51750041393](https://github.com/stevyhacker/LokalBot/actions/runs/51750041393) and [run 51795346750](https://github.com/stevyhacker/LokalBot/actions/runs/51795346750). Unmeasured tests count as 30 seconds.
 
 ### The required UI gate builds and runs on macOS 26 with Xcode 26.4.1
 
@@ -133,6 +151,10 @@ The Linux build and release jobs stay on Ubuntu 24.04 so shipped binaries keep t
 
 Where: `.github/workflows/linux-windows.yml` (`linux-wayland`), `LinuxWindows/scripts/ci/wayland-live-tests.sh` (file), `LinuxWindows/crates/lokalbot-platform/scripts/live-sway.sh` (file).
 
+### Windows builds the app separately from the desktop probes
+
+The autocomplete example pulls in GPUI's `test-support` through the app's development dependencies. Selecting the app binary in that same Cargo invocation linked it against that feature set. Packaging then rebuilt it without test support, discarding the first binary. The CLI and inference daemon have identical dependencies in both invocations and can still link alongside the probes. The app builds with the same package selection as `LinuxWindows/scripts/package.sh`.
+
 ### The autocomplete probe never touches a Notepad the user has open
 
 Where: `LinuxWindows/crates/lokalbot-app/examples/autocomplete_probe.rs` (`win::open`).
@@ -144,6 +166,10 @@ Where: `LinuxWindows/crates/lokalbot-app/examples/autocomplete_probe.rs` (`win::
 Robolectric for Android 16 reaches into the JDK's file descriptor internals, so the test JVM gets the `jvmArgs` that open them.
 
 Where: `Companion/android/app/build.gradle.kts` (`testOptions`).
+
+### Android debug checks overlap the emulator only on the self-hosted runner
+
+The emulator installs a separately signed copy of the release APK from runner temporary storage. The debug build, unit tests, screenshot checks and lint can therefore use Gradle while the emulator exercises that copy. The two Gradle invocations stay sequential. GitHub-hosted jobs, including all releases, finish the debug checks before measuring free space for the system image. Both routes build the Rust stand-in computer alongside Gradle and require it before starting the emulator.
 
 ### The end-to-end tests pick emulator console ports from the even ports up to 5682
 

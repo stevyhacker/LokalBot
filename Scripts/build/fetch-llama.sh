@@ -45,7 +45,7 @@ verify_sha256() {
 
 validate_runtime_layout() {
   local root="$1"
-  local relative file minos
+  local relative
   for relative in "${REQUIRED_RUNTIME_FILES[@]}"; do
     if [ ! -s "$root/$relative" ]; then
       echo "fetch-llama: required runtime file is missing: $relative" >&2
@@ -57,24 +57,13 @@ validate_runtime_layout() {
     return 1
   fi
 
-  for file in "$root/llama-server" "$root"/*.dylib; do
-    minos=$(otool -l "$file" | awk '/minos/{print $2; exit}')
-    if [ "$minos" != "$DEPLOYMENT_TARGET" ]; then
-      echo "fetch-llama: $file has minimum macOS $minos, expected $DEPLOYMENT_TARGET" >&2
-      return 1
-    fi
-
-    if ! otool -l "$file" | awk '
-      /cmd LC_RPATH/ { in_rpath = 1; next }
-      in_rpath && /path @loader_path / { found = 1 }
-      in_rpath && /path / { in_rpath = 0 }
-      END { exit found ? 0 : 1 }
-    '; then
-      echo "fetch-llama: $file does not use the bundle-relative @loader_path rpath" >&2
-      return 1
-    fi
-  done
+  local files=("$root/llama-server" "$root"/*.dylib)
+  otool -l "${files[@]}" | awk -v vendor=llama -v target="$DEPLOYMENT_TARGET" \
+    -f Scripts/build/check-runtime-layout.awk "${files[@]}"
 }
+
+SHA256=(shasum -a 256)
+if command -v sha256sum >/dev/null; then SHA256=(sha256sum); fi
 
 write_runtime_receipt() {
   local root="$1"
@@ -83,12 +72,11 @@ write_runtime_receipt() {
   (
     cd "$root"
     find . \( -type f -o -type l \) \
-      ! -name .lokalbot-build ! -name "$RUNTIME_MANIFEST" -print \
-      | LC_ALL=C sort \
-      | while IFS= read -r file; do shasum -a 256 "$file"; done
+      ! -name .lokalbot-build ! -name "$RUNTIME_MANIFEST" -print0 \
+      | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}"
   ) > "$manifest"
   test -s "$manifest"
-  digest=$(shasum -a 256 "$manifest" | cut -d' ' -f1)
+  digest=$("${SHA256[@]}" "$manifest" | cut -d' ' -f1)
   printf '%s\n%s\n' "$BUILD_MARKER" "$digest" > "$root/.lokalbot-build"
 }
 
@@ -107,12 +95,12 @@ validate_runtime_receipt() {
     echo "fetch-llama: runtime content manifest is missing" >&2
     return 1
   }
-  actual=$(shasum -a 256 "$manifest" | cut -d' ' -f1)
+  actual=$("${SHA256[@]}" "$manifest" | cut -d' ' -f1)
   [ "$actual" = "$expected" ] || {
     echo "fetch-llama: runtime manifest does not match its build marker" >&2
     return 1
   }
-  if ! (cd "$root" && shasum -a 256 -c "$RUNTIME_MANIFEST" >/dev/null); then
+  if ! (cd "$root" && "${SHA256[@]}" -c "$RUNTIME_MANIFEST" >/dev/null); then
     echo "fetch-llama: cached runtime content failed verification" >&2
     return 1
   fi

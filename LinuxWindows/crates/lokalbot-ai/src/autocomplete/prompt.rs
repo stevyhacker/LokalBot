@@ -99,6 +99,7 @@ pub struct Request {
     pub conditioning_preface: Option<String>,
     pub current_word_only: bool,
     pub use_smart_quotes: bool,
+    pub is_raw_prompt: bool,
     pub logit_boosts: Vec<(String, f32)>,
 }
 
@@ -238,6 +239,7 @@ pub fn build_request(
         conditioning_preface: rendered.conditioning_preface,
         current_word_only,
         use_smart_quotes,
+        is_raw_prompt: false,
         logit_boosts: extras.logit_boosts.clone(),
     })
 }

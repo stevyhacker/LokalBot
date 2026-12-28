@@ -77,19 +77,23 @@ jobs:
       drift: ${{ steps.compare.outputs.drift }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unit-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: "26.4.1"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: unit-products
-          path: .build/transfer
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled tests
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack unit
+        run: python3 Scripts/ci/test-products.py unpack unit "$RUNNER_TEMP/test-products"
       # A pull request from a fork gets no secrets, so it can record nothing and
       # its author cannot change that: say so and stop there. Anywhere else a
       # missing key means the check is switched off, which is a failure. A
@@ -193,19 +197,23 @@ jobs:
       contents: read
       issues: write
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unit-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: "26.4.1"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: unit-products
-          path: .build/transfer
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled products
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack unit
+        run: python3 Scripts/ci/test-products.py unpack unit "$RUNNER_TEMP/test-products"
       - name: Cache Parakeet
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -257,19 +265,23 @@ jobs:
       contents: read
       issues: write
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unit-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: "26.4.1"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: unit-products
-          path: .build/transfer
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled products
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack unit
+        run: python3 Scripts/ci/test-products.py unpack unit "$RUNNER_TEMP/test-products"
       - name: Large library
         run: |
           python3 Scripts/test/seed_demo_library.py --profile large "$RUNNER_TEMP/large"

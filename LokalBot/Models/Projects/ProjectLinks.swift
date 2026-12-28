@@ -251,8 +251,49 @@ enum ProjectLinks {
         let session: TimelineWorkSession
     }
 
+    private struct AttributedBlock {
+        let block: ActivityBlock
+        let shares: [(projectKey: String, seconds: TimeInterval)]
+    }
+
+    private final class AttributedActivity {
+        private let activity: [ActivityBlock]
+        private let attribution: TimelineProjectAttribution
+        private let windowStart: Date
+        private let now: Date
+
+        private(set) lazy var blocks: [AttributedBlock] = attributed()
+
+        init(_ activity: [ActivityBlock], attribution: TimelineProjectAttribution, windowStart: Date, now: Date) {
+            self.activity = activity
+            self.attribution = attribution
+            self.windowStart = windowStart
+            self.now = now
+        }
+
+        private func attributed() -> [AttributedBlock] {
+            let clipped = activity.compactMap { block -> ActivityBlock? in
+                guard block.end > windowStart, block.start < now,
+                      !TimelineWorkSession.isSystemOnly(app: block.app) else { return nil }
+                let start = max(block.start, windowStart), end = min(block.end, now)
+                guard end > start else { return nil }
+                return ActivityBlock(id: block.id, app: block.app, title: block.title, start: start, end: end)
+            }
+            guard !attribution.isEmpty else { return clipped.map { AttributedBlock(block: $0, shares: []) } }
+            var keys: [String: String] = [:]
+            return zip(clipped, attribution.shares(for: clipped)).map { block, shares in
+                AttributedBlock(block: block, shares: shares.map { share in
+                    let key = keys[share.project] ?? PeopleDirectory.normalized(share.project)
+                    keys[share.project] = key
+                    return (key, share.seconds)
+                })
+            }
+        }
+    }
+
     private struct Context {
         let input: Input
+        let activity: AttributedActivity
         let texts: [MeetingText]
         let threads: [ActionThread]
         let attribution: TimelineProjectAttribution
@@ -283,7 +324,9 @@ enum ProjectLinks {
             .filter { $0.date >= recentWorkStart && !$0.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .sorted { $0.dayKey > $1.dayKey }
             .map { ParsedDigest(dayKey: $0.dayKey, date: $0.date, presentation: DayDigestPresentation(markdown: $0.markdown)) }
-        let context = Context(input: input, texts: meetingTexts(meetings, input: input), threads: threads,
+        let activity = AttributedActivity(
+            input.activity, attribution: attribution, windowStart: windowStart, now: now)
+        let context = Context(input: input, activity: activity, texts: meetingTexts(meetings, input: input), threads: threads,
                               attribution: attribution, daySessions: daySessions, parsedDigests: parsedDigests,
                               windowStart: windowStart, recentWorkStart: recentWorkStart, now: now, calendar: calendar)
         let curation: ProjectCuration = input.curation
@@ -375,8 +418,7 @@ enum ProjectLinks {
             }
         }
         let time = trackedTime(projectName: name, trackedID: trackedID, termSets: termSets,
-                               activity: context.input.activity, attribution: context.attribution,
-                               windowStart: context.windowStart, now: context.now,
+                               activity: context.activity.blocks, attribution: context.attribution,
                                calendar: context.calendar)
         let workSessions = linkedWorkSessions(
             projectName: name, trackedID: trackedID, termSets: termSets, context: context)
@@ -490,29 +532,23 @@ enum ProjectLinks {
         projectName: String,
         trackedID: UUID?,
         termSets: [Set<String>],
-        activity: [ActivityBlock],
+        activity: [AttributedBlock],
         attribution: TimelineProjectAttribution,
-        windowStart: Date,
-        now: Date,
         calendar: Calendar
     ) -> (days: [ProjectProfile.DayTime], windows: [ProjectProfile.WindowTime], windowCount: Int) {
         var perDay: [String: TimeInterval] = [:]
         var perWindow: [String: ProjectProfile.WindowTime] = [:]
         let projectKey = PeopleDirectory.normalized(projectName)
-        for block in activity where block.end > windowStart && block.start < now && !TimelineWorkSession.isSystemOnly(app: block.app) {
-            let start: Date = max(block.start, windowStart)
-            let end: Date = min(block.end, now)
-            guard end > start else { continue }
-            let clipped = ActivityBlock(id: block.id, app: block.app, title: block.title, start: start, end: end)
+        for entry in activity {
+            let block = entry.block, start = block.start, end = block.end
             let attributedSeconds: TimeInterval
             if !attribution.isEmpty {
-                let shares = attribution.shares(for: clipped)
-                let matchedShare = shares.first { PeopleDirectory.normalized($0.project) == projectKey }?.seconds ?? 0
+                let matchedShare = entry.shares.first { $0.projectKey == projectKey }?.seconds ?? 0
                 if matchedShare > 0 {
                     attributedSeconds = matchedShare
                 } else if trackedID == nil,
                           attribution.explicitAssignment(for: start, end: end) == nil,
-                          shares.isEmpty,
+                          entry.shares.isEmpty,
                           matches(termSets, in: block.title) {
                     attributedSeconds = end.timeIntervalSince(start)
                 } else {

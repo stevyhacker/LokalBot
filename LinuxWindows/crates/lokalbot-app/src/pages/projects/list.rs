@@ -22,7 +22,7 @@ impl ProjectsPage {
         let settling = self.settling();
         let content = self.list_content(settling.as_ref());
         let selected_id = self.selected_project().map(|(p, _)| p.id);
-        let shown = model::list_projects(&self.projects, settling.as_ref());
+        let shown = model::list_projects(&self.snapshot.projects, settling.as_ref());
         let mut rows: Vec<AnyElement> = Vec::new();
         for (group, title) in [
             (&content.tracked, lokalbot_i18n::tr("Tracked")),
@@ -52,10 +52,11 @@ impl ProjectsPage {
                 ));
             }
         }
-        let no_projects = self.projects.is_empty() && self.curation.tracked.is_empty();
-        if !self.loaded && self.projects.is_empty() {
+        let loaded = self.profiles.read(cx).is_loaded();
+        let no_projects = self.snapshot.projects.is_empty() && self.curation.tracked.is_empty();
+        if !loaded && self.snapshot.projects.is_empty() {
             rows.push(overlay(lokalbot_i18n::tr("Loading…"), cx));
-        } else if self.loaded && no_projects {
+        } else if loaded && no_projects {
             let page = cx.entity();
             rows.push(
                 v_flex()
@@ -86,7 +87,7 @@ impl ProjectsPage {
                     )
                     .into_any_element(),
             );
-        } else if content.is_empty() && !self.projects.is_empty() {
+        } else if content.is_empty() && !self.snapshot.projects.is_empty() {
             rows.push(overlay(lokalbot_i18n::tr("No matches"), cx));
         }
         if !self.curation.hidden_names.is_empty() {

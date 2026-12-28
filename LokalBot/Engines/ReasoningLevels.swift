@@ -67,7 +67,7 @@ struct ReasoningSupport: Equatable, Sendable {
         self.templateTakesEffort = templateTakesEffort
     }
 
-    static let unavailable = ReasoningSupport(levels: [])
+    static let unavailable = ReasoningSupport(levels: [], defaultLevel: .off)
     static let common = ReasoningSupport(levels: [.off, .low, .medium, .high])
 
     var isAdjustable: Bool { !levels.isEmpty }

@@ -1048,6 +1048,7 @@ mod tests {
             conditioning_preface: None,
             current_word_only: false,
             use_smart_quotes: false,
+            is_raw_prompt: false,
             logit_boosts: Vec::new(),
         };
         completer.prefill(&auto_req).unwrap();

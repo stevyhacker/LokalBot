@@ -124,6 +124,7 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
         let hybrid = runtime.selectiveOneWordHybrid
         let hasNonSpacePrefix = !healed.requiredPrefixUTF8.isEmpty
             && !healed.requiredPrefixUTF8.allSatisfy { $0 == 0x20 || $0 == 0x09 }
+        let skipConfidence = request.isRawPrompt || hasNonSpacePrefix
         let raw = try await withTaskCancellationHandler {
             try await runtime.generate(
                 promptTokens: promptTokens,
@@ -132,14 +133,22 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
                 requiredPrefixUTF8: healed.requiredPrefixUTF8,
                 preferWordExtendingOvershoot: !request.wordPrefixIsValidWord,
                 prefixSearchWidth: hasNonSpacePrefix && healingMode == .prefixSearch ? 4 : 1,
-                minimumFirstWordProbability: hasNonSpacePrefix ? 0 : minimumFirstWordProbability,
-                hybridFallbackMinimum: replayHybridFallbackMinimum,
+                minimumFirstWordProbability: skipConfidence ? 0 : minimumFirstWordProbability,
+                hybridFallbackMinimum: request.isRawPrompt ? 0 : replayHybridFallbackMinimum,
                 logitBoosts: request.logitBoosts,
                 onLowConfidence: { accumulator.markUnsure() },
                 onHybridFallback: { accumulator.markHybridFallback() }
             ) { piece in
                 if Task.isCancelled { return false }
                 accumulator.append(piece)
+                if request.isRawPrompt {
+                    if !hybrid { onPartial?(CotypingNormalizationResult(text: accumulator.raw, suppression: nil)) }
+                    let trimmed = accumulator.raw.drop(while: \.isWhitespace)
+                    if request.isMultiLine ? trimmed.contains("\n\n") : trimmed.contains("\n") {
+                        return false
+                    }
+                    return true
+                }
                 if !hybrid { onPartial?(CotypingTextNormalizer.normalizeDetailed(accumulator.raw, for: request)) }
                 if CotypingDecodeStopPolicy.verdict(
                     accumulated: accumulator.raw,
@@ -154,7 +163,7 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
         }
 
         if Task.isCancelled { throw CancellationError() }
-        if accumulator.isUnsure {
+        if !request.isRawPrompt, accumulator.isUnsure {
             let result = CotypingNormalizationResult(text: "", suppression: .lowConfidence)
             if hybrid { onPartial?(result) }
             return result
@@ -164,6 +173,11 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
             var trace = await runtime.lastHealingTrace
             trace?.canonicalTokens = await runtime.tokenize(request.prompt + raw, addBOS: true)
             lastHealingTrace = trace
+        }
+        if request.isRawPrompt {
+            let result = CotypingNormalizationResult(text: raw, suppression: nil)
+            if hybrid { onPartial?(result) }
+            return result
         }
         let normalized = CotypingTextNormalizer.normalizeDetailed(raw, for: request)
         let result = accumulator.isHybridFallback ? Self.oneWordFallback(normalized) : normalized
@@ -183,6 +197,9 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
     static func healedGeneration(
         for request: CotypingRequest
     ) -> (prompt: String, requiredPrefixUTF8: [UInt8]) {
+        guard !request.isRawPrompt else {
+            return (request.prompt, [])
+        }
         guard !request.wordPrefixAtCaret.isEmpty
             || request.precedingEndsWithWhitespace
             || CotypingTokenHealing.endsWithStructuredDelimiter(request.prefixText),

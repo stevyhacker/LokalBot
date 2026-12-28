@@ -26,7 +26,7 @@ use crate::json::{extract_json_object, strip_reasoning};
 use crate::language::DailySummaryLanguage;
 use crate::prompts;
 use crate::sanitize::sanitize;
-use crate::think::{ChatRequest, TaskReasoning, ThinkClient};
+use crate::think::{ChatRequest, LocalPromptPrefix, TaskReasoning, ThinkClient};
 
 pub const EVIDENCE_CHARACTER_LIMIT: usize = 24_000;
 pub const DIGEST_CHARACTER_LIMIT: usize = 12_000;
@@ -745,28 +745,44 @@ pub fn parse(output: &str) -> Option<Synthesis> {
     (!synthesis.is_empty()).then_some(synthesis)
 }
 
+fn synthesis_requests(
+    evidence: &DreamEvidence,
+    memory: &DreamMemory,
+    language: &DailySummaryLanguage,
+) -> (ChatRequest, ChatRequest) {
+    let system = language.system(prompts::DREAM_SYSTEM);
+    let base_context = context(evidence, memory);
+    let evidence_prompt = prompt(evidence);
+    let prefix = LocalPromptPrefix::new(Uuid::new_v4(), &base_context, &evidence_prompt);
+    let mut full_context = base_context;
+    full_context.push(evidence_prompt);
+    let mut first = ChatRequest::new(&system, "")
+        .context(full_context.clone())
+        .json_schema(schema())
+        .max_tokens(MAX_OUTPUT_TOKENS)
+        .temperature(0.2);
+    first.local_prefix = Some(prefix);
+    let mut retry = ChatRequest::new(&system, "")
+        .context(full_context)
+        .json_schema(schema())
+        .max_tokens(TRUNCATION_RETRY_OUTPUT_TOKENS)
+        .reasoning(TaskReasoning::Off)
+        .temperature(0.0);
+    retry.local_prefix = Some(prefix);
+    (first, retry)
+}
+
 fn generate_synthesis(
     think: &ThinkClient,
     evidence: &DreamEvidence,
     memory: &DreamMemory,
     language: &DailySummaryLanguage,
 ) -> Result<String> {
-    let system = language.system(prompts::DREAM_SYSTEM);
-    let first = ChatRequest::new(&system, prompt(evidence))
-        .context(context(evidence, memory))
-        .json_schema(schema())
-        .max_tokens(MAX_OUTPUT_TOKENS)
-        .temperature(0.2);
+    let (first, retry) = synthesis_requests(evidence, memory, language);
     match think.complete(&first) {
         Ok(text) => Ok(text),
         Err(err) if matches!(ai_error(&err), Some(AiError::Truncated { .. })) => {
             log::info!("dreaming: reply hit the output limit, retrying without reasoning");
-            let retry = ChatRequest::new(&system, prompt(evidence))
-                .context(context(evidence, memory))
-                .json_schema(schema())
-                .max_tokens(TRUNCATION_RETRY_OUTPUT_TOKENS)
-                .reasoning(TaskReasoning::Off)
-                .temperature(0.0);
             think.complete(&retry)
         }
         Err(err) => Err(err),

@@ -60,13 +60,18 @@ impl Completer {
     }
 
     pub fn prefill(&self, request: &Request) -> Result<()> {
-        let healed = healing::healed_generation(
-            &request.prompt,
-            &request.word_prefix,
-            request.preceding_ends_with_whitespace(),
-        );
+        let prompt = if request.is_raw_prompt {
+            request.prompt.clone()
+        } else {
+            healing::healed_generation(
+                &request.prompt,
+                &request.word_prefix,
+                request.preceding_ends_with_whitespace(),
+            )
+            .healed_prompt
+        };
         let body = json!({
-            "prompt": healed.healed_prompt,
+            "prompt": prompt,
             "n_predict": 0,
             "cache_prompt": true,
             "stream": false,
@@ -80,14 +85,21 @@ impl Completer {
 
     pub fn complete(&self, request: &Request, cancelled: &dyn Fn() -> bool) -> Result<Completion> {
         let started = Instant::now();
-        let healed = healing::healed_generation(
-            &request.prompt,
-            &request.word_prefix,
-            request.preceding_ends_with_whitespace(),
-        );
+        let healed = if request.is_raw_prompt {
+            healing::Split {
+                healed_prompt: request.prompt.clone(),
+                required_prefix: String::new(),
+            }
+        } else {
+            healing::healed_generation(
+                &request.prompt,
+                &request.word_prefix,
+                request.preceding_ends_with_whitespace(),
+            )
+        };
         let has_non_space_prefix = !healed.required_prefix.is_empty()
             && !healed.required_prefix.chars().all(char::is_whitespace);
-        let gated = !has_non_space_prefix;
+        let gated = !request.is_raw_prompt && !has_non_space_prefix;
         let mut decoder = Decoder::new(request, &healed.required_prefix, gated);
         let mut timings = Timings::default();
         let body = request_body(request, &healed, gated);
@@ -203,10 +215,16 @@ pub fn request_body(request: &Request, healed: &healing::Split, gated: bool) -> 
         "repeat_penalty": sampling.repeat_penalty,
         "repeat_last_n": sampling.repeat_last_n,
         "seed": sampling.seed,
-        "n_probs": if gated { GATED_PROBABILITIES } else { FRAGMENT_PROBABILITIES },
         "timings_per_token": true,
     });
-    if !prefix.is_empty() {
+    if !request.is_raw_prompt {
+        body["n_probs"] = json!(if gated {
+            GATED_PROBABILITIES
+        } else {
+            FRAGMENT_PROBABILITIES
+        });
+    }
+    if !request.is_raw_prompt && !prefix.is_empty() {
         body["grammar"] = Value::String(healing::grammar(prefix));
     }
     if !request.logit_boosts.is_empty() {
@@ -470,8 +488,9 @@ impl<'a> Decoder<'a> {
         }
         self.output.push_str(&text);
         self.tokens += 1;
-        if stop::verdict_for_mode(&self.output, self.tokens, 2, self.request.current_word_only)
-            .is_some()
+        if !self.request.is_raw_prompt
+            && stop::verdict_for_mode(&self.output, self.tokens, 2, self.request.current_word_only)
+                .is_some()
         {
             return Flow::Stop;
         }
@@ -493,6 +512,9 @@ impl<'a> Decoder<'a> {
         }
         if self.malformed {
             return Normalized::suppressed(Suppression::UnsafeToInsert);
+        }
+        if self.request.is_raw_prompt {
+            return Normalized::shown(self.output.clone());
         }
         if !self.remaining.is_empty() {
             return Normalized::suppressed(if self.output.is_empty() {
@@ -581,6 +603,7 @@ mod tests {
             conditioning_preface: None,
             current_word_only: false,
             use_smart_quotes: false,
+            is_raw_prompt: false,
             logit_boosts: Vec::new(),
         }
     }
@@ -810,5 +833,32 @@ mod tests {
             None,
             "a malformed reply stays rejected"
         );
+    }
+
+    #[test]
+    fn raw_prompt_skips_healing_confidence_gating_and_sentence_stop() {
+        let prompt = "List up to 5 alternatives for \"fast\".\n1.";
+        let server = serve(vec![
+            token(" rapid", -5.0, &[(" rapid", -5.0)]),
+            token("\n2.", -2.0, &[("\n2.", -2.0)]),
+            token(" swift", -2.0, &[(" swift", -2.0)]),
+            token("\n3. quick", -2.0, &[("\n3. quick", -2.0)]),
+            done("eos"),
+        ]);
+        let mut req = request("The server was ", "");
+        req.prompt = prompt.to_string();
+        req.multi_line = true;
+        req.max_tokens = 48;
+        req.is_raw_prompt = true;
+        let completion = complete(&server, &req);
+        assert_eq!(completion.raw, " rapid\n2. swift\n3. quick");
+        assert_eq!(
+            completion.result,
+            Normalized::shown(" rapid\n2. swift\n3. quick")
+        );
+        let body = server.last_json("/completion");
+        assert_eq!(body["prompt"], prompt);
+        assert!(body.get("grammar").is_none());
+        assert!(body.get("n_probs").is_none());
     }
 }

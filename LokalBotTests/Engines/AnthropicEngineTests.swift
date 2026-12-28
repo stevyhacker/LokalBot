@@ -390,4 +390,44 @@ final class AnthropicEngineTests: XCTestCase {
             XCTFail("an unapproved Anthropic origin must not receive context")
         } catch InferenceEndpointPolicy.PolicyError.remoteApprovalRequired {}
     }
+
+    func testUserContentPlacesImagesBeforeCacheBreakpoint() throws {
+        let image = ImageAttachment(
+            data: Data([0xFF, 0xD8, 0xFF, 0xE0]),
+            mimeType: "image/jpeg",
+            label: "Screenshot:")
+        let blocks = AnthropicEngine.userContent(
+            prompt: "What changed?",
+            context: ["Earlier context"],
+            images: [image])
+        XCTAssertEqual(blocks.count, 4)
+        XCTAssertNil(blocks[0]["cache_control"])
+        XCTAssertNil(blocks[1]["cache_control"])
+        XCTAssertEqual(blocks[2]["type"] as? String, "image")
+        XCTAssertEqual(blocks[2]["cache_control"] as? [String: String], ["type": "ephemeral"])
+        XCTAssertNil(blocks[3]["cache_control"])
+    }
+
+    func testKeepsTruncatedReplyReturnsVisibleTextWhenNotInBudget() async throws {
+        let cut = json([
+            "content": [["type": "text", "text": "Partial visible answer"]],
+            "stop_reason": "max_tokens",
+            "usage": ["input_tokens": 5, "output_tokens": 12],
+        ])
+        let claude = engine(transport: { request in
+            (cut, Self.response(request, status: 200))
+        })
+
+        let kept = try await claude.generate(
+            system: "S", prompt: "P", context: [],
+            options: .init(maxTokens: 128, keepsTruncatedReply: true))
+        XCTAssertEqual(kept, "Partial visible answer")
+
+        do {
+            _ = try await claude.generate(
+                system: "S", prompt: "P", context: [],
+                options: .init(maxTokens: 128, keepsTruncatedReply: false))
+            XCTFail("expected outputTruncated")
+        } catch TextEngineError.outputTruncated {}
+    }
 }

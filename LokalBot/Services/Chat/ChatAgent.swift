@@ -119,7 +119,6 @@ enum ChatPrompt {
 
     static func systemPrompt(tools: [ChatToolSpec], libraryOverview: String,
                              questionScope: String = "",
-                             personalContext: String = "",
                              workMemory: String = "",
                              inferencePrivacy: String = "Inference uses the selected backend, which may be local or remote. Do not claim that all processing stays on this Mac.") -> String {
         var lines: [String] = []
@@ -146,10 +145,6 @@ enum ChatPrompt {
             lines.append("")
             lines.append("Current meeting library (navigation metadata only; call a tool before citing or describing meeting contents):")
             lines.append(libraryOverview)
-        }
-        if !personalContext.isEmpty {
-            lines.append("")
-            lines.append(personalContext)
         }
         if !workMemory.isEmpty {
             lines.append("")
@@ -585,10 +580,13 @@ struct ChatAgent {
         let system = ChatPrompt.systemPrompt(tools: runner.specs,
                                              libraryOverview: runner.libraryOverview(),
                                              questionScope: runner.questionScope(),
-                                             personalContext: personalContext,
                                              workMemory: workMemory,
                                              inferencePrivacy: ChatPrompt.inferencePrivacy(for: engine))
-        let clock = ChatPrompt.currentTimeLine(now: now()) + "\n\n"
+        let clock = ChatPrompt.currentTimeLine(now: now())
+        let trimmedPersonalContext = personalContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let turnHeader = trimmedPersonalContext.isEmpty
+            ? clock + "\n\n"
+            : clock + "\n\n" + trimmedPersonalContext + "\n\n"
         var evidence = initialEvidence
         var transcript: [String] = Self.replayedHistory(
             history, maxMessages: historyWindow, maxCharacters: historyCharacters).map {
@@ -605,7 +603,7 @@ struct ChatAgent {
                 : "Continue. Call another tool (one JSON object) if you still need data, or give your final answer in plain language."
             let output = try await engine.generateStreaming(
                 system: system,
-                prompt: clock + directive + " Begin a final prose answer with FINAL_ANSWER: on its own line. Never use this prefix for a tool call.",
+                prompt: turnHeader + directive + " Begin a final prose answer with FINAL_ANSWER: on its own line. Never use this prefix for a tool call.",
                 context: transcript,
                 options: TextGenerationOptions(maxTokens: Self.answerTokens, localPrefix: prefix)) { partial in
                     if let answer = ChatPrompt.streamingAnswer(partial) {
@@ -618,7 +616,7 @@ struct ChatAgent {
             if case .answer = action, ChatPrompt.looksLikeToolAttempt(output) {
                 let retried = try await engine.generate(
                     system: system,
-                    prompt: clock + "Your previous reply was not a valid tool call. Reply with exactly one JSON object of the form {\"call\": {\"tool\": \"…\", \"arguments\": { … }}} for the tool you meant to call.",
+                    prompt: turnHeader + "Your previous reply was not a valid tool call. Reply with exactly one JSON object of the form {\"call\": {\"tool\": \"…\", \"arguments\": { … }}} for the tool you meant to call.",
                     context: transcript,
                     schema: ChatPrompt.toolCallSchema(runner.specs),
                     options: TextGenerationOptions(
@@ -648,7 +646,7 @@ struct ChatAgent {
         let finalEvidence = evidence
         let forced = try await engine.generateStreaming(
             system: system,
-            prompt: clock + "Give your final answer now in plain language using the observations above. Begin with FINAL_ANSWER: on its own line. Do not call any more tools. If the observations do not cover everything the user asked, say which part you could not check.",
+            prompt: turnHeader + "Give your final answer now in plain language using the observations above. Begin with FINAL_ANSWER: on its own line. Do not call any more tools. If the observations do not cover everything the user asked, say which part you could not check.",
             context: transcript,
             options: TextGenerationOptions(maxTokens: Self.answerTokens,
                 localPrefix: LocalPromptPrefix(id: prefixID, blocks: transcript))) { partial in

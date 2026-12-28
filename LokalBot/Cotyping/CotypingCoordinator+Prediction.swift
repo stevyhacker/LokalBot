@@ -108,6 +108,13 @@ extension CotypingCoordinator {
     func forceActivate() {
         let settings = settingsProvider()
         guard settings.cotypingEnabled, isRunning else { return }
+        if isMeetingRecordingActive() {
+            cancelPendingGenerationWork()
+            cancelSelectionSynonyms()
+            clearSuggestion()
+            state = .disabled(CotypingMeetingPause.reason)
+            return
+        }
         escapePause = nil
         focusTracker.wakeFromActivity()
         cancelPendingGenerationWork()
@@ -118,9 +125,14 @@ extension CotypingCoordinator {
             guard let self, !Task.isCancelled, work == self.generation else { return }
             let live = await self.refreshFocusForPrediction(settings: settings)
             guard !Task.isCancelled, work == self.generation, self.isRunning else { return }
+            if self.isMeetingRecordingActive() {
+                self.clearSuggestion()
+                self.state = .disabled(CotypingMeetingPause.reason)
+                return
+            }
             self.forceActivatedFocusIdentity = live.focusIdentityKey ?? live.field?.focusIdentityKey
             if let selection = live.selection, CotypingSynonyms.eligibleSelection(selection.selectedText) != nil {
-                self.requestSynonymsNow(for: selection)
+                self.requestSynonymsNow(for: live, forceActivated: true)
                 return
             }
             await self.generate(work: work, forceActivated: true)
@@ -320,12 +332,15 @@ extension CotypingCoordinator {
             enabled: settings.cotypingUseClipboard)
         var rankingField = field
         rankingField.precedingText = CotypingMemoryLookup.finishedWords(of: field.precedingText)
-        let learnedExamples = settings.cotypingUseLocalLearning
+        let current = settingsProvider()
+        let learns = settings.cotypingUseLocalLearning
+            && current.cotypingEnabled && current.cotypingUseLocalLearning
+        let learnedExamples = learns
             ? learningStore.examples(
                 for: rankingField,
                 limit: settings.cotypingLearningExamplesInPrompt)
             : []
-        let logitBoosts = settings.cotypingUseLocalLearning
+        let logitBoosts = learns
             ? learningStore.logitBoosts(for: field.precedingText, memoryText: memoryContext)
             : (memoryContext != nil
                ? CotypingPersonalizationBooster().logitBoosts(

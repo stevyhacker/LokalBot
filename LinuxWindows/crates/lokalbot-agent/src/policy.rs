@@ -137,7 +137,10 @@ impl ApprovalPolicy {
             }
         }
         if request_matches_selected_workspace(request_workspace, selected_workspace) {
-            if tool == "bash" && self.model_runs_on_this_computer && is_library_lookup(command) {
+            if crate::transcript::is_shell_tool(&tool)
+                && self.model_runs_on_this_computer
+                && is_library_lookup(command)
+            {
                 return Verdict::Allow;
             }
             match self.mode {
@@ -1027,6 +1030,26 @@ mod tests {
                 "powershell",
                 None,
                 Some("lokalbot-cli brief"),
+                Some(&ws),
+                &f.workspace
+            ),
+            Verdict::Allow
+        );
+        assert_eq!(
+            ApprovalPolicy::default().verdict(
+                "powershell",
+                None,
+                Some("lokalbot-cli brief"),
+                Some(&ws),
+                &f.workspace
+            ),
+            Verdict::Ask
+        );
+        assert_eq!(
+            policy.verdict(
+                "powershell",
+                None,
+                Some("Get-ChildItem"),
                 Some(&ws),
                 &f.workspace
             ),

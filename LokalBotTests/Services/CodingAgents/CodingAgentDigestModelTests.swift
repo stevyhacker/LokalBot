@@ -350,7 +350,7 @@ final class CodingAgentDigestModelTests: XCTestCase {
         func generate(system: String, prompt: String, context: [String],
                       schema: [String: Any], options: TextGenerationOptions) async throws -> String {
             if system.hasPrefix(PromptTemplates.dayDigestFocusSystem) {
-                await recorder.record(prompt)
+                await recorder.record((context + [prompt]).joined(separator: "\n\n"))
                 return """
                     {"substantive":true,"task":"Keep the digest badge fresh","work_done":"Opened a pull request that keeps the digest badge fresh.","status":"in_progress","outcome":"A pull request is open.","next_step":"","source_ids":[]}
                     """
