@@ -11,6 +11,52 @@ enum PersonNotes {
         let speaker: String?
         let text: String
         let seek: TimeInterval?
+        let words: Set<String>
+        let isNamedSpeaker: Bool
+
+        init(section: String, speaker: String?, text: String, seek: TimeInterval?) {
+            self.section = section
+            self.speaker = speaker
+            self.text = text
+            self.seek = seek
+            words = ProjectLinks.words(text)
+            isNamedSpeaker = speaker.map { !PeopleDirectory.isPlaceholder($0) && !isUserLabel($0) } ?? false
+        }
+    }
+
+    struct Subject {
+        private struct Name {
+            let text: String
+            let key: String
+            let firstWord: String?
+        }
+
+        private let names: [Name]
+
+        init(_ person: PersonProfile) {
+            names = ([person.name] + person.otherNames).map { name in
+                let key = PeopleDirectory.normalized(name)
+                return Name(text: name, key: key, firstWord: key.split(separator: " ").first.map(String.init))
+            }
+        }
+
+        func isSpeaker(_ speaker: String) -> Bool {
+            let key = PeopleDirectory.normalized(PeopleDirectory.cleanedName(speaker))
+            guard !key.isEmpty else { return false }
+            return names.contains { name in
+                name.key == key || (!key.contains(" ") && key.count >= 3 && name.firstWord == key)
+            }
+        }
+
+        func isNamed(in line: SummaryLine) -> Bool {
+            names.contains { name in
+                guard let firstWord = name.firstWord, line.words.contains(firstWord),
+                      let first = name.text.split(separator: " ").first,
+                      line.text.range(of: first, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                else { return false }
+                return PeopleDirectory.isNamed(name.text, in: line.text)
+            }
+        }
     }
 
     private static let skippedSections: Set<String> = [
@@ -45,6 +91,7 @@ enum PersonNotes {
     private static let stamp = #"\[\d{1,2}(?::\d{2}){1,2}\]"#
 
     private static func trailingTimestamp(_ body: inout String) -> TimeInterval? {
+        guard body.utf8.contains(UInt8(ascii: "[")) else { return nil }
         var first: TimeInterval?
         if let range = body.range(of: stamp, options: .regularExpression) {
             let numbers = body[range].dropFirst().dropLast().split(separator: ":").compactMap { Double($0) }
@@ -87,19 +134,15 @@ enum PersonNotes {
         ["you", "me"].contains(PeopleDirectory.normalized(label))
     }
 
-    static func point(_ line: SummaryLine, meetingID: UUID, person: PersonProfile,
+    static func point(_ line: SummaryLine, meetingID: UUID, subject: Subject,
                       applied: MeetingAppliedSpeakerNames?) -> PersonProfile.NotePoint? {
-        let names = [person.name] + person.otherNames
         let speakerName = line.speaker.flatMap { label -> String? in
-            if let applied = applied?.name(forSpeaker: label) { return applied }
-            return PeopleDirectory.isPlaceholder(label) || isUserLabel(label) ? nil : label
+            applied?.name(forSpeaker: label) ?? (line.isNamedSpeaker ? label : nil)
         }
-        if let speakerName, isPerson(speakerName, names: names) {
+        if let speakerName, subject.isSpeaker(speakerName) {
             return .init(text: line.text, speaker: nil, meetingID: meetingID, seek: line.seek)
         }
-        guard names.contains(where: { mayName($0, line.text) && PeopleDirectory.isNamed($0, in: line.text) }) else {
-            return nil
-        }
+        guard subject.isNamed(in: line) else { return nil }
         let speaker = line.speaker.map(isUserLabel) == true ? "You" : speakerName
         return .init(text: line.text, speaker: speaker, meetingID: meetingID, seek: line.seek)
     }
@@ -107,6 +150,7 @@ enum PersonNotes {
     static func recentNotes(for person: PersonProfile, lines: [UUID: [SummaryLine]],
                             appliedNames: [UUID: MeetingAppliedSpeakerNames]) -> PersonProfile.RecentNotes? {
         let occasions = person.occasions
+        let subject = Subject(person)
         for (index, occasion) in occasions.prefix(maximumMeetingsSearched).enumerated() {
             let recordings = [occasion.primary] + occasion.recordings.filter { $0.id != occasion.primary.id }
             var points: [PersonProfile.NotePoint] = []
@@ -115,7 +159,7 @@ enum PersonNotes {
             for recording in recordings {
                 for line in lines[recording.id] ?? [] {
                     let key = PeopleDirectory.normalized(line.text)
-                    if let point = point(line, meetingID: recording.id, person: person,
+                    if let point = point(line, meetingID: recording.id, subject: subject,
                                          applied: appliedNames[recording.id]) {
                         if seen.insert(key).inserted { points.append(point) }
                     } else if overviewSections.contains(line.section), !seen.contains(key) {
@@ -137,21 +181,21 @@ enum PersonNotes {
                          appliedNames: [UUID: MeetingAppliedSpeakerNames],
                          projects: [ProjectProfile]) -> [PersonProfile.ProjectLink] {
         guard !projects.isEmpty else { return [] }
-        var texts: [String] = []
+        let subject = Subject(person)
+        var words: [Set<String>] = []
         for occasion in person.occasions.prefix(projectMeetingsSearched) {
             for recording in occasion.recordings {
                 for line in lines[recording.id] ?? [] {
-                    if point(line, meetingID: recording.id, person: person, applied: appliedNames[recording.id]) != nil {
-                        texts.append(line.text)
+                    if point(line, meetingID: recording.id, subject: subject, applied: appliedNames[recording.id]) != nil {
+                        words.append(line.words)
                     }
                 }
             }
         }
-        for thread in person.theirActions { texts.append(thread.text) }
-        for thread in person.myActions { texts.append(thread.text) }
-        for decision in person.decisions { texts.append(decision.text) }
-        guard !texts.isEmpty else { return [] }
-        let words: [Set<String>] = texts.map(ProjectLinks.words)
+        for thread in person.theirActions { words.append(ProjectLinks.words(thread.text)) }
+        for thread in person.myActions { words.append(ProjectLinks.words(thread.text)) }
+        for decision in person.decisions { words.append(ProjectLinks.words(decision.text)) }
+        guard !words.isEmpty else { return [] }
 
         var links: [PersonProfile.ProjectLink] = []
         for project in projects {
@@ -166,21 +210,6 @@ enum PersonNotes {
             return $0.name < $1.name
         }
         return Array(sorted.prefix(maximumProjects))
-    }
-
-    private static func isPerson(_ speaker: String, names: [String]) -> Bool {
-        let key = PeopleDirectory.normalized(PeopleDirectory.cleanedName(speaker))
-        guard !key.isEmpty else { return false }
-        return names.contains { name in
-            let candidate = PeopleDirectory.normalized(name)
-            return candidate == key || (!key.contains(" ") && key.count >= 3
-                && candidate.split(separator: " ").first.map(String.init) == key)
-        }
-    }
-
-    private static func mayName(_ name: String, _ text: String) -> Bool {
-        guard let first = name.split(separator: " ").first else { return false }
-        return text.range(of: first, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
     private static func uniqued(_ points: [PersonProfile.NotePoint]) -> [PersonProfile.NotePoint] {

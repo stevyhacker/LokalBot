@@ -232,15 +232,12 @@ struct TimelineWorkSession: Identifiable, Equatable, Sendable {
         titleNamesProject = true
     }
 
+    private static let systemApps: Set<String> = [
+        "loginwindow", "windowserver", "systemuiserver", "controlcenter", "notificationcenter",
+    ]
+
     static func isSystemOnly(app: String) -> Bool {
-        let normalized = app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return [
-            "loginwindow",
-            "windowserver",
-            "systemuiserver",
-            "controlcenter",
-            "notificationcenter",
-        ].contains(normalized)
+        systemApps.contains(app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
     private static func makeSession(_ sourceBlocks: [TitledBlock]) -> TimelineWorkSession? {
@@ -353,6 +350,10 @@ struct TimelineWorkSession: Identifiable, Equatable, Sendable {
         }
     }
 
+    private static let genericTitles: Set<String> = [
+        "", "home", "login", "login window", "new tab", "timeline", "today", "unknown",
+    ]
+
     static func cleanedTitle(_ raw: String, app: String) -> String? {
         let compact = strippingBrowserChrome(
             raw
@@ -361,10 +362,7 @@ struct TimelineWorkSession: Identifiable, Equatable, Sendable {
                 .joined(separator: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines))
         let normalized = compact.lowercased()
-        let generic: Set<String> = [
-            "", "home", "login", "login window", "new tab", "timeline", "today", "unknown",
-        ]
-        guard !generic.contains(normalized),
+        guard !genericTitles.contains(normalized),
               normalized != app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         else { return nil }
         return compact
