@@ -122,11 +122,14 @@ final class FollowThroughSession: ObservableObject, Identifiable {
             ["role": "system", "content": Self.system(now: now())],
             ["role": "user", "content": briefing],
         ]
+        let prefixID = UUID()
         do {
             for _ in 0..<Self.maximumTurns {
                 try Task.checkCancellation()
                 state = .working
-                let reply = try await call(messages, tools)
+                let reply = try await ThinkChat.$sessionPrefixID.withValue(prefixID) {
+                    try await call(messages, tools)
+                }
                 usage = usage + reply.usage
                 messages.append(MuseChatClient.assistantMessage(for: reply))
                 if reply.toolCalls.isEmpty {

@@ -307,6 +307,7 @@ struct GeminiPlanEngine: TextEngine {
                 "Gemini CLI couldn't onboard this Google Cloud project (permission denied). Run gemini in Terminal to choose a Google account or project with Gemini CLI access.")
         }
         if statusCode == 401
+            || PlanCLIProcess.containsHTTPStatus(lowered, code: 401)
             || lowered.contains("api_key_invalid")
             || lowered.contains("api key not valid")
             || lowered.contains("not authenticated")
@@ -318,6 +319,7 @@ struct GeminiPlanEngine: TextEngine {
             return GeminiPlanError.signInRequired
         }
         if statusCode == 429
+            || PlanCLIProcess.containsHTTPStatus(lowered, code: 429)
             || lowered.contains("resource_exhausted")
             || lowered.contains("quota")
             || lowered.contains("rate limit")
@@ -328,10 +330,11 @@ struct GeminiPlanEngine: TextEngine {
         if let statusCode, statusCode >= 500 || statusCode == 408 {
             return TextEngineError.httpStatus(code: statusCode, detail: String(message.prefix(600)), retryAfter: nil)
         }
-        if lowered.contains("503") || lowered.contains("502") || lowered.contains("504")
-            || lowered.contains("500") || lowered.contains("overloaded") || lowered.contains("unavailable") {
-            let code = lowered.contains("503") ? 503 : 500
+        if let code = PlanCLIProcess.matchedHTTPStatus(lowered, codes: [503, 502, 504, 500]) {
             return TextEngineError.httpStatus(code: code, detail: String(message.prefix(600)), retryAfter: nil)
+        }
+        if lowered.contains("overloaded") || lowered.contains("unavailable") {
+            return TextEngineError.httpStatus(code: 503, detail: String(message.prefix(600)), retryAfter: nil)
         }
         let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
         return TextEngineError.badResponse("Gemini CLI: \(detail)")

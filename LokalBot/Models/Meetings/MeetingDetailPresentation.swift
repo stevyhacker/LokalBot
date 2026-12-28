@@ -239,7 +239,8 @@ enum MeetingDetailPresentation {
 
     static func storedSpeakerNames(in transcript: Transcript?, speakers: [Speaker]) -> [String: String] {
         guard let transcript else { return [:] }
-        return Dictionary(speakers.map { ($0.id, transcript.displaySpeaker(for: $0.id)) },
+        let roster = transcript.speakerRoster
+        return Dictionary(speakers.map { ($0.id, transcript.displaySpeaker(for: $0.id, roster: roster)) },
                           uniquingKeysWith: { first, _ in first })
     }
 

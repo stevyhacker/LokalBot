@@ -63,6 +63,11 @@ struct ChatGPTPlanEngine: TextEngine {
         reasoningSupport.requestLevel(reasoningLevel, reasoning: options?.reasoning ?? .modelDefault)
     }
 
+    func reasoningAllowance(for options: TextGenerationOptions?) -> Int {
+        reasoningSupport.reasoningAllowance(
+            reasoningLevel, reasoning: options?.reasoning ?? .modelDefault, answerTokens: options?.maxTokens)
+    }
+
     func optionalFields(schema: [String: Any]?, options: TextGenerationOptions?) -> Set<OptionalField> {
         var fields: Set<OptionalField> = []
         if effort(for: options) != nil { fields.insert(.reasoning) }
@@ -293,7 +298,8 @@ struct ChatGPTPlanEngine: TextEngine {
                           onPartial: (@MainActor (String) -> Void)?) async throws -> String {
         let budget = MeetingGenerationBudget.current
         let reservation = try await budget?.reserve(input: MeetingGenerationBudget.promptTokens,
-                                                    output: options?.maxTokens ?? 4_096)
+                                                    output: (options?.maxTokens ?? 4_096)
+                                                        + reasoningAllowance(for: options))
         let started = ProcessInfo.processInfo.systemUptime
         var metric = GenerationCallTelemetry(stage: MeetingGenerationBudget.stage, outcome: "failed", wallSeconds: 0)
         do {
@@ -303,14 +309,19 @@ struct ChatGPTPlanEngine: TextEngine {
             metric.cachedTokens = reply.usage?.cachedTokens
             metric.reasoningTokens = reply.usage?.reasoningTokens
             metric.outcome = reply.truncated ? "truncated" : "complete"
+            var text = strippingReasoning(reply.text)
             if reply.truncated {
-                if budget != nil { throw TruncatedStructuredResponse(content: strippingReasoning(reply.text)) }
-                throw TextEngineError.outputTruncated
+                if budget != nil { throw TruncatedStructuredResponse(content: text) }
+                let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: text)
+                guard options?.keepsTruncatedReply == true, !visible.isEmpty else {
+                    throw TextEngineError.outputTruncated
+                }
+                text = visible
             }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
             metric.log()
             if let reservation { await budget?.finish(reservation, metric: metric) }
-            return strippingReasoning(reply.text)
+            return text
         } catch {
             if error is CancellationError { metric.outcome = "cancelled" }
             if case .usageLimitReached? = error as? ChatGPTPlanError { metric.outcome = "rejected" }
@@ -350,7 +361,10 @@ struct ChatGPTPlanEngine: TextEngine {
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             var body = Data()
-            for try await byte in bytes where body.count < 65_536 { body.append(byte) }
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count >= 65_536 { break }
+            }
             let http = response as? HTTPURLResponse
             throw Self.planError(status: http?.statusCode ?? 0, data: body, response: http)
         }

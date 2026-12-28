@@ -105,7 +105,7 @@ impl Scanner {
                 Reader::ClaudeCode(reader) => reader.transcripts(start, end, cache),
                 Reader::Codex(reader) => reader.transcripts(start, end, cache),
                 Reader::Antigravity(reader) => reader.transcripts(start, end, cache),
-                Reader::T3Code(reader) => reader.transcripts(start, end),
+                Reader::T3Code(reader) => reader.transcripts(start, end, cache),
             })
             .collect();
         let mut claimed: HashSet<SessionKey> = HashSet::new();

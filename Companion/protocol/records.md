@@ -44,8 +44,9 @@ The host computes `version`, `seq` and `sortKey`; the Mac app publishes only
 `kind`, `key` and `body`, and a publish whose body is byte-identical (after
 canonical JSON serialisation with sorted keys) to the stored one is a no-op.
 A client upserts by `(kind, key)` and keeps the higher `version`. Its cursor
-moves to the highest `seq` seen only after a batch with `done: true`, so an
-interrupted catch-up repeats safely.
+moves to the batch's `lastSeq` only after a batch with `done: true`. An
+interrupted catch-up continues from its `resume` value, or repeats safely
+without one (see "Resuming a catch-up" in [protocol.md](protocol.md)).
 
 ## manifest (key `library`)
 

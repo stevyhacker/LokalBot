@@ -129,6 +129,7 @@ impl AskPage {
                             };
                             let line = at.and_then(|seconds| {
                                 let transcript = library.transcript(&meeting).ok().flatten()?;
+                                let roster = transcript.speaker_roster();
                                 let lines: Vec<PassageLine> = transcript
                                     .segments
                                     .iter()
@@ -136,7 +137,7 @@ impl AskPage {
                                         start: segment.start,
                                         end: segment.end,
                                         speaker: super::search::speaker_label(
-                                            &transcript.speaker_name(&segment.speaker),
+                                            &transcript.speaker_name_in(&roster, &segment.speaker),
                                         ),
                                         text: segment.text.clone(),
                                     })

@@ -63,9 +63,10 @@ def size_warning(paths):
             "Consider splitting it into smaller pull requests.")
 
 
-def changed_paths(base, head):
-    output = subprocess.check_output(["git", "diff", "--name-only", f"{base}...{head}"], text=True)
-    return [line for line in output.splitlines() if line]
+def changed_paths(base, head, cwd=None):
+    output = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}", "--"],
+                                     cwd=cwd)
+    return [os.fsdecode(path) for path in output.split(b"\0") if path]
 
 
 def write_output(value):

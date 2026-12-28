@@ -85,6 +85,12 @@ Where: `LokalBotTests/Engines/FunASRNanoRuntimeTests.swift` (`testRepeatedRunsAl
 
 Where: `LokalBot/Engines/SpanAudioReader.swift` (`SpanAudioReader`).
 
+### Speaker regions share one open track
+
+Opening an AAC track costs time in proportion to its length, and a diarized track is cut into hundreds of regions, so opening it once per region grew quadratically. `RegionAudioExtractor` is an actor that owns one `SpanAudioReader` for the whole job, because the reader is not `Sendable`. It opens the track at the first region that has speech. Each region is still cut in a detached utility task that calls the actor: calling it straight from the main actor raised the work's priority and changed about 0.05% of the 16-bit samples by one step, for a reason not found. A track replaced or removed while the job runs is read to the end as it was when opened: the speaker turns were computed from that recording, and deleting a meeting cancels its job before the files go.
+
+Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`RegionAudioExtractor`).
+
 ### A converted window keeps exactly the source duration
 
 Draining `AVAudioConverter` can emit filter-tail samples beyond the source window (480,011 samples for a 30 s, 48 kHz window). Draining continues, but only the source duration is kept, so the tail cannot lengthen a speaker region or become a tiny extra ASR span.
@@ -208,6 +214,12 @@ Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`Attr
 The track is cut at every turn boundary before ASR, so text is never divided proportionally across speakers and overlapping voices never inherit a majority label. The microphone gives `local`, `local N` and `local unclear`; system audio gives `them`, `them N` and `them unclear`. In the port a server that times words is the exception: its clips span turns, and `attribute_words` splits its text at the words where the speaker changes.
 
 Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`AttributedTrackTranscriber`), `LinuxWindows/crates/lokalbot-speech/src/attribution.rs`.
+
+### Loops over a transcript read speaker names from one roster
+
+An unnamed speaker's label depends on the attribution of every segment it has, so looking up one name scans the whole transcript, and doing that per segment is quadratic. A loop takes the roster once and passes it to the lookup. The roster is a local value that is never stored, so a rename cannot leave it stale.
+
+Where: `LokalBot/Models/Transcription/Transcript.swift` (`Transcript.displaySpeaker(for:roster:)`), `LinuxWindows/crates/lokalbot-core/src/model/transcript.rs` (`Transcript::speaker_name_in`).
 
 ### Diarization allows one speaker at a time
 

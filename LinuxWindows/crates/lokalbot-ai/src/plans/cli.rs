@@ -232,18 +232,21 @@ pub(crate) fn run_child(
     });
     let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
     let tail_writer = tail.clone();
-    let errors = std::thread::spawn(move || {
-        let Some(mut stderr) = stderr else { return };
-        let mut chunk = [0u8; 4096];
-        while let Ok(read) = stderr.read(&mut chunk) {
-            if read == 0 {
-                break;
+    let (stderr_done_tx, stderr_done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    std::thread::spawn(move || {
+        if let Some(mut stderr) = stderr {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = stderr.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                let mut tail = tail_writer.lock();
+                tail.extend_from_slice(&chunk[..read]);
+                let excess = tail.len().saturating_sub(16_384);
+                tail.drain(..excess);
             }
-            let mut tail = tail_writer.lock();
-            tail.extend_from_slice(&chunk[..read]);
-            let excess = tail.len().saturating_sub(16_384);
-            tail.drain(..excess);
         }
+        let _ = stderr_done_tx.send(());
     });
     let (lines, received) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -278,17 +281,54 @@ pub(crate) fn run_child(
             break;
         }
     }
-    let status = child.wait().ok().and_then(|s| s.code());
+    let mut status = None;
     if stopped.is_none() {
-        let _ = errors.join();
+        loop {
+            match child.try_wait() {
+                Ok(Some(exit)) => {
+                    status = exit.code();
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                stopped = Some("cancelled");
+            } else if Instant::now() >= deadline {
+                stopped = Some("timed out");
+            }
+            if stopped.is_some() {
+                stop(&mut child);
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(remaining.min(Duration::from_millis(20)));
+        }
+    }
+    if stopped.is_some() {
+        status = child.wait().ok().and_then(|s| s.code());
+    } else {
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(500));
+        let _ = stderr_done_rx.recv_timeout(wait);
     }
     match stopped {
-        Some("timed out") => Err((spec.failed)(format!(
-            "{} didn't finish within {} minutes.",
-            spec.program_name,
-            spec.timeout.as_secs() / 60
-        ))
-        .into()),
+        Some("timed out") => {
+            let seconds = spec.timeout.as_secs();
+            let limit = if seconds < 60 {
+                format!("{seconds} seconds")
+            } else if seconds < 120 {
+                "1 minute".to_string()
+            } else {
+                format!("{} minutes", seconds / 60)
+            };
+            Err((spec.failed)(format!(
+                "{} didn't finish within {limit}.",
+                spec.program_name
+            ))
+            .into())
+        }
         _ => Ok(Output {
             status,
             stdout: out,
@@ -348,4 +388,209 @@ pub(crate) fn extract_json_text(text: &str) -> Option<String> {
         return Some(model_json::sort_keys(value).to_string());
     }
     None
+}
+
+pub(crate) fn matched_http_status(lowered: &str, codes: &[u16]) -> Option<u16> {
+    codes
+        .iter()
+        .copied()
+        .find(|code| contains_http_status(lowered, *code))
+}
+
+pub(crate) fn contains_http_status(lowered: &str, code: u16) -> bool {
+    const REASONS: [&str; 13] = [
+        "unauthorized",
+        "unauthenticated",
+        "too many requests",
+        "rate limit",
+        "internal server error",
+        "internal error",
+        "bad gateway",
+        "service unavailable",
+        "service temporarily unavailable",
+        "temporarily unavailable",
+        "gateway timeout",
+        "overloaded",
+        "server error",
+    ];
+    let needle = code.to_string();
+    if lowered.trim() == needle {
+        return true;
+    }
+    let bytes = lowered.as_bytes();
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut offset = 0;
+    while let Some(pos) = lowered[offset..].find(&needle) {
+        let start = offset + pos;
+        let end = start + needle.len();
+        offset = end;
+        let before = start.checked_sub(1).map(|i| bytes[i]);
+        let after = bytes.get(end).copied();
+        if before.is_some_and(is_word) || after.is_some_and(is_word) {
+            continue;
+        }
+        if (before == Some(b'(') && after == Some(b')'))
+            || (before == Some(b'[') && after == Some(b']'))
+        {
+            return true;
+        }
+        let rest = &lowered[end..];
+        let line_prefix = lowered[..start].rsplit('\n').next().unwrap_or("");
+        if line_prefix.trim().is_empty()
+            && (rest.is_empty()
+                || rest.starts_with(':')
+                || rest.starts_with(" - ")
+                || rest.starts_with(" — "))
+        {
+            return true;
+        }
+        if rest.starts_with([' ', '\t']) {
+            let after_ws = rest.trim_start_matches([' ', '\t', ':', '-']);
+            if REASONS.iter().any(|reason| after_ws.starts_with(reason)) {
+                return true;
+            }
+        }
+        let prefix = lowered[..start].trim_end_matches([' ', '\t', ':', '=', '(', '[']);
+        let token_start = prefix
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '.')))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let keyword = &prefix[token_start..];
+        let prior = prefix[..token_start].trim_end();
+        let preceded_by_exit = prior
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .next()
+            == Some("exit");
+        if !preceded_by_exit
+            && (matches!(
+                keyword,
+                "http"
+                    | "status"
+                    | "status_code"
+                    | "statuscode"
+                    | "code"
+                    | "error"
+                    | "err"
+                    | "returned"
+                    | "got"
+            ) || keyword.starts_with("http/"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_status_matcher_recognizes_status_codes_and_ignores_unrelated_numbers() {
+        for message in [
+            "http 500",
+            "http/1.1 502 bad gateway",
+            "api error: 529 overloaded",
+            "503 service temporarily unavailable",
+            "status_code=504",
+            "rpc error: code = 503",
+            "server returned 500",
+            "500: upstream failure",
+            "quota exhausted for gemini-4-neon (429)",
+            "request failed [503]",
+            "401 unauthorized",
+            "http status code: 401",
+            "500",
+            "错误：http 503",
+        ] {
+            let matched = matched_http_status(message, &[401, 429, 500, 502, 503, 504, 529]);
+            assert!(matched.is_some(), "expected match for: {message}");
+        }
+
+        for message in [
+            "cannot exceed 500 values",
+            "error: schema enum cannot exceed 500 values",
+            "request_id=40123",
+            "token 40123 expired",
+            "port 5000 refused",
+            "batch of 429 records",
+            "line 500: syntax error",
+            "exit code 500",
+            "exit status 500",
+            "enum has 502 items, maximum is 500",
+            "错误：503",
+        ] {
+            let matched = matched_http_status(message, &[401, 429, 500, 502, 503, 504, 529]);
+            assert_eq!(matched, None, "unexpected match for: {message}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_child_enforces_timeout_after_stdout_closes_early() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("hang-after-stdout");
+        std::fs::write(&script, "#!/bin/sh\nexec >/dev/null\nexec >&-\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let command = Launch::for_executable(&script).command(&[]);
+        let started = Instant::now();
+        let err = run_child(
+            command,
+            "",
+            None,
+            ChildSpec {
+                program_name: "Test CLI",
+                timeout: Duration::from_millis(300),
+                not_installed: || PlanError::AntigravityNotInstalled,
+                failed: PlanError::AntigravityFailed,
+            },
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "elapsed={:?}",
+            started.elapsed()
+        );
+        assert!(matches!(
+            err.downcast_ref::<PlanError>(),
+            Some(PlanError::AntigravityFailed(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_child_bounds_stderr_drain_when_grandchild_holds_stderr() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("leak-stderr");
+        std::fs::write(&script, "#!/bin/sh\n(sleep 10 >/dev/null) &\necho 'done'\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let command = Launch::for_executable(&script).command(&[]);
+        let started = Instant::now();
+        let output = run_child(
+            command,
+            "",
+            None,
+            ChildSpec {
+                program_name: "Test CLI",
+                timeout: Duration::from_secs(10),
+                not_installed: || PlanError::AntigravityNotInstalled,
+                failed: PlanError::AntigravityFailed,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(output.status, Some(0));
+        assert_eq!(output.stdout.trim(), "done");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "elapsed={:?}",
+            started.elapsed()
+        );
+    }
 }

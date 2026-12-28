@@ -49,24 +49,25 @@ if ! command -v cargo >/dev/null || ! command -v rustup >/dev/null; then
   exit 1
 fi
 
+SHA256=(shasum -a 256)
+if command -v sha256sum >/dev/null; then SHA256=(sha256sum); fi
+
 inputs_hash() {
   (
     cd "$ROOT"
     {
       for crate in lokalbot-infer-proto lokalbot-infer-core lokalbot-infer-ggml lokalbot-infer-ipc lokalbot-infer-ffi lokalbot-inferd; do
-        find "LinuxWindows/crates/$crate/src" -type f
-        printf '%s\n' "LinuxWindows/crates/$crate/Cargo.toml"
+        find "LinuxWindows/crates/$crate/src" -type f -print0 || return 1
+        printf '%s\0' "LinuxWindows/crates/$crate/Cargo.toml"
       done
-      printf '%s\n' \
+      printf '%s\0' \
         LinuxWindows/crates/lokalbot-infer-ffi/include/lokalbot_infer.h \
         LinuxWindows/Cargo.toml \
         LinuxWindows/Cargo.lock \
         LinuxWindows/rust-toolchain.toml \
         Scripts/build/build-infer-xcframework.sh
-    } | LC_ALL=C sort | while IFS= read -r file; do
-      printf '%s %s\n' "$(shasum -a 256 < "$file" | cut -d' ' -f1)" "$file"
-    done
-  ) | shasum -a 256 | cut -d' ' -f1
+    } | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}"
+  ) | "${SHA256[@]}" | cut -d' ' -f1
 }
 
 hash=$(inputs_hash)

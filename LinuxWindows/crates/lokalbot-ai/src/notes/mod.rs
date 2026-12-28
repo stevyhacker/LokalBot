@@ -673,7 +673,7 @@ fn plan_chunks(
         let mut end = units.len();
         loop {
             let slice = &units[start..end];
-            let size = prompt_size(think, &format!("{fixed}{}", evidence.prompt(slice)))?;
+            let size = prompt_size(think, &format!("{fixed}{}\n\n", evidence.prompt(slice)))?;
             let enums = enum_limit
                 .map(|_| evidence::enum_value_count(&evidence.schema(slice, template, 1, 1, None)))
                 .unwrap_or(0);
@@ -996,9 +996,16 @@ fn request_with_budget(
         request = request.reasoning(TaskReasoning::Off);
     }
     let mut thinking = think.reasoning_allowance(&request);
-    if input + tokens + thinking > context_tokens {
+    if input.saturating_add(tokens).saturating_add(thinking) > context_tokens {
         request = request.reasoning(TaskReasoning::Off);
         thinking = think.reasoning_allowance(&request);
+    }
+    if input.saturating_add(tokens).saturating_add(thinking) > context_tokens {
+        return Err(AiError::BadResponse(
+            "Notes request cannot fit the model's input allowance. Source-linked progress was saved."
+                .into(),
+        )
+        .into());
     }
     let reserved = u64::from(tokens) + u64::from(thinking);
     budget.reserve(
@@ -1042,14 +1049,17 @@ fn request_with_budget(
         content_chars: completion.text.len(),
     });
     if think.falls_back(&request, &completion) {
-        let retry_reserved = u64::from(tokens);
-        if budget
-            .reserve(None, u64::from(input), retry_reserved)
-            .is_ok()
+        let retry_request = single_attempt.clone().reasoning(TaskReasoning::Off);
+        let retry_thinking = think.reasoning_allowance(&retry_request);
+        let retry_reserved = u64::from(tokens) + u64::from(retry_thinking);
+        if input.saturating_add(tokens).saturating_add(retry_thinking) <= context_tokens
+            && budget
+                .reserve(None, u64::from(input), retry_reserved)
+                .is_ok()
         {
             log::info!("notes {stage}: reply was all reasoning, retrying once with reasoning off");
             let retry_started = Instant::now();
-            match think.complete_full(&single_attempt.reasoning(TaskReasoning::Off)) {
+            match think.complete_full(&retry_request) {
                 Ok(retry) => {
                     budget.finish(
                         retry_reserved,
@@ -1112,35 +1122,44 @@ fn request_with_budget(
     if !completion.truncated {
         return Ok((completion.text, false));
     }
-    if !stage.contains("repair")
-        && !truncation_retry
-        && let Some(expanded) = expanded_tokens(tokens, input, context_tokens)
-        && expanded > tokens
-    {
-        match request_with_budget(
-            think,
-            budget,
-            None,
-            system,
-            prompt,
-            context,
-            schema,
-            expanded,
-            &format!("expanded-{stage}"),
+    if !stage.contains("repair") && !truncation_retry {
+        let probe = single_attempt.reasoning(TaskReasoning::Off);
+        let expanded_thinking = think.reasoning_allowance(&probe);
+        if let Some(expanded) = expanded_tokens(
+            tokens,
+            input.saturating_add(expanded_thinking),
             context_tokens,
-            true,
-            TaskReasoning::Off,
-            local_prefix,
-        ) {
-            Ok((text, true))
-                if record_count(&completion.text) >= record_count(&text)
-                    && !completion.text.is_empty() =>
-            {
-                return Ok((completion.text, true));
+        ) && expanded > tokens
+            && input
+                .saturating_add(expanded)
+                .saturating_add(think.reasoning_allowance(&probe.max_tokens(expanded)))
+                <= context_tokens
+        {
+            match request_with_budget(
+                think,
+                budget,
+                None,
+                system,
+                prompt,
+                context,
+                schema,
+                expanded,
+                &format!("expanded-{stage}"),
+                context_tokens,
+                true,
+                TaskReasoning::Off,
+                local_prefix,
+            ) {
+                Ok((text, true))
+                    if record_count(&completion.text) >= record_count(&text)
+                        && !completion.text.is_empty() =>
+                {
+                    return Ok((completion.text, true));
+                }
+                Ok(result) => return Ok(result),
+                Err(err) if crate::error::is_cancelled(&err) => return Err(err),
+                Err(_) => return Ok((completion.text, true)),
             }
-            Ok(result) => return Ok(result),
-            Err(err) if crate::error::is_cancelled(&err) => return Err(err),
-            Err(_) => return Ok((completion.text, true)),
         }
     }
     Ok((completion.text, true))
@@ -1253,7 +1272,7 @@ fn continuation(records: &[Record], omitted: usize) -> String {
 
 fn fitted_page(
     job: &Job,
-    rows: &str,
+    context: &[String],
     suffix: &str,
     ledger: Option<&[Record]>,
     system: &str,
@@ -1264,8 +1283,10 @@ fn fitted_page(
         let ledger_text = ledger
             .map(|l| continuation(&l[l.len() - kept..], l.len() - kept))
             .unwrap_or_default();
-        let page = format!("{rows}{ledger_text}{suffix}");
-        if let Some(room) = output_room(job, system, &page, job.context, allowance)? {
+        let page = format!("{ledger_text}{suffix}")
+            .trim_matches('\n')
+            .to_string();
+        if let Some(room) = output_room(job, system, &page, context, allowance)? {
             return Ok((page, room));
         }
         if kept == 0 {
@@ -1595,6 +1616,8 @@ fn extract_part(
         &evidence::sections(job.template),
     );
     let rows = job.evidence.prompt(job.units);
+    let mut extract_context = job.context.to_vec();
+    extract_context.push(rows.clone());
     let prefix = LocalPromptPrefix::new(uuid::Uuid::new_v4(), job.context, &rows);
     let word_count: usize = job
         .units
@@ -1625,7 +1648,8 @@ fn extract_part(
             ""
         };
         let ledger = continuing.then_some(recovery.records.as_slice());
-        let (prompt, tokens) = fitted_page(job, &rows, suffix, ledger, &system, allowance)?;
+        let (prompt, tokens) =
+            fitted_page(job, &extract_context, suffix, ledger, &system, allowance)?;
         let maximum_notes =
             ((12.0 * job.output_scale) as usize).min((tokens as usize / 200).max(3));
         let maximum_actions =
@@ -1643,7 +1667,7 @@ fn extract_part(
             Some(&mut held),
             &system,
             &prompt,
-            job.context,
+            &extract_context,
             schema,
             tokens,
             &stage,
@@ -1798,19 +1822,22 @@ fn repair_part(
                 break;
             }
             let ownership_repair = repairable.first().is_some_and(|r| r.action_id.is_some());
-            let mut prompt =
-                repair_prompt(job, &repairable, &repair_units, note_limit, action_limit);
-            let prefix = LocalPromptPrefix::new(prefix_id, &[], &prompt);
-            if attempt > 0 && !ownership_repair {
+            let base = repair_prompt(job, &repairable, &repair_units, note_limit, action_limit);
+            let prefix = LocalPromptPrefix::new(prefix_id, &[], &base);
+            let repair_context = [base];
+            let prompt = if attempt > 0 && !ownership_repair {
                 let ledger: Vec<Record> = recovery
                     .records
                     .iter()
                     .filter(|r| repair_units.iter().any(|u| u.source == r.source))
                     .cloned()
                     .collect();
-                prompt.push_str(&continuation(&ledger, 0));
-            }
-            let Some(repair_tokens) = output_room(job, &repair_system, &prompt, &[], allowance)?
+                continuation(&ledger, 0).trim_matches('\n').to_string()
+            } else {
+                String::new()
+            };
+            let Some(repair_tokens) =
+                output_room(job, &repair_system, &prompt, &repair_context, allowance)?
             else {
                 return Err(input_room_exceeded());
             };
@@ -1835,7 +1862,7 @@ fn repair_part(
                 Some(&mut held),
                 &repair_system,
                 &prompt,
-                &[],
+                &repair_context,
                 schema,
                 repair_tokens,
                 &stage,

@@ -106,6 +106,7 @@ impl PeoplePage {
         cx: &mut Context<Self>,
     ) {
         let mut candidates: Vec<PersonProfile> = self
+            .snapshot
             .people
             .iter()
             .filter(|p| p.id != person.id)

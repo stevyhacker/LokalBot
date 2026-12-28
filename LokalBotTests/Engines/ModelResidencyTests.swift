@@ -344,4 +344,29 @@ final class ModelResidencyTests: XCTestCase {
         try Data(repeating: 2, count: 250).write(to: split2)
         XCTAssertEqual(ModelResidency.weightBytes(at: split1), 350)
     }
+
+    func testDefault16GBStackCoResidesWithoutPingPongEvictions() {
+        let gib: Int64 = 1_073_741_824
+        let budget16GB = 8 * gib
+        let qwen4BBytes: Int64 = 2_741_241_952
+            + LlamaServer.mainRuntimeAllowanceBytes(
+                forModelBytes: 2_741_241_952,
+                physicalMemoryBytes: 16 * UInt64(gib))
+        let gemmaE2BBytes: Int64 = 3_021_725_952 + 768 * 1_048_576
+        let qwenASR17BBytes: Int64 = Int64(3.10 * Double(gib))
+
+        let victimsWithASR = ModelResidencyPolicy.evictions(
+            residents: [.init(id: "main", bytes: qwen4BBytes, lastUsed: Date(timeIntervalSince1970: 100))],
+            incomingID: "asr",
+            incomingBytes: qwenASR17BBytes,
+            budgetBytes: budget16GB)
+        XCTAssertTrue(victimsWithASR.isEmpty)
+
+        let victimsWithCotyping = ModelResidencyPolicy.evictions(
+            residents: [.init(id: "main", bytes: qwen4BBytes, lastUsed: Date(timeIntervalSince1970: 100))],
+            incomingID: "cotyping",
+            incomingBytes: gemmaE2BBytes,
+            budgetBytes: budget16GB)
+        XCTAssertTrue(victimsWithCotyping.isEmpty)
+    }
 }

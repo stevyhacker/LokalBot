@@ -46,14 +46,15 @@ struct MeetingOutcomeProjection: Identifiable, Equatable, Sendable {
         return result
     }
 
-    static func load(for meeting: Meeting, root: URL, includingPrevious: Bool = false) -> Self? {
+    static func load(for meeting: Meeting, root: URL, includingPrevious: Bool = false,
+                     reader: MeetingOutcomeStore.Reader = .init()) -> Self? {
         let folder = root.appendingPathComponent(meeting.relativePath, isDirectory: true)
         let current = MeetingOutcomes.load(from: folder)
         let previous = current == nil && includingPrevious && MeetingAttributionArtifacts.needsRefresh(in: folder)
             ? MeetingAttributionArtifacts.previous(in: folder) : nil
         guard let outcomes = current ?? previous else { return nil }
-        let state = MeetingOutcomeStore.loadState(from: folder)
-        let followUp = MeetingOutcomeStore.loadFollowUp(from: folder)
+        let state = MeetingOutcomeStore.loadState(from: folder, reader: reader)
+        let followUp = MeetingOutcomeStore.loadFollowUp(from: folder, reader: reader)
             ?? FollowUpDraft.seeded(for: meeting, outcomes: outcomes)
         return Self(meeting: meeting, outcomes: outcomes, state: state, followUp: followUp, isArchived: current == nil)
     }

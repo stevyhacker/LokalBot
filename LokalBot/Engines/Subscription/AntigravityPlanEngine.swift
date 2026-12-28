@@ -111,6 +111,23 @@ struct AntigravityPlanEngine: TextEngine {
         return support.clamp(.off)
     }
 
+    func reasoningAllowance(for options: TextGenerationOptions?) -> Int {
+        let (_, thinksByDefault) = traits
+        let reasoning = options?.reasoning ?? .modelDefault
+        if reasoning == .off {
+            if let chosen = effort(for: options), chosen > .off {
+                return max(0, chosen.budgetTokens ?? 0)
+            }
+            return 0
+        }
+        if let chosen = effort(for: options) {
+            return max(0, chosen.budgetTokens ?? 0)
+        }
+        guard thinksByDefault else { return 0 }
+        let cap = MainLLMRuntimePolicy.highReasoningBudgetTokens
+        return min(cap, options?.maxTokens.map { max(1, $0) } ?? cap)
+    }
+
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
         try await request(system: system, prompt: prompt, context: context, schema: nil, options: nil, onPartial: nil)
     }
@@ -259,19 +276,20 @@ struct AntigravityPlanEngine: TextEngine {
         let lowered = message.lowercased()
         if lowered.contains("authentication") || lowered.contains("please sign in")
             || lowered.contains("not signed in") || lowered.contains("unauthenticated")
-            || lowered.contains("login") || lowered.contains("401") {
+            || lowered.contains("login") || lowered.contains("log in")
+            || PlanCLIProcess.containsHTTPStatus(lowered, code: 401) {
             return AntigravityPlanError.signInRequired
         }
         if lowered.contains("quota") || lowered.contains("usage limit") || lowered.contains("rate limit")
             || lowered.contains("limit reached") || lowered.contains("resource_exhausted")
-            || lowered.contains("exhausted") || lowered.contains("429") {
+            || lowered.contains("exhausted") || PlanCLIProcess.containsHTTPStatus(lowered, code: 429) {
             return AntigravityPlanError.usageLimitReached(String(message.prefix(300)))
         }
-        if lowered.contains("503") || lowered.contains("502") || lowered.contains("504")
-            || lowered.contains("500") || lowered.contains("529")
-            || lowered.contains("overloaded") || lowered.contains("temporarily unavailable") {
-            let code = lowered.contains("503") ? 503 : lowered.contains("529") ? 529 : 500
+        if let code = PlanCLIProcess.matchedHTTPStatus(lowered, codes: [503, 529, 502, 504, 500]) {
             return TextEngineError.httpStatus(code: code, detail: String(message.prefix(600)), retryAfter: nil)
+        }
+        if lowered.contains("overloaded") || lowered.contains("temporarily unavailable") {
+            return TextEngineError.httpStatus(code: 503, detail: String(message.prefix(600)), retryAfter: nil)
         }
         let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
         return TextEngineError.badResponse("Antigravity CLI: \(detail)")
@@ -285,13 +303,10 @@ struct AntigravityPlanEngine: TextEngine {
         guard let result else {
             let stderr = AntigravityCLI.stripANSI(output.stderrTail).trimmingCharacters(in: .whitespacesAndNewlines)
             lokalbotLog("antigravity plan run failed status=\(output.status) stderrBytes=\(stderr.utf8.count)")
-            let lowered = stderr.lowercased()
-            if lowered.contains("authentication") || lowered.contains("please sign in")
-                || lowered.contains("not signed in") || lowered.contains("log in") {
-                throw AntigravityPlanError.signInRequired
-            }
-            if lowered.contains("quota") || lowered.contains("rate limit") || lowered.contains("usage limit") {
-                throw AntigravityPlanError.usageLimitReached(String(stderr.prefix(300)))
+            if !stderr.isEmpty {
+                let classified = failure(message: stderr)
+                if classified is AntigravityPlanError { throw classified }
+                if let engineError = classified as? TextEngineError, engineError.isRetryable { throw engineError }
             }
             throw AntigravityPlanError.failed(
                 "Antigravity CLI exited without a result (status \(output.status)). Update agy and try again.")
@@ -319,7 +334,8 @@ struct AntigravityPlanEngine: TextEngine {
         }
         let budget = MeetingGenerationBudget.current
         let reservation = try await budget?.reserve(input: MeetingGenerationBudget.promptTokens,
-                                                    output: options?.maxTokens ?? 4_096)
+                                                    output: (options?.maxTokens ?? 4_096)
+                                                        + reasoningAllowance(for: options))
         let started = ProcessInfo.processInfo.systemUptime
         var metric = GenerationCallTelemetry(stage: MeetingGenerationBudget.stage, outcome: "failed", wallSeconds: 0)
         do {
@@ -341,14 +357,19 @@ struct AntigravityPlanEngine: TextEngine {
             metric.outputTokens = reply.outputTokens
             metric.cachedTokens = reply.cachedTokens
             metric.outcome = reply.truncated ? "truncated" : "complete"
+            var text = strippingReasoning(reply.text)
             if reply.truncated {
-                if budget != nil { throw TruncatedStructuredResponse(content: strippingReasoning(reply.text)) }
-                throw TextEngineError.outputTruncated
+                if budget != nil { throw TruncatedStructuredResponse(content: text) }
+                let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: text)
+                guard options?.keepsTruncatedReply == true, !visible.isEmpty else {
+                    throw TextEngineError.outputTruncated
+                }
+                text = visible
             }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
             metric.log()
             if let reservation { await budget?.finish(reservation, metric: metric) }
-            return strippingReasoning(reply.text)
+            return text
         } catch {
             if error is CancellationError { metric.outcome = "cancelled" }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started

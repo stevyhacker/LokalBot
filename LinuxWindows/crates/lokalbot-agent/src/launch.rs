@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::endpoint::LlmEndpoint;
+use crate::endpoint::{LlmEndpoint, ReasoningDialect};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchPlan {
@@ -63,12 +63,81 @@ pub const ENV_CONTEXT: &str = "LOKALBOT_LLM_CTX";
 pub const ENV_DIALECT: &str = "LOKALBOT_LLM_REASONING_DIALECT";
 pub const ENV_API: &str = "LOKALBOT_LLM_API";
 pub const ENV_SERVED_BY: &str = "LOKALBOT_LLM_SERVED_BY";
+pub const ENV_OPENROUTER_DATA_COLLECTION: &str = "LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION";
+pub const ENV_REQUEST_OVERRIDES: &str = "LOKALBOT_LLM_REQUEST_OVERRIDES";
 pub const ENV_REASONING_FILE: &str = "LOKALBOT_LLM_REASONING_FILE";
 pub const ENV_REASONING_DEFAULT_OFF: &str = "LOKALBOT_LLM_REASONING_DEFAULT_OFF";
 pub const ENV_REASONING_EFFORT_TEMPLATE: &str = "LOKALBOT_LLM_REASONING_EFFORT_TEMPLATE";
 pub const ENV_PRIVATE_ROOTS: &str = "LOKALBOT_AGENT_PRIVATE_ROOTS";
 pub const ENV_API_KEY: &str = "LOKALBOT_LLM_API_KEY";
 pub const ENV_WORKSPACE_KIND: &str = "LOKALBOT_AGENT_WORKSPACE_KIND";
+
+const INHERITED_UNIX_KEYS: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "LANG",
+    "TERM",
+    "COLORTERM",
+    "TZ",
+    "NO_COLOR",
+    "FORCE_COLOR",
+    "LOKALBOT_STORAGE_ROOT",
+];
+
+const INHERITED_WINDOWS_KEYS: &[&str] = &[
+    "SYSTEMROOT",
+    "COMSPEC",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "TEMP",
+    "TMP",
+    "PATHEXT",
+    "WINDIR",
+    "PSMODULEPATH",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMDATA",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+];
+
+const INHERITED_PREFIXES: &[&str] = &["LC_", "XDG_", "LOKALBOT_TEST_"];
+
+pub fn sanitized_base_environment(base: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    sanitized_base_environment_for(base, cfg!(windows))
+}
+
+fn sanitized_base_environment_for(
+    base: BTreeMap<String, String>,
+    windows: bool,
+) -> BTreeMap<String, String> {
+    base.into_iter()
+        .filter(|(key, _)| is_allowed_env_key(key, windows))
+        .collect()
+}
+
+fn is_allowed_env_key(key: &str, windows: bool) -> bool {
+    if windows {
+        let upper = key.to_ascii_uppercase();
+        INHERITED_UNIX_KEYS.contains(&upper.as_str())
+            || INHERITED_WINDOWS_KEYS.contains(&upper.as_str())
+            || INHERITED_PREFIXES
+                .iter()
+                .any(|prefix| upper.starts_with(prefix))
+    } else {
+        INHERITED_UNIX_KEYS.contains(&key)
+            || INHERITED_PREFIXES
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+    }
+}
 
 pub fn plan(inputs: PlanInputs<'_>) -> LaunchPlan {
     let mut arguments = vec![
@@ -115,7 +184,7 @@ pub fn plan(inputs: PlanInputs<'_>) -> LaunchPlan {
     }
 
     let endpoint = inputs.endpoint;
-    let mut env = inputs.base_environment;
+    let mut env = sanitized_base_environment(inputs.base_environment);
     set(&mut env, ENV_BASE_URL, Some(endpoint.base_url.clone()));
     set(&mut env, ENV_MODEL, Some(endpoint.model.clone()));
     set(
@@ -135,6 +204,23 @@ pub fn plan(inputs: PlanInputs<'_>) -> LaunchPlan {
         endpoint
             .plan
             .map(|plan| format!("{} on the user's {}", plan.provider_name(), plan.title())),
+    );
+    set(
+        &mut env,
+        ENV_OPENROUTER_DATA_COLLECTION,
+        (endpoint.reasoning_dialect == ReasoningDialect::OpenRouter).then(|| {
+            match endpoint.open_router_data_collection.as_deref() {
+                Some("allow") => "allow".to_string(),
+                _ => "deny".to_string(),
+            }
+        }),
+    );
+    set(
+        &mut env,
+        ENV_REQUEST_OVERRIDES,
+        (endpoint.reasoning_dialect == ReasoningDialect::LlamaServer)
+            .then(|| endpoint.request_overrides.clone())
+            .flatten(),
     );
     set(
         &mut env,
@@ -184,6 +270,7 @@ pub fn plan(inputs: PlanInputs<'_>) -> LaunchPlan {
         "BUN_RUNTIME_TRANSPILER_CACHE_PATH",
         Some("0".into()),
     );
+    set(&mut env, "NODE_DISABLE_COMPILE_CACHE", Some("1".into()));
     set(&mut env, "JITI_FS_CACHE", Some("false".into()));
     set(
         &mut env,
@@ -252,6 +339,10 @@ mod tests {
         tools: Option<Vec<&'static str>>,
         plan: Option<SubscriptionPlan>,
         inherited_served_by: bool,
+        dialect: ReasoningDialect,
+        open_router_data_collection: Option<String>,
+        request_overrides: Option<String>,
+        extra_base_env: Vec<(&'static str, &'static str)>,
     }
 
     impl Default for Options {
@@ -269,6 +360,10 @@ mod tests {
                 tools: None,
                 plan: None,
                 inherited_served_by: false,
+                dialect: ReasoningDialect::LlamaServer,
+                open_router_data_collection: None,
+                request_overrides: None,
+                extra_base_env: Vec::new(),
             }
         }
     }
@@ -277,6 +372,9 @@ mod tests {
         let mut base = BTreeMap::new();
         base.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
         base.insert("HOME".to_string(), "/home/x".to_string());
+        for (k, v) in &options.extra_base_env {
+            base.insert((*k).to_string(), (*v).to_string());
+        }
         if let Some(key) = options.inherited_key {
             base.insert(ENV_API_KEY.to_string(), key.to_string());
         }
@@ -292,13 +390,15 @@ mod tests {
             model: "qwen2.5-7b-instruct".into(),
             context_tokens: 16_384,
             api_key: options.api_key.clone(),
-            reasoning_dialect: ReasoningDialect::LlamaServer,
+            reasoning_dialect: options.dialect,
             api: if options.plan.is_some() {
                 ProviderApi::Responses
             } else {
                 ProviderApi::ChatCompletions
             },
             plan: options.plan,
+            open_router_data_collection: options.open_router_data_collection.clone(),
+            request_overrides: options.request_overrides.clone(),
         };
         let private_roots = vec![PathBuf::from("/store"), PathBuf::from("/rt")];
         let tools = options.tools.clone();
@@ -518,5 +618,94 @@ mod tests {
                 .arguments
                 .contains(&"--tools".into())
         );
+    }
+
+    #[test]
+    fn base_environment_is_sanitized_to_allowlisted_vars() {
+        let env = make(Options {
+            extra_base_env: vec![
+                ("OPENAI_API_KEY", "sk-secret"),
+                ("AWS_SECRET_ACCESS_KEY", "aws-secret"),
+                ("GITHUB_TOKEN", "ghp-secret"),
+                ("LC_ALL", "C.UTF-8"),
+                ("XDG_CONFIG_HOME", "/home/x/.config"),
+                ("LOKALBOT_TEST_MODE", "1"),
+                ("TZ", "UTC"),
+            ],
+            ..Options::default()
+        })
+        .environment;
+        assert!(!env.contains_key("OPENAI_API_KEY"));
+        assert!(!env.contains_key("AWS_SECRET_ACCESS_KEY"));
+        assert!(!env.contains_key("GITHUB_TOKEN"));
+        assert_eq!(env["LC_ALL"], "C.UTF-8");
+        assert_eq!(env["XDG_CONFIG_HOME"], "/home/x/.config");
+        assert_eq!(env["LOKALBOT_TEST_MODE"], "1");
+        assert_eq!(env["TZ"], "UTC");
+
+        let mut windows_base = BTreeMap::new();
+        windows_base.insert("SystemRoot".into(), r"C:\Windows".into());
+        windows_base.insert("ComSpec".into(), r"C:\Windows\System32\cmd.exe".into());
+        windows_base.insert("USERPROFILE".into(), r"C:\Users\x".into());
+        windows_base.insert("LOCALAPPDATA".into(), r"C:\Users\x\AppData\Local".into());
+        windows_base.insert("APPDATA".into(), r"C:\Users\x\AppData\Roaming".into());
+        windows_base.insert("TEMP".into(), r"C:\Temp".into());
+        windows_base.insert("TMP".into(), r"C:\Temp".into());
+        windows_base.insert("PATHEXT".into(), ".COM;.EXE;.BAT".into());
+        windows_base.insert("WINDIR".into(), r"C:\Windows".into());
+        windows_base.insert("PSModulePath".into(), r"C:\Modules".into());
+        windows_base.insert("ProgramFiles".into(), r"C:\Program Files".into());
+        windows_base.insert("ProgramFiles(x86)".into(), r"C:\Program Files (x86)".into());
+        windows_base.insert("ProgramData".into(), r"C:\ProgramData".into());
+        windows_base.insert("NUMBER_OF_PROCESSORS".into(), "8".into());
+        windows_base.insert("PROCESSOR_ARCHITECTURE".into(), "AMD64".into());
+        windows_base.insert("HOMEDRIVE".into(), "C:".into());
+        windows_base.insert("HOMEPATH".into(), r"\Users\x".into());
+        windows_base.insert("ANTHROPIC_API_KEY".into(), "sk-ant-secret".into());
+        let win = sanitized_base_environment_for(windows_base, true);
+        assert_eq!(win["SystemRoot"], r"C:\Windows");
+        assert_eq!(win["PSModulePath"], r"C:\Modules");
+        assert_eq!(win["ProgramFiles(x86)"], r"C:\Program Files (x86)");
+        assert!(!win.contains_key("ANTHROPIC_API_KEY"));
+    }
+
+    #[test]
+    fn openrouter_data_collection_fails_closed_and_request_overrides_only_reach_llama_server() {
+        let default_or = make(Options {
+            dialect: ReasoningDialect::OpenRouter,
+            open_router_data_collection: None,
+            request_overrides: Some(r#"{"min_p":0}"#.into()),
+            ..Options::default()
+        })
+        .environment;
+        assert_eq!(default_or[ENV_OPENROUTER_DATA_COLLECTION], "deny");
+        assert!(!default_or.contains_key(ENV_REQUEST_OVERRIDES));
+
+        let allow_or = make(Options {
+            dialect: ReasoningDialect::OpenRouter,
+            open_router_data_collection: Some("allow".into()),
+            ..Options::default()
+        })
+        .environment;
+        assert_eq!(allow_or[ENV_OPENROUTER_DATA_COLLECTION], "allow");
+
+        let bogus_or = make(Options {
+            dialect: ReasoningDialect::OpenRouter,
+            open_router_data_collection: Some("anything-else".into()),
+            ..Options::default()
+        })
+        .environment;
+        assert_eq!(bogus_or[ENV_OPENROUTER_DATA_COLLECTION], "deny");
+
+        let local = make(Options {
+            dialect: ReasoningDialect::LlamaServer,
+            open_router_data_collection: Some("allow".into()),
+            request_overrides: Some(r#"{"min_p":0,"top_k":20}"#.into()),
+            extra_base_env: vec![(ENV_OPENROUTER_DATA_COLLECTION, "allow")],
+            ..Options::default()
+        })
+        .environment;
+        assert!(!local.contains_key(ENV_OPENROUTER_DATA_COLLECTION));
+        assert_eq!(local[ENV_REQUEST_OVERRIDES], r#"{"min_p":0,"top_k":20}"#);
     }
 }

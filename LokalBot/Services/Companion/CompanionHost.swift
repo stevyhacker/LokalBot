@@ -79,6 +79,26 @@ final class CompanionHost: ObservableObject {
         root.appendingPathComponent("companion", isDirectory: true).appendingPathComponent("companion.sqlite")
     }
 
+    static func shouldCancelActiveQuestions(from old: CompanionSharing, to new: CompanionSharing) -> Bool {
+        if !new.enabled { return true }
+        if old.answersQuestions && !new.answersQuestions { return true }
+        let oldClasses = old.dataClasses.effective
+        let newClasses = new.dataClasses.effective
+        let classRemoved =
+            (oldClasses.meetings && !newClasses.meetings)
+            || (oldClasses.transcripts && !newClasses.transcripts)
+            || (oldClasses.digests && !newClasses.digests)
+            || (oldClasses.timeline && !newClasses.timeline)
+            || (oldClasses.windowTitles && !newClasses.windowTitles)
+            || (oldClasses.people && !newClasses.people)
+            || (oldClasses.projects && !newClasses.projects)
+        if classRemoved { return true }
+        let rank: (CompanionHistoryWindow) -> Int = { window in
+            window == .all ? Int.max : window.rawValue
+        }
+        return rank(new.history) < rank(old.history)
+    }
+
     func apply(_ sharing: CompanionSharing) {
         guard sharing.enabled else {
             stop()
@@ -89,6 +109,11 @@ final class CompanionHost: ObservableObject {
                 stop()
                 start(sharing)
                 return
+            }
+            activeEvents?.setAcceptsQuestions(sharing.answersQuestions)
+            if Self.shouldCancelActiveQuestions(from: running.sharing, to: sharing) {
+                askResponder.cancelAll()
+                running.server.clearAnswers()
             }
             running.publisher.update(context: context(for: sharing))
             activeEvents?.setAcceptsRecordings(sharing.acceptsRecordings)
@@ -123,6 +148,7 @@ final class CompanionHost: ObservableObject {
         status = .off
         guard let stopping = running else { return }
         running = nil
+        stopping.server.clearAnswers()
         stopping.publisher.stop()
         serverQueue.async { stopping.server.stop() }
     }
@@ -138,6 +164,7 @@ final class CompanionHost: ObservableObject {
         actionError = nil
         activeEvents?.invalidate()
         let events = EventsBridge(host: self, timeouts: bridgeTimeouts)
+        events.setAcceptsQuestions(sharing.answersQuestions)
         events.setAcceptsRecordings(sharing.acceptsRecordings)
         activeEvents = events
         let configuration = (databaseURL: databaseURL, macName: Self.macName, port: sharing.port)
@@ -325,6 +352,7 @@ final class CompanionHost: ObservableObject {
     private final class EventsBridge: CompanionServerEvents, @unchecked Sendable {
         private struct BridgeState {
             var stopped = false
+            var acceptsQuestions = false
             var acceptsRecordings = false
             var waiters: [UUID: (semaphore: DispatchSemaphore, cancel: () -> Void)] = [:]
         }
@@ -342,6 +370,10 @@ final class CompanionHost: ObservableObject {
             invalidate()
         }
 
+        func setAcceptsQuestions(_ enabled: Bool) {
+            state.withLock { $0.acceptsQuestions = enabled }
+        }
+
         func setAcceptsRecordings(_ enabled: Bool) {
             state.withLock { $0.acceptsRecordings = enabled }
         }
@@ -349,6 +381,7 @@ final class CompanionHost: ObservableObject {
         func invalidate() {
             let pending = state.withLock { current -> [(semaphore: DispatchSemaphore, cancel: () -> Void)] in
                 current.stopped = true
+                current.acceptsQuestions = false
                 current.acceptsRecordings = false
                 let waiters = Array(current.waiters.values)
                 current.waiters.removeAll()
@@ -376,6 +409,10 @@ final class CompanionHost: ObservableObject {
                 publisher.republishNow(meetingID: meetingID)
             }
             return outcome.result
+        }
+
+        func acceptsQuestions() -> Bool {
+            state.withLock { !$0.stopped && $0.acceptsQuestions }
         }
 
         func ask(_ requestJSON: String, output: CompanionAskOutput) {
