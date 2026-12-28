@@ -1856,6 +1856,82 @@ fn cancellation_during_scope_read_and_streaming_suppresses_deltas_and_done() {
 }
 
 #[test]
+fn mid_answer_sharing_revocation_and_meeting_deletion_block_companion_delivery() {
+    let fixture = fixture();
+    let meeting = fixture.design_review.clone();
+
+    struct SharingRevokingEngine {
+        allowed: Arc<AtomicBool>,
+    }
+    impl AskEngine for SharingRevokingEngine {
+        fn answer(
+            &self,
+            _: &str,
+            _: &[ChatMessage],
+            _: &AskScope,
+            _: &AtomicBool,
+            on_text: &mut dyn FnMut(&str),
+        ) -> Result<EngineAnswer> {
+            self.allowed.store(false, Ordering::SeqCst);
+            on_text("Leaked text");
+            Ok(EngineAnswer {
+                text: "Leaked text".into(),
+                engine_label: "Fixture Model".into(),
+                is_local: true,
+            })
+        }
+    }
+
+    let allowed = Arc::new(AtomicBool::new(true));
+    let allowed_ref = Arc::clone(&allowed);
+    let output = Arc::new(RecordingOutput::default());
+    AskResponder::new(
+        fixture.library.clone(),
+        Arc::new(SharingRevokingEngine { allowed }),
+    )
+    .answer_with_sharing(
+        &question(json!({})),
+        move || allowed_ref.load(Ordering::SeqCst).then(sharing),
+        output.clone(),
+    );
+    assert!(output.wait().unwrap_err().contains("stopped answering"));
+    assert!(output.deltas.lock().is_empty());
+
+    struct DeletingEngine {
+        library: Library,
+        meeting: Meeting,
+    }
+    impl AskEngine for DeletingEngine {
+        fn answer(
+            &self,
+            _: &str,
+            _: &[ChatMessage],
+            _: &AskScope,
+            _: &AtomicBool,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<EngineAnswer> {
+            self.library.delete_meeting(&self.meeting).unwrap();
+            Ok(EngineAnswer {
+                text: format!("Private note [meeting:{}].", self.meeting.short_id()),
+                engine_label: "Fixture Model".into(),
+                is_local: true,
+            })
+        }
+    }
+
+    let output2 = Arc::new(RecordingOutput::default());
+    AskResponder::new(
+        fixture.library.clone(),
+        Arc::new(DeletingEngine {
+            library: fixture.library.clone(),
+            meeting,
+        }),
+    )
+    .answer(&question(json!({})), sharing(), output2.clone());
+    assert!(output2.wait().unwrap_err().contains("no longer available"));
+}
+
+#[test]
 fn answer_stream_handles_grapheme_extension_without_stalling() {
     let mut stream = ask::AnswerStream::default();
     let mut streamed = String::new();

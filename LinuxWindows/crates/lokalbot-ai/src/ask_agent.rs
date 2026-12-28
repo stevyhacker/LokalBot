@@ -17,7 +17,8 @@ use lokalbot_core::search::{DocKind, SearchQuery};
 use lokalbot_core::{Library, time};
 
 use crate::ask::{
-    AskEvent, AskScope, NO_ANSWER, Sources, assistant, time_zone_name, verified, verified_partial,
+    AskEvent, AskScope, NO_ANSWER, NOT_FOUND, Sources, assistant, sources_invalidated,
+    sources_tombstoned, time_zone_name, verified, verified_partial,
 };
 use crate::embeddings::semantic_meeting_hits;
 use crate::json::extract_json_object;
@@ -613,25 +614,40 @@ impl<'a> Tools<'a> {
         }
     }
 
+    fn live_meetings(&self) -> Vec<&Meeting> {
+        let deleted = self.library.deleted_meeting_ids();
+        self.meetings
+            .iter()
+            .filter(|m| {
+                !deleted.contains(&m.id)
+                    && self
+                        .library
+                        .meeting_dir(m)
+                        .join(lokalbot_core::library::META_FILE)
+                        .is_file()
+            })
+            .collect()
+    }
+
     fn resolve(&self, reference: &str) -> Option<&Meeting> {
+        let live = self.live_meetings();
         let lowered = reference.trim().to_lowercase();
         if lowered == "latest" {
-            return self.meetings.first();
+            return live.first().copied();
         }
         if let Ok(id) = Uuid::parse_str(&lowered) {
-            return self.meetings.iter().find(|m| m.id == id);
+            return live.into_iter().find(|m| m.id == id);
         }
         let compact = lowered.replace('-', "");
-        let by_id: Vec<&Meeting> = self
-            .meetings
+        let by_id: Vec<&Meeting> = live
             .iter()
+            .copied()
             .filter(|m| compact.len() >= 4 && m.id.simple().to_string().starts_with(&compact))
             .collect();
         if by_id.len() == 1 {
             return Some(by_id[0]);
         }
-        self.meetings
-            .iter()
+        live.into_iter()
             .find(|m| m.display_title().to_lowercase().contains(&lowered))
     }
 
@@ -642,7 +658,8 @@ impl<'a> Tools<'a> {
                 "missing query",
             ));
         };
-        let allowed: BTreeSet<Uuid> = self.meetings.iter().map(|m| m.id).collect();
+        let live = self.live_meetings();
+        let allowed: BTreeSet<Uuid> = live.iter().map(|m| m.id).collect();
         let search = SearchQuery {
             text: query.to_string(),
             kinds: None,
@@ -750,8 +767,8 @@ impl<'a> Tools<'a> {
         let filter = call.string("query").map(str::to_lowercase);
         let limit = call.int("limit").unwrap_or(15).clamp(1, 50) as usize;
         let meetings: Vec<&Meeting> = self
-            .meetings
-            .iter()
+            .live_meetings()
+            .into_iter()
             .filter(|m| {
                 filter
                     .as_deref()
@@ -881,6 +898,7 @@ impl<'a> Tools<'a> {
                 "invalid status filter",
             ));
         }
+        let live = self.live_meetings();
         let (scoped, label): (Vec<&Meeting>, String) = match call.string("id") {
             Some(reference) => match self.resolve(reference) {
                 Some(meeting) => (vec![meeting], meeting.display_title()),
@@ -891,18 +909,15 @@ impl<'a> Tools<'a> {
                     ));
                 }
             },
-            None if !self.scope.meeting_ids.is_empty() => {
-                (self.meetings.iter().collect(), "Selected meetings".into())
-            }
+            None if !self.scope.meeting_ids.is_empty() => (live, "Selected meetings".into()),
             None if self.scope.since.is_some() || self.scope.until.is_some() => {
-                (self.meetings.iter().collect(), "the chosen dates".into())
+                (live, "the chosen dates".into())
             }
             None => {
                 let days = call.int("days").unwrap_or(7).clamp(1, 90);
                 let cutoff = self.now - Duration::days(days);
                 (
-                    self.meetings
-                        .iter()
+                    live.into_iter()
                         .filter(|m| m.started_at >= cutoff)
                         .collect(),
                     format!("last {days} days"),
@@ -1186,8 +1201,8 @@ impl<'a> Tools<'a> {
             self.library.activity_blocks(start, end)?
         };
         let meetings: Vec<&Meeting> = self
-            .meetings
-            .iter()
+            .live_meetings()
+            .into_iter()
             .filter(|m| m.started_at >= start && m.started_at < end)
             .collect();
         let mut evidence = Sources::default();
@@ -1743,13 +1758,23 @@ pub fn answer_with_tools(
                 transcript: &[String],
                 evidence: &Sources,
                 on_event: &mut dyn FnMut(AskEvent)|
-     -> Result<(String, bool)> {
+     -> Result<(String, bool, bool)> {
         let request = turn_request(transcript, instruction)
             .max_tokens(ANSWER_TOKENS)
             .keep_truncated();
         let mut raw = String::new();
         let mut shown = String::new();
+        let mut deleted = false;
         let completion = think.stream_full(&request, Some(cancel), &mut |delta| {
+            if deleted {
+                return;
+            }
+            if sources_tombstoned(library, evidence) {
+                deleted = true;
+                shown.clear();
+                on_event(AskEvent::Answer(String::new()));
+                return;
+            }
             raw.push_str(delta);
             if let Some(answer) = streaming_answer(&raw) {
                 let visible = verified_partial(&answer, evidence);
@@ -1759,10 +1784,14 @@ pub fn answer_with_tools(
                 }
             }
         })?;
-        Ok((completion.text, completion.cancelled))
+        Ok((completion.text, completion.cancelled, deleted))
     };
 
     for step in 0..MAX_STEPS {
+        if sources_invalidated(library, &evidence) {
+            on_event(AskEvent::Answer(NOT_FOUND.into()));
+            return Ok(assistant(NOT_FOUND.into(), activity));
+        }
         let directive = if step == 0 {
             "Decide how to respond to the user's last message. If you need data from a tool, reply with a single tool-call JSON object; otherwise reply with your final answer."
         } else {
@@ -1771,7 +1800,11 @@ pub fn answer_with_tools(
         let instruction = format!(
             "{directive} Begin a final prose answer with {ANSWER_MARKER} on its own line. Never use this prefix for a tool call."
         );
-        let (output, cancelled) = turn(&instruction, &transcript, &evidence, on_event)?;
+        let (output, cancelled, deleted) = turn(&instruction, &transcript, &evidence, on_event)?;
+        if deleted || sources_invalidated(library, &evidence) {
+            on_event(AskEvent::Answer(NOT_FOUND.into()));
+            return Ok(assistant(NOT_FOUND.into(), activity));
+        }
         if cancelled || cancel.load(Ordering::Relaxed) {
             let partial = streaming_answer(&output)
                 .map(|a| verified(&a, &evidence))
@@ -1780,6 +1813,10 @@ pub fn answer_with_tools(
         }
         let mut action = parse(&output, &names);
         if matches!(action, Action::Answer(_)) && looks_like_tool_attempt(&output) {
+            if sources_invalidated(library, &evidence) {
+                on_event(AskEvent::Answer(NOT_FOUND.into()));
+                return Ok(assistant(NOT_FOUND.into(), activity));
+            }
             let retry = turn_request(
                 &transcript,
                 "Your previous reply was not a valid tool call. Reply with exactly one JSON object of the form {\"call\": {\"tool\": \"…\", \"arguments\": { … }}} for the tool you meant to call.",
@@ -1799,6 +1836,10 @@ pub fn answer_with_tools(
         }
         match action {
             Action::Answer(text) => {
+                if sources_invalidated(library, &evidence) {
+                    on_event(AskEvent::Answer(NOT_FOUND.into()));
+                    return Ok(assistant(NOT_FOUND.into(), activity));
+                }
                 let text = verified(text.trim(), &evidence);
                 let text = if text.trim().is_empty() {
                     NO_ANSWER.into()
@@ -1827,8 +1868,12 @@ pub fn answer_with_tools(
         }
     }
 
+    if sources_invalidated(library, &evidence) {
+        on_event(AskEvent::Answer(NOT_FOUND.into()));
+        return Ok(assistant(NOT_FOUND.into(), activity));
+    }
     on_event(AskEvent::Status("Writing the answer…".into()));
-    let (output, _) = turn(
+    let (output, _, deleted) = turn(
         &format!(
             "Give your final answer now in plain language using the observations above. Begin with {ANSWER_MARKER} on its own line. Do not call any more tools. If the observations do not cover everything the user asked, say which part you could not check."
         ),
@@ -1836,6 +1881,10 @@ pub fn answer_with_tools(
         &evidence,
         on_event,
     )?;
+    if deleted || sources_invalidated(library, &evidence) {
+        on_event(AskEvent::Answer(NOT_FOUND.into()));
+        return Ok(assistant(NOT_FOUND.into(), activity));
+    }
     Ok(assistant(
         verified(&final_text(&output), &evidence),
         activity,
@@ -2767,5 +2816,63 @@ mod tests {
         assert!(!recorded[1].0.contains("leads billing"));
         assert!(recorded[0].1.contains("prefers Redis"));
         assert!(recorded[1].1.contains("leads billing"));
+    }
+
+    #[test]
+    fn answer_with_tools_withholds_response_when_observed_meeting_is_deleted_mid_inference() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let meeting = library
+            .create_meeting("Budget Review", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "Confidential ceiling is $99M.")
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+
+        let step = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let step_ref = step.clone();
+        let library_ref = library.clone();
+        let meeting_ref = meeting.clone();
+        let server = StubServer::start(move |request| {
+            if request.path.ends_with("/props") {
+                return props(32_768);
+            }
+            let body = request.json();
+            let current = step_ref.fetch_add(1, Ordering::SeqCst);
+            if current == 0 {
+                return reply(
+                    &body,
+                    r#"{"tool": "search_meetings", "arguments": {"query": "ceiling"}}"#,
+                );
+            }
+            let _ = library_ref.delete_meeting(&meeting_ref);
+            reply(
+                &body,
+                &format!(
+                    "FINAL_ANSWER: The ceiling is $99M [meeting:{}].",
+                    meeting_ref.short_id()
+                ),
+            )
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+        let mut events = Vec::new();
+        let message = answer_with_tools(
+            &think,
+            &library,
+            "What is the budget ceiling?",
+            &[],
+            &AskScope {
+                search_by_meaning: false,
+                ..AskScope::default()
+            },
+            &AtomicBool::new(false),
+            &mut |event| events.push(event),
+        )
+        .unwrap();
+        assert_eq!(message.text, NOT_FOUND);
+        assert!(!message.text.contains("$99M"));
+        assert!(!message.text.contains("[meeting:"));
+        assert_eq!(events.last(), Some(&AskEvent::Answer(NOT_FOUND.into())));
     }
 }

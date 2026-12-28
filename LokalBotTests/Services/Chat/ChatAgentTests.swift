@@ -1039,6 +1039,82 @@ final class ChatAgentTests: XCTestCase {
         XCTAssertTrue(search.text.contains("Caching strategy"), "search: \(search.text)")
     }
 
+    func testChatAgentWithholdsAnswerWhenObservedMeetingIsDeletedMidInference() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-delete-toctou-\(UUID().uuidString)")
+        let storage = StorageManager(rootURL: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let meeting = sampleMeeting(title: "Secret Launch Plan")
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "Secret launch code Z9000.".write(
+            to: folder.appendingPathComponent("summary.md"),
+            atomically: true,
+            encoding: .utf8)
+
+        let sqlite = storage.rootURL.appendingPathComponent("lokalbotv3.sqlite")
+        let searchIndex = SearchIndex(databaseURL: sqlite)
+        searchIndex.reindex(meeting, storage: storage)
+        let embeddingIndex = EmbeddingIndex(databaseURL: sqlite, storage: storage)
+        let activityStore = ActivityStore(databaseURL: sqlite)
+
+        var settings = AppSettings()
+        settings.semanticSearchEnabled = false
+        var liveMeetings = [meeting]
+        let tools = MeetingChatTools(
+            meetings: { liveMeetings },
+            storage: storage,
+            searchIndex: searchIndex,
+            embeddingIndex: embeddingIndex,
+            activityStore: activityStore,
+            settings: { settings })
+
+        final class DeletingMidAnswerEngine: TextEngine {
+            let shortID: String
+            let onFinalAnswer: () -> Void
+            private var step = 0
+
+            init(shortID: String, onFinalAnswer: @escaping () -> Void) {
+                self.shortID = shortID
+                self.onFinalAnswer = onFinalAnswer
+            }
+
+            var displayName: String { "Deleting test" }
+
+            func generate(system: String, prompt: String, context: [String]) async throws -> String { "" }
+
+            func generateStreaming(system: String, prompt: String, context: [String],
+                                   options: TextGenerationOptions,
+                                   onPartial: @escaping @MainActor (String) -> Void) async throws -> String {
+                step += 1
+                if step == 1 {
+                    return #"{"tool": "search_meetings", "arguments": {"query": "Z9000"}}"#
+                }
+                onFinalAnswer()
+                let reply = "FINAL_ANSWER:\nThe code is Z9000 [meeting:\(shortID)]."
+                await MainActor.run { onPartial(reply) }
+                return reply
+            }
+        }
+
+        let engine = DeletingMidAnswerEngine(shortID: SessionLookup.shortID(meeting.id)) {
+            _ = searchIndex.remove(meeting.id)
+            liveMeetings = []
+        }
+        let agent = ChatAgent(engine: engine, runner: tools)
+        var partials: [String] = []
+        let answer = try await agent.respond(history: [], latest: "What is the secret launch code?") { event in
+            if case .answerPartial(let text) = event {
+                partials.append(text)
+            }
+        }
+        XCTAssertEqual(answer, ChatPrompt.deletedSourceAnswer)
+        XCTAssertFalse(answer.contains("Z9000"))
+        XCTAssertFalse(answer.contains("[meeting:"))
+        XCTAssertFalse(partials.contains { $0.contains("Z9000") })
+    }
+
     private func sampleMeeting(title: String) -> Meeting {
         Meeting(id: UUID(), title: title, appName: "Zoom",
                 startedAt: Date(timeIntervalSince1970: 1_700_000_000),

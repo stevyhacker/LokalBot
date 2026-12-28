@@ -666,16 +666,43 @@ fn respond(
 ) -> Outcome {
     let paths = &session.paths;
     let token = std::env::var(access::CAPABILITY_ENV).ok();
-    let authorization = || access::meetings_authorization(paths, token.as_deref());
+    respond_with(
+        session,
+        retrieval,
+        not_found,
+        build_messages,
+        &|| access::meetings_authorization(paths, token.as_deref()),
+        &|| healthy(paths),
+        &|| lokalbot_core::control::socket::is_app_running(paths),
+        &|still_authorized| wake_and_wait(paths, still_authorized),
+        &|messages| complete(paths, messages),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn respond_with(
+    session: &Session,
+    retrieval: &str,
+    not_found: &str,
+    build_messages: &dyn Fn(&str) -> serde_json::Value,
+    authorization: &dyn Fn() -> Option<String>,
+    is_healthy: &dyn Fn() -> bool,
+    is_app_running: &dyn Fn() -> bool,
+    wake: &dyn Fn(&dyn Fn() -> bool) -> Option<Outcome>,
+    complete_fn: &dyn Fn(&serde_json::Value) -> anyhow::Result<String>,
+) -> Outcome {
     let Some(grant) = authorization() else {
         return disabled();
     };
     let still_authorized = || authorization().as_ref() == Some(&grant);
-    if !healthy(paths) {
-        if !lokalbot_core::control::socket::is_app_running(paths) {
+    if !is_healthy() {
+        if !still_authorized() {
+            return disabled();
+        }
+        if !is_app_running() {
             return Outcome::Failed(ToolErrorCode::AppNotRunning, NOT_RUNNING.to_string());
         }
-        if let Some(failure) = wake_and_wait(paths, &still_authorized) {
+        if let Some(failure) = wake(&still_authorized) {
             return failure;
         }
     }
@@ -688,11 +715,26 @@ fn respond(
             "The meeting library is empty — record a meeting in LokalBot first.".to_string(),
         );
     }
-    let bundle = build_context(session, retrieval, &meetings);
+    let mut bundle = build_context(session, retrieval, &meetings);
     if bundle.text.is_empty() {
         return Outcome::NotFound(not_found.to_string());
     }
-    let answer = match complete(paths, &build_messages(&bundle.text)) {
+    if session.library.has_deleted_meetings(&bundle.meeting_ids) {
+        let refreshed = session.meetings().unwrap_or_default();
+        if refreshed.is_empty() {
+            return Outcome::NotFound(
+                "The meeting library is empty — record a meeting in LokalBot first.".to_string(),
+            );
+        }
+        bundle = build_context(session, retrieval, &refreshed);
+        if bundle.text.is_empty() || session.library.has_deleted_meetings(&bundle.meeting_ids) {
+            return Outcome::NotFound(not_found.to_string());
+        }
+    }
+    if !still_authorized() {
+        return disabled();
+    }
+    let answer = match complete_fn(&build_messages(&bundle.text)) {
         Ok(answer) => answer,
         Err(err) => {
             if !still_authorized() {
@@ -708,6 +750,9 @@ fn respond(
     };
     if !still_authorized() {
         return disabled();
+    }
+    if session.library.has_deleted_meetings(&bundle.meeting_ids) {
+        return Outcome::NotFound(not_found.to_string());
     }
     Outcome::Answered {
         text: answer,
@@ -767,6 +812,7 @@ pub fn search_terms(question: &str) -> Vec<String> {
 pub struct ContextBundle {
     pub text: String,
     pub citations: Vec<(String, String, String)>,
+    pub meeting_ids: Vec<uuid::Uuid>,
 }
 
 fn truncated_utf8(value: &str, max_bytes: usize, marker: &str) -> String {
@@ -939,12 +985,14 @@ pub fn build_context(session: &Session, question: &str, meetings: &[Meeting]) ->
         .filter_map(|id| by_short.get(&id).copied())
         .collect();
     cited_meetings.sort_by_key(|m| std::cmp::Reverse(m.started_at));
+    let meeting_ids = cited_meetings.iter().map(|m| m.id).collect();
     ContextBundle {
         text: context.text,
         citations: cited_meetings
             .into_iter()
             .map(|m| (short_id(m), m.title.clone(), day_key(m.started_at)))
             .collect(),
+        meeting_ids,
     }
 }
 
@@ -1330,5 +1378,122 @@ mod tests {
         assert_eq!(truncated_utf8("ććć", 3, ""), "ć");
         assert_eq!(truncated_utf8("abcdef", 5, "…"), "ab…");
         assert_eq!(truncated_utf8("abc", 5, "…"), "abc");
+    }
+
+    #[test]
+    fn respond_with_blocks_revocation_between_retrieval_and_model_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let library = lokalbot_core::Library::open(paths.clone()).unwrap();
+        let meeting = library
+            .create_meeting("Vendor Decision", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "We chose PostgreSQL for billing.")
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+        access::set_meetings_access(&paths, true).unwrap();
+        let session = Session::open(paths.clone()).unwrap();
+
+        let auth_calls = std::sync::atomic::AtomicUsize::new(0);
+        let model_calls = std::sync::atomic::AtomicUsize::new(0);
+        let outcome = respond_with(
+            &session,
+            "PostgreSQL billing",
+            "not found",
+            &|context| messages("What database?", context, Utc::now()),
+            &|| {
+                let n = auth_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n >= 2 {
+                    return None;
+                }
+                Some("global:grant-1".to_string())
+            },
+            &|| true,
+            &|| true,
+            &|_| None,
+            &|_| {
+                model_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok("PostgreSQL".to_string())
+            },
+        );
+        assert!(matches!(
+            outcome,
+            Outcome::Failed(ToolErrorCode::AccessDisabled, _)
+        ));
+        assert_eq!(model_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn respond_with_withholds_answer_when_meeting_is_deleted_during_model_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let library = lokalbot_core::Library::open(paths.clone()).unwrap();
+        let meeting = library
+            .create_meeting("Vendor Decision", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "We chose PostgreSQL for billing.")
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+        access::set_meetings_access(&paths, true).unwrap();
+        let session = Session::open(paths.clone()).unwrap();
+
+        let outcome = respond_with(
+            &session,
+            "PostgreSQL billing",
+            "not found",
+            &|context| messages("What database?", context, Utc::now()),
+            &|| Some("global:grant-1".to_string()),
+            &|| true,
+            &|| true,
+            &|_| None,
+            &|_| {
+                library.delete_meeting(&meeting).unwrap();
+                Ok("We chose PostgreSQL.".to_string())
+            },
+        );
+        assert_eq!(outcome, Outcome::NotFound("not found".to_string()));
+    }
+
+    #[test]
+    fn respond_with_skips_model_when_meeting_is_deleted_before_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let library = lokalbot_core::Library::open(paths.clone()).unwrap();
+        let meeting = library
+            .create_meeting("Vendor Decision", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "We chose PostgreSQL for billing.")
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+        access::set_meetings_access(&paths, true).unwrap();
+        let session = Session::open(paths.clone()).unwrap();
+
+        let model_calls = std::sync::atomic::AtomicUsize::new(0);
+        let auth_calls = std::sync::atomic::AtomicUsize::new(0);
+        let outcome = respond_with(
+            &session,
+            "PostgreSQL billing",
+            "not found",
+            &|context| messages("What database?", context, Utc::now()),
+            &|| {
+                let n = auth_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n == 1 {
+                    let _ = library.delete_meeting(&meeting);
+                }
+                Some("global:grant-1".to_string())
+            },
+            &|| true,
+            &|| true,
+            &|_| None,
+            &|_| {
+                model_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok("We chose PostgreSQL.".to_string())
+            },
+        );
+        assert!(matches!(outcome, Outcome::NotFound(_)));
+        assert_eq!(model_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

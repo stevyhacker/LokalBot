@@ -125,6 +125,10 @@ final class ScopedChatToolRunner: ChatToolRunner {
         return base.attachedScreenEvidence(ids: allowed, dayScopeKey: self.dayScopeKey ?? dayScopeKey)
     }
 
+    func hasDeletedEvidence(_ evidence: ChatEvidence) -> Bool {
+        base.hasDeletedEvidence(evidence)
+    }
+
     func libraryOverview() -> String {
         guard scopes.contains(.meetings), dayScopeKey == nil, meetingIDs == nil else { return "" }
         return base.libraryOverview()

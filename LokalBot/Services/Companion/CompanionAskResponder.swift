@@ -106,6 +106,33 @@ final class CompanionAskResponder {
         return scopes
     }
 
+    private static func sharingStillAllowed(from initial: CompanionSharing, settings: AppSettings) -> Bool {
+        let latest = CompanionSharing(settings: settings)
+        return latest.enabled
+            && latest.answersQuestions
+            && !CompanionHost.shouldCancelActiveQuestions(from: initial, to: latest)
+    }
+
+    private static func hasDeletedCitedMeeting(
+        in answer: String,
+        scopedMeetingID: UUID?,
+        initialMeetings: [Meeting],
+        currentMeetings: [Meeting]
+    ) -> Bool {
+        let currentIDs = Set(currentMeetings.map(\.id))
+        if let scopedMeetingID, !currentIDs.contains(scopedMeetingID) {
+            return true
+        }
+        let extracted = ChatCitationParser.extract(answer)
+        for citation in extracted.citations where citation.kind == .meeting {
+            if let initial = CompanionAskCitations.resolve(citation.meetingID, in: initialMeetings),
+               !currentIDs.contains(initial.id) {
+                return true
+            }
+        }
+        return false
+    }
+
     func answer(_ requestJSON: String, output: CompanionAskOutput) {
         guard let request = try? JSONDecoder().decode(CompanionAskRequest.self, from: Data(requestJSON.utf8)),
               !request.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -125,11 +152,11 @@ final class CompanionAskResponder {
         }
         let now = dependencies.now()
         let includeMeetings = scopes.contains(.meetings)
-        let meetingIDs: Set<UUID> = includeMeetings
-            ? Set(dependencies.meetings()
+        let initialSharedMeetings: [Meeting] = includeMeetings
+            ? dependencies.meetings()
                 .filter { CompanionLibrary.isShared($0, history: sharing.history, now: now, calendar: .current) }
-                .map(\.id))
             : []
+        let meetingIDs = Set(initialSharedMeetings.map(\.id))
         let historyIsLimited = sharing.history != .all
         let meetingScope = historyIsLimited
             ? "meetings from the \(sharing.history.displayName.lowercased()), "
@@ -137,14 +164,18 @@ final class CompanionAskResponder {
             : nil
         let activityNotBefore = sharing.history.startOfWindow(now: now)
         var focus: [String] = []
+        let scopedMeetingID: UUID?
         if let raw = request.scope?.meetingId {
             guard includeMeetings, let id = UUID(uuidString: raw), meetingIDs.contains(id),
-                  let meeting = dependencies.meetings().first(where: { $0.id == id }) else {
+                  let meeting = initialSharedMeetings.first(where: { $0.id == id }) else {
                 output.failed("That meeting is not shared with this device.")
                 return
             }
+            scopedMeetingID = id
             focus.append("the meeting “\(meeting.displayTitle)” [\(SessionLookup.shortID(meeting.id))] "
                 + "on \(meeting.startedAt.formatted(date: .abbreviated, time: .omitted))")
+        } else {
+            scopedMeetingID = nil
         }
         if let day = request.scope?.day {
             guard let dates = AskDateScope(storageKey: day), dates.firstDay == dates.lastDay,
@@ -172,6 +203,10 @@ final class CompanionAskResponder {
             do {
                 let engine = try await dependencies.makeEngine()
                 try Task.checkCancellation()
+                guard Self.sharingStillAllowed(from: sharing, settings: dependencies.settings()) else {
+                    output.failed("Your Mac stopped answering this question.")
+                    return
+                }
                 let runner = ScopedChatToolRunner(base: dependencies.tools(), scopes: scopes,
                                                   meetingIDs: meetingIDs, meetingScope: meetingScope,
                                                   namesMeetingLimit: historyIsLimited,
@@ -181,13 +216,29 @@ final class CompanionAskResponder {
                 agent.adaptLimits(to: engine)
                 let stream = CompanionAnswerStream()
                 let answer = try await agent.respond(history: history, latest: request.question) { event in
-                    guard !Task.isCancelled, case .answerPartial(let text) = event, let delta = stream.next(text) else {
+                    guard !Task.isCancelled,
+                          Self.sharingStillAllowed(from: sharing, settings: dependencies.settings()),
+                          case .answerPartial(let text) = event,
+                          let delta = stream.next(text) else {
                         return
                     }
                     output.delta(delta)
                 }
                 try Task.checkCancellation()
+                guard Self.sharingStillAllowed(from: sharing, settings: dependencies.settings()) else {
+                    output.failed("Your Mac stopped answering this question.")
+                    return
+                }
                 let sharedMeetings = dependencies.meetings().filter { meetingIDs.contains($0.id) }
+                if Self.hasDeletedCitedMeeting(
+                    in: answer,
+                    scopedMeetingID: scopedMeetingID,
+                    initialMeetings: initialSharedMeetings,
+                    currentMeetings: sharedMeetings
+                ) {
+                    output.failed("That meeting is no longer available.")
+                    return
+                }
                 let mapped = CompanionAskCitations.map(answer, meetings: sharedMeetings)
                 let result = CompanionAskResult(
                     requestId: request.requestId,

@@ -197,6 +197,16 @@ final class SearchIndex {
         locallyDeletedMeetingIDs.remove(meetingID)
     }
 
+    func isDeleted(meetingID: UUID) -> Bool {
+        if locallyDeletedMeetingIDs.contains(meetingID) {
+            return true
+        }
+        guard let database else { return false }
+        return database.hasRow(
+            "SELECT 1 FROM deleted_meetings WHERE meeting_id = ?1",
+            bind: [meetingID.uuidString])
+    }
+
     static func clearStaleTombstones(liveMeetingIDs: Set<UUID>, databaseURL: URL) -> Set<UUID> {
         guard !liveMeetingIDs.isEmpty,
               let database = SQLiteDatabase(url: databaseURL),

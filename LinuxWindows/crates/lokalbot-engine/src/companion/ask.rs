@@ -385,7 +385,7 @@ impl AskResponder {
         current_sharing: F,
         output: Arc<dyn AskOutput>,
     ) where
-        F: Fn() -> Option<Sharing>,
+        F: Fn() -> Option<Sharing> + Send + Sync + 'static,
     {
         let request: Option<AskRequest> = serde_json::from_str(request_json).ok();
         let Some(request) = request.filter(|r| !r.question.trim().is_empty()) else {
@@ -539,6 +539,11 @@ impl AskResponder {
             Some(_) => {}
         }
         let engine = self.engine.clone();
+        let library = self.library.clone();
+        let scoped_meeting_id = request_scope
+            .meeting_id
+            .as_deref()
+            .and_then(|raw| Uuid::parse_str(raw).ok());
         let spawned = std::thread::Builder::new()
             .name("lokalbot-companion-ask".into())
             .spawn({
@@ -546,7 +551,17 @@ impl AskResponder {
                 move || {
                     let _registration = registration;
                     run(
-                        &*engine, &request, &history, &scope, &meetings, &cancel, &*output,
+                        &*engine,
+                        &library,
+                        &request,
+                        &history,
+                        &scope,
+                        &meetings,
+                        scoped_meeting_id,
+                        sharing,
+                        &current_sharing,
+                        &cancel,
+                        &*output,
                     );
                 }
             });
@@ -578,39 +593,89 @@ fn history_messages(request: &AskRequest) -> Vec<ChatMessage> {
         .collect()
 }
 
+fn sharing_still_allowed(initial: Sharing, current_sharing: &dyn Fn() -> Option<Sharing>) -> bool {
+    let Some(latest) = current_sharing() else {
+        return false;
+    };
+    latest.enabled
+        && latest.answers_questions
+        && !super::host::should_cancel_active_questions(initial, latest)
+}
+
+fn cited_meeting_ids(
+    answer_text: &str,
+    meetings: &[Meeting],
+    scoped_meeting_id: Option<Uuid>,
+) -> Vec<Uuid> {
+    let (_, parsed) = extract_citations(answer_text);
+    let mut ids: Vec<Uuid> = Vec::new();
+    if let Some(id) = scoped_meeting_id {
+        ids.push(id);
+    }
+    for citation in parsed {
+        if let ParsedCitation::Meeting { id, .. } = citation
+            && let Some(meeting) = resolve_meeting(&id, meetings)
+            && !ids.contains(&meeting.id)
+        {
+            ids.push(meeting.id);
+        }
+    }
+    ids
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run(
     engine: &dyn AskEngine,
+    library: &Library,
     request: &AskRequest,
     history: &[ChatMessage],
     scope: &AskScope,
     meetings: &[Meeting],
+    scoped_meeting_id: Option<Uuid>,
+    initial_sharing: Sharing,
+    current_sharing: &dyn Fn() -> Option<Sharing>,
     cancel: &AtomicBool,
     output: &dyn AskOutput,
 ) {
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Relaxed) || !sharing_still_allowed(initial_sharing, current_sharing) {
+        cancel.store(true, Ordering::Relaxed);
         output.failed("Your computer stopped answering this question.".into());
         return;
     }
     let mut stream = AnswerStream::default();
     let result = engine.answer(&request.question, history, scope, cancel, &mut |text| {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed)
+            || !sharing_still_allowed(initial_sharing, current_sharing)
+        {
+            cancel.store(true, Ordering::Relaxed);
             return;
         }
         if let Some(delta) = stream.next(text) {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Relaxed)
+                || !sharing_still_allowed(initial_sharing, current_sharing)
+            {
+                cancel.store(true, Ordering::Relaxed);
                 return;
             }
             output.delta(delta);
         }
     });
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Relaxed) || !sharing_still_allowed(initial_sharing, current_sharing) {
+        cancel.store(true, Ordering::Relaxed);
         output.failed("Your computer stopped answering this question.".into());
         return;
     }
     match result {
         Ok(answer) => {
+            let used_ids = cited_meeting_ids(&answer.text, meetings, scoped_meeting_id);
+            if library.has_deleted_meetings(&used_ids) {
+                output.failed("That meeting is no longer available.".into());
+                return;
+            }
             let body = finished_result(request, &answer, meetings, Utc::now());
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Relaxed)
+                || !sharing_still_allowed(initial_sharing, current_sharing)
+            {
                 output.failed("Your computer stopped answering this question.".into());
                 return;
             }

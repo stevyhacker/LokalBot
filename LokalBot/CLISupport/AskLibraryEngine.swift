@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SQLite3
 
 struct LocalLlamaServerMarker: Codable {
     var pid: pid_t
@@ -363,9 +364,19 @@ struct AskLibraryEngine {
         guard !meetings.isEmpty else {
             return .notFound("The meeting library is empty — record a meeting in LokalBot first.")
         }
-        let bundle = AskLibraryContext.build(question: retrievalText, meetings: meetings)
+        var bundle = AskLibraryContext.build(question: retrievalText, meetings: meetings)
         guard !bundle.contextText.isEmpty else {
             return .notFound(notFound)
+        }
+        if hasDeletedMeetings(bundle.meetingIDs) {
+            let refreshed = (try? loadMeetings()) ?? []
+            guard !refreshed.isEmpty else {
+                return .notFound("The meeting library is empty — record a meeting in LokalBot first.")
+            }
+            bundle = AskLibraryContext.build(question: retrievalText, meetings: refreshed)
+            guard !bundle.contextText.isEmpty, !hasDeletedMeetings(bundle.meetingIDs) else {
+                return .notFound(notFound)
+            }
         }
 
         let answer: String
@@ -379,7 +390,42 @@ struct AskLibraryEngine {
                 "Lost the connection to LokalBot's model server mid-answer (\(error.localizedDescription)). Make sure the LokalBot app is running and try again.")
         }
         if let failure = authorizationFailure(authorization) { return failure }
+        if hasDeletedMeetings(bundle.meetingIDs) {
+            return .notFound(notFound)
+        }
         return .answered(answer, citations: bundle.citations)
+    }
+
+    private func hasDeletedMeetings(_ ids: [UUID]) -> Bool {
+        guard !ids.isEmpty else { return false }
+        let sqliteURL = gate.root.appendingPathComponent("lokalbotv3.sqlite")
+        if FileManager.default.fileExists(atPath: sqliteURL.path) {
+            var db: OpaquePointer?
+            if sqlite3_open_v2(sqliteURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+               let db {
+                defer { sqlite3_close(db) }
+                sqlite3_busy_timeout(db, 5_000)
+                var stmt: OpaquePointer?
+                let sql = "SELECT 1 FROM deleted_meetings WHERE meeting_id = ?1 LIMIT 1"
+                if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+                    defer { sqlite3_finalize(stmt) }
+                    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+                    for id in ids {
+                        sqlite3_reset(stmt)
+                        sqlite3_clear_bindings(stmt)
+                        _ = id.uuidString.withCString { pointer in
+                            sqlite3_bind_text(stmt, 1, pointer, -1, transient)
+                        }
+                        if sqlite3_step(stmt) == SQLITE_ROW {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        guard let live = try? loadMeetings() else { return true }
+        let liveIDs = Set(live.map(\.id))
+        return ids.contains { !liveIDs.contains($0) }
     }
 
     private func authorizationFailure(_ authorization: String) -> AskLibraryOutcome? {

@@ -488,6 +488,90 @@ impl Library {
         })
     }
 
+    pub fn deleted_meeting_ids(&self) -> std::collections::HashSet<Uuid> {
+        let read_from = |db: &Connection| -> Option<std::collections::HashSet<Uuid>> {
+            let mut stmt = db.prepare("SELECT meeting_id FROM deleted_meetings").ok()?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .ok()?
+                .flatten()
+                .filter_map(|raw| Uuid::parse_str(&raw).ok())
+                .collect();
+            Some(rows)
+        };
+        if let Ok(Some(ids)) = self.with_db(|db| Ok(read_from(db))) {
+            return ids;
+        }
+        if self.is_read_only()
+            && self.paths().database().is_file()
+            && let Ok(db) = Connection::open_with_flags(
+                self.paths().database(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            && let Some(ids) = read_from(&db)
+        {
+            return ids;
+        }
+        std::collections::HashSet::new()
+    }
+
+    pub fn any_meeting_tombstoned(&self, ids: &[Uuid]) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let deleted = self.deleted_meeting_ids();
+        ids.iter().any(|id| deleted.contains(id))
+    }
+
+    pub fn has_deleted_meetings(&self, ids: &[Uuid]) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        if self.any_meeting_tombstoned(ids) {
+            return true;
+        }
+        let Ok(live) = self.list_meetings() else {
+            return true;
+        };
+        let live_ids: std::collections::HashSet<Uuid> = live.into_iter().map(|m| m.id).collect();
+        ids.iter().any(|id| !live_ids.contains(id))
+    }
+
+    pub fn has_deleted_screenshots(&self, ids: &[i64]) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let check = |db: &Connection| -> Option<bool> {
+            let mut stmt = db
+                .prepare("SELECT 1 FROM screenshots WHERE id = ?1 LIMIT 1")
+                .ok()?;
+            for id in ids {
+                match stmt.query_row([id], |_| Ok(())) {
+                    Ok(()) => {}
+                    Err(rusqlite::Error::QueryReturnedNoRows) => return Some(true),
+                    Err(_) => return None,
+                }
+            }
+            Some(false)
+        };
+        if let Ok(Some(missing)) = self.with_db(|db| Ok(check(db))) {
+            return missing;
+        }
+        if self.is_read_only()
+            && self.paths().database().is_file()
+            && let Ok(db) = Connection::open_with_flags(
+                self.paths().database(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            && let Some(missing) = check(&db)
+        {
+            return missing;
+        }
+        true
+    }
+
     pub(crate) fn remove_meeting(&self, meeting: &Meeting) -> Result<()> {
         self.tombstone_meetings(std::slice::from_ref(meeting))?;
         let dir = self.meeting_dir(meeting);
