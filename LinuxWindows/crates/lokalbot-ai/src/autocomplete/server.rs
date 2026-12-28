@@ -371,18 +371,23 @@ fn raw(
     request: &Request,
     cancel: &AtomicBool,
 ) -> Result<(Normalized, String)> {
-    let healed = healing::healed_generation(
-        &request.prompt,
-        &request.word_prefix,
-        request.preceding_ends_with_whitespace(),
-    );
-    let healing_tokens = if healed.required_prefix.chars().all(char::is_whitespace) {
-        0
+    let (healed_prompt, required_prefix, healing_tokens) = if request.is_raw_prompt {
+        (request.prompt.clone(), String::new(), 0)
     } else {
-        4
+        let healed = healing::healed_generation(
+            &request.prompt,
+            &request.word_prefix,
+            request.preceding_ends_with_whitespace(),
+        );
+        let tokens = if healed.required_prefix.chars().all(char::is_whitespace) {
+            0
+        } else {
+            4
+        };
+        (healed.healed_prompt, healed.required_prefix, tokens)
     };
     let completion = CompletionRequest {
-        prompt: healed.healed_prompt.clone(),
+        prompt: healed_prompt,
         max_tokens: (request.max_tokens + healing_tokens) as u32,
         temperature: request.sampling.temperature as f32,
         top_p: request.sampling.top_p as f32,
@@ -408,10 +413,10 @@ fn raw(
         &mut |_, _| cancel.load(Ordering::Relaxed),
         &mut |_| {},
     )?;
-    Ok((
-        normalize_healed(&reply, &healed.required_prefix, request),
-        reply,
-    ))
+    if request.is_raw_prompt {
+        return Ok((Normalized::shown(reply.clone()), reply));
+    }
+    Ok((normalize_healed(&reply, &required_prefix, request), reply))
 }
 
 pub fn normalize_healed(raw: &str, required_prefix: &str, request: &Request) -> Normalized {
@@ -459,6 +464,9 @@ fn chat(
             other => other?,
         }
     };
+    if request.is_raw_prompt {
+        return Ok((Normalized::shown(reply.clone()), reply));
+    }
     let reply = restoring_word_space(&reply, request);
     Ok((normalize::normalize_detailed(&reply, request), reply))
 }

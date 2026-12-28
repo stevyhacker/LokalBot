@@ -93,7 +93,6 @@ pub fn run(
         return Ok(outcome);
     }
     let think = make_engine()?;
-    rollup::record_generation(root, now);
     for period in due {
         let inside = rollup::reviews_in(&period.first_day, &period.last_day, &reviews);
         let request = ChatRequest::new(prompts::DREAM_ROLLUP_SYSTEM, prompt(&period, &inside))
@@ -115,6 +114,9 @@ pub fn run(
             },
             root,
         )?;
+        if outcome.written.is_empty() {
+            rollup::record_generation(root, now);
+        }
         outcome.written.push(period.key);
     }
     Ok(outcome)
@@ -177,5 +179,61 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.removed, vec!["2026-W01".to_string()]);
         assert!(rollup::rollups(root).is_empty());
+    }
+
+    #[test]
+    fn failed_or_empty_generation_does_not_stamp_the_cooldown() {
+        use crate::http::testing::{Reply, StubServer};
+        use lokalbot_core::dream::{DreamReport, DreamStore};
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let root = dir.path();
+        let now = parse_iso("2026-10-15T03:00:00Z").unwrap();
+        let report = DreamReport::new(
+            "2026-10-06".into(),
+            parse_iso("2026-10-06T22:00:00Z").unwrap(),
+            "Shipped the rollup fix.".into(),
+        );
+        DreamStore::new(root).save_report(&report).unwrap();
+
+        let failing = StubServer::start(|_| {
+            Reply::Json(400, json!({"error": {"message": "provider failed"}}))
+        });
+        assert!(
+            run(&library, now, 3, &|| {
+                Ok(ThinkClient::llama_server(&failing.url("/v1"), "t", "m"))
+            })
+            .is_err()
+        );
+        assert!(rollup::last_generation(root).is_none());
+
+        let blank = StubServer::start(|_| {
+            Reply::Json(
+                200,
+                json!({"choices": [{"message": {"content": "   \n "}, "finish_reason": "stop"}]}),
+            )
+        });
+        let empty = run(&library, now, 3, &|| {
+            Ok(ThinkClient::llama_server(&blank.url("/v1"), "t", "m"))
+        })
+        .unwrap();
+        assert!(empty.written.is_empty());
+        assert!(rollup::last_generation(root).is_none());
+
+        let working = StubServer::start(|_| {
+            Reply::Json(
+                200,
+                json!({"choices": [{"message": {"content": "Shipped the rollup fix."}, "finish_reason": "stop"}]}),
+            )
+        });
+        let written = run(&library, now, 3, &|| {
+            Ok(ThinkClient::llama_server(&working.url("/v1"), "t", "m"))
+        })
+        .unwrap();
+        assert_eq!(written.written, vec!["2026-W41".to_string()]);
+        assert!(rollup::last_generation(root).is_some());
     }
 }

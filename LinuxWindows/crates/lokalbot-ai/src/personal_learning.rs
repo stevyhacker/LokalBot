@@ -62,11 +62,13 @@ pub fn prompt(utterances: &[Utterance], known: &[Claim]) -> String {
 pub fn schema() -> Value {
     json!({
         "type": "object",
+        "additionalProperties": false,
         "properties": {
             "items": {
                 "type": "array",
                 "items": {
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
                         "line": {"type": "string"},
                         "kind": {"type": "string", "enum": ["fact", "goal", "preference"]},
@@ -513,5 +515,45 @@ mod tests {
             {"line":"U1","kind":"preference","text":"I read."}
         ]}"#;
         assert_eq!(grounded_candidates(output, &lines, None, 1).len(), 3);
+    }
+
+    #[test]
+    fn schema_closes_every_object_for_strict_structured_output() {
+        fn check_strict(node: &Value, path: &str) {
+            let is_object = match node.get("type") {
+                Some(Value::String(kind)) => kind == "object",
+                Some(Value::Array(kinds)) => kinds.iter().any(|k| k == "object"),
+                _ => false,
+            };
+            if is_object {
+                assert_eq!(
+                    node.get("additionalProperties"),
+                    Some(&json!(false)),
+                    "{path} must set additionalProperties to false"
+                );
+                let props = node
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .unwrap_or_else(|| panic!("{path} must declare properties"));
+                let required: Vec<&str> = node
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .unwrap_or_else(|| panic!("{path} must declare required"))
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                for (name, child) in props {
+                    assert!(
+                        required.contains(&name.as_str()),
+                        "{path} must require {name}"
+                    );
+                    check_strict(child, &format!("{path}.properties.{name}"));
+                }
+            }
+            if let Some(items) = node.get("items") {
+                check_strict(items, &format!("{path}.items"));
+            }
+        }
+        check_strict(&schema(), "$");
     }
 }

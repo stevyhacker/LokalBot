@@ -1173,6 +1173,8 @@ mod tests {
             context_tokens: 32_768,
             kv_quant: KvQuant::Q8_0,
             spec_mode: SpecMode::NgramMod,
+            cpu_moe: false,
+            cpu_only: false,
             moe_cache_bytes: Some(12_800 * 1_048_576),
         }
     }
@@ -1270,6 +1272,8 @@ mod tests {
                         sampling: SamplingParams::default(),
                         n_probs: 0,
                         compute_confidence: true,
+                        recent_tokens: Vec::new(),
+                        step_index: 0,
                     },
                     DecodeSlotStep {
                         slot: SlotId(1),
@@ -1282,6 +1286,8 @@ mod tests {
                         sampling: SamplingParams::default(),
                         n_probs: 0,
                         compute_confidence: false,
+                        recent_tokens: Vec::new(),
+                        step_index: 0,
                     },
                 ],
                 &[None, None],
@@ -1338,6 +1344,8 @@ mod tests {
             sampling: SamplingParams::default(),
             n_probs: 0,
             compute_confidence: true,
+            recent_tokens: Vec::new(),
+            step_index: 0,
         };
         let outcome = backend
             .verify_and_sample_masked(handle, &step, &row_masks)

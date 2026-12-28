@@ -86,10 +86,37 @@ impl LaunchError {
     }
 }
 
+pub struct ModelLease {
+    _guard: Box<dyn std::any::Any + Send>,
+    endpoint: Option<(String, String)>,
+}
+
+impl ModelLease {
+    pub fn new<T: Send + 'static>(lease: T) -> Self {
+        Self {
+            _guard: Box::new(lease),
+            endpoint: None,
+        }
+    }
+
+    pub fn with_endpoint<T: Send + 'static>(lease: T, base_url: String, token: String) -> Self {
+        Self {
+            _guard: Box::new(lease),
+            endpoint: Some((base_url, token)),
+        }
+    }
+
+    pub fn endpoint(&self) -> Option<(&str, &str)> {
+        self.endpoint
+            .as_ref()
+            .map(|(url, token)| (url.as_str(), token.as_str()))
+    }
+}
+
 pub struct Launched {
     pub client: RpcClient<RequestTag>,
     pub process: Option<Arc<PiProcess>>,
-    pub lease: Option<lokalbot_ai::Lease>,
+    pub lease: Option<ModelLease>,
     pub relay: Option<Relay>,
     pub capability: Option<String>,
     pub endpoint: LlmEndpoint,
@@ -112,11 +139,23 @@ pub trait Launcher: Send + Sync {
         sink: Sink<RequestTag>,
         done: Box<dyn FnOnce(Result<Launched, LaunchError>) + Send>,
     );
+
+    fn lease_built_in(
+        &self,
+        _model_id: &str,
+        done: Box<dyn FnOnce(Result<Option<ModelLease>, String>) + Send>,
+    ) {
+        done(Ok(None));
+    }
 }
 
 pub enum SessionInput {
     Client(ClientMessage<RequestTag>),
     Launched(Result<Launched, LaunchError>),
+    ModelLeased {
+        request_id: u64,
+        result: Result<Option<ModelLease>, String>,
+    },
     Stopped,
     FailureTornDown {
         message: String,
@@ -271,12 +310,17 @@ pub struct AgentSession {
 
     last_submitted_prompt: Option<QueuedPrompt>,
     connected_endpoint: Option<String>,
+    connected_api_key: Option<String>,
     connected_plan: Option<SubscriptionPlan>,
     policy: ApprovalPolicy,
     folder: TranscriptFolder,
     client: Option<RpcClient<RequestTag>>,
     process: Option<Arc<PiProcess>>,
-    lease: Option<lokalbot_ai::Lease>,
+    lease: Option<ModelLease>,
+    built_in_model_id: Option<String>,
+    next_lease_request_id: u64,
+    lease_request_id: Option<u64>,
+    pending_leased_send: Option<PendingLeasedSend>,
     relay: Option<Relay>,
     capability: Option<String>,
     next_request_id: u64,
@@ -285,16 +329,30 @@ pub struct AgentSession {
     failure_teardown_in_progress: bool,
     stops_pending: usize,
     start_after_stop: bool,
+    pinned_restart_built_in_model: Option<String>,
     pending_submission: Option<PendingSubmission>,
     reasoning_level_file: PathBuf,
     written_reasoning_level: Option<ReasoningLevel>,
+    written_open_router_data_collection: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingSubmission {
+    prompt_id: Uuid,
     text: String,
     attachments: Vec<Attachment>,
     steer: bool,
+}
+
+#[derive(Clone, Debug)]
+struct PendingLeasedSend {
+    prompt_id: Uuid,
+    prompt: String,
+    sources: Vec<Attachment>,
+    steer: bool,
+    was_running: bool,
+    from_queue: bool,
+    pending: QueuedPrompt,
 }
 
 impl AgentSession {
@@ -334,12 +392,17 @@ impl AgentSession {
             write_target_existed: HashMap::new(),
             last_submitted_prompt: None,
             connected_endpoint: None,
+            connected_api_key: None,
             connected_plan: None,
             policy: ApprovalPolicy::new(approval_mode, protected),
             folder: TranscriptFolder::default(),
             client: None,
             process: None,
             lease: None,
+            built_in_model_id: None,
+            next_lease_request_id: 0,
+            lease_request_id: None,
+            pending_leased_send: None,
             relay: None,
             capability: None,
             next_request_id: 0,
@@ -348,10 +411,12 @@ impl AgentSession {
             failure_teardown_in_progress: false,
             stops_pending: 0,
             start_after_stop: false,
+            pinned_restart_built_in_model: None,
             pending_submission: None,
             reasoning_level_file: std::env::temp_dir()
                 .join(format!("lokalbot-agent-reasoning-{}.json", Uuid::new_v4())),
             written_reasoning_level: None,
+            written_open_router_data_collection: None,
             env,
         }
     }
@@ -388,7 +453,11 @@ impl AgentSession {
     }
 
     pub fn is_waiting_to_send(&self) -> bool {
-        self.pending_submission.is_some()
+        self.pending_submission.is_some() || self.pending_leased_send.is_some()
+    }
+
+    pub fn is_acquiring_lease(&self) -> bool {
+        self.lease_request_id.is_some()
     }
 
     pub fn was_stopped(&self) -> bool {
@@ -539,10 +608,20 @@ impl AgentSession {
         }
         if let Err(message) = self.prepare_workspace() {
             self.composer_error = Some(message);
-            self.restore_pending_submission();
+            self.pending_submission = None;
+            self.queue_is_paused = true;
             return;
         }
         let settings = self.env.settings();
+        if let Some(pinned_model_id) = self.pinned_restart_built_in_model.take()
+            && !Self::matches_built_in_model(&settings, &pinned_model_id)
+        {
+            self.set_failure(LaunchError::Configuration(
+                "The local model connection changed and settings now point to a different model. Restart this task to reconnect safely."
+                    .into(),
+            ));
+            return;
+        }
         self.model_context = Some(ModelContext::from_settings(&settings));
         self.generation += 1;
         let generation = self.generation;
@@ -550,6 +629,7 @@ impl AgentSession {
         self.recovery_action = None;
         self.reasoning_choices = Some(ReasoningChoices::for_settings(&settings));
         self.written_reasoning_level = None;
+        self.written_open_router_data_collection = None;
         self.write_reasoning_level();
         let request = LaunchRequest {
             settings,
@@ -602,6 +682,7 @@ impl AgentSession {
         self.is_sending = false;
         self.is_stopping = false;
         self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.cancel_pending_approvals();
         self.revoke_capability();
         self.client = None;
@@ -630,17 +711,25 @@ impl AgentSession {
         self.release_model_connection();
         let _ = std::fs::remove_file(&self.reasoning_level_file);
         self.written_reasoning_level = None;
+        self.written_open_router_data_collection = None;
         self.reasoning_choices = None;
         self.state = SessionState::Idle;
     }
 
     pub fn begin_quit(&mut self) -> Option<Arc<PiProcess>> {
         self.generation += 1;
+        self.queue_is_paused = true;
+        self.is_sending = false;
+        self.is_stopping = false;
+        self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.cancel_pending_approvals();
         self.revoke_capability();
         self.client = None;
         self.release_model_connection();
         let _ = std::fs::remove_file(&self.reasoning_level_file);
+        self.written_reasoning_level = None;
+        self.written_open_router_data_collection = None;
         let process = self.process.take();
         if let Some(process) = &process {
             process.begin_stop();
@@ -754,7 +843,12 @@ impl AgentSession {
             }
             return;
         }
+        let queued = QueuedPrompt::new(&original, attachments.clone());
+        let prompt_id = queued.id;
+        self.queued_prompts.insert(0, queued);
+        self.queue_is_paused = true;
         self.pending_submission = Some(PendingSubmission {
+            prompt_id,
             text: original,
             attachments,
             steer,
@@ -762,27 +856,24 @@ impl AgentSession {
         self.start();
     }
 
-    fn restore_pending_submission(&mut self) {
-        if let Some(pending) = self.pending_submission.take()
-            && self.draft.is_empty()
-            && self.attachments.is_empty()
-        {
-            self.draft = pending.text;
-            self.attachments = pending.attachments;
-        }
-    }
-
     fn deliver_pending_submission(&mut self) {
         let Some(pending) = self.pending_submission.take() else {
             return;
         };
+        let Some(index) = self
+            .queued_prompts
+            .iter()
+            .position(|p| p.id == pending.prompt_id)
+        else {
+            return;
+        };
+        let queued = self.queued_prompts.remove(index);
         let text = pending.text.trim().to_string();
-        if !self.send(&text, pending.attachments.clone(), pending.steer, false)
-            && self.draft.is_empty()
-            && self.attachments.is_empty()
+        if !self.send(&text, pending.attachments, pending.steer, false)
+            && !self.queued_prompts.iter().any(|p| p.id == queued.id)
         {
-            self.draft = pending.text;
-            self.attachments = pending.attachments;
+            self.queued_prompts.insert(0, queued);
+            self.queue_is_paused = true;
         }
     }
 
@@ -804,49 +895,76 @@ impl AgentSession {
         }
         let was_running = self.state == SessionState::Running;
         let pending = QueuedPrompt::new(prompt, sources.clone());
-        if let Some(base) = &self.connected_endpoint {
-            let settings = self.env.settings();
-            if let Some(reason) = remote_block(base, &settings) {
-                self.composer_error = Some(reason);
-                return false;
-            }
-            if let Some(plan) = self.connected_plan
-                && !plan.is_approved(&settings)
-            {
-                self.composer_error = Some(plan.approval_required_message());
-                return false;
-            }
+        if let Some(reason) = self.destination_block_reason() {
+            self.composer_error = Some(reason);
+            return false;
         }
-        let wire_prompt = match self.context_resolver().prompt(prompt, &sources) {
+        let dispatch = PendingLeasedSend {
+            prompt_id: pending.id,
+            prompt: prompt.to_string(),
+            sources,
+            steer,
+            was_running,
+            from_queue,
+            pending: pending.clone(),
+        };
+        if self.built_in_model_id.is_some() && self.lease.is_none() {
+            self.is_sending = true;
+            self.composer_error = None;
+            self.queued_prompts.insert(0, pending);
+            self.queue_is_paused = true;
+            self.pending_leased_send = Some(dispatch);
+            if self.lease_request_id.is_none() {
+                self.request_built_in_lease();
+            }
+            return true;
+        }
+        self.dispatch_send(client, dispatch)
+    }
+
+    fn dispatch_send(
+        &mut self,
+        client: RpcClient<RequestTag>,
+        dispatch: PendingLeasedSend,
+    ) -> bool {
+        if let Some(reason) = self.destination_block_reason() {
+            self.composer_error = Some(reason);
+            return false;
+        }
+        let wire_prompt = match self
+            .context_resolver()
+            .prompt(&dispatch.prompt, &dispatch.sources)
+        {
             Ok(wire) => wire,
             Err(error) => {
                 self.composer_error = Some(error.to_string());
                 return false;
             }
         };
+        self.queued_prompts.retain(|p| p.id != dispatch.prompt_id);
         self.is_sending = true;
-        self.last_submitted_prompt = Some(pending.clone());
+        self.last_submitted_prompt = Some(dispatch.pending.clone());
         self.composer_error = None;
         self.turn_error = None;
         self.was_stopped = false;
         self.queue_is_paused = false;
         if self.session_title.is_none() {
-            self.session_title = Some(make_session_title(prompt));
+            self.session_title = Some(make_session_title(&dispatch.prompt));
         }
-        self.folder.note_user_prompt(prompt);
+        self.folder.note_user_prompt(&dispatch.prompt);
         if let Some(item) = self.folder.items().last() {
             self.message_attachments
-                .insert(item.id().to_string(), sources.clone());
+                .insert(item.id().to_string(), dispatch.sources.clone());
         }
         self.publish();
-        for source in sources {
+        for source in dispatch.sources {
             if !self.source_attachments.iter().any(|s| s.id == source.id) {
                 self.source_attachments.push(source);
             }
         }
         self.state = SessionState::Running;
         self.write_reasoning_level();
-        let command = if steer && was_running {
+        let command = if dispatch.steer && dispatch.was_running {
             PiCommand::Steer {
                 id: self.fresh_id("steer"),
                 message: wire_prompt,
@@ -855,18 +973,181 @@ impl AgentSession {
             PiCommand::Prompt {
                 id: self.fresh_id("p"),
                 message: wire_prompt,
-                streaming_behavior: was_running.then(|| "followUp".to_string()),
+                streaming_behavior: dispatch.was_running.then(|| "followUp".to_string()),
             }
         };
         client.request(
             command,
             RequestTag::Prompt {
-                pending,
-                was_running,
-                from_queue,
+                pending: dispatch.pending,
+                was_running: dispatch.was_running,
+                from_queue: dispatch.from_queue,
             },
         );
         true
+    }
+
+    fn destination_block_reason(&self) -> Option<String> {
+        let settings = self.env.settings();
+        if let Some(base) = &self.connected_endpoint
+            && let Some(reason) = remote_block(base, &settings)
+        {
+            return Some(reason);
+        }
+        if let Some(plan) = self.connected_plan
+            && !plan.is_approved(&settings)
+        {
+            return Some(plan.approval_required_message());
+        }
+        None
+    }
+
+    pub fn remote_approvals_did_change(&mut self) {
+        if self.state != SessionState::Running && !self.is_sending {
+            return;
+        }
+        if let Some(reason) = self.destination_block_reason() {
+            self.transition_to_failure(reason, RecoveryAction::OpenModels);
+        }
+    }
+
+    fn request_built_in_lease(&mut self) {
+        let Some(model_id) = self.built_in_model_id.clone() else {
+            return;
+        };
+        self.next_lease_request_id += 1;
+        let request_id = self.next_lease_request_id;
+        self.lease_request_id = Some(request_id);
+        let inbox = self.inbox.clone();
+        let task = self.task;
+        let generation = self.generation;
+        self.env.launcher.lease_built_in(
+            &model_id,
+            Box::new(move |result| {
+                let _ = inbox.send_blocking(TaskInput {
+                    task,
+                    generation,
+                    input: SessionInput::ModelLeased { request_id, result },
+                });
+            }),
+        );
+    }
+
+    fn matches_built_in_model(settings: &Settings, expected_model_id: &str) -> bool {
+        matches!(
+            crate::endpoint::resolve(settings, None),
+            crate::endpoint::Resolution::BuiltIn { model_id } if model_id == expected_model_id
+        )
+    }
+
+    fn restart_for_endpoint_change(&mut self, resume_queue: bool) {
+        let settings = self.env.settings();
+        let Some(expected_model_id) = self.built_in_model_id.clone() else {
+            self.transition_to_failure(
+                "The local model connection changed and could not be verified. Restart this task to reconnect safely."
+                    .into(),
+                RecoveryAction::Restart,
+            );
+            return;
+        };
+        if !Self::matches_built_in_model(&settings, &expected_model_id) {
+            self.transition_to_failure(
+                "The local model connection changed and settings now point to a different model. Restart this task to reconnect safely."
+                    .into(),
+                RecoveryAction::OpenModels,
+            );
+            return;
+        }
+        let saved = self
+            .active_session_file
+            .as_deref()
+            .and_then(|file| history::load_file(file, &self.env.dirs.sessions()));
+        let keep_active_file = self.active_session_file.clone();
+        if let Some(saved) = saved {
+            self.launch_mode = LaunchMode::Saved(saved);
+        } else if !self.folder.items().is_empty() {
+            self.transition_to_failure(
+                "The local model credentials changed and this conversation's saved session could not be verified to reconnect safely. Restart the task to continue."
+                    .into(),
+                RecoveryAction::Restart,
+            );
+            return;
+        } else {
+            self.launch_mode = LaunchMode::Fresh;
+        }
+        self.shutdown();
+        self.active_session_file = keep_active_file;
+        self.pinned_restart_built_in_model = Some(expected_model_id);
+        if resume_queue {
+            self.queue_is_paused = false;
+        }
+        self.start();
+    }
+
+    fn on_model_leased(&mut self, request_id: u64, result: Result<Option<ModelLease>, String>) {
+        if self.lease_request_id != Some(request_id) {
+            return;
+        }
+        self.lease_request_id = None;
+        let pending_send = self.pending_leased_send.take();
+        match result {
+            Ok(lease) => {
+                let endpoint_changed = lease.as_ref().and_then(ModelLease::endpoint).is_some_and(
+                    |(base_url, token)| {
+                        self.connected_endpoint.as_deref() != Some(base_url)
+                            || self.connected_api_key.as_deref() != Some(token)
+                    },
+                );
+                if endpoint_changed {
+                    drop(lease);
+                    if pending_send.is_some() {
+                        self.restart_for_endpoint_change(true);
+                    } else {
+                        self.transition_to_failure(
+                            "The local model server restarted with new credentials while this task was active. Restart the task to reconnect."
+                                .into(),
+                            RecoveryAction::Restart,
+                        );
+                    }
+                    return;
+                }
+                let keep_lease = pending_send.is_some()
+                    || self.state == SessionState::Running
+                    || self.is_sending;
+                if keep_lease && self.lease.is_none() {
+                    self.lease = lease;
+                }
+                if let Some(mut dispatch) = pending_send {
+                    let Some(client) = self.client.clone() else {
+                        self.is_sending = false;
+                        self.queue_is_paused = true;
+                        if self.state == SessionState::Ready {
+                            self.release_model_between_turns();
+                        }
+                        return;
+                    };
+                    dispatch.was_running = self.state == SessionState::Running;
+                    if !self.dispatch_send(client, dispatch) {
+                        self.is_sending = false;
+                        self.queue_is_paused = true;
+                        if self.state == SessionState::Ready {
+                            self.release_model_between_turns();
+                        }
+                    }
+                } else if self.state != SessionState::Running && !self.is_sending {
+                    self.release_model_between_turns();
+                }
+            }
+            Err(message) => {
+                if pending_send.is_some() {
+                    self.is_sending = false;
+                    self.queue_is_paused = true;
+                    self.composer_error = Some(message);
+                } else {
+                    log::warn!("agent built-in model lease failed: {message}");
+                }
+            }
+        }
     }
 
     pub fn queue_draft(&mut self) {
@@ -894,6 +1175,22 @@ impl AgentSession {
 
     pub fn cancel_queued(&mut self, id: Uuid) {
         self.queued_prompts.retain(|p| p.id != id);
+        if self
+            .pending_leased_send
+            .as_ref()
+            .is_some_and(|pending| pending.prompt_id == id)
+        {
+            self.pending_leased_send = None;
+            self.lease_request_id = None;
+            self.is_sending = false;
+        }
+        if self
+            .pending_submission
+            .as_ref()
+            .is_some_and(|pending| pending.prompt_id == id)
+        {
+            self.pending_submission = None;
+        }
     }
 
     pub fn edit_queued(&mut self, id: Uuid) {
@@ -1042,6 +1339,27 @@ impl AgentSession {
 
     pub fn abort(&mut self) {
         self.queue_is_paused = true;
+        if let Some(pending) = self.pending_submission.take() {
+            self.queued_prompts.retain(|p| p.id != pending.prompt_id);
+            if self.draft.is_empty() && self.attachments.is_empty() {
+                self.draft = pending.text;
+                self.attachments = pending.attachments;
+            }
+        }
+        self.lease_request_id = None;
+        if let Some(dispatch) = self.pending_leased_send.take() {
+            self.queued_prompts.retain(|p| p.id != dispatch.prompt_id);
+            self.is_sending = false;
+            self.composer_error =
+                Some("Stopped while waiting for the model. Nothing was sent.".into());
+            if self.draft.is_empty() && self.attachments.is_empty() {
+                self.draft = dispatch.pending.text;
+                self.attachments = dispatch.pending.attachments;
+            }
+            if self.state != SessionState::Running {
+                return;
+            }
+        }
         let Some(client) = self.client.clone() else {
             return;
         };
@@ -1169,6 +1487,13 @@ impl AgentSession {
                 self.on_launched(result);
                 true
             }
+            SessionInput::ModelLeased { request_id, result } => {
+                if generation != self.generation {
+                    return false;
+                }
+                self.on_model_leased(request_id, result);
+                true
+            }
             SessionInput::Preview { session, result } => {
                 if generation != self.generation || self.has_live_runtime() {
                     return false;
@@ -1198,16 +1523,20 @@ impl AgentSession {
             Ok(launched) => launched,
             Err(error) => {
                 self.set_failure(error);
-                self.restore_pending_submission();
                 return;
             }
         };
         let settings = self.env.settings();
         self.model_context = Some(ModelContext::from_endpoint(&launched.endpoint, &settings));
         self.connected_endpoint = Some(launched.endpoint.base_url.clone());
+        self.connected_api_key = launched.endpoint.api_key.clone();
         self.connected_plan = launched.endpoint.plan;
         self.client = Some(launched.client.clone());
         self.process = launched.process;
+        self.built_in_model_id = launched
+            .lease
+            .is_some()
+            .then(|| launched.endpoint.model.clone());
         self.lease = launched.lease;
         self.relay = launched.relay;
         self.capability = launched.capability;
@@ -1220,9 +1549,10 @@ impl AgentSession {
         }
         let notice = match &self.launch_mode {
             LaunchMode::Fresh => None,
-            LaunchMode::ContinueRecent => {
+            LaunchMode::ContinueRecent if self.folder.items().is_empty() => {
                 Some("Resumed the most recent session for this working folder.".to_string())
             }
+            LaunchMode::ContinueRecent => None,
             LaunchMode::Saved(session) if self.folder.items().is_empty() => {
                 Some(format!("Resumed \u{201c}{}\u{201d}.", session.title))
             }
@@ -1245,8 +1575,11 @@ impl AgentSession {
             self.state = SessionState::Ready;
         }
         self.deliver_pending_submission();
-        if self.state == SessionState::Ready {
+        if self.state == SessionState::Ready && !self.is_sending {
             self.maybe_deliver_queued();
+        }
+        if self.state == SessionState::Ready && !self.is_sending && !self.is_acquiring_lease() {
+            self.release_model_between_turns();
         }
     }
 
@@ -1259,6 +1592,12 @@ impl AgentSession {
                 self.state = SessionState::Running;
                 self.turn_error = None;
                 self.was_stopped = false;
+                if self.built_in_model_id.is_some()
+                    && self.lease.is_none()
+                    && self.lease_request_id.is_none()
+                {
+                    self.request_built_in_lease();
+                }
             }
             PiEvent::ToolExecutionStart {
                 call_id,
@@ -1280,6 +1619,9 @@ impl AgentSession {
         self.publish();
         if event == PiEvent::AgentSettled {
             self.maybe_deliver_queued();
+            if self.state == SessionState::Ready && !self.is_sending && !self.is_acquiring_lease() {
+                self.release_model_between_turns();
+            }
         }
     }
 
@@ -1372,6 +1714,12 @@ impl AgentSession {
                         self.folder.append_notice(&message, true);
                         self.publish();
                         self.requeue_or_restore(pending, from_queue);
+                        if self.state == SessionState::Ready
+                            && !self.is_sending
+                            && !self.is_acquiring_lease()
+                        {
+                            self.release_model_between_turns();
+                        }
                     }
                     Ok(_) => {
                         if self.turn_error.is_none() {
@@ -1379,6 +1727,12 @@ impl AgentSession {
                         }
                         if self.state == SessionState::Ready {
                             self.maybe_deliver_queued();
+                            if self.state == SessionState::Ready
+                                && !self.is_sending
+                                && !self.is_acquiring_lease()
+                            {
+                                self.release_model_between_turns();
+                            }
                         }
                     }
                     Err(error) => {
@@ -1416,12 +1770,12 @@ impl AgentSession {
     }
 
     fn requeue_or_restore(&mut self, pending: QueuedPrompt, from_queue: bool) {
-        if from_queue {
-            self.queued_prompts.insert(0, pending);
-            self.queue_is_paused = true;
-        } else if self.draft.is_empty() && self.attachments.is_empty() {
+        if !from_queue && self.draft.is_empty() && self.attachments.is_empty() {
             self.draft = pending.text;
             self.attachments = pending.attachments;
+        } else {
+            self.queued_prompts.insert(0, pending);
+            self.queue_is_paused = true;
         }
     }
 
@@ -1506,25 +1860,50 @@ impl AgentSession {
         }
     }
 
+    pub fn open_router_data_policy_did_change(&mut self) {
+        if self.has_live_runtime() {
+            self.write_reasoning_level();
+        }
+    }
+
     fn write_reasoning_level(&mut self) {
-        let Some(choices) = &self.reasoning_choices else {
-            return;
-        };
         let settings = self.env.settings();
-        let level = choices
-            .clamp(settings.effective_agent_reasoning_level())
+        let policy = settings.open_router_data_policy.data_collection();
+        let level = self
+            .reasoning_choices
+            .as_ref()
+            .and_then(|choices| choices.clamp(settings.effective_agent_reasoning_level()))
             .unwrap_or(ReasoningLevel::Automatic);
-        if self.written_reasoning_level == Some(level) {
+        if self.reasoning_choices.is_none()
+            && self.written_open_router_data_collection == Some(policy)
+        {
             return;
         }
+        if self.written_reasoning_level == Some(level)
+            && self.written_open_router_data_collection == Some(policy)
+        {
+            return;
+        }
+        let default_off = self
+            .reasoning_choices
+            .as_ref()
+            .is_some_and(|choices| choices.default_level == Some(ReasoningLevel::Off));
+        let effort_template = self
+            .reasoning_choices
+            .as_ref()
+            .is_some_and(|choices| choices.effort_template);
         let body = serde_json::json!({
             "level": reasoning_key(level),
-            "defaultOff": choices.default_level == Some(ReasoningLevel::Off),
-            "effortTemplate": choices.effort_template,
+            "defaultOff": default_off,
+            "effortTemplate": effort_template,
+            "openRouterDataCollection": policy,
         })
         .to_string();
         match lokalbot_core::library::write_atomic(&self.reasoning_level_file, body.as_bytes()) {
-            Ok(()) => self.written_reasoning_level = Some(level),
+            Ok(()) => {
+                self.written_reasoning_level = Some(level);
+                self.written_open_router_data_collection = Some(policy);
+            }
             Err(err) => log::warn!("agent reasoning level write failed: {err}"),
         }
     }
@@ -1551,8 +1930,18 @@ impl AgentSession {
         }
     }
 
-    fn release_model_connection(&mut self) {
+    fn release_model_between_turns(&mut self) {
         self.lease = None;
+    }
+
+    fn release_model_connection(&mut self) {
+        self.connected_endpoint = None;
+        self.connected_api_key = None;
+        self.connected_plan = None;
+        self.lease = None;
+        self.built_in_model_id = None;
+        self.lease_request_id = None;
+        self.pending_leased_send = None;
         self.relay = None;
     }
 
@@ -1600,6 +1989,7 @@ impl AgentSession {
         self.is_sending = false;
         self.is_stopping = false;
         self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.folder.resolve_all_approvals();
         self.reset_approval_policy();
         self.revoke_capability();
@@ -1637,7 +2027,11 @@ impl AgentSession {
     }
 
     fn set_failure(&mut self, error: LaunchError) {
+        self.is_sending = false;
         self.is_stopping = false;
+        self.queue_is_paused = true;
+        self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.folder.resolve_all_approvals();
         self.active_session_file = None;
         self.model_context = None;

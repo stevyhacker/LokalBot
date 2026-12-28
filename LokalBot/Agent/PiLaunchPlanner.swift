@@ -68,6 +68,35 @@ enum PiLaunchPlanner {
         environment["LOKALBOT_LLM_REASONING_DIALECT"] = endpoint.reasoningDialect.rawValue
         environment["LOKALBOT_LLM_API"] = endpoint.api.rawValue
         environment["LOKALBOT_LLM_SERVED_BY"] = endpoint.plan.map { "\($0.providerName) on the user's \($0.title)" }
+        if endpoint.reasoningDialect == .openRouter {
+            let allow = OpenRouterDataPolicy.accountPolicy.providerDataCollectionValue
+            let deny = OpenRouterDataPolicy.privateOnly.providerDataCollectionValue
+            environment["LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION"] =
+                endpoint.openRouterDataCollection == allow ? allow : deny
+        } else {
+            environment["LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION"] = nil
+        }
+        if endpoint.reasoningDialect == .llamaServer, !endpoint.requestOverrides.isEmpty {
+            let jsonObject: [String: Any] = endpoint.requestOverrides.reduce(into: [:]) { result, pair in
+                guard pair.value.isFinite else { return }
+                if pair.value.rounded() == pair.value,
+                   pair.value >= Double(Int64.min),
+                   pair.value <= Double(Int64.max) {
+                    result[pair.key] = Int64(pair.value)
+                } else {
+                    result[pair.key] = pair.value
+                }
+            }
+            if !jsonObject.isEmpty,
+               let overridesJSON = try? JSONSerialization.data(
+                   withJSONObject: jsonObject, options: [.sortedKeys]) {
+                environment["LOKALBOT_LLM_REQUEST_OVERRIDES"] = String(decoding: overridesJSON, as: UTF8.self)
+            } else {
+                environment["LOKALBOT_LLM_REQUEST_OVERRIDES"] = nil
+            }
+        } else {
+            environment["LOKALBOT_LLM_REQUEST_OVERRIDES"] = nil
+        }
         environment["LOKALBOT_LLM_REASONING_FILE"] = reasoningLevelFile?.path
         environment["LOKALBOT_LLM_REASONING_DEFAULT_OFF"] = reasoningDefaultOff ? "1" : nil
         environment["LOKALBOT_LLM_REASONING_EFFORT_TEMPLATE"] = reasoningEffortTemplate ? "1" : nil

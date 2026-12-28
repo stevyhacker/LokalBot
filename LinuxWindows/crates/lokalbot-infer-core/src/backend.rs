@@ -36,6 +36,10 @@ pub struct ModelLoadSpec {
     pub context_tokens: u32,
     pub kv_quant: KvQuant,
     pub spec_mode: SpecMode,
+    #[serde(default)]
+    pub cpu_moe: bool,
+    #[serde(default)]
+    pub cpu_only: bool,
     pub moe_cache_bytes: Option<u64>,
 }
 
@@ -97,6 +101,10 @@ pub struct DecodeSlotStep {
     pub n_probs: u16,
     #[serde(default)]
     pub compute_confidence: bool,
+    #[serde(default)]
+    pub recent_tokens: Vec<i32>,
+    #[serde(default)]
+    pub step_index: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

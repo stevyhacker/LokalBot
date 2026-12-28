@@ -33,15 +33,23 @@ const LLAMA_DFLASH_VARIANT_DFLASH2: c_int = 1;
 const LLAMA_PROCESS_TYPE_DECODE: c_int = 1;
 const DFLASH2_DEFAULT_BLOCK_SIZE: usize = 16;
 const DFLASH2_STATE_MAGIC: &[u8; 4] = b"LBD2";
+const CPU_MOE_TENSOR_PATTERN: &CStr = c"\\.ffn_(up|down|gate|gate_up)_(ch|)exps";
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp b13604");
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct LlamaModelTensorBuftOverride {
+    pub pattern: *const c_char,
+    pub buft: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct LlamaModelParams {
     pub devices: *mut *mut c_void,
-    pub tensor_buft_overrides: *const c_void,
+    pub tensor_buft_overrides: *const LlamaModelTensorBuftOverride,
     pub n_gpu_layers: i32,
     pub split_mode: c_int,
     pub load_mode: c_int,
@@ -133,6 +141,11 @@ struct LlamaEmbd {
 const _: () = {
     use std::mem::{align_of, offset_of, size_of};
 
+    assert!(size_of::<LlamaModelTensorBuftOverride>() == 16);
+    assert!(align_of::<LlamaModelTensorBuftOverride>() == 8);
+    assert!(offset_of!(LlamaModelTensorBuftOverride, pattern) == 0);
+    assert!(offset_of!(LlamaModelTensorBuftOverride, buft) == 8);
+
     assert!(size_of::<LlamaModelParams>() == 80);
     assert!(align_of::<LlamaModelParams>() == 8);
     assert!(offset_of!(LlamaModelParams, devices) == 0);
@@ -222,6 +235,7 @@ type FnVersion = unsafe extern "C" fn() -> *const c_char;
 type FnBackendInit = unsafe extern "C" fn();
 type FnBackendFree = unsafe extern "C" fn();
 type FnGgmlBackendLoadAllFromPath = unsafe extern "C" fn(*const c_char);
+type FnGgmlBackendCpuBufferType = unsafe extern "C" fn() -> *mut c_void;
 type FnSupportsFlag = unsafe extern "C" fn() -> bool;
 type FnMaxSize = unsafe extern "C" fn() -> usize;
 type FnTimeUs = unsafe extern "C" fn() -> i64;
@@ -463,7 +477,8 @@ const REQUIRED_CORE_SYMBOLS: &[&[u8]] = &[
 pub struct LibLlamaLibrary {
     path: PathBuf,
     library: Library,
-    _ggml_library: Option<Library>,
+    ggml_library: Option<Library>,
+    ggml_base_library: Option<Library>,
     has_vulkan_backend: bool,
     capabilities: LibLlamaCapabilities,
     fn_tokenize: FnTokenize,
@@ -502,10 +517,28 @@ impl LibLlamaLibrary {
         }
     }
 
+    fn ggml_base_library_name() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "libggml-base.dylib"
+        } else if cfg!(windows) {
+            "ggml-base.dll"
+        } else {
+            "libggml-base.so"
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         check_runtime_build_metadata(path)?;
         let ggml_library = path.parent().and_then(|dir| {
             let candidate = dir.join(Self::ggml_library_name());
+            if candidate.is_file() {
+                unsafe { Library::new(&candidate).ok() }
+            } else {
+                None
+            }
+        });
+        let ggml_base_library = path.parent().and_then(|dir| {
+            let candidate = dir.join(Self::ggml_base_library_name());
             if candidate.is_file() {
                 unsafe { Library::new(&candidate).ok() }
             } else {
@@ -610,7 +643,8 @@ impl LibLlamaLibrary {
         Ok(Self {
             path: path.to_path_buf(),
             library,
-            _ggml_library: ggml_library,
+            ggml_library,
+            ggml_base_library,
             has_vulkan_backend,
             capabilities,
             fn_tokenize,
@@ -666,6 +700,26 @@ impl LibLlamaLibrary {
             let now = *self.library.get::<FnTimeUs>(b"llama_time_us\0")?;
             Ok(now())
         }
+    }
+
+    fn cpu_buffer_type(&self) -> Option<*mut c_void> {
+        let sym = b"ggml_backend_cpu_buffer_type\0";
+        unsafe {
+            if let Some(ggml) = &self.ggml_library
+                && let Ok(f) = ggml.get::<FnGgmlBackendCpuBufferType>(sym)
+            {
+                return Some(f());
+            }
+            if let Some(ggml_base) = &self.ggml_base_library
+                && let Ok(f) = ggml_base.get::<FnGgmlBackendCpuBufferType>(sym)
+            {
+                return Some(f());
+            }
+            if let Ok(f) = self.library.get::<FnGgmlBackendCpuBufferType>(sym) {
+                return Some(f());
+            }
+        }
+        None
     }
 }
 
@@ -805,6 +859,185 @@ fn validate_default_params_abi(
         ));
     }
     Ok(())
+}
+
+fn build_cpu_moe_overrides(cpu_buft: *mut c_void) -> [LlamaModelTensorBuftOverride; 2] {
+    [
+        LlamaModelTensorBuftOverride {
+            pattern: CPU_MOE_TENSOR_PATTERN.as_ptr(),
+            buft: cpu_buft,
+        },
+        LlamaModelTensorBuftOverride {
+            pattern: ptr::null(),
+            buft: ptr::null_mut(),
+        },
+    ]
+}
+
+fn resolve_model_offload(
+    spec: &ModelLoadSpec,
+    budget: &MemoryBudget,
+    supports_gpu_offload: bool,
+    resolve_cpu_buft: impl FnOnce() -> Option<*mut c_void>,
+) -> (i32, Option<[LlamaModelTensorBuftOverride; 2]>) {
+    if spec.cpu_only || budget.gpu_bytes == 0 || !supports_gpu_offload {
+        return (0, None);
+    }
+    if spec.cpu_moe {
+        match resolve_cpu_buft() {
+            Some(buft) if !buft.is_null() => (99, Some(build_cpu_moe_overrides(buft))),
+            _ => {
+                eprintln!(
+                    "lokalbot-infer-ggml: warning: ggml_backend_cpu_buffer_type unavailable; falling back to CPU-only load for {}",
+                    spec.model_id
+                );
+                (0, None)
+            }
+        }
+    } else {
+        (99, None)
+    }
+}
+
+fn configure_context_params(
+    cparams: &mut LlamaContextParams,
+    spec: &ModelLoadSpec,
+    cpu_moe_active: bool,
+    has_vulkan_backend: bool,
+    gpu_offload_active: bool,
+) {
+    let is_embedder = matches!(spec.role, Role::Embedder | Role::MediaEmbedder);
+    cparams.n_ctx = spec.context_tokens.max(512);
+    cparams.n_batch = if is_embedder { cparams.n_ctx } else { 2_048 };
+    cparams.n_ubatch = cparams.n_batch;
+    cparams.n_outputs_max = if is_embedder {
+        cparams.n_batch
+    } else {
+        MAX_DECODE_OUTPUT_ROWS
+    };
+    cparams.n_outputs_max_per_seq = if is_embedder {
+        cparams.n_batch
+    } else {
+        MAX_DECODE_OUTPUT_ROWS.min(17)
+    };
+    cparams.n_seq_max = if is_embedder {
+        if cparams.n_batch.is_multiple_of(4) {
+            4
+        } else {
+            1
+        }
+    } else if spec.role == Role::Autocomplete {
+        3 + AUTOCOMPLETE_HISTORY.len() as u32
+    } else {
+        3
+    };
+    cparams.kv_unified = matches!(
+        spec.role,
+        Role::Think | Role::Autocomplete | Role::Embedder | Role::MediaEmbedder
+    );
+    cparams.swa_full = spec.role == Role::Autocomplete;
+    cparams.embeddings = is_embedder;
+    let (type_k, type_v) = LibLlamaExecutor::kv_ggml_types(spec.kv_quant);
+    cparams.type_k = type_k;
+    cparams.type_v = type_v;
+    cparams.flash_attn_type = if spec.kv_quant != KvQuant::Fp16 {
+        LLAMA_FLASH_ATTN_TYPE_ENABLED
+    } else if spec.role == Role::Autocomplete && has_vulkan_backend {
+        LLAMA_FLASH_ATTN_TYPE_DISABLED
+    } else {
+        LLAMA_FLASH_ATTN_TYPE_AUTO
+    };
+    cparams.moe_cache_size = if spec.cpu_moe && cpu_moe_active {
+        spec.moe_cache_bytes.map_or(0, |bytes| bytes as usize)
+    } else {
+        0
+    };
+    let avail = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
+    let decode_cap = if gpu_offload_active { 8 } else { 16 };
+    cparams.n_threads = avail.clamp(1, decode_cap) as i32;
+    cparams.n_threads_batch =
+        batch_threads(spec.role, avail, crate::hardware::performance_core_count());
+}
+
+fn truncate_embed_tokens(
+    tokens: &[i32],
+    max_tokens: usize,
+    is_eog: impl Fn(i32) -> bool,
+) -> Vec<i32> {
+    if max_tokens == 0 {
+        return Vec::new();
+    }
+    if tokens.len() <= max_tokens {
+        return tokens.to_vec();
+    }
+    let last = tokens[tokens.len() - 1];
+    if max_tokens >= 2 && is_eog(last) {
+        let mut out = Vec::with_capacity(max_tokens);
+        out.extend_from_slice(&tokens[..max_tokens - 1]);
+        out.push(last);
+        out
+    } else {
+        tokens[..max_tokens].to_vec()
+    }
+}
+
+fn truncate_target_and_draft_kv(
+    tgt_ok: bool,
+    has_draft: bool,
+    truncate_draft: impl FnOnce() -> bool,
+    clear_draft: impl FnOnce(),
+) -> bool {
+    if !tgt_ok {
+        return false;
+    }
+    if has_draft && !truncate_draft() {
+        clear_draft();
+    }
+    true
+}
+
+fn seed_to_rng_state(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn apply_repeat_penalty(logit: f32, penalty: f32) -> f32 {
+    if logit < 0.0 {
+        logit * penalty
+    } else {
+        logit / penalty
+    }
+}
+
+fn build_repeat_penalty_bits(
+    vocab_len: usize,
+    recent_tokens: &[i32],
+    sampling: &SamplingParams,
+) -> Vec<u64> {
+    if sampling.repeat_penalty == 1.0
+        || !sampling.repeat_penalty.is_finite()
+        || sampling.repeat_penalty <= 0.0
+        || sampling.repeat_last_n == 0
+        || recent_tokens.is_empty()
+    {
+        return Vec::new();
+    }
+    let window = if sampling.repeat_last_n < 0 {
+        recent_tokens
+    } else {
+        let keep = sampling.repeat_last_n as usize;
+        &recent_tokens[recent_tokens.len().saturating_sub(keep)..]
+    };
+    let mut bits = vec![0u64; vocab_len.div_ceil(64)];
+    for &tok in window {
+        if tok >= 0 && (tok as usize) < vocab_len {
+            let idx = tok as usize;
+            bits[idx >> 6] |= 1u64 << (idx & 63);
+        }
+    }
+    bits
 }
 
 fn batch_threads(role: Role, available: usize, performance_cores: Option<usize>) -> i32 {
@@ -1092,6 +1325,7 @@ struct LiveLlamaModel {
     vocab_bytes_cache: Option<Arc<Vec<Vec<u8>>>>,
     dflash2: Option<DFlash2State>,
     rng_state: u64,
+    slot_rng_states: HashMap<SlotId, u64>,
 }
 
 struct SampledToken {
@@ -1656,25 +1890,59 @@ impl LibLlamaExecutor {
         }
     }
 
+    fn rng_state_for_slot<'a>(
+        live: &'a mut LiveLlamaModel,
+        slot: SlotId,
+        sampling: &SamplingParams,
+        step_index: u32,
+    ) -> &'a mut u64 {
+        if let Some(seed) = sampling.seed {
+            let entry = live
+                .slot_rng_states
+                .entry(slot)
+                .or_insert_with(|| seed_to_rng_state(seed));
+            if step_index == 0 {
+                *entry = seed_to_rng_state(seed);
+            }
+            entry
+        } else {
+            &mut live.rng_state
+        }
+    }
+
     fn sample_logits(
         logits: &[f32],
         sampling: &SamplingParams,
         grammar_mask: Option<&TokenBitmaskRef>,
+        recent_tokens: &[i32],
         n_probs: u16,
         compute_confidence: bool,
         rng_state: &mut u64,
     ) -> SampledToken {
         let top_cap = usize::from(n_probs);
         let greedy = sampling.temperature <= 0.0;
+        let penalized_bits = build_repeat_penalty_bits(logits.len(), recent_tokens, sampling);
+        let penalty = sampling.repeat_penalty;
+        let adjust = |token: i32, value: f32| -> f32 {
+            if !penalized_bits.is_empty() && token >= 0 {
+                let idx = token as usize;
+                if (penalized_bits[idx >> 6] & (1u64 << (idx & 63))) != 0 {
+                    return apply_repeat_penalty(value, penalty);
+                }
+            }
+            value
+        };
+
         let mut best_token = 0;
-        let mut max_logit = f32::NEG_INFINITY;
+        let mut sample_max_logit = f32::NEG_INFINITY;
         Self::visit_logits(logits, grammar_mask, |token, value| {
-            if value > max_logit {
+            let adjusted = adjust(token, value);
+            if adjusted > sample_max_logit {
                 best_token = token;
-                max_logit = value;
+                sample_max_logit = adjusted;
             }
         });
-        if !max_logit.is_finite() {
+        if !sample_max_logit.is_finite() {
             return SampledToken {
                 token: 0,
                 confidence: 0.0,
@@ -1691,50 +1959,67 @@ impl LibLlamaExecutor {
             };
         }
 
-        let temperature = sampling.temperature.max(1e-5);
-        let inv_temp = 1.0 / temperature;
-        let sample_cutoff = max_logit - 20.0 * temperature;
-        let score_temperature = if greedy || top_cap > 0 {
-            1.0
-        } else {
-            temperature
-        };
-        let score_scale = 1.0 / score_temperature;
-        let score_cutoff = max_logit - 20.0 * score_temperature;
-        let mut sum_exp = 0.0f64;
-        let mut top_raw = Vec::with_capacity(top_cap);
-        let mut top_floor = f32::NEG_INFINITY;
-        let mut candidates = Vec::with_capacity(if greedy { 0 } else { 256 });
-        Self::visit_logits(logits, grammar_mask, |token, value| {
-            if value >= score_cutoff {
-                sum_exp += f64::from((value - max_logit) * score_scale).exp();
-            }
-            if top_cap > 0 && value > top_floor {
-                Self::collect_top_k(&mut top_raw, top_cap, token, value);
-                if top_raw.len() == top_cap {
-                    top_floor = top_raw[top_cap - 1].1;
+        let needs_unmasked_scores = top_cap > 0 || compute_confidence;
+        let (score_max_logit, log_z, top_logprobs) = if needs_unmasked_scores {
+            let mut score_max = f32::NEG_INFINITY;
+            Self::visit_logits(logits, None, |_, value| {
+                if value > score_max {
+                    score_max = value;
                 }
-            }
-            if !greedy && value >= sample_cutoff {
-                candidates.push((token, value));
-            }
-        });
-        let log_z = sum_exp.max(1.0).ln();
-        let score = |logit: f32| (f64::from((logit - max_logit) * score_scale) - log_z) as f32;
-        top_raw.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let top_logprobs = top_raw
-            .into_iter()
-            .map(|(tok, logit)| (tok, score(logit)))
-            .collect();
+            });
+            let score_cutoff = score_max - 20.0;
+            let mut sum_exp = 0.0f64;
+            let mut top_raw = Vec::with_capacity(top_cap);
+            let mut top_floor = f32::NEG_INFINITY;
+            Self::visit_logits(logits, None, |token, value| {
+                if value >= score_cutoff {
+                    sum_exp += f64::from(value - score_max).exp();
+                }
+                if top_cap > 0 && value > top_floor {
+                    Self::collect_top_k(&mut top_raw, top_cap, token, value);
+                    if top_raw.len() == top_cap {
+                        top_floor = top_raw[top_cap - 1].1;
+                    }
+                }
+            });
+            let lz = sum_exp.max(1.0).ln();
+            top_raw.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let top_lp = top_raw
+                .into_iter()
+                .map(|(tok, logit)| (tok, (f64::from(logit - score_max) - lz) as f32))
+                .collect();
+            (score_max, lz, top_lp)
+        } else {
+            (0.0, 0.0, Vec::new())
+        };
+        let unmasked_logprob = |tok: i32| -> f32 {
+            let raw = logits
+                .get(tok as usize)
+                .copied()
+                .unwrap_or(f32::NEG_INFINITY);
+            (f64::from(raw - score_max_logit) - log_z) as f32
+        };
+
         if greedy {
+            let logprob = unmasked_logprob(best_token);
             return SampledToken {
                 token: best_token,
-                confidence: (1.0 / sum_exp.max(1.0)) as f32,
-                logprob: score(max_logit),
+                confidence: logprob.exp(),
+                logprob,
                 top_logprobs,
             };
         }
 
+        let temperature = sampling.temperature.max(1e-5);
+        let inv_temp = 1.0 / temperature;
+        let sample_cutoff = sample_max_logit - 20.0 * temperature;
+        let mut candidates = Vec::with_capacity(256);
+        Self::visit_logits(logits, grammar_mask, |token, value| {
+            let adjusted = adjust(token, value);
+            if adjusted >= sample_cutoff {
+                candidates.push((token, adjusted));
+            }
+        });
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
         if sampling.top_k > 0 && (sampling.top_k as usize) < candidates.len() {
             candidates.truncate(sampling.top_k as usize);
@@ -1775,23 +2060,29 @@ impl LibLlamaExecutor {
             .wrapping_add(1_442_695_040_888_963_407);
         let draw = ((*rng_state >> 11) as f64) / ((1u64 << 53) as f64);
         let mut acc = 0.0;
-        let &(token, logit, p) = probs
+        let &(token, _logit, p) = probs
             .iter()
             .find(|(_, _, p)| {
                 acc += p / norm;
                 draw <= acc
             })
             .unwrap_or(&probs[0]);
-        let logprob = score(logit);
-        SampledToken {
-            token,
-            confidence: if top_cap > 0 {
-                logprob.exp()
-            } else {
-                (p / norm) as f32
-            },
-            logprob,
-            top_logprobs,
+        if needs_unmasked_scores {
+            let logprob = unmasked_logprob(token);
+            SampledToken {
+                token,
+                confidence: logprob.exp(),
+                logprob,
+                top_logprobs,
+            }
+        } else {
+            let prob = (p / norm) as f32;
+            SampledToken {
+                token,
+                confidence: prob,
+                logprob: prob.max(1e-12).ln(),
+                top_logprobs,
+            }
         }
     }
 
@@ -1842,13 +2133,16 @@ impl LibLlamaExecutor {
                     .models
                     .get_mut(&handle)
                     .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+                let rng =
+                    Self::rng_state_for_slot(live, step.slot, &step.sampling, step.step_index);
                 Self::sample_logits(
                     logits,
                     &step.sampling,
                     mask0,
+                    &step.recent_tokens,
                     step.n_probs,
                     step.compute_confidence,
-                    &mut live.rng_state,
+                    rng,
                 )
             };
             self.inject_dflash2_rows(handle, step.slot, 0, tokens.len(), step.position)?;
@@ -1874,6 +2168,15 @@ impl LibLlamaExecutor {
         self.decode_tokens(ctx, step.slot, &batch_tokens, step.position, false, true)?;
 
         let get_logits = self.library.fn_get_logits_ith;
+        let track_repeat_history =
+            step.sampling.repeat_penalty != 1.0 && step.sampling.repeat_last_n != 0;
+        let mut row_history = if track_repeat_history {
+            let mut h = step.recent_tokens.clone();
+            h.reserve(capped.len());
+            h
+        } else {
+            Vec::new()
+        };
         let mut accepted = 0usize;
         let mut first_confidence = None;
         let mut emitted = 0i32;
@@ -1884,18 +2187,30 @@ impl LibLlamaExecutor {
             }
             let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
             let row_mask = row_masks.and_then(|m| m.get(row));
+            let recent: &[i32] = if track_repeat_history {
+                &row_history
+            } else {
+                &step.recent_tokens
+            };
             let sampled = {
                 let live = self
                     .models
                     .get_mut(&handle)
                     .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+                let rng = Self::rng_state_for_slot(
+                    live,
+                    step.slot,
+                    &step.sampling,
+                    step.step_index.saturating_add(row as u32),
+                );
                 Self::sample_logits(
                     logits,
                     &step.sampling,
                     row_mask,
+                    recent,
                     0,
                     step.compute_confidence && row == 0,
-                    &mut live.rng_state,
+                    rng,
                 )
             };
             if row == 0 {
@@ -1906,6 +2221,9 @@ impl LibLlamaExecutor {
                 && !self.is_eog(handle, sampled.token)
             {
                 accepted += 1;
+                if track_repeat_history {
+                    row_history.push(capped[row]);
+                }
             } else {
                 emitted = sampled.token;
                 break;
@@ -1970,12 +2288,16 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .get::<FnModelDefaultParams>(b"llama_model_default_params\0")?;
             f()
         };
-        mparams.n_gpu_layers =
-            if budget.gpu_bytes > 0 && self.library.capabilities().supports_gpu_offload {
-                99
-            } else {
-                0
-            };
+        let (n_gpu_layers, cpu_moe_overrides) = resolve_model_offload(
+            spec,
+            budget,
+            self.library.capabilities().supports_gpu_offload,
+            || self.library.cpu_buffer_type(),
+        );
+        mparams.n_gpu_layers = n_gpu_layers;
+        if let Some(overrides) = cpu_moe_overrides.as_ref() {
+            mparams.tensor_buft_overrides = overrides.as_ptr();
+        }
         let model = unsafe {
             let load = *self
                 .library
@@ -1998,53 +2320,13 @@ impl GgmlExecutor for LibLlamaExecutor {
             f()
         };
         let is_embedder = matches!(spec.role, Role::Embedder | Role::MediaEmbedder);
-        cparams.n_ctx = spec.context_tokens.max(512);
-        cparams.n_batch = if is_embedder { cparams.n_ctx } else { 2_048 };
-        cparams.n_ubatch = cparams.n_batch;
-        cparams.n_outputs_max = if is_embedder {
-            cparams.n_batch
-        } else {
-            MAX_DECODE_OUTPUT_ROWS
-        };
-        cparams.n_outputs_max_per_seq = if is_embedder {
-            cparams.n_batch
-        } else if spec.draft_model_path.is_some() || spec.spec_mode != SpecMode::Disabled {
-            MAX_DECODE_OUTPUT_ROWS.min(17)
-        } else {
-            1
-        };
-        cparams.n_seq_max = if is_embedder {
-            if cparams.n_batch.is_multiple_of(4) {
-                4
-            } else {
-                1
-            }
-        } else if spec.role == Role::Autocomplete {
-            3 + AUTOCOMPLETE_HISTORY.len() as u32
-        } else {
-            3
-        };
-        cparams.kv_unified = matches!(spec.role, Role::Think | Role::Autocomplete);
-        cparams.swa_full = spec.role == Role::Autocomplete;
-        cparams.embeddings = is_embedder;
-        let (type_k, type_v) = Self::kv_ggml_types(spec.kv_quant);
-        cparams.type_k = type_k;
-        cparams.type_v = type_v;
-        cparams.flash_attn_type = if spec.kv_quant != KvQuant::Fp16 {
-            LLAMA_FLASH_ATTN_TYPE_ENABLED
-        } else if spec.role == Role::Autocomplete && self.library.has_vulkan_backend() {
-            LLAMA_FLASH_ATTN_TYPE_DISABLED
-        } else {
-            LLAMA_FLASH_ATTN_TYPE_AUTO
-        };
-        if let Some(moe_bytes) = spec.moe_cache_bytes {
-            cparams.moe_cache_size = moe_bytes as usize;
-        }
-        let avail = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
-        let decode_cap = if mparams.n_gpu_layers > 0 { 8 } else { 16 };
-        cparams.n_threads = avail.clamp(1, decode_cap) as i32;
-        cparams.n_threads_batch =
-            batch_threads(spec.role, avail, crate::hardware::performance_core_count());
+        configure_context_params(
+            &mut cparams,
+            spec,
+            cpu_moe_overrides.is_some(),
+            self.library.has_vulkan_backend(),
+            mparams.n_gpu_layers > 0,
+        );
 
         let ctx = unsafe {
             let init = *self
@@ -2156,6 +2438,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 vocab_bytes_cache: None,
                 dflash2,
                 rng_state: 0x9E37_79B9_7F4A_7C15,
+                slot_rng_states: HashMap::new(),
             },
         ) {
             self.free_live_model(previous);
@@ -2595,8 +2878,11 @@ impl GgmlExecutor for LibLlamaExecutor {
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
         let live = self
             .models
-            .get(&handle)
+            .get_mut(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        if from_pos == 0 {
+            live.slot_rng_states.remove(&slot);
+        }
         let p0 = if from_pos == 0 { -1 } else { from_pos as i32 };
         unsafe {
             let mem = (self.library.fn_get_memory)(live.ctx);
@@ -2621,9 +2907,10 @@ impl GgmlExecutor for LibLlamaExecutor {
     ) -> Result<bool> {
         let live = self
             .models
-            .get(&handle)
+            .get_mut(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         if from_pos == 0 {
+            live.slot_rng_states.remove(&slot);
             unsafe {
                 let mem = (self.library.fn_get_memory)(live.ctx);
                 if !mem.is_null() {
@@ -2641,24 +2928,29 @@ impl GgmlExecutor for LibLlamaExecutor {
         if !live.supports_partial_kv_rollback {
             return Ok(false);
         }
+        let seq_id = i32::from(slot.0);
         let ok = unsafe {
             let mem = (self.library.fn_get_memory)(live.ctx);
-            let tgt_ok = !mem.is_null()
-                && (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), from_pos as i32, -1);
-            let dft_ok = match &live.dflash2 {
-                Some(dflash) => {
-                    let mem_dft = (self.library.fn_get_memory)(dflash.ctx_dft);
+            let tgt_ok =
+                !mem.is_null() && (self.library.fn_memory_seq_rm)(mem, seq_id, from_pos as i32, -1);
+            let mem_dft = live
+                .dflash2
+                .as_ref()
+                .map(|dflash| (self.library.fn_get_memory)(dflash.ctx_dft))
+                .unwrap_or(ptr::null_mut());
+            truncate_target_and_draft_kv(
+                tgt_ok,
+                live.dflash2.is_some(),
+                || {
                     !mem_dft.is_null()
-                        && (self.library.fn_memory_seq_rm)(
-                            mem_dft,
-                            i32::from(slot.0),
-                            from_pos as i32,
-                            -1,
-                        )
-                }
-                None => true,
-            };
-            tgt_ok && dft_ok
+                        && (self.library.fn_memory_seq_rm)(mem_dft, seq_id, from_pos as i32, -1)
+                },
+                || {
+                    if !mem_dft.is_null() {
+                        let _ = (self.library.fn_memory_seq_rm)(mem_dft, seq_id, -1, -1);
+                    }
+                },
+            )
         };
         Ok(ok)
     }
@@ -2803,13 +3095,15 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .models
                 .get_mut(&handle)
                 .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            let rng = Self::rng_state_for_slot(live, step.slot, &step.sampling, step.step_index);
             let sampled = Self::sample_logits(
                 logits,
                 &step.sampling,
                 mask,
+                &step.recent_tokens,
                 step.n_probs,
                 step.compute_confidence,
-                &mut live.rng_state,
+                rng,
             );
             outcomes.push(VerifyOutcome {
                 slot: step.slot,
@@ -2928,13 +3222,14 @@ impl GgmlExecutor for LibLlamaExecutor {
         handle: ModelHandle,
         inputs: &[&[i32]],
     ) -> Result<Vec<Vec<f32>>> {
-        let (ctx, n_embd, n_batch, n_seq_max, embeddings_mode) = {
+        let (ctx, vocab, n_embd, n_batch, n_seq_max, embeddings_mode) = {
             let live = self
                 .models
                 .get(&handle)
                 .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
             (
                 live.ctx,
+                live.vocab,
                 live.n_embd,
                 live.n_batch as usize,
                 live.n_seq_max as usize,
@@ -2977,22 +3272,23 @@ impl GgmlExecutor for LibLlamaExecutor {
             vec
         };
 
-        for (idx, tokens) in inputs.iter().enumerate() {
-            if tokens.len() > n_batch {
-                return Err(anyhow!(
-                    "embedding input {idx} has {} tokens, exceeding embedder batch limit {n_batch}",
-                    tokens.len()
-                ));
+        let is_eog_fn = self.library.fn_vocab_is_eog;
+        let mut results = vec![vec![0.0f32; n_embd]; inputs.len()];
+        let mut non_empty: Vec<(usize, Vec<i32>)> = Vec::with_capacity(inputs.len());
+        for (idx, &tokens) in inputs.iter().enumerate() {
+            let truncated =
+                truncate_embed_tokens(tokens, n_batch, |tok| unsafe { is_eog_fn(vocab, tok) });
+            if !truncated.is_empty() {
+                non_empty.push((idx, truncated));
             }
         }
 
-        let mut results = Vec::with_capacity(inputs.len());
         let mut cursor = 0usize;
-        while cursor < inputs.len() {
+        while cursor < non_empty.len() {
             let mut group_end = cursor;
             let mut total_tokens = 0usize;
-            while group_end < inputs.len() && (group_end - cursor) < n_seq_max.max(1) {
-                let len = inputs[group_end].len();
+            while group_end < non_empty.len() && (group_end - cursor) < n_seq_max.max(1) {
+                let len = non_empty[group_end].1.len();
                 if group_end > cursor && total_tokens + len > n_batch {
                     break;
                 }
@@ -3002,7 +3298,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                     break;
                 }
             }
-            let group = &inputs[cursor..group_end];
+            let group = &non_empty[cursor..group_end];
             if group.len() > 1
                 && let Some(by_seq) = by_seq_fn
             {
@@ -3016,9 +3312,11 @@ impl GgmlExecutor for LibLlamaExecutor {
                 let mut pos_buf = Vec::with_capacity(total_tokens);
                 let mut n_seq_id_buf = vec![1i32; total_tokens];
                 let mut seq_storage: Vec<i32> = (0..group.len() as i32).collect();
-                let mut seq_id_ptrs = build_embed_seq_id_ptrs(&mut seq_storage, group);
+                let group_slices: Vec<&[i32]> =
+                    group.iter().map(|(_, tokens)| tokens.as_slice()).collect();
+                let mut seq_id_ptrs = build_embed_seq_id_ptrs(&mut seq_storage, &group_slices);
                 let mut logits_buf = vec![1i8; total_tokens];
-                for tokens in group {
+                for (_, tokens) in group {
                     for (pos, &tok) in tokens.iter().enumerate() {
                         token_buf.push(tok);
                         pos_buf.push(pos as i32);
@@ -3039,7 +3337,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 if status != 0 {
                     return Err(anyhow!("llama_decode embed batch returned status {status}"));
                 }
-                for seq_idx in 0..group.len() {
+                for (seq_idx, (orig_idx, _)) in group.iter().enumerate() {
                     let ptr = unsafe { by_seq(ctx, seq_idx as i32) };
                     if ptr.is_null() {
                         return Err(anyhow!(
@@ -3047,10 +3345,10 @@ impl GgmlExecutor for LibLlamaExecutor {
                         ));
                     }
                     let slice = unsafe { std::slice::from_raw_parts(ptr, n_embd) };
-                    results.push(normalize(slice));
+                    results[*orig_idx] = normalize(slice);
                 }
             } else {
-                for tokens in group {
+                for (orig_idx, tokens) in group {
                     self.clear_slot_kv(handle, SlotId(0), 0)?;
                     self.decode_tokens(ctx, SlotId(0), tokens, 0, false, true)?;
                     let ptr = unsafe {
@@ -3067,7 +3365,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                         return Err(anyhow!("llama embeddings pointer was null"));
                     }
                     let slice = unsafe { std::slice::from_raw_parts(ptr, n_embd) };
-                    results.push(normalize(slice));
+                    results[*orig_idx] = normalize(slice);
                 }
             }
             cursor = group_end;
@@ -3155,7 +3453,8 @@ mod tests {
             temperature: 0.0,
             ..Default::default()
         };
-        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 3, true, &mut rng);
+        let sampled =
+            LibLlamaExecutor::sample_logits(&logits, &greedy, None, &[], 3, true, &mut rng);
         assert_eq!(sampled.token, 1);
         assert!(sampled.confidence > 0.98);
         assert_eq!(sampled.top_logprobs.len(), 3);
@@ -3163,7 +3462,7 @@ mod tests {
         assert_eq!(sampled.top_logprobs[1].0, 2);
         assert_eq!(sampled.top_logprobs[2].0, 3);
 
-        let fast = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 0, false, &mut rng);
+        let fast = LibLlamaExecutor::sample_logits(&logits, &greedy, None, &[], 0, false, &mut rng);
         assert_eq!(fast.token, 1);
         assert!(fast.top_logprobs.is_empty());
 
@@ -3172,9 +3471,12 @@ mod tests {
             words: vec![0b1101],
         };
         let masked =
-            LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), 2, true, &mut rng);
+            LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), &[], 2, true, &mut rng);
         assert_eq!(masked.token, 2);
-        assert!(masked.top_logprobs.iter().all(|&(id, _)| id != 1));
+        assert_eq!(masked.top_logprobs.len(), 2);
+        assert_eq!(masked.top_logprobs[0].0, 1);
+        assert_eq!(masked.top_logprobs[1].0, 2);
+        assert!(masked.confidence < 0.05);
     }
 
     #[test]
@@ -3192,7 +3494,7 @@ mod tests {
             ..Default::default()
         };
         let reference =
-            LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), 20, true, &mut rng);
+            LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), &[], 20, true, &mut rng);
         assert!(reference.confidence < 0.1);
         let cold = SamplingParams {
             temperature: 0.1,
@@ -3204,12 +3506,13 @@ mod tests {
             &logits,
             &cold,
             Some(&mask),
+            &[],
             0,
             false,
             &mut control_rng,
         );
         let scored =
-            LibLlamaExecutor::sample_logits(&logits, &cold, Some(&mask), 20, false, &mut rng);
+            LibLlamaExecutor::sample_logits(&logits, &cold, Some(&mask), &[], 20, false, &mut rng);
         assert_eq!(scored.token, 1);
         assert_eq!(scored.token, control.token);
         assert_eq!(rng, control_rng);
@@ -3227,7 +3530,8 @@ mod tests {
             temperature: 0.0,
             ..Default::default()
         };
-        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 5, true, &mut rng);
+        let sampled =
+            LibLlamaExecutor::sample_logits(&logits, &greedy, None, &[], 5, true, &mut rng);
         assert_eq!(sampled.token, 7);
         assert!(
             sampled.confidence < 0.02,
@@ -3549,5 +3853,364 @@ mod tests {
 
         assert!(unpack_dual_slot_state(b"BAD!").is_err());
         assert!(unpack_dual_slot_state(&packed[..10]).is_err());
+    }
+
+    fn default_cparams_for_test() -> LlamaContextParams {
+        LlamaContextParams {
+            n_ctx: 512,
+            n_batch: 2048,
+            n_ubatch: 512,
+            n_seq_max: 1,
+            n_rs_seq: 0,
+            n_outputs_max: 0,
+            n_outputs_max_per_seq: 1,
+            n_threads: 4,
+            n_threads_batch: 4,
+            ctx_type: 0,
+            rope_scaling_type: -1,
+            pooling_type: -1,
+            attention_type: -1,
+            flash_attn_type: LLAMA_FLASH_ATTN_TYPE_AUTO,
+            rope_freq_base: 0.0,
+            rope_freq_scale: 0.0,
+            yarn_ext_factor: -1.0,
+            yarn_attn_factor: -1.0,
+            yarn_beta_fast: -1.0,
+            yarn_beta_slow: -1.0,
+            yarn_orig_ctx: 0,
+            cb_eval: None,
+            cb_eval_user_data: ptr::null_mut(),
+            type_k: GGML_TYPE_F16,
+            type_v: GGML_TYPE_F16,
+            moe_cache_size: 0,
+            moe_cache_cpu_share: 0.0,
+            kv_offload_dir: ptr::null(),
+            abort_callback: None,
+            abort_callback_data: ptr::null_mut(),
+            embeddings: false,
+            offload_kqv: true,
+            no_perf: true,
+            op_offload: true,
+            swa_full: true,
+            kv_unified: false,
+            samplers: ptr::null_mut(),
+            n_samplers: 0,
+            ctx_other: ptr::null_mut(),
+        }
+    }
+
+    #[test]
+    fn configure_context_params_sets_embedder_kv_unified_spec_outputs_and_moe_cache_gating() {
+        for role in [Role::Embedder, Role::MediaEmbedder] {
+            let mut cp = default_cparams_for_test();
+            let spec = ModelLoadSpec {
+                model_id: "embeddinggemma-2-q8".into(),
+                model_path: PathBuf::from("/models/emb.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role,
+                context_tokens: 2_048,
+                kv_quant: KvQuant::Fp16,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                cpu_only: false,
+                moe_cache_bytes: Some(2 * 1_073_741_824),
+            };
+            configure_context_params(&mut cp, &spec, false, false, true);
+            assert!(cp.kv_unified);
+            assert!(cp.embeddings);
+            assert_eq!(cp.n_ctx, 2_048);
+            assert_eq!(cp.n_batch, 2_048);
+            assert_eq!(cp.n_seq_max, 4);
+            assert_eq!(cp.moe_cache_size, 0);
+        }
+
+        let mut cp_disabled_spec = default_cparams_for_test();
+        let think_spec = ModelLoadSpec {
+            model_id: "qwen4-35b-a3b".into(),
+            model_path: PathBuf::from("/models/qwen4.gguf"),
+            projector_path: None,
+            draft_model_path: None,
+            role: Role::Think,
+            context_tokens: 32_768,
+            kv_quant: KvQuant::Q8_0,
+            spec_mode: SpecMode::Disabled,
+            cpu_moe: false,
+            cpu_only: false,
+            moe_cache_bytes: Some(4 * 1_073_741_824),
+        };
+        configure_context_params(&mut cp_disabled_spec, &think_spec, true, false, true);
+        assert_eq!(
+            cp_disabled_spec.n_outputs_max_per_seq,
+            MAX_DECODE_OUTPUT_ROWS.min(17)
+        );
+        assert_eq!(cp_disabled_spec.moe_cache_size, 0);
+
+        let mut cp_moe_inactive = default_cparams_for_test();
+        let mut moe_spec = think_spec.clone();
+        moe_spec.cpu_moe = true;
+        configure_context_params(&mut cp_moe_inactive, &moe_spec, false, false, true);
+        assert_eq!(cp_moe_inactive.moe_cache_size, 0);
+
+        let mut cp_moe_active = default_cparams_for_test();
+        configure_context_params(&mut cp_moe_active, &moe_spec, true, false, true);
+        assert_eq!(cp_moe_active.moe_cache_size, 4 * 1_073_741_824);
+
+        let fake_buft = 0x1234usize as *mut c_void;
+        let overrides = build_cpu_moe_overrides(fake_buft);
+        assert_eq!(size_of::<LlamaModelTensorBuftOverride>(), 16);
+        assert_eq!(offset_of!(LlamaModelTensorBuftOverride, pattern), 0);
+        assert_eq!(offset_of!(LlamaModelTensorBuftOverride, buft), 8);
+        assert_eq!(
+            unsafe { CStr::from_ptr(overrides[0].pattern) },
+            c"\\.ffn_(up|down|gate|gate_up)_(ch|)exps"
+        );
+        assert_eq!(overrides[0].buft, fake_buft);
+        assert!(overrides[1].pattern.is_null());
+        assert!(overrides[1].buft.is_null());
+
+        let pattern_str = CPU_MOE_TENSOR_PATTERN.to_str().unwrap();
+        let (prefix, rest) = pattern_str.split_once('(').unwrap();
+        let (kinds_raw, rest) = rest.split_once(")_(").unwrap();
+        let (ch_raw, suffix) = rest.split_once(')').unwrap();
+        let literal_prefix = prefix.replace("\\.", ".");
+        let matches_pattern = |tensor_name: &str| {
+            kinds_raw.split('|').any(|kind| {
+                ch_raw.split('|').any(|ch| {
+                    let needle = format!("{literal_prefix}{kind}_{ch}{suffix}");
+                    tensor_name.contains(&needle)
+                })
+            })
+        };
+        for expected_match in [
+            "blk.0.ffn_up_exps.weight",
+            "blk.0.ffn_down_exps.weight",
+            "blk.0.ffn_gate_exps.weight",
+            "blk.0.ffn_gate_up_exps.weight",
+            "blk.0.ffn_up_chexps.weight",
+            "blk.0.ffn_gate_up_chexps.weight",
+        ] {
+            assert!(
+                matches_pattern(expected_match),
+                "pattern {pattern_str} must match {expected_match}"
+            );
+        }
+        for expected_miss in [
+            "blk.0.ffn_up.weight",
+            "blk.0.attn_q.weight",
+            "ffn_up_exps.weight",
+        ] {
+            assert!(
+                !matches_pattern(expected_miss),
+                "pattern {pattern_str} must not match {expected_miss}"
+            );
+        }
+
+        let gpu_budget = MemoryBudget {
+            gpu_bytes: 8 * 1_073_741_824,
+            host_ram_bytes: 16 * 1_073_741_824,
+            allow_direct_ssd_stream: true,
+        };
+        let (ngl_ok, ov_ok) =
+            resolve_model_offload(&moe_spec, &gpu_budget, true, || Some(fake_buft));
+        assert_eq!(ngl_ok, 99);
+        assert!(ov_ok.is_some());
+
+        let (ngl_missing, ov_missing) =
+            resolve_model_offload(&moe_spec, &gpu_budget, true, || None);
+        assert_eq!(ngl_missing, 0);
+        assert!(ov_missing.is_none());
+
+        let mut cpu_only_spec = moe_spec.clone();
+        cpu_only_spec.cpu_only = true;
+        cpu_only_spec.moe_cache_bytes = None;
+        let (ngl_cpu_only, ov_cpu_only) =
+            resolve_model_offload(&cpu_only_spec, &gpu_budget, true, || Some(fake_buft));
+        assert_eq!(ngl_cpu_only, 0);
+        assert!(ov_cpu_only.is_none());
+
+        let mut no_cache_moe = moe_spec;
+        no_cache_moe.moe_cache_bytes = None;
+        let (ngl_no_cache, ov_no_cache) =
+            resolve_model_offload(&no_cache_moe, &gpu_budget, true, || Some(fake_buft));
+        assert_eq!(ngl_no_cache, 99);
+        assert!(ov_no_cache.is_some());
+        let mut cp_no_cache = default_cparams_for_test();
+        configure_context_params(&mut cp_no_cache, &no_cache_moe, true, false, true);
+        assert_eq!(cp_no_cache.moe_cache_size, 0);
+    }
+
+    #[test]
+    fn truncate_embed_tokens_preserves_trailing_eog_and_handles_empty_slices() {
+        let is_eog = |t: i32| t == 2;
+        assert_eq!(truncate_embed_tokens(&[], 4, is_eog), Vec::<i32>::new());
+        assert_eq!(
+            truncate_embed_tokens(&[1, 10, 2], 4, is_eog),
+            vec![1, 10, 2]
+        );
+        assert_eq!(
+            truncate_embed_tokens(&[1, 10, 11, 12, 13, 2], 4, is_eog),
+            vec![1, 10, 11, 2]
+        );
+        assert_eq!(
+            truncate_embed_tokens(&[1, 10, 11, 12, 13, 14], 4, is_eog),
+            vec![1, 10, 11, 12]
+        );
+        assert_eq!(truncate_embed_tokens(&[1, 2], 1, is_eog), vec![1]);
+    }
+
+    #[test]
+    fn repeat_penalty_penalizes_recent_window_without_skewing_unmasked_confidence() {
+        let logits = [6.0f32, 5.0, -2.0, -2.5];
+        let base_sampling = SamplingParams {
+            temperature: 0.0,
+            repeat_penalty: 1.0,
+            repeat_last_n: 2,
+            ..Default::default()
+        };
+        let penalized_sampling = SamplingParams {
+            temperature: 0.0,
+            repeat_penalty: 2.0,
+            repeat_last_n: 2,
+            ..Default::default()
+        };
+        let mut rng_a = 1u64;
+        let baseline = LibLlamaExecutor::sample_logits(
+            &logits,
+            &base_sampling,
+            None,
+            &[0],
+            4,
+            true,
+            &mut rng_a,
+        );
+        let mut rng_b = 1u64;
+        let penalized = LibLlamaExecutor::sample_logits(
+            &logits,
+            &penalized_sampling,
+            None,
+            &[3, 99, 0],
+            4,
+            true,
+            &mut rng_b,
+        );
+        assert_eq!(baseline.token, 0);
+        assert_eq!(penalized.token, 1);
+        assert_eq!(penalized.top_logprobs, baseline.top_logprobs);
+        assert_eq!(penalized.top_logprobs[0].0, 0);
+
+        let mut rng_c = 1u64;
+        let outside_window = LibLlamaExecutor::sample_logits(
+            &logits,
+            &penalized_sampling,
+            None,
+            &[0, 3, 2],
+            4,
+            true,
+            &mut rng_c,
+        );
+        assert_eq!(outside_window.token, 0);
+
+        let neg_logits = [-2.0f32, -2.5];
+        let mut rng_d = 1u64;
+        let neg_penalized = LibLlamaExecutor::sample_logits(
+            &neg_logits,
+            &penalized_sampling,
+            None,
+            &[0],
+            0,
+            false,
+            &mut rng_d,
+        );
+        assert_eq!(neg_penalized.token, 1);
+
+        let mut rng_e = 1u64;
+        let disabled = LibLlamaExecutor::sample_logits(
+            &logits,
+            &SamplingParams {
+                temperature: 0.0,
+                repeat_penalty: 2.0,
+                repeat_last_n: 0,
+                ..Default::default()
+            },
+            None,
+            &[0],
+            0,
+            false,
+            &mut rng_e,
+        );
+        assert_eq!(disabled.token, 0);
+    }
+
+    #[test]
+    fn per_slot_seed_produces_reproducible_samples() {
+        let logits = [1.0f32, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let sampling = SamplingParams {
+            temperature: 1.0,
+            top_p: 1.0,
+            top_k: 0,
+            min_p: 0.0,
+            repeat_penalty: 1.0,
+            repeat_last_n: 64,
+            seed: Some(12_345),
+        };
+        let draw_seq = |seed: u64| -> Vec<i32> {
+            let mut rng = seed_to_rng_state(seed);
+            (0..16)
+                .map(|_| {
+                    LibLlamaExecutor::sample_logits(
+                        &logits,
+                        &sampling,
+                        None,
+                        &[],
+                        0,
+                        false,
+                        &mut rng,
+                    )
+                    .token
+                })
+                .collect()
+        };
+        let first = draw_seq(12_345);
+        let second = draw_seq(12_345);
+        let other = draw_seq(99_999);
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+    }
+
+    #[test]
+    fn truncate_target_and_draft_kv_preserves_target_when_draft_swa_fails() {
+        let mut cleared = false;
+        assert!(truncate_target_and_draft_kv(
+            true,
+            true,
+            || false,
+            || {
+                cleared = true;
+            }
+        ));
+        assert!(cleared);
+
+        let mut cleared_on_ok = false;
+        assert!(truncate_target_and_draft_kv(
+            true,
+            true,
+            || true,
+            || {
+                cleared_on_ok = true;
+            }
+        ));
+        assert!(!cleared_on_ok);
+
+        let mut cleared_on_tgt_fail = false;
+        assert!(!truncate_target_and_draft_kv(
+            false,
+            true,
+            || false,
+            || {
+                cleared_on_tgt_fail = true;
+            }
+        ));
+        assert!(!cleared_on_tgt_fail);
     }
 }

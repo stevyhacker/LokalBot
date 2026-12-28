@@ -352,7 +352,7 @@ pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
     use ReasoningLevel::*;
     let name = model.trim().to_ascii_lowercase();
     if has_explicit_effort_suffix(&name) || name.contains("orchestrator") {
-        return (ReasoningSupport::new(&[], None), true);
+        return (ReasoningSupport::unavailable(), true);
     }
     if name.is_empty() || name.contains("neon") || name.contains("hydrogen") {
         return (
@@ -363,7 +363,11 @@ pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
     (ReasoningSupport::new(&[Low, Medium, High], None), true)
 }
 
-fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Option<ReasoningLevel> {
+pub(crate) fn effort(
+    model: &str,
+    level: ReasoningLevel,
+    reasoning: TaskReasoning,
+) -> Option<ReasoningLevel> {
     let (support, thinks_by_default) = traits(model);
     if support.levels.is_empty() {
         return None;
@@ -375,6 +379,33 @@ fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Optio
         return support.clamp(ReasoningLevel::Off);
     }
     None
+}
+
+pub(crate) fn reasoning_allowance(
+    model: &str,
+    level: ReasoningLevel,
+    request: &ChatRequest,
+) -> u32 {
+    let (_, thinks_by_default) = traits(model);
+    if request.reasoning == TaskReasoning::Off {
+        if let Some(chosen) = effort(model, level, TaskReasoning::Off)
+            && chosen != ReasoningLevel::Off
+        {
+            return chosen.budget_tokens().unwrap_or(0);
+        }
+        return 0;
+    }
+    if let Some(chosen) = effort(model, level, request.reasoning) {
+        return chosen.budget_tokens().unwrap_or(0);
+    }
+    if !thinks_by_default {
+        return 0;
+    }
+    request
+        .max_tokens
+        .map(|a| a.max(1))
+        .unwrap_or(crate::think::DEFAULT_THINKING_BUDGET)
+        .min(crate::think::DEFAULT_THINKING_BUDGET)
 }
 
 pub fn arguments(model: &str, level: ReasoningLevel, request: &ChatRequest) -> Vec<String> {
@@ -533,7 +564,8 @@ pub(crate) fn failure(message: &str) -> anyhow::Error {
         || lowered.contains("not signed in")
         || lowered.contains("unauthenticated")
         || lowered.contains("login")
-        || lowered.contains("401")
+        || lowered.contains("log in")
+        || cli::contains_http_status(&lowered, 401)
     {
         return PlanError::AntigravitySignInRequired.into();
     }
@@ -543,27 +575,21 @@ pub(crate) fn failure(message: &str) -> anyhow::Error {
         || lowered.contains("limit reached")
         || lowered.contains("resource_exhausted")
         || lowered.contains("exhausted")
-        || lowered.contains("429")
+        || cli::contains_http_status(&lowered, 429)
     {
         return PlanError::AntigravityUsageLimitReached(message.chars().take(300).collect()).into();
     }
-    if lowered.contains("503")
-        || lowered.contains("502")
-        || lowered.contains("504")
-        || lowered.contains("500")
-        || lowered.contains("529")
-        || lowered.contains("overloaded")
-        || lowered.contains("temporarily unavailable")
-    {
-        let code = if lowered.contains("503") {
-            503
-        } else if lowered.contains("529") {
-            529
-        } else {
-            500
-        };
+    if let Some(code) = cli::matched_http_status(&lowered, &[503, 529, 502, 504, 500]) {
         return AiError::HttpStatus {
             code,
+            detail: message.chars().take(600).collect(),
+            retry_after: None,
+        }
+        .into();
+    }
+    if lowered.contains("overloaded") || lowered.contains("temporarily unavailable") {
+        return AiError::HttpStatus {
+            code: 503,
             detail: message.chars().take(600).collect(),
             retry_after: None,
         }
@@ -590,22 +616,17 @@ pub(crate) fn reply(output: &Output, wants_structured: bool) -> Result<Completio
             output.status,
             stderr.len()
         );
-        let lowered = stderr.to_ascii_lowercase();
-        if lowered.contains("authentication")
-            || lowered.contains("please sign in")
-            || lowered.contains("not signed in")
-            || lowered.contains("log in")
-        {
-            return Err(PlanError::AntigravitySignInRequired.into());
-        }
-        if lowered.contains("quota")
-            || lowered.contains("rate limit")
-            || lowered.contains("usage limit")
-        {
-            return Err(PlanError::AntigravityUsageLimitReached(
-                stderr.chars().take(300).collect(),
-            )
-            .into());
+        if !stderr.is_empty() {
+            let classified = failure(&stderr);
+            if classified.downcast_ref::<PlanError>().is_some() {
+                return Err(classified);
+            }
+            if classified
+                .downcast_ref::<AiError>()
+                .is_some_and(AiError::is_retryable)
+            {
+                return Err(classified);
+            }
         }
         return Err(PlanError::AntigravityFailed(format!(
             "Antigravity CLI exited without a result (status {}). Update agy and try again.",
@@ -942,6 +963,10 @@ gpt-oss-120b-medium   GPT-OSS 120B (Medium)\n";
             plan_error(&failure("Authentication failed. Please sign in.")),
             Some(&PlanError::AntigravitySignInRequired)
         );
+        assert_eq!(
+            plan_error(&failure("HTTP 401 Unauthorized")),
+            Some(&PlanError::AntigravitySignInRequired)
+        );
         assert!(matches!(
             plan_error(&failure("RESOURCE_EXHAUSTED: quota exceeded")),
             Some(PlanError::AntigravityUsageLimitReached(_))
@@ -952,5 +977,82 @@ gpt-oss-120b-medium   GPT-OSS 120B (Medium)\n";
                 .downcast_ref::<AiError>()
                 .is_some_and(AiError::is_retryable)
         );
+
+        for benign in [
+            "schema enum cannot exceed 500 values",
+            "request_id=40123 failed validation",
+            "batch of 429 items was rejected",
+        ] {
+            let err = failure(benign);
+            assert!(plan_error(&err).is_none(), "{benign}");
+            assert!(
+                matches!(err.downcast_ref::<AiError>(), Some(AiError::BadResponse(_))),
+                "{benign}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn reasoning_allowance_matches_model_and_level() {
+        let req = ChatRequest::new("s", "u").max_tokens(4_096);
+        assert_eq!(
+            reasoning_allowance("gemini-4-neon", ReasoningLevel::Automatic, &req),
+            4_096
+        );
+        assert_eq!(
+            reasoning_allowance("gemini-4-neon", ReasoningLevel::High, &req),
+            8_192
+        );
+        assert_eq!(
+            reasoning_allowance(
+                "gemini-4-neon",
+                ReasoningLevel::Automatic,
+                &req.clone().reasoning(TaskReasoning::Off)
+            ),
+            512
+        );
+        assert_eq!(
+            reasoning_allowance("gemini-4-neon-high", ReasoningLevel::Automatic, &req),
+            4_096
+        );
+    }
+
+    #[test]
+    fn missing_result_classifies_stderr_http_status_and_plan_errors() {
+        let missing = |stderr: &str| Output {
+            status: Some(1),
+            stdout: String::new(),
+            stderr_tail: stderr.to_string(),
+            cancelled: false,
+        };
+
+        let http_503 = reply(&missing("HTTP 503 Bad Gateway"), false).unwrap_err();
+        assert!(matches!(
+            http_503.downcast_ref::<AiError>(),
+            Some(AiError::HttpStatus { code: 503, .. })
+        ));
+        assert!(
+            http_503
+                .downcast_ref::<AiError>()
+                .is_some_and(AiError::is_retryable)
+        );
+
+        let sign_in = reply(&missing("HTTP 401 Unauthorized"), false).unwrap_err();
+        assert_eq!(
+            plan_error(&sign_in),
+            Some(&PlanError::AntigravitySignInRequired)
+        );
+
+        let quota = reply(&missing("Quota exhausted (429)"), false).unwrap_err();
+        assert!(matches!(
+            plan_error(&quota),
+            Some(PlanError::AntigravityUsageLimitReached(_))
+        ));
+
+        let generic = reply(&missing("unexpected internal panic"), false).unwrap_err();
+        assert!(matches!(
+            plan_error(&generic),
+            Some(PlanError::AntigravityFailed(_))
+        ));
     }
 }
