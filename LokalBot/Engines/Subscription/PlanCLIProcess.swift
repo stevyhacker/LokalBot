@@ -14,6 +14,7 @@ enum PlanCLIProcess {
         workingDirectory: URL? = nil,
         input: Data = Data(),
         timeout: Duration = .seconds(900),
+        postExitDrain: Duration = .milliseconds(500),
         programName: String,
         notInstalledError: @autoclosure () -> Error,
         failedError: (String) -> Error,
@@ -34,30 +35,45 @@ enum PlanCLIProcess {
         process.standardOutput = stdout
         process.standardError = stderr
         let collector = OutputCollector(onLine: onLine)
-        let finished = DispatchGroup()
-        finished.enter()
+        let processExited = BoundedSignal()
+        let stdoutEOF = BoundedSignal()
+        let stderrEOF = BoundedSignal()
+        let stopper = ProcessStopper(process)
         stdout.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
                 collector.finishStdout()
-                finished.leave()
+                stdoutEOF.signal()
             } else {
                 collector.appendStdout(data)
             }
         }
         stderr.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { collector.appendStderr(data) }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                stderrEOF.signal()
+            } else {
+                collector.appendStderr(data)
+            }
         }
-        finished.enter()
-        process.terminationHandler = { _ in finished.leave() }
+        defer {
+            process.terminationHandler = nil
+            stdout.fileHandleForReading.readabilityHandler = nil
+            stderr.fileHandleForReading.readabilityHandler = nil
+        }
+        process.terminationHandler = { [weak stopper] _ in
+            stopper?.markExited()
+            processExited.signal()
+        }
 
         let writer = stdin.fileHandleForWriting
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
             throw failedError("\(programName) couldn't start: \(error.localizedDescription)")
@@ -66,19 +82,31 @@ enum PlanCLIProcess {
             try? writer.write(contentsOf: input)
             try? writer.close()
         }
-        let stopper = ProcessStopper(process)
         let timeoutTask = Task {
             try? await Task.sleep(for: timeout)
             if !Task.isCancelled { stopper.stop(reason: "timed out") }
         }
         defer { timeoutTask.cancel() }
         await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                finished.notify(queue: .global()) { continuation.resume() }
-            }
+            await processExited.wait()
         } onCancel: {
             stopper.stop(reason: "cancelled")
         }
+        timeoutTask.cancel()
+        if !Task.isCancelled && stopper.reason == nil {
+            let drainMs = Self.drainMilliseconds(from: postExitDrain)
+            await withTaskCancellationHandler {
+                async let drainStdout: Void = stdoutEOF.wait(timeoutMilliseconds: drainMs)
+                async let drainStderr: Void = stderrEOF.wait(timeoutMilliseconds: drainMs)
+                _ = await (drainStdout, drainStderr)
+            } onCancel: {
+                stdoutEOF.signal()
+                stderrEOF.signal()
+            }
+        }
+        stdout.fileHandleForReading.readabilityHandler = nil
+        stderr.fileHandleForReading.readabilityHandler = nil
+        collector.finishStdout()
         if Task.isCancelled { throw CancellationError() }
         if stopper.reason == "timed out" {
             let seconds = timeout.components.seconds
@@ -87,6 +115,14 @@ enum PlanCLIProcess {
             throw failedError("\(programName) didn't finish within \(limit).")
         }
         return Output(status: process.terminationStatus, stdout: collector.stdout, stderrTail: collector.stderrTail)
+    }
+
+    private static func drainMilliseconds(from duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        let millis = seconds.multipliedReportingOverflow(by: 1_000)
+        if millis.overflow { return Int.max }
+        let total = millis.partialValue + attoseconds / 1_000_000_000_000_000
+        return Int(max(0, min(Int64(Int.max), total)))
     }
 
     static func withPrivateDirectory<T>(
@@ -184,6 +220,7 @@ enum PlanCLIProcess {
         private let process: Process
         private let lock = NSLock()
         private var stopReason: String?
+        private var exited = false
 
         init(_ process: Process) {
             self.process = process
@@ -191,9 +228,13 @@ enum PlanCLIProcess {
 
         var reason: String? { lock.withLock { stopReason } }
 
+        func markExited() {
+            lock.withLock { exited = true }
+        }
+
         func stop(reason: String) {
             let first: Bool = lock.withLock {
-                guard stopReason == nil else { return false }
+                guard stopReason == nil, !exited else { return false }
                 stopReason = reason
                 return true
             }
@@ -204,5 +245,144 @@ enum PlanCLIProcess {
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
         }
+    }
+
+    private final class BoundedSignal: @unchecked Sendable {
+        private let lock = NSLock()
+        private var signaled = false
+        private var resumed = false
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        func signal() {
+            let pending: CheckedContinuation<Void, Never>? = lock.withLock {
+                guard !signaled else { return nil }
+                signaled = true
+                guard !resumed, let cont = continuation else { return nil }
+                resumed = true
+                continuation = nil
+                return cont
+            }
+            pending?.resume()
+        }
+
+        func wait(timeoutMilliseconds: Int? = nil) async {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let ready: Bool = lock.withLock {
+                    if signaled {
+                        resumed = true
+                        return true
+                    }
+                    continuation = cont
+                    return false
+                }
+                if ready {
+                    cont.resume()
+                    return
+                }
+                guard let timeoutMilliseconds else { return }
+                let delay = DispatchTimeInterval.milliseconds(max(0, timeoutMilliseconds))
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                    let pending: CheckedContinuation<Void, Never>? = self.lock.withLock {
+                        guard !self.resumed, let stored = self.continuation else { return nil }
+                        self.resumed = true
+                        self.continuation = nil
+                        return stored
+                    }
+                    pending?.resume()
+                }
+            }
+        }
+    }
+
+    static func matchedHTTPStatus(_ lowered: String, codes: [Int]) -> Int? {
+        codes.first { containsHTTPStatus(lowered, code: $0) }
+    }
+
+    static func containsHTTPStatus(_ lowered: String, code: Int) -> Bool {
+        let reasons = [
+            "unauthorized",
+            "unauthenticated",
+            "too many requests",
+            "rate limit",
+            "internal server error",
+            "internal error",
+            "bad gateway",
+            "service unavailable",
+            "service temporarily unavailable",
+            "temporarily unavailable",
+            "gateway timeout",
+            "overloaded",
+            "server error",
+        ]
+        let keywords: Set<String> = [
+            "http", "status", "status_code", "statuscode", "code", "error", "err", "returned", "got",
+        ]
+        let needle = String(code)
+        if lowered.trimmingCharacters(in: .whitespacesAndNewlines) == needle {
+            return true
+        }
+        func isWordByte(_ byte: UInt8) -> Bool {
+            (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || byte == 0x5F
+        }
+        let utf8 = Array(lowered.utf8)
+        let needleBytes = Array(needle.utf8)
+        guard !needleBytes.isEmpty, utf8.count >= needleBytes.count else { return false }
+        var index = 0
+        while index + needleBytes.count <= utf8.count {
+            var matched = true
+            for offset in 0..<needleBytes.count where utf8[index + offset] != needleBytes[offset] {
+                matched = false
+                break
+            }
+            if !matched {
+                index += 1
+                continue
+            }
+            let start = index
+            let end = index + needleBytes.count
+            index = end
+            let before = start > 0 ? utf8[start - 1] : nil
+            let after = end < utf8.count ? utf8[end] : nil
+            if let before, isWordByte(before) { continue }
+            if let after, isWordByte(after) { continue }
+            if (before == 0x28 && after == 0x29) || (before == 0x5B && after == 0x5D) {
+                return true
+            }
+            let prefixString = String(decoding: utf8[0..<start], as: UTF8.self)
+            let restString = String(decoding: utf8[end..<utf8.count], as: UTF8.self)
+            let linePrefix = prefixString.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+            if linePrefix.trimmingCharacters(in: .whitespaces).isEmpty
+                && (restString.isEmpty
+                    || restString.hasPrefix(":")
+                    || restString.hasPrefix(" - ")
+                    || restString.hasPrefix(" — ")) {
+                return true
+            }
+            if restString.hasPrefix(" ") || restString.hasPrefix("\t") {
+                let afterWS = String(restString.drop(while: { $0 == " " || $0 == "\t" || $0 == ":" || $0 == "-" }))
+                if reasons.contains(where: { afterWS.hasPrefix($0) }) {
+                    return true
+                }
+            }
+            let trimmedPrefix = String(prefixString.reversed()
+                .drop(while: { $0 == " " || $0 == "\t" || $0 == ":" || $0 == "=" || $0 == "(" || $0 == "[" })
+                .reversed())
+            let tokenChars = trimmedPrefix.reversed().prefix(while: {
+                $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "/" || $0 == ".")
+            })
+            let keyword = String(tokenChars.reversed())
+            let priorEnd = trimmedPrefix.index(trimmedPrefix.endIndex, offsetBy: -keyword.count)
+            let priorTrimmed = trimmedPrefix[..<priorEnd].trimmingCharacters(in: .whitespaces)
+            let priorToken = String(priorTrimmed.reversed().prefix(while: {
+                $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_")
+            }).reversed())
+            if priorToken != "exit", keywords.contains(keyword) || keyword.hasPrefix("http/") {
+                return true
+            }
+        }
+        return false
     }
 }

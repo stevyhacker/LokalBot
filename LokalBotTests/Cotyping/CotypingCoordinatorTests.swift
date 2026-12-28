@@ -7,8 +7,13 @@ private final class ScriptedCotypingEngine: CotypingCompleting {
     var result: Result<String, Error> = .success("")
     var suppression: CotypingSuppressionReason?
     private(set) var requests: [CotypingRequest] = []
+    private(set) var prewarmRequests: [CotypingRequest] = []
     private(set) var warmRequests = 0
     var beforeReturning: (() -> Void)?
+
+    func prewarm(for request: CotypingRequest) async throws {
+        prewarmRequests.append(request)
+    }
 
     func warmAfterPause() async {
         warmRequests += 1
@@ -32,6 +37,7 @@ private actor DiscardingCotypingStatsPersistence: CotypingStatsPersisting {
 
 private final class CotypingSettingsBox {
     var value: AppSettings
+    var focusReads = 0
 
     init(_ value: AppSettings) {
         self.value = value
@@ -134,6 +140,106 @@ final class CotypingCoordinatorTests: XCTestCase {
 
         XCTAssertFalse(coordinator.isRunning)
         XCTAssertEqual(coordinator.state, .disabled("Cotyping is off."))
+    }
+
+    func testTurningLearningOrAutocompleteOffDropsLearnedTermsAndKeepsTheExamples() {
+        defer { CotypingAXHelper.configureAppReadPolicy(CotypingAppReadPolicy()) }
+        settings.cotypingEnabled = true
+        settings.cotypingUseLocalLearning = true
+        let field = CotypingField(appName: "TextEdit", bundleID: "com.apple.TextEdit", processID: 0,
+            role: "AXTextArea", precedingText: "renewal contract review", trailingText: "", selectionLength: 0,
+            caretRect: .zero, isSecure: false, caretIsExact: true, learningScopeKey: "document-a")
+        for turnOff in [\AppSettings.cotypingUseLocalLearning, \AppSettings.cotypingEnabled] {
+            let box = CotypingSettingsBox(settings)
+            let coordinator = makeCoordinator(settingsBox: box)
+            let store = coordinator.learningStore
+            store.recordCompletedSuggestion(field: field, acceptedText: "the usual next step")
+            XCTAssertEqual(store.examples(for: field, limit: 1), ["the usual next step"])
+            XCTAssertEqual(store.learned.map(\.hasReadText), [true])
+
+            box.value[keyPath: turnOff] = false
+            XCTAssertTrue(AppState.cotypingLifecycleChanged(from: settings, to: box.value))
+            coordinator.applySettings()
+            coordinator.stop()
+
+            XCTAssertEqual(store.learned.map(\.hasReadText), [false])
+            XCTAssertEqual(store.exampleCount, 1)
+        }
+    }
+
+    private func learnedField() -> CotypingField {
+        CotypingField(appName: "TextEdit", bundleID: "com.apple.TextEdit", processID: 42, role: "AXTextArea",
+                      precedingText: "renewal contract review ", trailingText: "", selectionLength: 0,
+                      caretRect: .zero, isSecure: false, caretIsExact: true, learningScopeKey: "document-a")
+    }
+
+    private func coordinatorThatStopsLearning(
+        duringFocusRead read: Int, _ box: CotypingSettingsBox
+    ) -> CotypingCoordinator {
+        let store = CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init())
+        store.recordCompletedSuggestion(field: learnedField(), acceptedText: "the usual next step")
+        XCTAssertEqual(store.examples(for: learnedField(), limit: 1), ["the usual next step"])
+        let focus = CotypingFocus(appName: "TextEdit", bundleID: "com.apple.TextEdit",
+                                  capability: .supported, field: learnedField())
+        let turnOff: @MainActor @Sendable () -> Void = {
+            box.focusReads += 1
+            guard box.focusReads == read else { return }
+            box.value.cotypingUseLocalLearning = false
+            store.dropRankingTerms()
+        }
+        let executor = CotypingAXSnapshotExecutor(deadlineMilliseconds: 30_000) { _ in
+            DispatchQueue.main.sync { MainActor.assumeIsolated(turnOff) }
+            return focus
+        }
+        let coordinator = CotypingCoordinator(
+            engine: engine, settingsProvider: { box.value }, learningStore: store,
+            isLowPowerModeProvider: { false }, selfBundleID: "me.dotenv.LokalBot.tests",
+            focusTracker: CotypingFocusTracker(snapshotExecutor: executor), stats: stats)
+        coordinator.isRunning = true
+        coordinator.state = .idle
+        return coordinator
+    }
+
+    private func learningSettings() -> CotypingSettingsBox {
+        settings.cotypingEnabled = true
+        settings.cotypingUseLocalLearning = true
+        settings.cotypingUseClipboard = false
+        settings.cotypingAutocorrect = false
+        return CotypingSettingsBox(settings)
+    }
+
+    func testGenerationThatOutlivesLearningDoesNotReadExamplesAgain() async throws {
+        let box = learningSettings()
+        let coordinator = coordinatorThatStopsLearning(duringFocusRead: 2, box)
+        engine.beforeReturning = { coordinator.isRunning = false }
+        coordinator.forceActivate()
+        await coordinator.generationTask?.value
+        XCTAssertEqual(box.focusReads, 2, "the second read is the one generation waits for")
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(coordinator.learningStore.learned.map(\.hasReadText), [false])
+    }
+
+    func testFocusPrewarmThatOutlivesLearningDoesNotReadExamplesAgain() async throws {
+        let coordinator = coordinatorThatStopsLearning(duringFocusRead: 1, learningSettings())
+        coordinator.scheduleFocusPrewarm(for: CotypingFocus(
+            appName: "TextEdit", bundleID: "com.apple.TextEdit", capability: .supported, field: learnedField()))
+        await coordinator.focusPrewarmTask?.value
+        XCTAssertEqual(engine.prewarmRequests.count, 1)
+        XCTAssertEqual(coordinator.learningStore.learned.map(\.hasReadText), [false])
+    }
+
+    func testTopUpThatOutlivesLearningOrAutocompleteDoesNotReadExamplesAgain() async {
+        for turnOff in [\AppSettings.cotypingUseLocalLearning, \AppSettings.cotypingEnabled] {
+            let box = learningSettings()
+            let captured = box.value
+            let coordinator = makeCoordinator(settingsBox: box)
+            coordinator.learningStore.recordCompletedSuggestion(field: learnedField(), acceptedText: "the usual next step")
+            box.value[keyPath: turnOff] = false
+            _ = await coordinator.suggestionExtension(
+                for: CotypingSession(field: learnedField(), fullText: "of the numbers"), settings: captured)
+            XCTAssertEqual(coordinator.learningStore.learned.map(\.hasReadText), [false])
+        }
+        XCTAssertEqual(engine.requests.count, 2)
     }
 
     func testStopWithoutReasonReturnsToIdle() {
@@ -859,5 +965,216 @@ final class CotypingCoordinatorTests: XCTestCase {
         lowPower = false
         coordinator.lowPowerModeChanged()
         XCTAssertEqual(coordinator.state, .idle)
+    }
+
+    func testSelectionSynonymsRespectPrivacyRecordingAndUseRawPrompt() async throws {
+        settings.cotypingEnabled = true
+        settings.cotypingSelectionSynonyms = true
+        settings.cotypingExcludedApps = "SecretApp"
+        settings.cotypingExcludedDomains = "bank.example.com"
+        engine.result = .success(" rapid\n2. swift\n3. quick")
+
+        func selectionFocus(
+            appName: String = "Safari",
+            bundleID: String = "com.apple.Safari",
+            host: String? = "docs.example.com",
+            isPrivateWindow: Bool = false
+        ) -> CotypingFocus {
+            let snapshot = CotypingSelectionSnapshot(
+                appName: appName,
+                bundleID: bundleID,
+                processID: 42,
+                role: "AXTextArea",
+                focusIdentityKey: "field-1",
+                selectedText: "fast",
+                precedingText: "This was very ",
+                trailingText: " today.",
+                selectionRect: CGRect(x: 10, y: 10, width: 40, height: 18),
+                inputFrameRect: CGRect(x: 0, y: 0, width: 400, height: 200),
+                fieldStyle: nil,
+                caretIsExact: true)
+            return CotypingFocus(
+                appName: appName,
+                bundleID: bundleID,
+                capability: .blocked("Text selected."),
+                field: nil,
+                focusIdentityKey: "field-1",
+                host: host,
+                isPrivateWindow: isPrivateWindow,
+                selection: snapshot)
+        }
+
+        var recording = true
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isMeetingRecordingActive: { recording },
+            isLowPowerModeProvider: { false },
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            stats: stats)
+        coordinator.isRunning = true
+        defer { coordinator.stop() }
+
+        coordinator.requestSynonymsNow(for: selectionFocus(), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled(CotypingMeetingPause.reason))
+        XCTAssertTrue(engine.requests.isEmpty)
+
+        recording = false
+        coordinator.requestSynonymsNow(for: selectionFocus(isPrivateWindow: true), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Disabled in private browser windows."))
+
+        coordinator.requestSynonymsNow(for: selectionFocus(host: "app.bank.example.com"), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Disabled on app.bank.example.com."))
+
+        coordinator.requestSynonymsNow(for: selectionFocus(host: nil), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Cannot verify this browser site — Cotyping paused."))
+
+        coordinator.requestSynonymsNow(
+            for: selectionFocus(appName: "SecretApp", bundleID: "com.example.secret", host: nil),
+            forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Disabled in SecretApp."))
+
+        settings.cotypingSelectionSynonyms = false
+        coordinator.requestSynonymsNow(for: selectionFocus(), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Selection synonyms are off."))
+        XCTAssertTrue(engine.requests.isEmpty)
+
+        settings.cotypingSelectionSynonyms = true
+        coordinator.requestSynonymsNow(for: selectionFocus(), forceActivated: true)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while engine.requests.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(engine.requests.first?.isRawPrompt, true)
+    }
+
+    func testAutomaticSynonymsRespectIntegratedTerminalAndCodeBufferRestrictions() {
+        settings.cotypingEnabled = true
+        settings.cotypingSelectionSynonyms = true
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isLowPowerModeProvider: { false },
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            stats: stats)
+
+        func editorFocus(isIntegratedTerminal: Bool, isCodeBuffer: Bool) -> CotypingFocus {
+            let snapshot = CotypingSelectionSnapshot(
+                appName: "Visual Studio Code",
+                bundleID: "com.microsoft.VSCode",
+                processID: 42,
+                role: "AXTextArea",
+                focusIdentityKey: "code-field",
+                selectedText: "fast",
+                precedingText: "This was very ",
+                trailingText: " today.",
+                selectionRect: CGRect(x: 10, y: 10, width: 40, height: 18),
+                inputFrameRect: CGRect(x: 0, y: 0, width: 400, height: 200),
+                fieldStyle: nil,
+                caretIsExact: true,
+                isIntegratedTerminal: isIntegratedTerminal,
+                isCodeBuffer: isCodeBuffer)
+            return CotypingFocus(
+                appName: "Visual Studio Code",
+                bundleID: "com.microsoft.VSCode",
+                capability: .blocked("Text selected."),
+                field: nil,
+                focusIdentityKey: "code-field",
+                selection: snapshot)
+        }
+
+        let terminalFocus = editorFocus(isIntegratedTerminal: true, isCodeBuffer: false)
+        XCTAssertEqual(
+            coordinator.synonymsDisabledReason(for: terminalFocus, settings: settings, forceActivated: false),
+            "Not available in the integrated terminal.")
+        XCTAssertNil(
+            coordinator.synonymsDisabledReason(for: terminalFocus, settings: settings, forceActivated: true))
+
+        let codeFocus = editorFocus(isIntegratedTerminal: false, isCodeBuffer: true)
+        XCTAssertEqual(
+            coordinator.synonymsDisabledReason(for: codeFocus, settings: settings, forceActivated: false),
+            "Code editor completions are off for Visual Studio Code.")
+        XCTAssertNil(
+            coordinator.synonymsDisabledReason(for: codeFocus, settings: settings, forceActivated: true))
+    }
+
+    func testBrowserDwellSynonymValidationDoesNotSelfCancelWhenHostResolves() async throws {
+        settings.cotypingEnabled = true
+        settings.cotypingSelectionSynonyms = true
+        settings.cotypingSelectionSynonymsDelayMs = 200
+        settings.cotypingExcludedDomains = "bank.example.com"
+        engine.result = .success(" rapid\n2. swift")
+
+        let snapshot = CotypingSelectionSnapshot(
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            processID: 42,
+            role: "AXTextArea",
+            focusIdentityKey: "safari-field",
+            selectedText: "fast",
+            precedingText: "This was very ",
+            trailingText: " today.",
+            selectionRect: CGRect(x: 10, y: 10, width: 40, height: 18),
+            inputFrameRect: CGRect(x: 0, y: 0, width: 400, height: 200),
+            fieldStyle: nil,
+            caretIsExact: true)
+        let withoutHost = CotypingFocus(
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            capability: .blocked("Text selected."),
+            field: nil,
+            focusIdentityKey: "safari-field",
+            host: nil,
+            selection: snapshot)
+        let allowedHost = CotypingFocus(
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            capability: .blocked("Text selected."),
+            field: nil,
+            focusIdentityKey: "safari-field",
+            host: "docs.example.com",
+            selection: snapshot)
+
+        let executor = CotypingAXSnapshotExecutor(deadlineMilliseconds: 1_000) { options in
+            options.contains(.url) ? allowedHost : withoutHost
+        }
+        let tracker = CotypingFocusTracker(snapshotExecutor: executor)
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isLowPowerModeProvider: { false },
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            focusTracker: tracker,
+            stats: stats)
+        tracker.onChange = { [weak coordinator] focus in
+            coordinator?.handleFocusChange(focus)
+        }
+        coordinator.isRunning = true
+        defer { coordinator.stop() }
+
+        _ = await tracker.refreshNow(includeURL: false)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while engine.requests.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(engine.requests.first?.isRawPrompt, true)
+        XCTAssertNil(tracker.focus.host)
+    }
+
+    func testSynonymParseCandidatesStripsCompleteAndDanglingThinkingBlocks() {
+        XCTAssertEqual(
+            CotypingSynonyms.parseCandidates(from: "<think>reasoning</think>rapid\n2. swift", original: "fast"),
+            ["rapid", "swift"])
+        XCTAssertEqual(
+            CotypingSynonyms.parseCandidates(from: "<think>first</think>rapid\n<think>second</think>2. swift", original: "fast"),
+            ["rapid", "swift"])
+        XCTAssertEqual(
+            CotypingSynonyms.parseCandidates(from: "<think>unterminated reasoning\n2. leaked", original: "fast"),
+            [])
     }
 }

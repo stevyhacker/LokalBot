@@ -1,4 +1,5 @@
 mod answers;
+pub(crate) mod resume;
 mod session;
 pub(crate) mod store;
 mod uploads;
@@ -73,6 +74,7 @@ pub struct UploadOutcome {
 pub trait ServerDelegate: Send + Sync {
     fn approve_pairing(&self, device_name: String, platform: String) -> bool;
     fn apply_op(&self, op_json: String) -> OpOutcome;
+    fn accepts_questions(&self) -> bool;
     fn ask(&self, request_json: String, sink: Arc<AskSink>);
     fn devices_changed(&self);
     fn accepts_recordings(&self) -> bool;
@@ -305,6 +307,10 @@ impl SyncServer {
         *self.inner.offer.lock() = None;
     }
 
+    pub fn clear_answers(&self) {
+        self.inner.answers.clear_all();
+    }
+
     pub fn paired_devices(&self) -> Result<Vec<PairedDevice>> {
         self.inner.store.lock().devices()
     }
@@ -447,6 +453,7 @@ impl ServerInner {
         if let Some(stop) = stop {
             stop.store(true, Ordering::SeqCst);
         }
+        self.answers.clear_all();
         for thread in threads {
             let _ = thread.join();
         }

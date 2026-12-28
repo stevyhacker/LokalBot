@@ -25,7 +25,7 @@ final class AgentSessionTabs: ObservableObject {
         var saved: AgentSavedSession?
         @MainActor var title: String { record.title ?? controller.sessionTitle ?? saved?.title ?? "New task" }
         @MainActor var isUntouched: Bool {
-            controller.status(hasSavedConversation: saved != nil) == .notStarted && record.title == nil
+            controller.isUntouched(hasSavedConversation: saved != nil) && record.title == nil
                 && controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && controller.attachments.isEmpty
         }
@@ -395,6 +395,12 @@ final class AgentSessionTabs: ObservableObject {
     func remoteApprovalsDidChange() {
         for controller in tabs.map(\.controller) {
             Task { await controller.remoteApprovalsDidChange() }
+        }
+    }
+
+    func openRouterDataPolicyDidChange() {
+        for controller in tabs.map(\.controller) {
+            controller.openRouterDataPolicyDidChange()
         }
     }
 

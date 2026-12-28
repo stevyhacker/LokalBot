@@ -49,7 +49,9 @@ final class AgentSessionController: ObservableObject {
     }
 
     @Published private(set) var state: SessionState = .idle
-    @Published private(set) var items: [AgentTranscriptItem] = []
+    @Published private(set) var items: [AgentTranscriptItem] = [] {
+        didSet { lastTurnChangedFileCount = nil }
+    }
     @Published private(set) var recoveryAction: RecoveryAction?
     @Published private(set) var sessionTitle: String?
     @Published private(set) var activeSessionFile: URL?
@@ -57,7 +59,9 @@ final class AgentSessionController: ObservableObject {
         didSet { policy.modelRunsOnThisMac = modelContext?.destination == .onDevice }
     }
     @Published private(set) var reasoningSupport: ReasoningSupport?
-    @Published var workspace: URL
+    @Published var workspace: URL {
+        didSet { lastTurnChangedFileCount = nil }
+    }
     @Published var draft = ""
     @Published var attachments: [AgentAttachment] = []
     @Published private(set) var sourceAttachments: [AgentAttachment] = []
@@ -81,12 +85,26 @@ final class AgentSessionController: ObservableObject {
     var hasLiveRuntime: Bool { state == .starting || state == .ready || state == .running }
     @Published private(set) var wasStopped = false
     private var writeTargetExisted: [String: Bool] = [:]
+    private var lastTurnChangedFileCount: Int?
+    private(set) var changedFileCountPasses = 0
 
     func status(hasSavedConversation: Bool = false) -> AgentTaskStatus {
-        let changed = state == .ready && pendingApprovals.isEmpty ? changedFiles(in: lastTurnItems).count : 0
+        let changed = state == .ready && pendingApprovals.isEmpty ? changedFileCount() : 0
         return .resolve(state: state, pendingApprovals: pendingApprovals.count, hasTurnError: turnError != nil,
                         wasStopped: wasStopped, items: items, hasSavedConversation: hasSavedConversation,
                         changedFiles: changed)
+    }
+
+    func isUntouched(hasSavedConversation: Bool) -> Bool {
+        items.isEmpty && status(hasSavedConversation: hasSavedConversation) == .notStarted
+    }
+
+    private func changedFileCount() -> Int {
+        if let lastTurnChangedFileCount { return lastTurnChangedFileCount }
+        changedFileCountPasses += 1
+        let count = changedFiles(in: lastTurnItems).count
+        lastTurnChangedFileCount = count
+        return count
     }
 
     var taskStatus: String { status().title { $0 } ?? "Saved" }
@@ -157,6 +175,7 @@ final class AgentSessionController: ObservableObject {
     private let reasoningLevelFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("lokalbot-agent-reasoning-\(UUID().uuidString).json")
     private var writtenReasoningLevel: ThinkReasoningLevel?
+    private var writtenOpenRouterDataCollection: String?
 
     init(settings: @escaping () -> AppSettings,
          storage: StorageManager,
@@ -241,6 +260,7 @@ final class AgentSessionController: ObservableObject {
             guard generation == lifecycleGeneration else { return }
             reasoningSupport = support
             writtenReasoningLevel = nil
+            writtenOpenRouterDataCollection = nil
             writeReasoningLevel()
             let endpoint = try await resolveEndpoint(settings: configuration)
             guard generation == lifecycleGeneration else {
@@ -340,6 +360,7 @@ final class AgentSessionController: ObservableObject {
         releaseModelConnection()
         try? FileManager.default.removeItem(at: reasoningLevelFile)
         writtenReasoningLevel = nil
+        writtenOpenRouterDataCollection = nil
         reasoningSupport = nil
         state = .idle
     }
@@ -427,12 +448,9 @@ final class AgentSessionController: ObservableObject {
     func send(prompt: String, attachments sources: [AgentAttachment] = [], steer: Bool = false) async -> Bool {
         guard let client, !isSending, !isStopping, state == .ready || state == .running else { return false }
         let generation = lifecycleGeneration
-        let wasRunning = state == .running
         let pending = AgentQueuedPrompt(text: prompt, attachments: sources)
-        let wirePrompt: String
         do {
             try requireApprovedDestination()
-            wirePrompt = try contextResolver.prompt(prompt, attachments: sources)
         } catch {
             composerError = error.localizedDescription
             return false
@@ -450,6 +468,16 @@ final class AgentSessionController: ObservableObject {
             return false
         }
         guard generation == lifecycleGeneration else { return false }
+        let wasRunning = state == .running
+        let wirePrompt: String
+        do {
+            try requireApprovedDestination()
+            wirePrompt = try contextResolver.prompt(prompt, attachments: sources)
+        } catch {
+            if !wasRunning { releaseModelBetweenTurns() }
+            composerError = error.localizedDescription
+            return false
+        }
         lastSubmittedPrompt = pending
         composerError = nil
         turnError = nil
@@ -473,10 +501,8 @@ final class AgentSessionController: ObservableObject {
             if !response.success {
                 failedPrompt = pending
                 queueIsPaused = true
-                if !wasRunning {
-                    state = .ready
-                    releaseModelBetweenTurns()
-                }
+                if !wasRunning { state = .ready }
+                if state == .ready { releaseModelBetweenTurns() }
                 composerError = response.error ?? "The agent rejected this message. Review it before retrying."
                 folder.appendNotice(composerError!, isError: true)
                 publish()
@@ -795,8 +821,12 @@ final class AgentSessionController: ObservableObject {
         let generation = lifecycleGeneration
         let broker = broker
         let wait = Task {
-            try await broker.lease(.mainLLM, model: builtInModel, priority: .interactive,
-                                   purpose: "agent session")
+            try await broker.lease(
+                .mainLLM,
+                model: builtInModel,
+                requiresToolCalling: true,
+                priority: .interactive,
+                purpose: "agent session")
         }
         modelWaits.insert(wait)
         let lease: InferenceLease
@@ -838,18 +868,30 @@ final class AgentSessionController: ObservableObject {
         writeReasoningLevel()
     }
 
+    func openRouterDataPolicyDidChange() {
+        guard hasLiveRuntime else { return }
+        writeReasoningLevel()
+    }
+
     private func writeReasoningLevel() {
-        guard let reasoningSupport else { return }
-        let level = reasoningSupport.clamp(settings().effectiveAgentReasoningLevel) ?? .automatic
-        guard level != writtenReasoningLevel else { return }
+        let configuration = settings()
+        let policy = configuration.openRouterDataPolicy.providerDataCollectionValue
+        let level = reasoningSupport?.clamp(configuration.effectiveAgentReasoningLevel) ?? .automatic
+        guard reasoningSupport != nil || writtenOpenRouterDataCollection != policy else { return }
+        guard level != writtenReasoningLevel || policy != writtenOpenRouterDataCollection else { return }
+        var payload: [String: Any] = [
+            "level": level.rawValue,
+            "openRouterDataCollection": policy,
+        ]
+        if let reasoningSupport {
+            payload["defaultOff"] = reasoningSupport.defaultLevel == .off
+            payload["effortTemplate"] = reasoningSupport.templateTakesEffort
+        }
         do {
-            let data = try JSONSerialization.data(withJSONObject: [
-                "level": level.rawValue,
-                "defaultOff": reasoningSupport.defaultLevel == .off,
-                "effortTemplate": reasoningSupport.templateTakesEffort,
-            ])
+            let data = try JSONSerialization.data(withJSONObject: payload)
             try data.write(to: reasoningLevelFile, options: .atomic)
             writtenReasoningLevel = level
+            writtenOpenRouterDataCollection = policy
         } catch {
             lokalbotLog("agent reasoning level write failed: \(error.localizedDescription)")
         }

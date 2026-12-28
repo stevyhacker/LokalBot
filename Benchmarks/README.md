@@ -52,7 +52,7 @@ These alternatives were measured against what the app uses and did not replace i
 
 ## Contribute Hardware Benchmarks (M1 / M2 / M3 / Windows / Linux)
 
-Nearly every number above ran on one Apple M4 Max (48 GB). Verified measurements on 8 GB / 16 GB / 24 GB Apple Silicon Macs (M1, M2, M3, M4 base) and Windows or Linux desktops (Vulkan, CUDA, or CPU) are the highest-value community contribution right now. Accepted hardware rows feed the [Local Desktop AI Leaderboard](https://www.lokalbot.com/benchmarks) and calibrate the [Local AI Hardware & RAM Calculator](https://www.lokalbot.com/hardware). Check open [GitHub Issues](https://github.com/stevyhacker/LokalBot/issues) for active hardware benchmark bounties (`$50` per verified M1 / M2 / M3 / Windows / Linux hardware profile when listed).
+Nearly every number above ran on one Apple M4 Max (48 GB). Verified measurements on 8 GB / 16 GB / 24 GB Apple Silicon Macs (M1, M2, M3, M4 base) and Windows or Linux desktops (Vulkan, CUDA, or CPU) are the highest-value community contribution right now. Accepted hardware rows feed the [Local Desktop AI Leaderboard](https://www.lokalbot.com/benchmarks) and calibrate the [Local AI Hardware & RAM Calculator](https://www.lokalbot.com/hardware).
 
 ### Target hardware profiles
 
@@ -112,4 +112,4 @@ llama-bench \
    - Exact model filename and SHA-256 (`shasum -a 256` or `Get-FileHash`)
    - Exact `llama.cpp` build / LokalBot commit SHA and backend (`Metal`, `Vulkan`, `CUDA`, or `CPU`)
    - Whether the machine was on AC power and ambient/thermal notes if relevant
-3. Open a pull request against `master` using [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) and link the matching hardware bounty issue if applicable. Do not edit existing M4 Max baseline numbers; add your machine as a separate report file so every row remains reproducible.
+3. Open a pull request against `master` using [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) and link the related hardware benchmark issue if applicable. Do not edit existing M4 Max baseline numbers; add your machine as a separate report file so every row remains reproducible.

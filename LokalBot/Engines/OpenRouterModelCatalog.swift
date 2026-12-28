@@ -15,7 +15,8 @@ actor OpenRouterModelCatalog {
     private let defaults: UserDefaults
     private let now: @Sendable () -> Date
     private var fetched: [String: (tokens: Int, at: Date)] = [:]
-    private var contextAttempted: [String: Date] = [:]
+    private var contextFailedAt: [String: Date] = [:]
+    private var contextLookups: [String: Task<Int?, Never>] = [:]
     private var reasoningByModel: [String: ReasoningSupport] = [:]
     private var reasoningFetchedAt: Date?
     private var reasoningAttemptedAt: Date?
@@ -28,11 +29,20 @@ actor OpenRouterModelCatalog {
         self.now = now
     }
 
+    static func cacheKey(origin: String, baseURL: URL, model: String) -> String {
+        var path = baseURL.path
+        while path.count > 1, path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return "\(origin)\(path)|\(model.lowercased())"
+    }
+
     func contextTokens(model: String, baseURL: URL, approvedOrigins: [String]) async -> Int? {
         guard ChatCompletionDialect.inferred(from: baseURL) == .openRouter,
               (try? InferenceEndpointPolicy.validate(baseURL, approvedOrigins: approvedOrigins)) != nil,
+              let origin = InferenceEndpointPolicy.origin(for: baseURL),
               let url = Self.endpointsURL(baseURL: baseURL, model: model) else { return nil }
-        let key = model.lowercased()
+        let key = Self.cacheKey(origin: origin, baseURL: baseURL, model: model)
         let current = now()
         if let cached = fetched[key], current.timeIntervalSince(cached.at) < Self.refreshInterval {
             return cached.tokens
@@ -43,25 +53,34 @@ actor OpenRouterModelCatalog {
             fetched[key] = (persistedTokens, Date(timeIntervalSince1970: persistedAt))
             return persistedTokens
         }
-        if let last = contextAttempted[key], current.timeIntervalSince(last) < Self.contextRetryInterval {
+        if let existing = contextLookups[key] {
+            return await existing.value
+        }
+        if let lastFailure = contextFailedAt[key], current.timeIntervalSince(lastFailure) < Self.contextRetryInterval {
             return fetched[key]?.tokens ?? stored()[key]
         }
-        contextAttempted[key] = current
-        var request = URLRequest(url: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let (data, response) = try? await fetch(request),
-           (response as? HTTPURLResponse)?.statusCode == 200,
-           let tokens = Self.smallestWindow(inEndpoints: data) {
-            fetched[key] = (tokens, current)
-            var stored = stored()
-            stored[key] = tokens
-            defaults.set(stored, forKey: Self.defaultsKey)
-            var timestamps = storedTimestamps()
-            timestamps[key] = current.timeIntervalSince1970
-            defaults.set(timestamps, forKey: Self.timestampsKey)
-            return tokens
+        let lookup = Task<Int?, Never> {
+            defer { contextLookups[key] = nil }
+            var request = URLRequest(url: url)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let (data, response) = try? await fetch(request),
+               (response as? HTTPURLResponse)?.statusCode == 200,
+               let tokens = Self.smallestWindow(inEndpoints: data) {
+                contextFailedAt[key] = nil
+                fetched[key] = (tokens, current)
+                var stored = stored()
+                stored[key] = tokens
+                defaults.set(stored, forKey: Self.defaultsKey)
+                var timestamps = storedTimestamps()
+                timestamps[key] = current.timeIntervalSince1970
+                defaults.set(timestamps, forKey: Self.timestampsKey)
+                return tokens
+            }
+            contextFailedAt[key] = current
+            return fetched[key]?.tokens ?? stored()[key]
         }
-        return fetched[key]?.tokens ?? stored()[key]
+        contextLookups[key] = lookup
+        return await lookup.value
     }
 
     private func storedTimestamps() -> [String: Double] {

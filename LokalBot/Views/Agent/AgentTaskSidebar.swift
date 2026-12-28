@@ -17,6 +17,9 @@ struct AgentTaskSidebar: View {
     }
 
     var body: some View {
+        let tasks = filtered
+        let sections = self.sections(of: tasks)
+        let tasksByID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         VStack(spacing: 0) {
             header
             if showArchived {
@@ -41,7 +44,7 @@ struct AgentTaskSidebar: View {
                             .selectionDisabled(true)
                             .listRowSeparator(.hidden)
                             .accessibilityAddTraits(.isHeader)
-                        ForEach(section.ids.compactMap { id in filtered.first { $0.id == id } }) { task in
+                        ForEach(section.ids.compactMap { tasksByID[$0] }) { task in
                             row(task, in: section)
                         }
                     }
@@ -51,7 +54,7 @@ struct AgentTaskSidebar: View {
             .tint(Brand.tealFill)
             .accessibilityIdentifier("agent.tasks")
             .overlay {
-                if filtered.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
+                if tasks.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
             }
             Divider()
             footer
@@ -124,9 +127,9 @@ struct AgentTaskSidebar: View {
         }
     }
 
-    private var sections: [AgentTaskListSection] {
+    private func sections(of tasks: [AgentSessionTabs.Tab]) -> [AgentTaskListSection] {
         AgentTaskListSection.make(
-            filtered.map { .init(id: $0.id, modifiedAt: $0.record.modifiedAt, isPinned: $0.record.isPinned) },
+            tasks.map { .init(id: $0.id, modifiedAt: $0.record.modifiedAt, isPinned: $0.record.isPinned) },
             now: Date(), calendar: .current)
     }
 

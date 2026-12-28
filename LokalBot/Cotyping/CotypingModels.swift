@@ -56,6 +56,8 @@ struct CotypingSelectionSnapshot: Equatable, Sendable {
     let inputFrameRect: CGRect?
     let fieldStyle: CotypingFieldStyle?
     let caretIsExact: Bool
+    var isIntegratedTerminal: Bool = false
+    var isCodeBuffer: Bool = false
 }
 
 struct CotypingFocus: Equatable, Sendable {
@@ -124,6 +126,8 @@ struct CotypingRequest: Sendable, Equatable {
     var currentWordOnly: Bool = false
 
     var useSmartQuotes: Bool = false
+
+    var isRawPrompt: Bool = false
 
     var logitBoosts: [CotypingLogitBoost] = []
 

@@ -44,6 +44,7 @@ pub struct Dictation {
     media_cleanup: Mutex<Option<std::thread::JoinHandle<()>>>,
     recent: Arc<Recent>,
     session: Arc<AtomicU64>,
+    active_cancel: Arc<Mutex<Arc<AtomicBool>>>,
     notice: Arc<Mutex<Option<String>>>,
     commands: Sender<Command>,
 }
@@ -331,9 +332,18 @@ impl Dictation {
             media_cleanup: Mutex::new(None),
             recent,
             session: Arc::new(AtomicU64::new(0)),
+            active_cancel: Arc::new(Mutex::new(Arc::new(AtomicBool::new(false)))),
             notice: Arc::new(Mutex::new(None)),
             commands,
         }
+    }
+
+    fn next_cancel(&self) -> Arc<AtomicBool> {
+        let mut slot = self.active_cancel.lock();
+        slot.store(true, Ordering::SeqCst);
+        let next = Arc::new(AtomicBool::new(false));
+        *slot = next.clone();
+        next
     }
 
     pub fn handle(&self, command: DictationCommand) {
@@ -533,6 +543,7 @@ impl Dictation {
 
     fn cancel(&self) {
         self.session.fetch_add(1, Ordering::SeqCst);
+        self.active_cancel.lock().store(true, Ordering::SeqCst);
         let previous = std::mem::replace(&mut *self.state.lock(), State::Idle);
         match previous {
             State::Listening(listening) => {
@@ -613,6 +624,7 @@ impl Dictation {
         self.shared
             .emit(EngineEvent::Dictation(DictationUpdate::Transcribing));
         let session = self.session.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = self.next_cancel();
         let runner = self.runner();
         std::thread::spawn(move || {
             let pressed = press
@@ -634,6 +646,7 @@ impl Dictation {
                     rehearsal,
                 },
                 session,
+                cancel,
             );
         });
     }
@@ -668,8 +681,9 @@ impl Dictation {
         self.shared
             .emit(EngineEvent::Dictation(DictationUpdate::Transcribing));
         let session = self.session.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = self.next_cancel();
         let runner = self.runner();
-        std::thread::spawn(move || runner.run(*job, session));
+        std::thread::spawn(move || runner.run(*job, session, cancel));
     }
 
     fn runner(&self) -> Runner {
@@ -723,7 +737,7 @@ impl Runner {
         self.sessions.load(Ordering::SeqCst) == session
     }
 
-    fn run(self, job: Job, session: u64) {
+    fn run(self, job: Job, session: u64, cancel: Arc<AtomicBool>) {
         let working = StillWorking(self.shared.clone());
         if let Err(err) = self.prepare_model(&job.settings, session) {
             if !self.is_current(session) {
@@ -745,10 +759,14 @@ impl Runner {
         }
         self.shared
             .emit(EngineEvent::Dictation(DictationUpdate::Transcribing));
-        let result = process(&self.shared, &job, &self.recent, &|| {
+        let result = process(&self.shared, &job, &self.recent, &cancel, &|| {
             self.is_current(session)
         });
         drop(working);
+        self.finish_run(session, result);
+    }
+
+    fn finish_run(&self, session: u64, result: Result<(DictationUpdate, Option<ReadBack>)>) {
         if !self.is_current(session) {
             return;
         }
@@ -758,9 +776,12 @@ impl Runner {
                 if matches!(
                     err.downcast_ref::<DictationError>(),
                     Some(DictationError::Cancelled)
+                ) || matches!(
+                    err.downcast_ref::<lokalbot_speech::SpeechError>(),
+                    Some(lokalbot_speech::SpeechError::Cancelled)
                 ) =>
             {
-                return;
+                (DictationUpdate::Cancelled, None)
             }
             Err(err) => (
                 DictationUpdate::Failed {
@@ -772,7 +793,7 @@ impl Runner {
         *self.state.lock() = State::Idle;
         self.shared.emit(EngineEvent::Dictation(update));
         if let Some(read_back) = read_back {
-            read_back.run(&self, session);
+            read_back.run(self, session);
         }
     }
 
@@ -836,6 +857,9 @@ fn run_preview(
     stop: &AtomicBool,
     preview_state: &Mutex<LivePreview>,
 ) {
+    if lokalbot_speech::models::is_remote(&shared.settings().transcription_model) {
+        return;
+    }
     let stopped = || stop.load(Ordering::Relaxed) || sessions.load(Ordering::SeqCst) != session;
     let wait = |duration: Duration| {
         let until = Instant::now() + duration;
@@ -853,6 +877,12 @@ fn run_preview(
     let mut previewed = 0.0_f64;
     loop {
         let settings = shared.settings();
+        if lokalbot_speech::models::is_remote(&settings.transcription_model) {
+            if let Some(text) = &mut preview_state.lock().text {
+                text.clear();
+            }
+            return;
+        }
         if !settings.dictation_show_overlay || !settings.dictation_live_preview {
             if let Some(text) = &mut preview_state.lock().text {
                 text.clear();
@@ -901,7 +931,12 @@ fn run_preview(
         let heard = shared
             .speech
             .with(shared, &settings.transcription_model, |t| {
-                t.transcribe_dictation_with_prompt(&samples, language.as_deref(), Some(&prompt))
+                t.transcribe_dictation_with_prompt_cancellable(
+                    &samples,
+                    language.as_deref(),
+                    Some(&prompt),
+                    stop,
+                )
             });
         if stopped() {
             return;
@@ -949,6 +984,7 @@ fn process(
     shared: &Arc<Shared>,
     job: &Job,
     recent: &Recent,
+    cancel: &AtomicBool,
     is_current: &dyn Fn() -> bool,
 ) -> Result<(DictationUpdate, Option<ReadBack>)> {
     let settings = &job.settings;
@@ -1004,10 +1040,11 @@ fn process(
         .speech
         .with(shared, &settings.transcription_model, |t| {
             asr_name = t.display_name().to_string();
-            t.transcribe_dictation_with_prompt_outcome(
+            t.transcribe_dictation_with_prompt_outcome_cancellable(
                 &job.samples,
                 language.as_deref(),
                 Some(&prompt),
+                cancel,
             )
         })?;
     let seeded = prompt != base_prompt && transcription.used_prompt;
@@ -1032,10 +1069,11 @@ fn process(
             let clean = shared
                 .speech
                 .with(shared, &settings.transcription_model, |t| {
-                    t.transcribe_dictation_with_prompt(
+                    t.transcribe_dictation_with_prompt_cancellable(
                         &job.samples,
                         language.as_deref(),
                         Some(&base_prompt),
+                        cancel,
                     )
                 })?;
             if !is_current() {
@@ -1595,7 +1633,9 @@ mod tests {
         let session = dictation.session.load(Ordering::SeqCst);
         dictation.session.fetch_add(1, Ordering::SeqCst);
 
-        dictation.runner().run(job, session);
+        dictation
+            .runner()
+            .run(job, session, Arc::new(AtomicBool::new(false)));
 
         assert!(!shared.dictation_working.load(Ordering::Relaxed));
     }
@@ -2282,5 +2322,69 @@ mod tests {
         front.app_id = "keepassxc".into();
         front.app_name = "KeePassXC".into();
         assert!(StartedIn::of(&front).password_manager);
+    }
+
+    #[test]
+    fn live_preview_returns_immediately_for_remote_transcription() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let settings = Settings {
+            transcription_model: lokalbot_core::remote_transcription::MODEL_ID.into(),
+            dictation_live_preview: true,
+            dictation_show_overlay: true,
+            ..Default::default()
+        };
+        let shared = Shared::for_tests(library, settings, |_| {});
+        let state = Mutex::new(State::Idle);
+        let sessions = AtomicU64::new(1);
+        let stop = AtomicBool::new(false);
+        let preview = Mutex::new(LivePreview {
+            text: Some(String::new()),
+            sensitive: false,
+        });
+        let started = Instant::now();
+        run_preview(&state, &shared, &sessions, 1, &stop, &preview);
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn remote_cancellation_while_session_is_current_resets_state_to_idle_and_emits_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let shared = Shared::for_tests(library, Settings::default(), move |event| {
+            sink.lock().push(event);
+        });
+        let models = Models::new(shared.clone());
+        let state = Arc::new(Mutex::new(State::Working));
+        let sessions = Arc::new(AtomicU64::new(7));
+        let runner = Runner {
+            shared,
+            models,
+            state: state.clone(),
+            sessions: sessions.clone(),
+            recent: Arc::new(Recent {
+                path: dir.path().join("recent.bin"),
+                history: Mutex::new(DictationHistory::default()),
+                files: Mutex::new(()),
+            }),
+            notice: Arc::new(Mutex::new(None)),
+        };
+
+        runner.finish_run(6, Err(lokalbot_speech::SpeechError::Cancelled.into()));
+        assert!(matches!(*state.lock(), State::Working));
+        assert!(events.lock().is_empty());
+
+        runner.finish_run(7, Err(lokalbot_speech::SpeechError::Cancelled.into()));
+        assert!(matches!(*state.lock(), State::Idle));
+        assert!(
+            events
+                .lock()
+                .iter()
+                .any(|e| matches!(e, EngineEvent::Dictation(DictationUpdate::Cancelled)))
+        );
     }
 }

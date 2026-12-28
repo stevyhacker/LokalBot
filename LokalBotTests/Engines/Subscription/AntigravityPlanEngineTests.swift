@@ -292,4 +292,64 @@ final class AntigravityPlanEngineTests: XCTestCase {
             .init(slug: "gpt-oss-120b-medium", displayName: "GPT-OSS 120B (Medium)", effortLevels: []),
         ])
     }
+
+    func testReasoningAllowanceKeepsTruncatedReplyAndAnchoredErrorClassification() async throws {
+        XCTAssertEqual(
+            AntigravityPlanEngine(model: "gemini-4-neon").reasoningAllowance(for: .init(maxTokens: 4_096)),
+            4_096)
+        XCTAssertEqual(
+            AntigravityPlanEngine(model: "gemini-4-neon", reasoningLevel: .high)
+                .reasoningAllowance(for: .init(maxTokens: 4_096)),
+            8_192)
+
+        let runner = FakeRunner { _ in
+            Self.resultEvent(["response": "Partial visible", "finished_reason": "max_tokens"])
+        }
+        let kept = try await AntigravityPlanEngine(model: "gemini-4-neon", runner: runner)
+            .generate(system: "s", prompt: "p", context: [], options: .init(keepsTruncatedReply: true))
+        XCTAssertEqual(kept, "Partial visible")
+
+        XCTAssertEqual(
+            AntigravityPlanEngine.failure(message: "HTTP 401 Unauthorized") as? AntigravityPlanError,
+            .signInRequired)
+        for benign in [
+            "schema enum cannot exceed 500 values",
+            "request_id=40123 failed validation",
+            "batch of 429 items was rejected",
+        ] {
+            let err = AntigravityPlanEngine.failure(message: benign)
+            guard case TextEngineError.badResponse = err else {
+                return XCTFail("expected badResponse for '\(benign)', got \(err)")
+            }
+        }
+    }
+
+    func testMissingResultRoutesStderrThroughSharedClassifier() {
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "HTTP 503 Bad Gateway"),
+            wantsStructured: false)) { error in
+            guard case TextEngineError.httpStatus(503, _, _) = error else {
+                return XCTFail("expected retryable HTTP 503, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "HTTP 401 Unauthorized"),
+            wantsStructured: false)) { error in
+            XCTAssertEqual(error as? AntigravityPlanError, .signInRequired)
+        }
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "Quota exhausted (429)"),
+            wantsStructured: false)) { error in
+            guard case AntigravityPlanError.usageLimitReached = error else {
+                return XCTFail("expected usageLimitReached, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "unexpected internal panic"),
+            wantsStructured: false)) { error in
+            guard case AntigravityPlanError.failed = error else {
+                return XCTFail("expected generic AntigravityPlanError.failed, got \(error)")
+            }
+        }
+    }
 }

@@ -693,4 +693,17 @@ final class ChatGPTPlanTests: XCTestCase {
         let count = await log.requests.count
         XCTAssertEqual(count, 0)
     }
+
+    func testReasoningAllowanceAndKeepsTruncatedReply() async throws {
+        XCTAssertEqual(engine(model: "gpt-5.2").reasoningAllowance(for: .init(maxTokens: 4_096)), 4_096)
+        XCTAssertEqual(engine(model: "gpt-4.1").reasoningAllowance(for: .init(maxTokens: 4_096)), 0)
+
+        let stream = Self.sse([
+            ["type": "response.output_text.delta", "delta": "Partial visible"],
+            ["type": "response.incomplete", "response": ["incomplete_details": ["reason": "max_output_tokens"]]],
+        ])
+        let kept = try await engine(transport: { request in (stream, Self.response(request, 200)) })
+            .generate(system: "", prompt: "p", context: [], options: .init(keepsTruncatedReply: true))
+        XCTAssertEqual(kept, "Partial visible")
+    }
 }

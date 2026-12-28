@@ -4,8 +4,10 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { homedir, tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import lokalbotExtension, {
-  applyReasoningLevel, applyResponsesReasoningLevel, environmentSection, inferenceFetchForOrigin, providerAPI,
-  readReasoningPreference, retryRejectedReasoning,
+  applyOpenRouterDataPolicy, applyReasoningLevel, applyRequestOverrides, applyResponsesReasoningLevel,
+  environmentSection, inferenceFetchForOrigin, isPlainLokalBotCLICommand, openRouterDataCollection,
+  parseRequestOverrides, providerAPI, readOpenRouterDataCollection, readReasoningPreference,
+  retryRejectedReasoning,
 } from "../lokalbot-extension/index";
 
 const runtime = process.env.LOKALBOT_PINNED_RUNTIME_ROOT;
@@ -1065,4 +1067,236 @@ test.skipIf(windows)("sensitive links to outside files keep their requested name
       join(library, "notes.txt"),
     ]);
   });
+});
+
+test("OpenAI GPT-6 reasoning models receive reasoning_effort", () => {
+  const base = { model: "gpt-6.1-sol", max_completion_tokens: 2_000 };
+  expect(applyReasoningLevel(base, "high", "openai", "gpt-6.1-sol").reasoning_effort).toBe("high");
+  expect(applyReasoningLevel(base, "off", "openai", "gpt-6").reasoning_effort).toBe("none");
+});
+
+test("OpenRouter data collection defaults to deny, merges into provider, and follows live sidecar changes", async () => {
+  expect(openRouterDataCollection(undefined)).toBe("deny");
+  expect(openRouterDataCollection("")).toBe("deny");
+  expect(openRouterDataCollection("privateOnly")).toBe("deny");
+  expect(openRouterDataCollection("allow")).toBe("allow");
+
+  const merged = applyOpenRouterDataPolicy(
+    { model: "z-ai/glm-5.3", provider: { order: ["DeepInfra"] } },
+    "openrouter",
+    "deny",
+  );
+  expect(merged.provider).toEqual({ order: ["DeepInfra"], data_collection: "deny" });
+  expect(applyOpenRouterDataPolicy({ model: "m" }, "openai", "deny").provider).toBeUndefined();
+
+  const root = await mkdtemp(join(tmpdir(), "lokalbot-openrouter-policy-"));
+  const sidecar = join(root, "level.json");
+  const bodies: any[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      bodies.push(await request.json());
+      const chunk = (delta: object, finish: string | null) =>
+        `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "fixture",
+          choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+      return new Response(chunk({ role: "assistant", content: "ok" }, null) + chunk({}, "stop") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  try {
+    expect(readOpenRouterDataCollection(undefined, "allow")).toBe("allow");
+    expect(readOpenRouterDataCollection("", "allow")).toBe("allow");
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
+    await writeFile(sidecar, JSON.stringify({ level: "automatic" }));
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
+    await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "deny" }));
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
+    await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "bogus" }));
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
+    await writeFile(sidecar, "not-json");
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
+    await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "allow" }));
+    expect(readOpenRouterDataCollection(sidecar, "deny")).toBe("allow");
+
+    const baseUrl = `http://127.0.0.1:${server.port}/v1`;
+    for (const policyEnv of [{}, { LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION: "allow" }]) {
+      await withExtensionFixture(async ({ provider }) => {
+        const model = { ...provider.models[0], provider: "lokalbot", api: provider.api,
+          baseUrl, maxTokens: 128, name: "Fixture", reasoning: false };
+        const stream = provider.streamSimple(model, {
+          messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+        }, { apiKey: "synthetic-token", maxRetries: 0, timeoutMs: 2_000 });
+        for await (const _ of stream) {}
+      }, baseUrl, { LOKALBOT_LLM_REASONING_DIALECT: "openrouter", ...policyEnv });
+    }
+    expect(bodies[0].provider).toEqual({ data_collection: "deny" });
+    expect(bodies[1].provider).toEqual({ data_collection: "allow" });
+
+    bodies.length = 0;
+    await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "allow" }));
+    await withExtensionFixture(async ({ provider }) => {
+      const model = { ...provider.models[0], provider: "lokalbot", api: provider.api,
+        baseUrl, maxTokens: 128, name: "Fixture", reasoning: false };
+      const ask = async () => {
+        const stream = provider.streamSimple(model, {
+          messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+        }, { apiKey: "synthetic-token", maxRetries: 0, timeoutMs: 2_000 });
+        for await (const _ of stream) {}
+      };
+      await ask();
+      await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "deny" }));
+      await ask();
+      await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "allow" }));
+      await ask();
+      await rm(sidecar);
+      await ask();
+    }, baseUrl, {
+      LOKALBOT_LLM_REASONING_DIALECT: "openrouter",
+      LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION: "allow",
+      LOKALBOT_LLM_REASONING_FILE: sidecar,
+    });
+    expect(bodies.map((body) => body.provider)).toEqual([
+      { data_collection: "allow" },
+      { data_collection: "deny" },
+      { data_collection: "allow" },
+      { data_collection: "deny" },
+    ]);
+  } finally {
+    server.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("OpenRouter reasoning retry re-reads live data policy before retrying", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lokalbot-openrouter-retry-"));
+  const sidecar = join(root, "level.json");
+  const bodies: any[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      const body = await request.json();
+      bodies.push(body);
+      if (bodies.length === 1) {
+        await writeFile(sidecar, JSON.stringify({ level: "high", openRouterDataCollection: "deny" }));
+        return new Response("reasoning field not supported", { status: 400 });
+      }
+      const chunk = (delta: object, finish: string | null) =>
+        `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "fixture",
+          choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+      return new Response(chunk({ role: "assistant", content: "ok" }, null) + chunk({}, "stop") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  try {
+    await writeFile(sidecar, JSON.stringify({ level: "high", openRouterDataCollection: "allow" }));
+    const baseUrl = `http://127.0.0.1:${server.port}/v1`;
+    await withExtensionFixture(async ({ provider }) => {
+      const model = { ...provider.models[0], provider: "lokalbot", api: provider.api,
+        baseUrl, maxTokens: 128, name: "Fixture", reasoning: false };
+      const stream = provider.streamSimple(model, {
+        messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+      }, { apiKey: "synthetic-token", maxRetries: 0, timeoutMs: 2_000 });
+      for await (const _ of stream) {}
+    }, baseUrl, {
+      LOKALBOT_LLM_REASONING_DIALECT: "openrouter",
+      LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION: "allow",
+      LOKALBOT_LLM_REASONING_FILE: sidecar,
+    });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].reasoning).toEqual({ effort: "high" });
+    expect(bodies[0].provider).toEqual({ data_collection: "allow" });
+    expect(bodies[1].reasoning).toBeUndefined();
+    expect(bodies[1].provider).toEqual({ data_collection: "deny" });
+  } finally {
+    server.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("catalog request overrides apply only to llama-server payloads", async () => {
+  expect(parseRequestOverrides(undefined)).toEqual({});
+  expect(parseRequestOverrides("not json")).toEqual({});
+  expect(parseRequestOverrides('["bad"]')).toEqual({});
+  expect(parseRequestOverrides('{"min_p":0,"top_k":20,"bad":"x","__proto__":1}')).toEqual({
+    min_p: 0,
+    top_k: 20,
+  });
+  expect(applyRequestOverrides({ model: "qwen4" }, "llama-server", { min_p: 0, top_k: 20 }))
+    .toEqual({ model: "qwen4", min_p: 0, top_k: 20 });
+  expect(applyRequestOverrides({ model: "gpt-6" }, "openai", { min_p: 0, top_k: 20 }))
+    .toEqual({ model: "gpt-6" });
+
+  const bodies: any[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      bodies.push(await request.json());
+      const chunk = (delta: object, finish: string | null) =>
+        `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "fixture",
+          choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+      return new Response(chunk({ role: "assistant", content: "ok" }, null) + chunk({}, "stop") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.port}/v1`;
+    await withExtensionFixture(async ({ provider }) => {
+      const model = { ...provider.models[0], provider: "lokalbot", api: provider.api,
+        baseUrl, maxTokens: 128, name: "Fixture", reasoning: false };
+      const stream = provider.streamSimple(model, {
+        messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+      }, { apiKey: "synthetic-token", maxRetries: 0, timeoutMs: 2_000 });
+      for await (const _ of stream) {}
+    }, baseUrl, {
+      LOKALBOT_LLM_REASONING_DIALECT: "llama-server",
+      LOKALBOT_LLM_REQUEST_OVERRIDES: '{"min_p":0,"top_k":20}',
+    });
+    expect(bodies[0].min_p).toBe(0);
+    expect(bodies[0].top_k).toBe(20);
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("piped and Unicode lokalbot-cli lookups match plain CLI policy and receive capability", async () => {
+  for (const allowed of [
+    "lokalbot-cli brief",
+    "lokalbot-cli search \"design review\" --limit 5",
+    "lokalbot-cli search \"café\"",
+    "lokalbot-cli search \"cafe\u0301\" --limit 5",
+    "lokalbot-cli search \"München\" 2>&1 | head -20",
+    "lokalbot-cli search \"日本語\"",
+    "lokalbot-cli get latest --include transcript 2>&1 | head -120",
+    "lokalbot-cli list | tail -n 20",
+    "lokalbot-cli list 2>&1 | tail -5",
+  ]) {
+    expect(isPlainLokalBotCLICommand(allowed)).toBe(true);
+  }
+  for (const rejected of [
+    "",
+    undefined,
+    42,
+    "lokalbot-cli list 2>&1 | head -5 | sh",
+    "lokalbot-cli list > notes.md",
+    "lokalbot-cli brief; rm notes.md",
+    "lokalbot-cli search \"café\"; id",
+    "lokalbot-cli search \"café\" | sh",
+    "lokalbot-cli search \"café\" && id",
+    "lokalbot-cli search \"café\"\nid",
+    "lokalbot-cli search \"`id`\"",
+    "lokalbot-cli list | head",
+    "lokalbot-cli search $(whoami)",
+    "ls -la",
+  ]) {
+    expect(isPlainLokalBotCLICommand(rejected)).toBe(false);
+  }
+
+  await withExtensionFixture(async ({ call }) => {
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBeUndefined();
+    await call("bash", { command: "lokalbot-cli get latest --include transcript 2>&1 | head -120" });
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBe("cap-id.cap-secret");
+    await call("bash", { command: "lokalbot-cli search \"café\"" });
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBe("cap-id.cap-secret");
+    await call("powershell", { command: "lokalbot-cli list | tail -n 20" });
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBe("cap-id.cap-secret");
+    await call("bash", { command: "lokalbot-cli list | sh" });
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBeUndefined();
+  }, undefined, { LOKALBOT_AGENT_CAPABILITY: "cap-id.cap-secret" });
 });

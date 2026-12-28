@@ -207,10 +207,11 @@ its products on `macos-26` with 26.4.1 and runs them on `macos-15` with Xcode
 `Scripts/ci/test-products.py` accepts that toolchain difference for UI products
 only), and is not a merge or release gate. Update
 explicit versions and runners together after hosted validation. The Build gate compiles the production app and its unit-test
-target. The UI workflow builds its separate host once, then runs its phases on two
-macOS runners in parallel: the critical group, functional-1 and Reduce Motion on
-one, and functional-2, the visual matrix and the background flows on the other,
-covering all 78 captures. A shared inventory and aggregate result verification prevent missing
+target. The UI workflow builds its separate host once and balances the tests
+across four macOS runners. The first also runs the critical group and Reduce
+Motion. The second runs the background flows. Weekly runs and dispatches with
+`include_visual` split the 78 captures by window size across runners 2–4.
+A shared inventory and aggregate result verification prevent missing
 or duplicate tests. Filtered manual UI
 dispatches remain focused checks and do not constitute the full release gate.
 Test products are shared only within the same workflow run and exact SHA,
@@ -257,8 +258,8 @@ refuses a commit that changes only `DOCS_ONLY` paths, because Build and CI helpe
 never run on one.
 
 Build and unit execution are separate jobs in `build.yml`, sharing one compile.
-The UI aggregate checks smoke, Reduce Motion, both functional shards, the
-background shard, all three visual sizes and every capture. Filtered or legacy-comparison runs cannot replace
+The UI aggregate checks smoke, Reduce Motion, all four functional shards and
+the background shard. Visual runs also check all three sizes and every capture. Filtered or legacy-comparison runs cannot replace
 the complete UI gate. All UI execution remains on hosted runners.
 
 On a tag push, Release requires the candidate to be the current `master` tip, or

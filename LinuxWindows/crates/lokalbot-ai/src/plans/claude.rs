@@ -746,7 +746,7 @@ pub(crate) fn traits_for(model: &str, entry: Option<&ModelEntry>) -> (ReasoningS
             );
         }
         if entry.supports_thinking_off == Some(true) {
-            return (ReasoningSupport::new(&[], None), false);
+            return (ReasoningSupport::unavailable(), false);
         }
         if !entry.resolved_model.is_empty() {
             return (
@@ -775,7 +775,11 @@ pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
     traits_for(model, entry.as_ref())
 }
 
-fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Option<ReasoningLevel> {
+pub(crate) fn effort(
+    model: &str,
+    level: ReasoningLevel,
+    reasoning: TaskReasoning,
+) -> Option<ReasoningLevel> {
     let (support, thinks_by_default) = traits(model);
     if let Some(level) = support.request_level(level, reasoning) {
         return Some(level);
@@ -784,6 +788,33 @@ fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Optio
         return support.clamp(ReasoningLevel::Off);
     }
     None
+}
+
+pub(crate) fn reasoning_allowance(
+    model: &str,
+    level: ReasoningLevel,
+    request: &ChatRequest,
+) -> u32 {
+    let (_, thinks_by_default) = traits(model);
+    if !thinks_by_default {
+        return 0;
+    }
+    if request.reasoning == TaskReasoning::Off {
+        if let Some(chosen) = effort(model, level, TaskReasoning::Off)
+            && chosen != ReasoningLevel::Off
+        {
+            return chosen.budget_tokens().unwrap_or(0);
+        }
+        return 0;
+    }
+    if let Some(chosen) = effort(model, level, request.reasoning) {
+        return chosen.budget_tokens().unwrap_or(0);
+    }
+    request
+        .max_tokens
+        .map(|a| a.max(1))
+        .unwrap_or(crate::think::DEFAULT_THINKING_BUDGET)
+        .min(crate::think::DEFAULT_THINKING_BUDGET)
 }
 
 pub fn arguments(
@@ -948,10 +979,15 @@ pub(crate) fn failure(message: &str, api_status: Option<u64>) -> anyhow::Error {
     {
         return PlanError::ClaudeUsageLimitReached(message.chars().take(300).collect()).into();
     }
-    if let Some(status) = api_status.filter(|s| *s >= 500 || *s == 408) {
+    if let Some(status) = api_status.filter(|s| (400..=599).contains(s)) {
+        let detail = if message.is_empty() {
+            "the request failed".to_string()
+        } else {
+            message.chars().take(600).collect()
+        };
         return AiError::HttpStatus {
             code: status as u16,
-            detail: message.chars().take(600).collect(),
+            detail,
             retry_after: None,
         }
         .into();
