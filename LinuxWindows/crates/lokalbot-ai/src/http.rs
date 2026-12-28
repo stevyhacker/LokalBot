@@ -290,7 +290,7 @@ fn parse_http_date(value: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         .map(|dt| dt.with_timezone(&Utc))
 }
 
-fn retry_after(value: &str) -> Option<Duration> {
+pub(crate) fn retry_after(value: &str) -> Option<Duration> {
     retry_after_at(value, Utc::now())
 }
 
