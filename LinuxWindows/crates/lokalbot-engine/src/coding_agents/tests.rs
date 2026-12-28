@@ -329,6 +329,39 @@ fn only_settled_work_is_stored_and_additions_dont_touch_a_digest() {
 }
 
 #[test]
+fn a_removal_is_reported_when_a_later_write_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let at = whole_second_now();
+    let session = claude_session(&home, "session-1");
+    write_lines(&session, &[claude_user(at, "u1", "Do the work")]);
+    let library = library(dir.path());
+    let ingestor = Ingestor::default();
+    let now = at + Duration::minutes(11);
+    ingestor.refresh_from(&library, &home, chosen, None, now);
+    assert_eq!(library.coding_agent_bursts(at, now).unwrap().len(), 1);
+
+    fs::remove_file(&session).unwrap();
+    write_lines(
+        &claude_session(&home, "session-2"),
+        &[claude_user(at, "u2", "Other work")],
+    );
+    library
+        .with_db(|db| {
+            db.execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON coding_agent_bursts \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let changed = ingestor.refresh_from(&library, &home, chosen, None, now);
+    assert!(ingestor.last_error().is_some());
+    assert!(library.coding_agent_bursts(at, now).unwrap().is_empty());
+    assert!(changed.contains(&local_day(at)));
+}
+
+#[test]
 fn a_removed_session_withdraws_but_an_unreadable_one_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");

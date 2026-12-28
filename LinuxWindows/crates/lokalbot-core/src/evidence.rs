@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -215,6 +215,9 @@ fn meeting_change<T>(
         }
         mutation()
     })();
+    if change == EvidenceChange::Removal {
+        record_removal(root);
+    }
     notify(root, &dates);
     result
 }
@@ -259,6 +262,9 @@ pub fn with_screen_mutation<T>(
         }
         mutation()
     })();
+    if change == EvidenceChange::Removal {
+        record_removal(root);
+    }
     notify(root, dates);
     result
 }
@@ -339,6 +345,17 @@ pub fn journal_is_generated(journal: &Path) -> bool {
         (1..=2).contains(&meta["version"].as_i64().unwrap_or(0))
             && meta["journalDigest"].as_str() == Some(digest.as_str())
     })
+}
+
+static REMOVALS: parking_lot::Mutex<BTreeMap<PathBuf, u64>> =
+    parking_lot::Mutex::new(BTreeMap::new());
+
+pub fn removals(root: &Path) -> u64 {
+    REMOVALS.lock().get(root).copied().unwrap_or(0)
+}
+
+pub fn record_removal(root: &Path) {
+    *REMOVALS.lock().entry(root.to_path_buf()).or_default() += 1;
 }
 
 type Observer = Box<dyn Fn(&Path, &[DateTime<Utc>]) + Send + Sync>;
@@ -747,5 +764,35 @@ mod tests {
         assert_eq!(read_state(dir.path()), Some(EvidenceState::default()));
         fs::write(dir.path().join(PENDING_FILE), "[]").unwrap();
         assert!(read_state(dir.path()).is_none());
+    }
+
+    #[test]
+    fn only_deletions_count_as_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = crate::Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let count = || removals(library.paths().root());
+        with_screen_mutation(dir.path(), &[Utc::now()], EvidenceChange::Revision, || {
+            Ok(())
+        })
+        .unwrap();
+        library
+            .append_activity("Firefox", "Atlas", Utc::now(), Utc::now())
+            .unwrap();
+        assert_eq!(count(), 0);
+
+        with_screen_mutation(
+            dir.path(),
+            &[Utc::now()],
+            EvidenceChange::Removal,
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(count(), 1);
+        library.unsave_moment(1).unwrap();
+        assert_eq!(count(), 2);
+        DreamStore::new(dir.path()).clear_all().unwrap();
+        assert_eq!(count(), 3);
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert_eq!(removals(elsewhere.path()), 0);
     }
 }
