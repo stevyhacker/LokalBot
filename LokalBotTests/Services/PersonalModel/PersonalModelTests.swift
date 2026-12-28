@@ -371,8 +371,10 @@ final class AskPersonalModelTests: XCTestCase {
         model.send("Who is my manager?")
         await waitUntil("answer did not complete") { !model.isResponding }
         let system = try XCTUnwrap(engine.systems.first)
-        XCTAssertTrue(system.contains(PersonalContextBuilder.header))
-        XCTAssertTrue(system.contains("Maya Chen is my manager"))
+        XCTAssertFalse(system.contains(PersonalContextBuilder.header))
+        let prompt = try XCTUnwrap(engine.prompts.first)
+        XCTAssertTrue(prompt.contains(PersonalContextBuilder.header))
+        XCTAssertTrue(prompt.contains("Maya Chen is my manager"))
         XCTAssertFalse(engine.contexts.joined().contains("Remember that"))
         let answer = try XCTUnwrap(model.messages.last)
         XCTAssertEqual(answer.usedClaimIDs, [saved.id])
@@ -419,7 +421,8 @@ final class AskPersonalModelTests: XCTestCase {
 
         model.send("Summarize the pricing meeting", sourceScopes: [.meetings])
         await waitUntil("scoped answer did not complete") { !model.isResponding }
-        XCTAssertTrue(engine.systems.joined().contains("Answer in bullet points"))
+        XCTAssertFalse(engine.systems.joined().contains("Answer in bullet points"))
+        XCTAssertTrue(engine.prompts.joined().contains("Answer in bullet points"))
     }
 
     func testDisabledAskMemorySendsRememberAsQuestionAndAddsNoContext() async throws {
@@ -432,6 +435,7 @@ final class AskPersonalModelTests: XCTestCase {
         await waitUntil("question did not complete") { !model.isResponding }
         XCTAssertEqual(engine.systems.count, 1)
         XCTAssertFalse(engine.systems.joined().contains(PersonalContextBuilder.header))
+        XCTAssertFalse(engine.prompts.joined().contains(PersonalContextBuilder.header))
         XCTAssertEqual(personal.currentClaims().count, 1)
         XCTAssertNil(model.messages.last?.rememberReceipt)
         XCTAssertNil(model.messages.last?.usedClaimIDs)
@@ -466,27 +470,21 @@ final class AskPersonalModelTests: XCTestCase {
 }
 
 final class PersonalContextPromptTests: XCTestCase {
-    func testPersonalContextSitsAfterLibraryAndBeforeWorkMemory() {
+    func testLibraryOverviewSitsBeforeWorkMemoryInSystemPrompt() {
         let prompt = ChatPrompt.systemPrompt(
-            tools: [], libraryOverview: "LIBRARY", personalContext: "ABOUT THE USER",
-            workMemory: "WORK MEMORY")
+            tools: [], libraryOverview: "LIBRARY", workMemory: "WORK MEMORY")
         guard let library = prompt.range(of: "LIBRARY"),
-              let personal = prompt.range(of: "ABOUT THE USER"),
               let work = prompt.range(of: "WORK MEMORY") else {
             return XCTFail("missing a prompt section")
         }
-        XCTAssertLessThan(library.lowerBound, personal.lowerBound)
-        XCTAssertLessThan(personal.lowerBound, work.lowerBound)
-
-        let without = ChatPrompt.systemPrompt(tools: [], libraryOverview: "LIBRARY")
-        XCTAssertFalse(without.contains("ABOUT THE USER"))
-        XCTAssertEqual(without, ChatPrompt.systemPrompt(tools: [], libraryOverview: "LIBRARY", personalContext: ""))
+        XCTAssertLessThan(library.lowerBound, work.lowerBound)
     }
 }
 
 private final class RecordingChatEngine: TextEngine {
     private var outputs: [String]
     private(set) var systems: [String] = []
+    private(set) var prompts: [String] = []
     private(set) var contexts: [String] = []
 
     init(_ outputs: [String]) {
@@ -497,6 +495,7 @@ private final class RecordingChatEngine: TextEngine {
 
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
         systems.append(system)
+        prompts.append(prompt)
         contexts.append(contentsOf: context)
         return outputs.isEmpty ? "" : outputs.removeFirst()
     }

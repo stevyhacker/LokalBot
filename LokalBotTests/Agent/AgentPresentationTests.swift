@@ -34,6 +34,25 @@ final class AgentPresentationTests: XCTestCase {
         .tool(id: id, name: tool, argsJSON: json(arguments), output: "", status: status)
     }
 
+    func testResultsPanelShowsTheChosenStepOrTheLatest() {
+        let steps = [step("a", "write", ["path": "one.md", "content": "1"]), step("b", "bash", ["command": "make"]),
+                     step("a", "read", ["path": "two.md"]), step("c", "edit", ["path": "three.md"], .failed)]
+        func before(_ selection: AgentResultPreview?, _ steps: [AgentTranscriptItem]) -> AgentResultPreview? {
+            let results = steps.compactMap(AgentResultPreview.tool)
+            guard let selection else { return results.last }
+            return results.first(where: { $0.id == selection.id }) ?? selection
+        }
+        let answer = AgentResultPreview(id: "answer", title: "Agent response", detail: "", text: "Hi")
+        let stale = AgentResultPreview(id: "b", title: "old", detail: "", text: "running")
+        for list in [[], Array(steps.prefix(1)), steps] {
+            for selection in [nil, answer, stale] + steps.map(AgentResultPreview.tool) {
+                XCTAssertEqual(AgentResultPreview.shown(selection, in: list), before(selection, list))
+            }
+        }
+        XCTAssertEqual(AgentResultPreview.shown(nil, in: steps)?.id, "c")
+        XCTAssertEqual(AgentResultPreview.shown(stale, in: steps)?.title, "bash", "a running step's result stays current")
+    }
+
     func testFileStepsNameTheFileAndItsFolder() {
         let read = label("read", ["path": "notes/plan.md"])
         XCTAssertEqual(read.done, "Read plan.md")

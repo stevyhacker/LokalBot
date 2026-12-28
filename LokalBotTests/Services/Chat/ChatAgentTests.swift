@@ -562,6 +562,29 @@ final class ChatAgentTests: XCTestCase {
         XCTAssertTrue(engine.prompts[1].prompt.hasPrefix(ChatPrompt.currentTimeLine(now: second)))
     }
 
+    func testSystemPromptStaysIdenticalWhenPersonalContextChangesAcrossTurns() async throws {
+        let engine = ScriptedEngine(["First answer.", "Second answer."])
+        var agent = ChatAgent(engine: engine, runner: FakeRunner(specs: [], overview: "no meetings", results: [:]))
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let second = first.addingTimeInterval(7 * 60)
+        agent.now = { first }
+        agent.personalContext = "About the user: prefers Redis."
+        _ = try await agent.respond(history: [], latest: "anything?") { _ in }
+        agent.now = { second }
+        agent.personalContext = "About the user: leads billing."
+        _ = try await agent.respond(history: [.init(role: .user, text: "anything?"),
+                                              .init(role: .assistant, text: "First answer.")],
+                                    latest: "and billing?") { _ in }
+
+        XCTAssertEqual(engine.prompts.count, 2)
+        XCTAssertEqual(engine.prompts[0].system, engine.prompts[1].system)
+        XCTAssertFalse(engine.prompts[0].system.contains("prefers Redis"))
+        XCTAssertFalse(engine.prompts[1].system.contains("leads billing"))
+        XCTAssertEqual(engine.prompts[0].context, Array(engine.prompts[1].context.prefix(1)))
+        XCTAssertTrue(engine.prompts[0].prompt.contains("prefers Redis"))
+        XCTAssertTrue(engine.prompts[1].prompt.contains("leads billing"))
+    }
+
     func testKeywordSearchKeepsANegationOutsideTheSnippetWindow() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lokalbot-chat-passage-\(UUID().uuidString)", isDirectory: true)

@@ -420,16 +420,58 @@ impl Reader {
         if !self.policy.enabled {
             return FocusSnapshot::none();
         }
-        let fixed = match &self.fixed {
-            Some(fixed) => fixed.clone(),
+        let mut fixed = match &self.fixed {
+            Some(fixed) => {
+                let mut refreshed = fixed.clone();
+                if refreshed.refusal.is_none() {
+                    let fresh_title = foreground_title(refreshed.pid).unwrap_or_default();
+                    let fresh_url =
+                        if crate::privacy::is_browser(&refreshed.app_name, &refreshed.app_id) {
+                            unsafe { self.document_url(&element) }
+                        } else {
+                            None
+                        };
+                    if let Some(reason) = super::refresh_site_check(
+                        &self.policy,
+                        &refreshed.app_name,
+                        &refreshed.app_id,
+                        &mut refreshed.window_title,
+                        &mut refreshed.url,
+                        fresh_title,
+                        fresh_url,
+                    ) {
+                        refreshed.refusal = Some(Refusal::Blocked(reason));
+                    }
+                }
+                refreshed
+            }
             None => match self.read_fixed(&element) {
                 Some(fixed) => {
-                    self.fixed = Some(fixed.clone());
+                    let cacheable = !matches!(
+                        fixed.refusal,
+                        Some(Refusal::Blocked(
+                            reasons::EXCLUDED_SITE | reasons::UNVERIFIABLE_SITE
+                        ))
+                    );
+                    if cacheable {
+                        self.fixed = Some(fixed.clone());
+                    }
                     fixed
                 }
                 None => return FocusSnapshot::none(),
             },
         };
+        if fixed.refusal.is_none()
+            && let Some(reason) = super::site_refusal(
+                &self.policy,
+                &fixed.app_name,
+                &fixed.app_id,
+                &fixed.window_title,
+                fixed.url.as_deref(),
+            )
+        {
+            fixed.refusal = Some(Refusal::Blocked(reason));
+        }
         let refusal = match fixed.refusal.clone() {
             Some(refusal) => Err(refusal),
             None => self.read_text(&element, &fixed),
@@ -584,6 +626,16 @@ impl Reader {
             }
             if crate::privacy::is_browser(&fixed.app_name, &fixed.app_id) {
                 fixed.url = self.document_url(element);
+            }
+            if let Some(reason) = super::site_refusal(
+                &self.policy,
+                &fixed.app_name,
+                &fixed.app_id,
+                &fixed.window_title,
+                fixed.url.as_deref(),
+            ) {
+                fixed.refusal = Some(Refusal::Blocked(reason));
+                return Some(fixed);
             }
             let single_line_field =
                 fixed.single_line != Some(false) && control != UIA_DocumentControlTypeId;
@@ -1027,12 +1079,15 @@ impl Reader {
                 app_id: fixed.app_id.clone(),
                 pid: fixed.pid,
                 window_title: fixed.window_title.clone(),
+                url: fixed.url.clone(),
                 selected_text: selected_clean,
                 before,
                 after,
                 selection_rect,
                 field_frame,
                 caret_exact,
+                is_integrated_terminal: fixed.is_integrated_terminal,
+                is_code_buffer: fixed.is_code_buffer,
                 style: fixed.style.clone(),
                 target: InsertTarget { pid: fixed.pid },
             })

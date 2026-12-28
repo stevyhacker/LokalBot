@@ -780,3 +780,44 @@ fn run_child_enforces_timeout_even_after_stdout_closes_early() {
         Some(PlanError::ClaudeFailed(_))
     ));
 }
+
+#[test]
+fn failure_preserves_typed_http_status_for_403_while_keeping_401_and_429_plan_errors() {
+    let sign_in = failure("unauthorized", Some(401));
+    assert_eq!(
+        sign_in.downcast_ref::<PlanError>(),
+        Some(&PlanError::ClaudeSignInRequired)
+    );
+
+    let limit = failure("rate limited", Some(429));
+    assert!(matches!(
+        limit.downcast_ref::<PlanError>(),
+        Some(PlanError::ClaudeUsageLimitReached(_))
+    ));
+
+    let forbidden = failure("API Error: 403 Forbidden", Some(403));
+    let ai = forbidden.downcast_ref::<AiError>().unwrap();
+    assert!(matches!(
+        ai,
+        AiError::HttpStatus {
+            code: 403,
+            retry_after: None,
+            ..
+        }
+    ));
+    assert!(!ai.is_retryable());
+
+    let overloaded = failure("API Error: 529 Overloaded", Some(529));
+    let overloaded_ai = overloaded.downcast_ref::<AiError>().unwrap();
+    assert!(matches!(
+        overloaded_ai,
+        AiError::HttpStatus { code: 529, .. }
+    ));
+    assert!(overloaded_ai.is_retryable());
+
+    let untyped = failure("something odd", None);
+    assert!(matches!(
+        untyped.downcast_ref::<AiError>(),
+        Some(AiError::BadResponse(_))
+    ));
+}

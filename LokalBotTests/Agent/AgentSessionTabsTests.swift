@@ -33,6 +33,112 @@ final class AgentSessionTabsTests: XCTestCase {
         super.tearDown()
     }
 
+    private func wasUntouched(_ tab: AgentSessionTabs.Tab) -> Bool {
+        tab.controller.status(hasSavedConversation: tab.saved != nil) == .notStarted && tab.record.title == nil
+            && tab.controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && tab.controller.attachments.isEmpty
+    }
+
+    private func assertUntouchedIsUnchanged(_ original: AgentSessionTabs.Tab, _ state: String) -> Int {
+        let saved = AgentSavedSession(
+            id: "s", sessionID: "s", fileURL: root.appendingPathComponent("s.jsonl"), workspace: root,
+            title: "Saved", createdAt: .distantPast, modifiedAt: .distantPast, messageCount: 1)
+        let draft = original.controller.draft
+        let attachments = original.controller.attachments
+        var untouched = 0
+        for title in [nil, "Renamed"] {
+            for savedSession in [nil, saved] {
+                for text in ["", " \n", "plan the week"] {
+                    for files in [[], [AgentAttachment.file(root.appendingPathComponent("plan.md"))]] {
+                        var tab = original
+                        tab.record.title = title
+                        tab.saved = savedSession
+                        tab.controller.draft = text
+                        tab.controller.attachments = files
+                        XCTAssertEqual(tab.isUntouched, wasUntouched(tab),
+                                       "\(state), title \(title ?? "none"), saved \(savedSession != nil), draft \(text.debugDescription), files \(files.count)")
+                        if tab.isUntouched { untouched += 1 }
+                    }
+                }
+            }
+        }
+        original.controller.draft = draft
+        original.controller.attachments = attachments
+        return untouched
+    }
+
+    func testUntouchedMatchesTheTaskStatusInEveryState() async throws {
+        let factory = Factory(root: root)
+        let sessions = AgentSessionTabs { factory.makeController() }
+        let tab = try XCTUnwrap(sessions.selectedTab)
+        let controller = tab.controller
+        let transport = factory.transports[0]
+        func settle() async throws { try await Task.sleep(for: .milliseconds(80)) }
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "idle"), 2)
+
+        factory.holdStart = true
+        let starting = Task { await controller.start() }
+        try await settle()
+        XCTAssertEqual(controller.state, .starting)
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "starting"), 0)
+        factory.holdStart = false
+        await starting.value
+
+        XCTAssertEqual(controller.state, .ready)
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "ready, no messages"), 2)
+
+        let send = Task { await controller.send(prompt: "Write a note") }
+        try await settle()
+        transport.inject(#"{"type":"response","id":"p1","command":"prompt","success":true}"#)
+        _ = await send.value
+        transport.inject(#"{"type":"agent_start"}"#)
+        try await settle()
+        XCTAssertEqual(controller.state, .running)
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "running"), 0)
+
+        transport.inject(#"{"type":"extension_ui_request","id":"ask","method":"confirm","title":"lokalbot_tool_approval","message":"{\"tool\":\"bash\",\"command\":\"make\",\"workspace\":\"/tmp\",\"content\":\"\",\"truncated\":false}"}"#)
+        try await settle()
+        XCTAssertEqual(controller.status(), .needsApproval(1))
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "waiting for an answer"), 0)
+
+        let stopping = Task { await controller.abort() }
+        try await settle()
+        let abort = try XCTUnwrap(transport.sentLines.last { $0.contains(#""type":"abort""#) })
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(abort.utf8)) as? [String: Any])
+        transport.inject(#"{"type":"response","id":"\#(try XCTUnwrap(request["id"] as? String))","command":"abort","success":true}"#)
+        transport.inject(#"{"type":"agent_settled"}"#)
+        await stopping.value
+        try await settle()
+        XCTAssertEqual(controller.status(), .stopped)
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "stopped"), 0)
+
+        transport.inject(#"{"type":"agent_start"}"#)
+        transport.inject(#"{"type":"tool_execution_start","toolCallId":"w1","toolName":"write","args":{"path":"new.md","content":"a"}}"#)
+        transport.inject(#"{"type":"tool_execution_end","toolCallId":"w1","result":{"content":[]},"isError":false}"#)
+        transport.inject(#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#)
+        transport.inject(#"{"type":"agent_settled"}"#)
+        try await settle()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 1))
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "done"), 0)
+
+        transport.inject(#"{"type":"agent_start"}"#)
+        transport.inject(#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No answer"}}"#)
+        transport.inject(#"{"type":"agent_settled"}"#)
+        try await settle()
+        XCTAssertNotNil(controller.turnError)
+        XCTAssertEqual(assertUntouchedIsUnchanged(tab, "turn error"), 0)
+
+        let failing = sessions.addSession()
+        factory.failStart = true
+        await failing.controller.start()
+        XCTAssertEqual(failing.controller.status(), .needsAttention)
+        XCTAssertTrue(failing.controller.items.isEmpty)
+        XCTAssertEqual(assertUntouchedIsUnchanged(failing, "failed to start"), 0)
+        await sessions.shutdownAll()
+    }
+
     func testAddingTabCreatesIndependentSelectedSession() async throws {
         let factory = Factory(root: root)
         let sessions = AgentSessionTabs { factory.makeController() }
@@ -448,6 +554,8 @@ private final class Factory {
     let sessionsDirectory: URL
     private(set) var transports: [FakeTransport] = []
     private(set) var plans: [PiLaunchPlan] = []
+    var holdStart = false
+    var failStart = false
 
     init(root: URL) {
         storage = StorageManager(rootURL: root.appendingPathComponent("library"))
@@ -467,6 +575,8 @@ private final class Factory {
             sessionsDirectory: sessionsDirectory,
             makeTransport: { plan in
                 self.plans.append(plan)
+                while self.holdStart { try await Task.sleep(for: .milliseconds(5)) }
+                if self.failStart { throw URLError(.cannotConnectToHost) }
                 return transport
             })
     }

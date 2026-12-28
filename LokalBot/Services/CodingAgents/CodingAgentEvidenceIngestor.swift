@@ -120,9 +120,10 @@ final class CodingAgentEvidenceIngestor {
         let scanTime = now()
         let today = calendar.startOfDay(for: scanTime)
         let windowStart = calendar.date(byAdding: .day, value: -(Self.windowDays - 1), to: today) ?? today
-        var ranges: [(first: Date, last: Date, cache: CodingAgentParseCache?)] = [(windowStart, today, parseCache)]
+        var ranges: [(first: Date, last: Date, cache: CodingAgentParseCache)] = [(windowStart, today, parseCache)]
         if let day, calendar.startOfDay(for: day) < windowStart {
-            ranges.append((calendar.startOfDay(for: day), calendar.startOfDay(for: day), nil))
+            let consultedOnly = CodingAgentParseCache(sharingOnlyConsultedThreadsOf: parseCache)
+            ranges.append((calendar.startOfDay(for: day), calendar.startOfDay(for: day), consultedOnly))
         }
         let scan = self.scan
         for (first, last, cache) in ranges {

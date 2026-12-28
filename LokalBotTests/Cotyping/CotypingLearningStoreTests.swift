@@ -338,6 +338,38 @@ final class CotypingLearningPrivacyTests: XCTestCase {
         XCTAssertEqual(snapshots.last?.examples, [])
     }
 
+    func testReadPathThrottlesPruningToOncePerHour() async {
+        let persistence = RecordingCotypingLearningPersistence()
+        var current = now
+        let store = CotypingLearningStore(
+            storageRoot: FileManager.default.temporaryDirectory,
+            persistence: persistence,
+            initialSnapshot: .init(),
+            now: { current })
+        store.recordCompletedSuggestion(field: field(), acceptedText: "the confidential numbers")
+        await store.waitForPendingPersistence()
+        let writesAfterRecord = await persistence.recordedSnapshots().count
+        XCTAssertEqual(writesAfterRecord, 1)
+
+        current = now.addingTimeInterval(30 * 86_400 - 1_200)
+        _ = store.examples(for: field(), limit: 5)
+        await store.waitForPendingPersistence()
+        let writesBeforeExpiry = await persistence.recordedSnapshots().count
+        XCTAssertEqual(writesBeforeExpiry, 1)
+
+        current = now.addingTimeInterval(30 * 86_400 + 600)
+        XCTAssertEqual(store.examples(for: field(), limit: 5), [])
+        await store.waitForPendingPersistence()
+        let writesInsideThrottle = await persistence.recordedSnapshots().count
+        XCTAssertEqual(writesInsideThrottle, 1)
+
+        current = now.addingTimeInterval(30 * 86_400 + 3_700)
+        XCTAssertEqual(store.examples(for: field(), limit: 5), [])
+        await store.waitForPendingPersistence()
+        let writesAfterInterval = await persistence.recordedSnapshots().count
+        XCTAssertEqual(writesAfterInterval, 2)
+    }
+
     func testForgetWaitsForOlderWriteAndBlocksNewLearningUntilDeletion() async throws {
         let persistence = BlockingCotypingLearningPersistence()
         let current = now

@@ -111,7 +111,9 @@ enum MeetingNotesGenerator {
             var end = evidence.units.count
             while true {
                 let units = Array(evidence.units[start..<end])
-                let size = try await promptSize(fixed + prompt(units: units, roster: evidence.roster), engine: engine)
+                let size = try await promptSize(
+                    fixed + prompt(units: units, roster: evidence.roster) + "\n\n",
+                    engine: engine)
                 let enums = enumLimit == nil ? 0 : MeetingNotesEvidence.enumValueCount(in: MeetingNotesEvidence.schema(
                     units: units, speakers: speakers, template: template, maximumNotes: 1, maximumActions: 1))
                 if size.upperBound <= contextCeiling, size.planningEstimate <= planningCeiling,

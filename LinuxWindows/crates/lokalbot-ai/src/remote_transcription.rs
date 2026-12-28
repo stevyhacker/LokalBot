@@ -1,6 +1,6 @@
 use std::collections::HashSet;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -29,6 +29,8 @@ pub enum ServerError {
     InvalidResponse,
     #[error("Transcription was cancelled.")]
     Cancelled,
+    #[error("{0}")]
+    ConsentRevoked(String),
 }
 
 fn rejection(status: u16, detail: &str) -> String {
@@ -48,6 +50,8 @@ fn rejection(status: u16, detail: &str) -> String {
 
 static WORD_TIMING_REJECTIONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
+type ConsentCheck = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
 pub struct Client {
     endpoint: String,
     model: String,
@@ -57,6 +61,7 @@ pub struct Client {
     word_timing_key: String,
     uses_cohere_api: bool,
     base_backoff: Duration,
+    consent_check: Option<ConsentCheck>,
 }
 
 impl Client {
@@ -75,7 +80,25 @@ impl Client {
             word_timing_key: server.word_timing_key(),
             uses_cohere_api: server.uses_cohere_api(),
             base_backoff: Duration::from_secs(2),
+            consent_check: None,
         })
+    }
+
+    pub fn with_consent_check(
+        mut self,
+        check: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.consent_check = Some(Arc::new(check));
+        self
+    }
+
+    fn check_consent(&self) -> Result<(), ServerError> {
+        if let Some(check) = &self.consent_check
+            && let Err(reason) = check()
+        {
+            return Err(ServerError::ConsentRevoked(reason));
+        }
+        Ok(())
     }
 
     pub fn identity(&self) -> String {
@@ -145,6 +168,7 @@ impl Client {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ServerError::Cancelled);
             }
+            self.check_consent()?;
             let retry_after = match http::post_bytes_with(
                 &self.agent,
                 &self.endpoint,
@@ -209,7 +233,11 @@ impl Client {
                 "remote-asr retry attempt={}/{MAXIMUM_ATTEMPTS}",
                 attempt + 1
             );
-            wait(backoff(self.base_backoff, attempt - 1, retry_after), cancel);
+            wait(
+                backoff(self.base_backoff, attempt - 1, retry_after),
+                cancel,
+                self.consent_check.as_ref(),
+            );
         }
     }
 }
@@ -228,9 +256,12 @@ fn backoff(base: Duration, attempt: u32, retry_after: Option<Duration>) -> Durat
     (base * 2u32.saturating_pow(attempt) + jitter).min(MAXIMUM_COOLDOWN)
 }
 
-fn wait(pause: Duration, cancel: &AtomicBool) {
+fn wait(pause: Duration, cancel: &AtomicBool, consent_check: Option<&ConsentCheck>) {
     let until = Instant::now() + pause;
     while Instant::now() < until && !cancel.load(Ordering::Relaxed) {
+        if consent_check.is_some_and(|check| check().is_err()) {
+            return;
+        }
         std::thread::sleep(Duration::from_millis(50).min(pause));
     }
 }
@@ -670,6 +701,49 @@ mod tests {
             Err(ServerError::Cancelled)
         );
         assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn consent_revocation_stops_initial_upload_and_mid_retry_upload() {
+        let server = StubServer::start(|_| StubReply::Text(200, "x".into()));
+        let cancel = AtomicBool::new(false);
+        let allowed = Arc::new(AtomicBool::new(false));
+        let flag = allowed.clone();
+        let c = client(&server, "").with_consent_check(move || {
+            if flag.load(Ordering::Relaxed) {
+                Ok(())
+            } else {
+                Err("origin revoked".into())
+            }
+        });
+        assert_eq!(
+            c.transcribe(b"wav", None, None, &cancel),
+            Err(ServerError::ConsentRevoked("origin revoked".into()))
+        );
+        assert!(server.requests().is_empty());
+
+        let allowed_retry = Arc::new(AtomicBool::new(true));
+        let revoke_after_first = allowed_retry.clone();
+        let retry_server = StubServer::start(move |_| {
+            revoke_after_first.store(false, Ordering::Relaxed);
+            StubReply::Text(503, "busy".into())
+        });
+        let flag = allowed_retry.clone();
+        let mut retrying = client(&retry_server, "").with_consent_check(move || {
+            if flag.load(Ordering::Relaxed) {
+                Ok(())
+            } else {
+                Err("revoked during pass".into())
+            }
+        });
+        retrying.base_backoff = Duration::from_secs(5);
+        let started = Instant::now();
+        assert_eq!(
+            retrying.transcribe(b"wav", None, None, &cancel),
+            Err(ServerError::ConsentRevoked("revoked during pass".into()))
+        );
+        assert_eq!(retry_server.requests().len(), 1);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

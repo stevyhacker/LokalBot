@@ -867,15 +867,68 @@ pub fn model_path(paths: &LibraryPaths, entry: &ModelEntry) -> PathBuf {
 }
 
 pub fn draft_model_path(model_path: &Path, model_id: &str) -> Option<PathBuf> {
-    let draft_file = entry(model_id).and_then(|e| e.draft_file).or_else(|| {
+    let matched = entry(model_id).or_else(|| {
         let name = model_path.file_name()?.to_str()?;
-        CATALOG
-            .iter()
-            .find(|e| e.file == name)
-            .and_then(|e| e.draft_file)
+        CATALOG.iter().find(|e| e.file == name)
     })?;
+    let draft_file = matched.draft_file?;
     let candidate = model_path.parent()?.join(draft_file);
-    candidate.is_file().then_some(candidate)
+    if !candidate.is_file() {
+        return None;
+    }
+    if let Some(optional) = matched.optional_draft_file
+        && optional.file == draft_file
+        && !verify_optional_draft(&candidate, optional.size_bytes, optional.sha256)
+    {
+        log::warn!(
+            "ignoring invalid optional draft {} for {}",
+            optional.file,
+            matched.id
+        );
+        return None;
+    }
+    Some(candidate)
+}
+
+pub fn is_optional_draft(model_path: &Path, model_id: &str, draft_path: &Path) -> bool {
+    let Some(name) = draft_path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let matched = entry(model_id).or_else(|| {
+        let file = model_path.file_name()?.to_str()?;
+        CATALOG.iter().find(|e| e.file == file)
+    });
+    matched
+        .and_then(|e| e.optional_draft_file)
+        .is_some_and(|opt| opt.file == name)
+}
+
+pub fn verify_optional_draft(path: &Path, size_bytes: u64, expected_sha256: &str) -> bool {
+    if size_bytes == 0 || !has_size_and_magic(path, size_bytes) {
+        return false;
+    }
+    let sidecar = download::sidecar_path(path);
+    if let Some(digest) = download::read_sidecar(path) {
+        if !digest.eq_ignore_ascii_case(expected_sha256) {
+            return false;
+        }
+        if let (Ok(draft_mtime), Ok(sidecar_mtime)) = (
+            std::fs::metadata(path).and_then(|m| m.modified()),
+            std::fs::metadata(&sidecar).and_then(|m| m.modified()),
+        ) && draft_mtime < sidecar_mtime
+        {
+            return true;
+        }
+    }
+    let Ok(digest) = download::sha256_file(path, None) else {
+        return false;
+    };
+    if !digest.eq_ignore_ascii_case(expected_sha256) {
+        let _ = std::fs::remove_file(&sidecar);
+        return false;
+    }
+    let _ = download::write_sidecar(path, &digest);
+    true
 }
 
 pub fn draft_spec_kind(model_id: &str, draft_model_path: Option<&Path>) -> Option<DraftSpecKind> {
@@ -1583,10 +1636,7 @@ mod tests {
 
         std::fs::write(&mtp_file, b"GGUF-MTP").unwrap();
         assert!(is_downloaded(&paths, &synthetic));
-        assert_eq!(
-            draft_model_path(&model_file, synthetic.id),
-            Some(mtp_file.clone())
-        );
+        assert_eq!(draft_model_path(&model_file, synthetic.id), None);
         assert_eq!(
             draft_spec_kind(synthetic.id, Some(mtp_file.as_path())),
             Some(DraftSpecKind::Mtp)
@@ -1594,9 +1644,51 @@ mod tests {
         assert!(!DraftSpecKind::Mtp.supports_unified_inferd());
         assert!(DraftSpecKind::DFlash2.supports_unified_inferd());
 
+        let valid_bytes = b"GGUF-MTP-valid";
+        std::fs::write(&mtp_file, valid_bytes).unwrap();
+        let valid_digest = download::sha256_file(&mtp_file, None).unwrap();
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64 + 1,
+            &valid_digest
+        ));
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64,
+            &"0".repeat(64)
+        ));
+        assert!(!download::sidecar_path(&mtp_file).exists());
+        assert!(verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64,
+            &valid_digest
+        ));
+        assert_eq!(
+            download::read_sidecar(&mtp_file).as_deref(),
+            Some(valid_digest.as_str())
+        );
+
+        download::write_sidecar(&mtp_file, &"0".repeat(64)).unwrap();
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64,
+            &valid_digest
+        ));
+
+        let bad_magic = b"NOPE-MTP-valid";
+        std::fs::write(&mtp_file, bad_magic).unwrap();
+        let bad_digest = download::sha256_file(&mtp_file, None).unwrap();
+        download::write_sidecar(&mtp_file, &bad_digest).unwrap();
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            bad_magic.len() as u64,
+            &bad_digest
+        ));
+
         delete_model(&paths, &synthetic).unwrap();
         assert!(!model_file.exists());
         assert!(!mtp_file.exists());
+        assert!(!download::sidecar_path(&mtp_file).exists());
     }
 
     #[test]
@@ -1828,5 +1920,25 @@ mod tests {
         assert!(!second_part.exists());
         assert!(!second_manifest.exists());
         assert!(!has_any_local_files(&paths, entry));
+    }
+
+    #[test]
+    fn optional_draft_rejects_same_size_post_header_corruption_with_stale_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = dir.path().join("mtp-stale.gguf");
+        let valid = b"GGUF-original-body";
+        std::fs::write(&draft, valid).unwrap();
+        let digest = download::sha256_file(&draft, None).unwrap();
+        let sidecar = download::sidecar_path(&draft);
+
+        assert!(verify_optional_draft(&draft, valid.len() as u64, &digest));
+        assert!(sidecar.is_file());
+
+        let corrupted = b"GGUF-corrupted-bdy";
+        assert_eq!(corrupted.len(), valid.len());
+        std::fs::write(&draft, corrupted).unwrap();
+
+        assert!(!verify_optional_draft(&draft, valid.len() as u64, &digest));
+        assert!(!sidecar.exists());
     }
 }

@@ -55,7 +55,7 @@ pub fn prompt(before: &str, selected: &str, after: &str, limit: usize) -> String
 
 pub fn parse_candidates(raw: &str, original: &str, limit: usize) -> Vec<String> {
     let original_lower = original.trim().to_lowercase();
-    let scrubbed = sanitize_control_tokens(&raw.replace('\r', ""));
+    let scrubbed = strip_thinking_blocks(&sanitize_control_tokens(&raw.replace('\r', "")));
     let mut results = Vec::new();
     let mut seen = HashSet::new();
     seen.insert(original_lower);
@@ -105,6 +105,22 @@ pub fn transfer_case(source: &str, candidate: &str) -> String {
         }
     }
     candidate.to_string()
+}
+
+fn strip_thinking_blocks(text: &str) -> String {
+    if !text.contains("<think>") {
+        return text.to_string();
+    }
+    let mut result = text.to_string();
+    while let Some(open) = result.find("<think>") {
+        if let Some(close) = result[open..].find("</think>") {
+            result.replace_range(open..open + close + "</think>".len(), "");
+        } else {
+            result.truncate(open);
+            break;
+        }
+    }
+    result
 }
 
 fn clean_candidate_line(line: &str) -> Option<String> {
@@ -191,5 +207,22 @@ mod tests {
             vec!["Brief", "Concise"]
         );
         assert_eq!(parse_candidates("1. brief", "QUICK", 5), vec!["BRIEF"]);
+    }
+
+    #[test]
+    fn parse_candidates_strips_complete_and_dangling_thinking_blocks() {
+        assert_eq!(
+            parse_candidates("<think>reasoning</think>rapid\n2. swift", "fast", 5),
+            vec!["rapid", "swift"]
+        );
+        assert_eq!(
+            parse_candidates(
+                "<think>first</think>rapid\n<think>second</think>2. swift",
+                "fast",
+                5
+            ),
+            vec!["rapid", "swift"]
+        );
+        assert!(parse_candidates("<think>unterminated reasoning\n2. leaked", "fast", 5).is_empty());
     }
 }

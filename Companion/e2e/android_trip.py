@@ -2,7 +2,8 @@
 """Runs the Android app against a stand-in computer on a running emulator:
 opens the QR scanner, pairs, syncs the library, opens every screen, asks a
 question, records, and sends the recordings, including one cut off by a
-force-stop and one made while the computer is away. Before that, it cancels a
+force-stop and one made while the computer is away, and syncs a large library over a connection
+that keeps dropping. Before that, it cancels a
 pairing on the phone and then allows it on the computer, which has to stand.
 
 The emulator's microphone is silent, so this proves the recorder, the service
@@ -30,6 +31,7 @@ from harness import (
     Failure,
     StandInHost,
     check,
+    finish_over_a_connection_that_keeps_dropping,
     free_port,
     read_adts,
     sample_library,
@@ -331,6 +333,14 @@ def keep_while_the_computer_is_away(host):
     take.assert_audio(host.wait_for_recordings(3))
 
 
+def sync_after_reopening():
+    """Opening the app isn't enough: it skips its first sync when its library
+    isn't open yet."""
+    relaunch()
+    go_to("Settings")
+    tap("Sync now")
+
+
 def assert_no_crashes():
     crashes = adb("logcat", "-d", "-b", "crash", check_result=False)
     check(f"Process: {PACKAGE}" not in crashes, "the app didn't crash")
@@ -369,6 +379,7 @@ def main():
         record_and_send(host)
         recover_after_force_stop(host)
         keep_while_the_computer_is_away(host)
+        finish_over_a_connection_that_keeps_dropping(host, sync_after_reopening)
         assert_no_crashes()
     except (Failure, ValueError, subprocess.SubprocessError) as error:
         print(f"FAILED: {error}", file=sys.stderr, flush=True)

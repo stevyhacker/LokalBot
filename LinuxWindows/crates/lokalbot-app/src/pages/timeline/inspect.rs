@@ -58,7 +58,8 @@ impl TimelinePage {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.day == day {
+                let is_awaited = matches!(this.thumbnails.borrow().get(&id), Some(None));
+                if is_awaited && this.day == day {
                     this.thumbnails.borrow_mut().insert(id, Some(image));
                     cx.notify();
                 }

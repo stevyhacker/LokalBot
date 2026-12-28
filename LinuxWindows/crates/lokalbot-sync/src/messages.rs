@@ -39,6 +39,8 @@ pub(crate) enum Message {
         cursor: u64,
         #[serde(default = "sync_purpose")]
         purpose: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume: Option<String>,
     },
     Op {
         op: Value,
@@ -76,6 +78,8 @@ pub(crate) enum Message {
         items: Vec<Envelope>,
         last_seq: u64,
         done: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume: Option<String>,
     },
     OpResult {
         op_id: String,
