@@ -88,9 +88,16 @@ jobs:
             hermes plugins install stevyhacker/LokalBot/Distribution/hermes-plugin --ref "$pin" --no-enable
             hermes plugins enable lokalbot
             hermes plugins show lokalbot
+            demo_home="$RUNNER_TEMP/Synthetic library $mode"
+            mkdir -p "$demo_home/.local/bin"
+            cp "$HERMES_TEST_CLI" "$demo_home/.local/bin/lokalbot-cli"
+            HOME="$demo_home" XDG_DATA_HOME="$demo_home/.local/share" HERMES_TEST_INSTALLED=1 \
+              python -m unittest -v Scripts.tests.test_hermes_plugin.InstalledHermes
             hermes plugins disable lokalbot
             hermes plugins remove lokalbot
             test ! -e "$HERMES_HOME/plugins/lokalbot"
+            grep -q 'Keep ETA' "$demo_home"/.local/share/LokalBot/meetings/*/*/orders/summary.md
+            grep -q "isolation: $mode" "$HERMES_HOME/config.yaml"
           done
       - name: Check the guide in Chrome
         if: matrix.version == '1.1.0'

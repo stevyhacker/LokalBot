@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 import os
@@ -25,6 +26,21 @@ ACTIONS = "lokalbot_my_actions"
 REF = dict(id="a1b2c3d4", title="API review", date="2026-12-07T08:00:00Z")
 HIT = dict(meeting_id=REF["id"], meeting_title=REF["title"], match_kind="transcript",
            timestamp="00:02:15", snippet="ETA unchanged", sample=True)
+
+
+def seed_meeting(root):
+    grant = root / "control/agent-access-enabled"
+    grant.parent.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    folder = root / f"meetings/{now:%Y/%m}/orders"
+    folder.mkdir(parents=True)
+    (folder / "meta.json").write_text(json.dumps({
+        "id": "a1b2c3d4-0000-0000-0000-000000000001", "title": "Orders API", "appName": "Demo",
+        "startedAt": (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "endedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "hasSystemTrack": True,
+        "relativePath": folder.relative_to(root).as_posix(), "recordedDuration": 300,
+    }))
+    return folder, grant
 
 
 def host(module, **kwargs):
@@ -232,15 +248,7 @@ class HermesPlugin(unittest.TestCase):
                 env = self.bridge.environment() | {"LOKALBOT_STORAGE_ROOT": str(root)}
                 self.enterContext(patch.object(self.bridge, "environment", return_value=env))
                 self.enterContext(patch.object(self.bridge, "candidates", return_value=[binary]))
-            grant = root / "control/agent-access-enabled"
-            grant.parent.mkdir(parents=True)
-            folder = root / "meetings/2026/12/orders"
-            folder.mkdir(parents=True)
-            (folder / "meta.json").write_text(json.dumps({
-                "id": "a1b2c3d4-0000-0000-0000-000000000001", "title": "Orders API", "appName": "Demo",
-                "startedAt": REF["date"], "endedAt": "2026-12-07T08:05:00Z", "hasSystemTrack": True,
-                "relativePath": "meetings/2026/12/orders", "recordedDuration": 300,
-            }))
+            folder, grant = seed_meeting(root)
             self.which.side_effect = self.resolve
             self.run.side_effect = self.invoke
             self.assertEqual(self.resolve(FakePolicy()), binary)
@@ -255,7 +263,56 @@ class HermesPlugin(unittest.TestCase):
                 self.assertIn(query, ask(query)["results"][0]["snippet"])
                 self.assertEqual(self.call(GET, {"meeting_id": REF["id"]})["summary"].strip(), line)
             self.assertEqual(self.call(ACTIONS)["results"], [])
+            action = {"id": "api-check", "text": "Confirm the API version", "owner": "Me", "isForUser": True,
+                      "importance": 3, "citations": [], "schemaVersion": 2}
+            for due, mine in [("Friday", True), ("Monday", True), ("Tuesday", False)]:
+                updated = dict(action, due=due, owner="Me" if mine else "Sam", isForUser=mine)
+                outcomes = {"schemaVersion": 2, "actionItems": [updated], "decisionRecords": [], "openQuestions": []}
+                (folder / "outcomes.json").write_text(json.dumps(outcomes))
+                actions = self.call(ACTIONS)["results"]
+                if mine:
+                    self.assertEqual([item["due"] for item in actions], [due])
+                    self.assertEqual(actions[0]["meetings"][0]["id"].lower(), REF["id"])
+                else:
+                    self.assertEqual(actions, [])
             shutil.rmtree(folder)
             self.assertEqual(ask("ETA")["results"], [])
             grant.unlink()
             self.assertEqual(ask("ETA").details["reason"], "access_disabled")
+
+
+@unittest.skipUnless(os.environ.get("HERMES_TEST_INSTALLED") == "1", "CI disposable Hermes profile")
+class InstalledHermes(unittest.TestCase):
+    def test_installed_plugin(self):
+        from gateway.session_context import clear_session_vars, set_session_vars
+        from gateway.session_policy import LocalSessionPolicy, policy_scope
+        from hermes_cli.plugins import get_plugin_command_handler, shutdown_plugin_host_for_home
+        from tools.registry import registry
+
+        home = Path.home().resolve()
+        profile = Path(os.environ["HERMES_HOME"]).resolve()
+        self.assertTrue(home.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()))
+        self.assertTrue(profile.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()))
+        self.addCleanup(shutdown_plugin_host_for_home, profile)
+        session_id = "synthetic"
+        self.addCleanup(clear_session_vars, set_session_vars(platform="local", source="cli", session_id=session_id))
+        policy = LocalSessionPolicy(source="cli", platform="cli", cwd=str(Path.cwd()), model=None,
+                                    toolsets=(), config_json="{}", request_json="{}", terminal_json="{}")
+        self.enterContext(policy_scope(policy, home=profile))
+        command = get_plugin_command_handler("lokalbot")
+        self.assertIsNotNone(command)
+        self.assertIn("Synthetic preview", command("demo", session_id=session_id))
+        self.assertIn("CLI found", command("setup", session_id=session_id))
+        folder, grant = seed_meeting(home / ".local/share/LokalBot")
+
+        def search():
+            result = registry.dispatch(SEARCH, {"query": "ETA"}, session_id=session_id)
+            return json.loads(result) if isinstance(result, str) else result
+
+        self.assertEqual(search().get("reason"), "access_disabled")
+        grant.write_text("synthetic")
+        for phrase in ["Replace ETA", "Keep ETA"]:
+            (folder / "summary.md").write_text(phrase)
+            self.assertIn(phrase, search()["results"][0]["snippet"])
+        grant.unlink()
+        self.assertEqual(search().get("reason"), "access_disabled")
