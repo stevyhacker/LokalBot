@@ -602,7 +602,7 @@ class NightlyTests(unittest.TestCase):
         nightly = (ROOT / '.github/workflows/nightly.yml').read_text()
         self.assertIn('products_only:', build.split('workflow_call:', 1)[1].split('pull_request:', 1)[0])
         tests = build.split('\n  tests:\n', 1)[1].split('    steps:', 1)[0]
-        self.assertIn('if: ${{ !inputs.products_only }}', tests)
+        self.assertIn("if: ${{ !cancelled() && needs.build.result == 'success' && !inputs.products_only }}", tests)
         report = build.split('\n  day-in-the-life:\n', 1)[1].split('    steps:', 1)[0]
         self.assertIn('needs: tests', report)
         self.assertIn("needs.tests.result != 'skipped'", report)

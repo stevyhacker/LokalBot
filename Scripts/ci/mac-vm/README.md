@@ -1,14 +1,15 @@
 # Mac CI in a VM on the maintainer's Mac
 
 GitHub's Mac runners are sometimes so short that a job waits 15 minutes and is
-then dropped ("The job was not acquired by Runner"). While this is running,
-two jobs go to a virtual machine on the maintainer's own Mac instead:
+then dropped ("The job was not acquired by Runner"). Three jobs can use a
+virtual machine on the maintainer's own Mac when it is available.
 
-- **Build**: `xcodebuild (macOS)`
-- **Companion iOS**: `Kit tests, app build and end-to-end test`
+- **Build** runs `xcodebuild (macOS)` and `xcodebuild test (macOS)` in separate
+  VMs. The test job checks the compiled products, runs the unit suite and
+  exercises a synthetic workday. GitHub reports the workday result separately.
+- **Companion iOS** runs `Kit tests, app build and end-to-end test`.
 
-Everything else stays on GitHub: the unit tests, the UI tests, the nightly runs
-and every release job.
+UI tests, nightly runs and every release job stay on GitHub.
 
 ## Using it
 
@@ -25,10 +26,14 @@ battery. It keeps the Mac awake while it runs, but closing the lid still puts th
 Mac to sleep and fails the job. Run `stop` before unplugging the VM's drive:
 unplugging it ends the VM and fails the job it was running.
 
-A run picks its runner when it starts, so:
+Build picks a runner for the unit tests after compilation succeeds. If the VM
+compiled the app, the picker checks every 15 seconds for up to 90 seconds
+while the next VM starts. After a GitHub build it checks once. If no VM is
+idle, the tests run on GitHub. You can stop the service during compilation
+without committing the tests to a runner that will be offline.
 
-- A run that was already waiting for GitHub doesn't move here. Cancel it and use
-  **Re-run all jobs**. **Re-run failed jobs** keeps the earlier pick.
+- A job already assigned to GitHub doesn't move here. Cancel the run and use
+  **Re-run all jobs** to pick again.
 - A job that was sent here waits for this Mac, even after `stop`. `stop` lists
   such jobs; cancel those runs and use **Re-run all jobs**.
 - There is one VM, so a second job waits for the first to finish.
@@ -69,7 +74,7 @@ before any outside contributor's workflow runs. Beyond that:
 | The Mac's files | Nothing is shared: no folders, clipboard, audio or USB devices |
 | Networks | The VM isn't connected to the Mac's network. A filter on the Mac passes on only its TCP and UDP traffic to public addresses, so Tailscale, the home network, the router and the Mac itself are out of reach. Names resolve through public DNS servers |
 | Account | Jobs run as `runner`, which has no administrator rights. The image's default password is replaced with a random one nobody keeps |
-| Secrets | None: neither job uses a repository secret |
+| Secrets | Only the picker on GitHub reads the runner status token. Jobs in the VM use no repository secrets |
 | GitHub's caches | Read only, because release builds restore some of the same caches |
 
 `check-isolation.sh` tests this inside every new VM, as the account a job uses,
