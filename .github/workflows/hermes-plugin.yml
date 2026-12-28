@@ -47,8 +47,8 @@ jobs:
       - name: Install locked Hermes runtime
         working-directory: Local/hermes-agent
         run: |
-          python3 -m pip install --user uv
-          python3 -m uv sync --frozen --no-dev --python 3.12
+          python3 -m pip install --user uv==0.14.0
+          python3 -m uv sync --frozen --no-dev --python 3.14
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Extract pinned Linux CLI
         run: |
