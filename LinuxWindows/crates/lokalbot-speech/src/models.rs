@@ -9,6 +9,7 @@ const MARKER: &str = ".lokalbot-installed.json";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
     Qwen3Asr,
+    PeelListen,
     NemoTransducer,
     SenseVoice,
     Whisper,
@@ -163,7 +164,7 @@ impl SpeechModel {
                 QwenAsrTier::Compact => 15.0,
             },
             ModelSource::Sherpa(_) | ModelSource::HuggingFace(_) => match self.kind {
-                ModelKind::Transcription(Family::Qwen3Asr) => 15.0,
+                ModelKind::Transcription(Family::Qwen3Asr | Family::PeelListen) => 15.0,
                 ModelKind::Transcription(
                     Family::NemoTransducer | Family::SenseVoice | Family::NemoCtc,
                 ) => 30.0,
@@ -198,7 +199,7 @@ pub const SEGMENTATION_MODEL: &str = "pyannote-segmentation-3.0";
 pub const EMBEDDING_MODEL: &str = "speaker-titanet-small";
 pub const KOKORO_MODEL: &str = "kokoro-82m";
 
-static MODELS: [SpeechModel; 14] = [
+static MODELS: &[SpeechModel] = &[
     SpeechModel {
         id: DEFAULT_TRANSCRIPTION_MODEL,
         display_name: "Qwen3-ASR 1.7B (LokalBot v5)",
@@ -296,6 +297,48 @@ static MODELS: [SpeechModel; 14] = [
         ],
         summary: "Fast, with word timings. 25 European languages, detected automatically.",
         license: "CC-BY-4.0",
+        supports_prompt: false,
+        legacy: false,
+    },
+    SpeechModel {
+        id: "peel-listen-1",
+        display_name: "Peel Listen 1 (English)",
+        kind: ModelKind::Transcription(Family::PeelListen),
+        languages: &["en"],
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "BananaPeelLabs/peel-listen-1",
+            revision: "53107e98fa259856a11193e615781767f2d0a968",
+            files: &[
+                PinnedFile {
+                    path: "71mb/encoder.int8.onnx",
+                    size: 69_150_050,
+                    sha256: "1d4aebf88769c32a29b0c57a27b66cb6e857b2816a42543f44715a92bb903299",
+                },
+                PinnedFile {
+                    path: "71mb/decoder.int8.onnx",
+                    size: 1_317_934,
+                    sha256: "f563130651337cc46c051b1610feca10c546efe0831d4a9e4add25b896543baa",
+                },
+                PinnedFile {
+                    path: "71mb/joiner.int8.onnx",
+                    size: 261_395,
+                    sha256: "7aa80a0f34fc9892ced0786ca352e479462386dba265788535a198fa718b2cb7",
+                },
+                PinnedFile {
+                    path: "71mb/tokens.txt",
+                    size: 5_180,
+                    sha256: "a238b7a0fa67aa6be998ca13dd129d69c50639970583e32232dd149e5448210a",
+                },
+            ],
+        }),
+        files: &[
+            "71mb/encoder.int8.onnx",
+            "71mb/decoder.int8.onnx",
+            "71mb/joiner.int8.onnx",
+            "71mb/tokens.txt",
+        ],
+        summary: "English only. Compact CPU model with punctuation and capitalization.",
+        license: "Apache-2.0",
         supports_prompt: false,
         legacy: false,
     },
@@ -630,11 +673,11 @@ const WHISPER_TURBO_SHA256: &str =
     "b11acbbcd660b44a8e0df33724feb5aaa709cf65668f2823d59f656312544f22";
 
 pub fn all() -> &'static [SpeechModel] {
-    &MODELS
+    MODELS
 }
 
 pub fn transcription_models() -> &'static [SpeechModel] {
-    &MODELS[..10]
+    &MODELS[..MODELS.partition_point(SpeechModel::is_transcription)]
 }
 
 pub fn visible_transcription_models<'a>(
@@ -647,15 +690,16 @@ pub fn visible_transcription_models<'a>(
 }
 
 pub fn vad_model() -> &'static SpeechModel {
-    &MODELS[10]
+    &MODELS[transcription_models().len()]
 }
 
 pub fn diarization_models() -> &'static [SpeechModel] {
-    &MODELS[11..13]
+    let start = transcription_models().len() + 1;
+    &MODELS[start..start + 2]
 }
 
 pub fn kokoro_model() -> &'static SpeechModel {
-    &MODELS[13]
+    MODELS.last().expect("speech catalog includes Kokoro")
 }
 
 pub fn find(id: &str) -> Option<&'static SpeechModel> {
@@ -1200,6 +1244,31 @@ mod tests {
     }
 
     #[test]
+    fn peel_requires_all_four_nested_downloads_and_uninstalls_them_together() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(root.path());
+        let model = find("peel-listen-1").unwrap();
+        let files = downloads(&paths, model);
+        assert_eq!(files.len(), 4);
+        assert_eq!(model.max_span_seconds(), 15.0);
+        assert!(!model.supports_prompt);
+        for file in &files {
+            assert!(finish_install(&paths, model).is_err());
+            assert!(!is_installed(&paths, model));
+            assert!(file.dest.starts_with(model_dir(&paths, model).join("71mb")));
+            std::fs::create_dir_all(file.dest.parent().unwrap()).unwrap();
+            std::fs::write(&file.dest, b"test").unwrap();
+        }
+        assert!(!is_installed(&paths, model));
+        finish_install(&paths, model).unwrap();
+        assert!(is_installed(&paths, model));
+        std::fs::remove_file(&files[2].dest).unwrap();
+        assert!(!is_installed(&paths, model));
+        uninstall(&paths, model).unwrap();
+        assert!(!model_dir(&paths, model).exists());
+    }
+
+    #[test]
     fn visible_transcription_models_hides_legacy_until_installed_or_selected() {
         let suggested: Vec<_> = visible_transcription_models(None, &[])
             .map(|m| m.id)
@@ -1210,6 +1279,7 @@ mod tests {
                 "qwen3-asr-1.7b-lokalbot-v5",
                 "qwen3-asr-0.6b-lokalbot-v1",
                 "parakeet-v3",
+                "peel-listen-1",
                 "whisper-large-v3-turbo",
             ]
         );
@@ -1223,6 +1293,7 @@ mod tests {
                 "qwen3-asr-1.7b-lokalbot-v5",
                 "qwen3-asr-0.6b-lokalbot-v1",
                 "parakeet-v3",
+                "peel-listen-1",
                 "whisper-large-v3-turbo",
                 "qwen3-asr-1.7b",
                 "qwen3-asr-0.6b",

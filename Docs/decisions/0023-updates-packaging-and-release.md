@@ -177,6 +177,14 @@ Where: `LinuxWindows/scripts/sync-localizations.py` (`INVISIBLE`).
 
 Where: `.github/workflows/windows-sign.yml`, `LinuxWindows/packaging/windows/signpath/windows-binaries.xml`, `LinuxWindows/packaging/aur/lokalbot-bin/PKGBUILD`, `LinuxWindows/scripts/ci/check-aur-package.sh`.
 
+### The Microsoft Store installs the same signed Win32 EXE as winget
+
+The per-user installer preserves shared library access for the CLI and coding agents, downloaded inference and agent runtimes, and in-place updates from the signed ZIP feed. MSIX would change those filesystem and update assumptions. The Store fetches the versioned installer itself, so re-running Release must never change stable installer bytes, even when Store publishing is later disabled. Production signing checks the existing signatures on the Visual C++ DLLs without sending them to SignPath.
+
+Release requires both opt-ins and successful signing and publication. The hosted Windows job checks the public download against GitHub's digest and verifies Authenticode and the signed product and version without running the installer. The MSI/EXE API's package PATCH preserves listing settings, languages and error mappings, whereas a full PUT replaces every package. The workflow serializes submissions for the single product, checks the resulting draft and digest, and distinguishes accepted submissions from confirmed publication. The first listing and age ratings stay manual.
+
+Where: [Microsoft Store runbook](../releasing/microsoft-store.md), `.github/workflows/microsoft-store.yml`, `Scripts/release/publish_microsoft_store.py`, `Scripts/tests/test_microsoft_store_release.py`.
+
 ## Phone apps
 
 ### One tag ships every platform, and the phone apps' build number is the Mac build number
@@ -211,9 +219,9 @@ Where: `Scripts/release/publish_app_store.py` (`format_whats_new`).
 
 ### A store workflow knows Release called it from an input, not the event name
 
-A called workflow's `github` context belongs to its caller, so `github.event_name` is `push` there and never `workflow_call`. Comparing against `workflow_call` would have skipped the Google Play upload job on every real release. Both store workflows declare a `from_release` input, on `workflow_call` only, that defaults to true.
+A called workflow's `github` context belongs to its caller, so `github.event_name` is `push` there and never `workflow_call`. Comparing against `workflow_call` would have skipped the Google Play upload job on every real release. All three store workflows declare a `from_release` input, on `workflow_call` only, that defaults to true.
 
-Where: `.github/workflows/google-play.yml`, `.github/workflows/app-store.yml`.
+Where: `.github/workflows/google-play.yml`, `.github/workflows/app-store.yml`, `.github/workflows/microsoft-store.yml`.
 
 ### The iOS app icon is flattened to opaque
 

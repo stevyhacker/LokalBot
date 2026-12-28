@@ -322,7 +322,7 @@ jobs:
             build/export/LokalBot.app/Contents/Resources/sherpa-onnx; do
             [[ -d "$root" ]] || continue
             while IFS= read -r -d '' item; do
-              file -b "$item" | grep -q 'Mach-O' || continue
+              file -b "$item" | grep 'Mach-O' >/dev/null || continue
               /usr/bin/codesign --force --sign "$identity_hash" --keychain "$keychain" \
                 --timestamp --options runtime "$item"
             done < <(find "$root" -type f \( -perm -111 -o -name '*.dylib' \) -print0)
@@ -347,8 +347,8 @@ jobs:
           codesign --verify --deep --strict --verbose=2 build/export/LokalBot.app
           missing_timestamp=0
           while IFS= read -r -d '' item; do
-            file -b "$item" | grep -q 'Mach-O' || continue
-            if ! codesign --display --verbose=2 "$item" 2>&1 | grep -q '^Timestamp='; then
+            file -b "$item" | grep 'Mach-O' >/dev/null || continue
+            if ! codesign --display --verbose=2 "$item" 2>&1 | grep '^Timestamp=' >/dev/null; then
               echo "::error::Missing secure timestamp: $item" >&2
               missing_timestamp=1
             fi
@@ -772,11 +772,55 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          installer=(dist/*-setup.exe)
+          if [[ ${#installer[@]} != 1 || ! -f ${installer[0]} ]]; then
+            echo "::error::Expected one Windows installer"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${installer[0]}"
+          else
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" |
+              jq -r --arg name "${installer[0]##*/}" '.assets[] | select(.name == $name) | .digest')
+            if [[ -z "$existing" ]]; then
+              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${installer[0]}"
+            elif [[ "$existing" != "sha256:$(sha256sum "${installer[0]}" | cut -d' ' -f1)" ]]; then
+              echo "::error::Refusing to replace a stable Windows installer. Publish a new version."
+              exit 1
+            fi
+          fi
           gh release upload "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber \
-            dist/*.tar.gz dist/*.zip dist/*-setup.exe dist/*.deb dist/*.rpm dist/*.pkg.tar.zst \
+            dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*.pkg.tar.zst \
             dist/linux-x86_64.json dist/windows-x86_64.json
+
+  microsoft-store:
+    name: Microsoft Store
+    if: >-
+      always()
+      && !cancelled()
+      && github.repository == 'stevyhacker/LokalBot'
+      && github.event_name == 'push'
+      && startsWith(github.ref, 'refs/tags/v')
+      && !contains(github.ref_name, '-')
+      && vars.MS_STORE_PUBLISH == 'true'
+      && vars.SIGNPATH_ENABLED == 'true'
+      && needs.windows-sign.result == 'success'
+      && needs.linux-windows-publish.result == 'success'
+    needs: [windows-sign, linux-windows-publish]
+    uses: ./.github/workflows/microsoft-store.yml
+    with:
+      tag: ${{ github.ref_name }}
+      from_release: true
+    secrets:
+      MS_STORE_TENANT_ID: ${{ secrets.MS_STORE_TENANT_ID }}
+      MS_STORE_CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
+      MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+      MS_STORE_SELLER_ID: ${{ secrets.MS_STORE_SELLER_ID }}
+      MS_STORE_PRODUCT_ID: ${{ secrets.MS_STORE_PRODUCT_ID }}
+    permissions:
+      contents: read
 
   # Points the lokalbot-bin AUR package at this release once its Linux archive
   # is attached, checks it in a clean Arch container and pushes it with the

@@ -3,7 +3,7 @@
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://www.lokalbot.com/</loc>
-    <lastmod>2026-12-14</lastmod>
+    <lastmod>2026-12-28</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://www.lokalbot.com/" />
     <xhtml:link rel="alternate" hreflang="de" href="https://www.lokalbot.com/de" />
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://www.lokalbot.com/zh" />
@@ -129,7 +129,7 @@
   </url>
   <url>
     <loc>https://www.lokalbot.com/guides</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://www.lokalbot.com/blog</loc>
@@ -222,6 +222,10 @@
   <url>
     <loc>https://www.lokalbot.com/granola-otter-alternatives-linux-windows</loc>
     <lastmod>2026-12-14</lastmod>
+  </url>
+  <url>
+    <loc>https://www.lokalbot.com/hermes</loc>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://www.lokalbot.com/claude-code-codex-meeting-notes</loc>

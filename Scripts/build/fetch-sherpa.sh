@@ -41,7 +41,8 @@ validate_runtime() {
     -f Scripts/build/check-runtime-layout.awk "${files[@]}" || return 1
 
   asr_help=$(DYLD_LIBRARY_PATH="$1" "$1/sherpa-onnx-offline" --help 2>&1)
-  for flag in --model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn; do
+  for flag in --model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn \
+              --encoder --decoder --joiner --decoding-method --max-active-paths; do
     grep -q -- "$flag" <<< "$asr_help" || {
       echo "fetch-sherpa: ASR runtime is missing required option $flag" >&2
       return 1

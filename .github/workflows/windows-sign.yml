@@ -190,6 +190,14 @@ jobs:
             }
             Copy-Item $signed (Join-Path $env:STAGE_DIR $exe) -Force
           }
+          if (-not $allowTestCert) {
+            foreach ($dll in Get-ChildItem -LiteralPath (Join-Path $env:STAGE_DIR 'vc-runtime') -Filter '*.dll') {
+              $sig = Get-AuthenticodeSignature -LiteralPath $dll.FullName
+              if ($sig.Status -ne 'Valid' -or $sig.SignatureType -ne 'Authenticode') {
+                throw "$($dll.Name) requires a trusted embedded signature"
+              }
+            }
+          }
           $dist = Split-Path -Parent $env:STAGE_DIR
           $name = "LokalBot-$($env:VERSION)-windows-x86_64"
           $zipPath = Join-Path $dist "$name.zip"
