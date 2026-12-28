@@ -26,6 +26,7 @@ struct TimelineProjectAttribution: Sendable {
     let bursts: [CodingAgentBurst]
     private let projects: [(name: String, termSets: [Set<String>])]
     private let burstProjects: [String?]
+    private let canonicalNames: [Data: String?]
     private let assignments: [AssignmentEntry]
     private let windowRules: [WindowRule]
     private let agentProjectRules: [String: String]
@@ -85,9 +86,16 @@ struct TimelineProjectAttribution: Sendable {
 
         bursts = source.filter { !$0.isScheduledRun && $0.end > $0.start }
             .sorted { $0.start < $1.start }
+        var names: [Data: String?] = [:]
         let resolvedBurstProjects: [String?] = bursts.map { burst in
-            Self.canonicalize(burst.workProject, agentRules: agentRules, matchers: matchers)
+            guard let raw = burst.workProject else { return nil }
+            let key = Data(raw.utf8)
+            if let known = names[key] { return known }
+            let name = Self.canonicalize(raw, agentRules: agentRules, matchers: matchers)
+            names[key] = .some(name)
+            return name
         }
+        canonicalNames = names
         burstProjects = resolvedBurstProjects
         var activeByProject: [String: TimeInterval] = [:]
         var linksByRepository: [Set<String>: [String: Int]] = [:]
@@ -135,7 +143,9 @@ struct TimelineProjectAttribution: Sendable {
     var isEmpty: Bool { projects.isEmpty && assignments.isEmpty && windowRules.isEmpty }
 
     func canonicalProject(for burst: CodingAgentBurst) -> String? {
-        Self.canonicalize(burst.workProject, agentRules: agentProjectRules, matchers: trackedMatchers)
+        guard let raw = burst.workProject else { return nil }
+        if let known = canonicalNames[Data(raw.utf8)] { return known }
+        return Self.canonicalize(raw, agentRules: agentProjectRules, matchers: trackedMatchers)
     }
 
     func trackedProjectID(named name: String) -> UUID? {
@@ -157,11 +167,15 @@ struct TimelineProjectAttribution: Sendable {
     }
 
     func shares(for blocks: [ActivityBlock]) -> [[Share]] {
-        var named: [String: String?] = [:]
+        struct Window: Hashable {
+            let app: String
+            let title: String
+        }
+        var named: [Window: String?] = [:]
         var result: [[Share]] = []
         result.reserveCapacity(blocks.count)
         for block in blocks {
-            let key = block.app + "\u{1f}" + block.title
+            let key = Window(app: block.app, title: block.title)
             let project: String?
             if let cached = named[key] {
                 project = cached
@@ -195,6 +209,9 @@ struct TimelineProjectAttribution: Sendable {
     }
 
     private func shares(for block: ActivityBlock, namedProject: String?) -> [Share] {
+        #if LOKALBOT_TEST_HOOKS
+        ProjectLinkingWork.current?.recordShareComputation()
+        #endif
         let duration = block.end.timeIntervalSince(block.start)
         guard duration > 0, !isEmpty else { return [] }
         if !assignments.isEmpty {
@@ -276,11 +293,13 @@ struct TimelineProjectAttribution: Sendable {
     }
 
     private static func canonicalize(
-        _ rawProject: String?,
+        _ rawProject: String,
         agentRules: [String: String],
         matchers: [(id: UUID, name: String, normalizedNames: Set<String>, termSets: [Set<String>])]
     ) -> String? {
-        guard let rawProject else { return nil }
+        #if LOKALBOT_TEST_HOOKS
+        ProjectLinkingWork.current?.recordNameLookup()
+        #endif
         let normalized = PeopleDirectory.normalized(rawProject)
         guard !normalized.isEmpty else { return nil }
         if let mapped = agentRules[normalized] { return mapped }

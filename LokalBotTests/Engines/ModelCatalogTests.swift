@@ -198,7 +198,7 @@ final class ModelCatalogTests: XCTestCase {
 
         try Data("GGUF-mtp".utf8).write(to: mtpURL)
         XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage), modelURL)
-        XCTAssertEqual(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL), mtpURL)
+        XCTAssertNil(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL))
     }
 
     func testLightweightPresetUsesQwen35TwoBLokalBotV4() throws {

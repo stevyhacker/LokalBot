@@ -141,6 +141,17 @@ final class PersonalLearningReplyTests: XCTestCase {
             XCTAssertTrue(prompt.contains("(\"next year\" becomes \"\(year)\")"), prompt)
         }
     }
+
+    func testSchemaSatisfiesOpenAIStrictValidation() {
+        XCTAssertNil(OpenAIStrictSchemaValidator.validationIssue(in: PersonalLearning.schema))
+    }
+
+    func testProposalsStripReasoningAndTrailingBraces() {
+        let output = #"<think>maybe {"draft":true}</think>{"items":[{"line":"U1","kind":"fact","text":"I live in Belgrade."}]} note {extra}"#
+        let proposals = PersonalLearning.proposals(from: output, utterances: lines)
+        XCTAssertEqual(proposals.map(\.text), ["I live in Belgrade."])
+        XCTAssertEqual(proposals.map(\.kind), [.fact])
+    }
 }
 
 final class PersonalLearningCrossLanguageTests: XCTestCase {

@@ -30,7 +30,7 @@ fn level_for_effort(effort: &str) -> Option<ReasoningLevel> {
 
 fn support_of(reasoning: Option<&Map<String, Value>>) -> ReasoningSupport {
     let Some(reasoning) = reasoning else {
-        return ReasoningSupport::new(&[], None);
+        return ReasoningSupport::unavailable();
     };
     let mandatory = reasoning
         .get("mandatory")
@@ -125,9 +125,9 @@ pub(crate) fn openrouter(base: &str, model: &str) -> Option<ReasoningSupport> {
     let now = Instant::now();
     let due = OPENROUTER.lock().due(now);
     if due {
-        let agent = http::agent(base, LIST_TIMEOUT);
+        let client = http::client(base, LIST_TIMEOUT);
         let headers = [("Accept", "application/json".to_string())];
-        let parsed = http::get_with(&agent, &format!("{base}/models"), &headers)
+        let parsed = http::get_with(&client, &format!("{base}/models"), &headers)
             .ok()
             .filter(|reply| reply.status == 200)
             .and_then(|reply| reply.json().ok())
@@ -159,14 +159,14 @@ fn support_of_capabilities(capabilities: &[Value], known: ReasoningSupport) -> R
     {
         known
     } else {
-        ReasoningSupport::new(&[], None)
+        ReasoningSupport::unavailable()
     }
 }
 
 pub(crate) fn ollama(base: &str, model: &str, known: ReasoningSupport) -> Option<ReasoningSupport> {
-    let agent = http::agent(base, SHOW_TIMEOUT);
+    let client = http::client(base, SHOW_TIMEOUT);
     let answer = http::post_json(
-        &agent,
+        &client,
         &format!("{base}/api/show"),
         None,
         &json!({"model": model}),
@@ -242,7 +242,17 @@ mod tests {
     #[test]
     fn no_listed_efforts_can_only_switch_off_and_no_object_means_no_control() {
         assert_eq!(support(json!({})).levels, [Off]);
-        assert_eq!(support_of(None).levels, []);
+        let none = support_of(None);
+        assert_eq!(none, ReasoningSupport::unavailable());
+        assert!(!none.thinks_by_default());
+        assert_eq!(
+            none.reasoning_allowance(
+                Automatic,
+                crate::think::TaskReasoning::ModelDefault,
+                Some(1_000)
+            ),
+            0
+        );
     }
 
     #[test]
@@ -351,7 +361,16 @@ mod tests {
         });
         let known = ReasoningSupport::new(&[Off], None);
         let found = ollama(&server.url(""), "llama", known).unwrap();
-        assert!(found.levels.is_empty());
+        assert_eq!(found, ReasoningSupport::unavailable());
+        assert!(!found.thinks_by_default());
+        assert_eq!(
+            found.reasoning_allowance(
+                Automatic,
+                crate::think::TaskReasoning::ModelDefault,
+                Some(1_000)
+            ),
+            0
+        );
     }
 
     #[test]

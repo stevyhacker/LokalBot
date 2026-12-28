@@ -66,7 +66,7 @@ pub use speak::EXPORT_KEY as SPEECH_EXPORT_KEY;
 
 pub(crate) struct Shared {
     pub library: Library,
-    settings: RwLock<Settings>,
+    settings: Arc<RwLock<Settings>>,
     emit: Box<dyn Fn(EngineEvent) + Send + Sync>,
     pub capture_active: AtomicBool,
     pub recording_active: AtomicBool,
@@ -106,7 +106,7 @@ impl Shared {
     ) -> Arc<Self> {
         Arc::new(Shared {
             library,
-            settings: RwLock::new(settings),
+            settings: Arc::new(RwLock::new(settings)),
             emit,
             capture_active: AtomicBool::new(false),
             recording_active: AtomicBool::new(false),
@@ -157,6 +157,10 @@ impl Shared {
 
     pub fn settings(&self) -> Settings {
         self.settings.read().clone()
+    }
+
+    pub fn settings_handle(&self) -> Arc<RwLock<Settings>> {
+        self.settings.clone()
     }
 
     pub fn message(&self, text: impl Into<String>) {
@@ -675,10 +679,14 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                 lokalbot_ai::download_source::set_source(settings.model_download_source);
                 lokalbot_ai::catalog::set_custom(&settings.custom_built_in_models);
                 *shared.settings.write() = *settings;
+                let after = shared.settings();
+                if remote_transcription_revoked(&before, &after) {
+                    shared.speech.cancel_and_evict_remote();
+                }
                 if backend_changed {
                     models.finish_runtime_update();
                 }
-                file_search.settings_changed(&shared.settings());
+                file_search.settings_changed(&after);
                 screen_vectors.conditions_changed();
                 model_checks.settings_changed();
                 if calendar_turned_on {
@@ -760,11 +768,73 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
     shared.runtime.shutdown();
 }
 
+pub(crate) fn remote_transcription_revoked(before: &Settings, after: &Settings) -> bool {
+    let was_remote = lokalbot_speech::models::is_remote(&before.transcription_model);
+    let is_remote_now = lokalbot_speech::models::is_remote(&after.transcription_model);
+    if was_remote && !is_remote_now {
+        return true;
+    }
+    let before_endpoint =
+        lokalbot_core::remote_transcription::RemoteTranscription::from_settings(before)
+            .validated_endpoint()
+            .ok();
+    let after_endpoint =
+        lokalbot_core::remote_transcription::RemoteTranscription::from_settings(after)
+            .validated_endpoint()
+            .ok();
+    if before_endpoint != after_endpoint {
+        return true;
+    }
+    let after_origins: std::collections::HashSet<String> = after
+        .approved_remote_transcription_origins
+        .iter()
+        .map(|o| o.trim().to_ascii_lowercase())
+        .collect();
+    before
+        .approved_remote_transcription_origins
+        .iter()
+        .any(|o| !after_origins.contains(&o.trim().to_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use super::newly_recording;
+    use super::{newly_recording, remote_transcription_revoked};
+
+    #[test]
+    fn remote_transcription_revocation_detects_model_origin_and_url_changes() {
+        let mut before = lokalbot_core::Settings {
+            transcription_model: lokalbot_core::remote_transcription::MODEL_ID.into(),
+            remote_transcription_base_url: "https://asr.example.com/v1".into(),
+            approved_remote_transcription_origins: vec!["https://asr.example.com".into()],
+            ..Default::default()
+        };
+        assert!(!remote_transcription_revoked(&before, &before));
+
+        let mut switched_off = before.clone();
+        switched_off.transcription_model =
+            lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL.into();
+        assert!(remote_transcription_revoked(&before, &switched_off));
+
+        let mut origin_revoked = before.clone();
+        origin_revoked.approved_remote_transcription_origins.clear();
+        assert!(remote_transcription_revoked(&before, &origin_revoked));
+
+        let mut url_changed = before.clone();
+        url_changed.remote_transcription_base_url = "https://other.example.com/v1".into();
+        url_changed
+            .approved_remote_transcription_origins
+            .push("https://other.example.com".into());
+        assert!(remote_transcription_revoked(&before, &url_changed));
+
+        before.transcription_model = lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL.into();
+        let mut added_origin = before.clone();
+        added_origin
+            .approved_remote_transcription_origins
+            .push("https://new.example.com".into());
+        assert!(!remote_transcription_revoked(&before, &added_origin));
+    }
 
     #[test]
     fn a_refused_start_is_not_a_new_recording() {

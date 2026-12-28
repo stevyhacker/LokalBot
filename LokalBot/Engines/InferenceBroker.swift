@@ -3,17 +3,38 @@ import Foundation
 actor InferenceBroker {
 
     struct RuntimeHooks {
-        let ensure: (URL, URL?) async throws -> Void
+        let ensure: (URL, URL?, Bool) async throws -> Void
         let stop: () async -> Void
+        let supportsToolCalling: @Sendable () -> Bool
 
-        init(ensure: @escaping (URL) async throws -> Void, stop: @escaping () async -> Void) {
-            self.ensure = { model, _ in try await ensure(model) }
+        init(
+            ensure: @escaping (URL) async throws -> Void,
+            stop: @escaping () async -> Void,
+            supportsToolCalling: @escaping @Sendable () -> Bool = { false }
+        ) {
+            self.ensure = { model, _, _ in try await ensure(model) }
             self.stop = stop
+            self.supportsToolCalling = supportsToolCalling
         }
 
-        init(ensureWithProjector: @escaping (URL, URL?) async throws -> Void, stop: @escaping () async -> Void) {
-            self.ensure = ensureWithProjector
+        init(
+            ensureWithProjector: @escaping (URL, URL?) async throws -> Void,
+            stop: @escaping () async -> Void,
+            supportsToolCalling: @escaping @Sendable () -> Bool = { false }
+        ) {
+            self.ensure = { model, projector, _ in try await ensureWithProjector(model, projector) }
             self.stop = stop
+            self.supportsToolCalling = supportsToolCalling
+        }
+
+        init(
+            ensureWithRequirements: @escaping (URL, URL?, Bool) async throws -> Void,
+            stop: @escaping () async -> Void,
+            supportsToolCalling: @escaping @Sendable () -> Bool = { false }
+        ) {
+            self.ensure = ensureWithRequirements
+            self.stop = stop
+            self.supportsToolCalling = supportsToolCalling
         }
     }
 
@@ -30,21 +51,32 @@ actor InferenceBroker {
     private struct ModelWaiter {
         let id: UUID
         let modelPath: String
+        let requiresToolCalling: Bool
         let priority: InferencePriority
         let order: UInt64
         let continuation: CheckedContinuation<Void, Error>
     }
+    private struct ActiveSelection {
+        let modelPath: String
+        var supportsToolCalling: Bool
+    }
     private var modelWaiters: [InferenceRole: [ModelWaiter]] = [:]
     private var nextWaiterOrder: UInt64 = 0
-    private var selectedModelPaths: [InferenceRole: String] = [:]
+    private var selectedModels: [InferenceRole: ActiveSelection] = [:]
 
     init(hooks: [InferenceRole: RuntimeHooks]? = nil,
          lingerSeconds: [InferenceRole: TimeInterval] = [:],
          leaseStateSink: (@MainActor (Set<String>, [String: [String]]) async -> Void)? = nil) {
         self.hooks = hooks ?? [
             .mainLLM: RuntimeHooks(
-                ensureWithProjector: { try await LlamaServer.shared.ensureRunning(modelAt: $0, projectorAt: $1) },
-                stop: { await LlamaServer.shared.stop() }),
+                ensureWithRequirements: {
+                    try await LlamaServer.shared.ensureRunning(
+                        modelAt: $0,
+                        projectorAt: $1,
+                        requiresToolCalling: $2)
+                },
+                stop: { await LlamaServer.shared.stop() },
+                supportsToolCalling: { LlamaServer.shared.supportsToolCallingRuntime }),
             .embedder: RuntimeHooks(
                 ensure: { try await LlamaServer.embedder.ensureRunning(modelAt: $0) },
                 stop: { await LlamaServer.embedder.stop() }),
@@ -59,12 +91,20 @@ actor InferenceBroker {
         }
     }
 
-    func lease(_ role: InferenceRole, model: URL, projector: URL? = nil, priority: InferencePriority,
+    func lease(_ role: InferenceRole, model: URL, projector: URL? = nil,
+               requiresToolCalling: Bool = false,
+               priority: InferencePriority,
                purpose: String,
                expiresAfter ttl: TimeInterval? = nil) async throws -> InferenceLease {
         let modelPath = Self.canonicalModelPath(model, projector: projector)
+        let needsToolCalling = role == .mainLLM
+            && (requiresToolCalling || LlamaServer.requiresToolCallingContext)
         let queued = ProcessInfo.processInfo.systemUptime
-        try await waitUntilCompatible(role: role, modelPath: modelPath, priority: priority)
+        try await waitUntilCompatible(
+            role: role,
+            modelPath: modelPath,
+            requiresToolCalling: needsToolCalling,
+            priority: priority)
         let queueSeconds = ProcessInfo.processInfo.systemUptime - queued
         do {
             try Task.checkCancellation()
@@ -83,8 +123,15 @@ actor InferenceBroker {
         await pushLeaseState()
         let preparationStarted = ProcessInfo.processInfo.systemUptime
         do {
-            try await runtimeHooks(for: role).ensure(model, projector)
+            try await LlamaServer.$requiresToolCallingContext.withValue(needsToolCalling) {
+                try await runtimeHooks(for: role).ensure(model, projector, needsToolCalling)
+            }
             try Task.checkCancellation()
+            let runtimeSupportsTools = needsToolCalling || runtimeHooks(for: role).supportsToolCalling()
+            if selectedModels[role]?.modelPath == modelPath, runtimeSupportsTools {
+                selectedModels[role]?.supportsToolCalling = true
+                resumeCompatibleWaiters(for: role)
+            }
             await MeetingGenerationBudget.current?.recordPhase("runtimePreparation", seconds: ProcessInfo.processInfo.systemUptime - preparationStarted)
         } catch {
             await MeetingGenerationBudget.current?.recordPhase("runtimePreparation", seconds: ProcessInfo.processInfo.systemUptime - preparationStarted)
@@ -112,10 +159,16 @@ actor InferenceBroker {
     }
 
     nonisolated func withLease<T>(_ role: InferenceRole, model: URL, projector: URL? = nil,
+                                  requiresToolCalling: Bool = false,
                                   priority: InferencePriority, purpose: String,
                                   _ body: () async throws -> T) async throws -> T {
-        let acquired = try await lease(role, model: model, projector: projector, priority: priority,
-                                       purpose: purpose)
+        let acquired = try await lease(
+            role,
+            model: model,
+            projector: projector,
+            requiresToolCalling: requiresToolCalling,
+            priority: priority,
+            purpose: purpose)
         do {
             let value = try await body()
             await release(acquired)
@@ -131,15 +184,28 @@ actor InferenceBroker {
     }
 
     func activeModelPath(_ role: InferenceRole) -> String? {
-        selectedModelPaths[role]
+        selectedModels[role]?.modelPath
+    }
+
+    private func isCompatible(
+        active: ActiveSelection,
+        modelPath: String,
+        requiresToolCalling: Bool
+    ) -> Bool {
+        active.modelPath == modelPath && (!requiresToolCalling || active.supportsToolCalling)
     }
 
     private func waitUntilCompatible(
         role: InferenceRole,
         modelPath: String,
+        requiresToolCalling: Bool,
         priority: InferencePriority
     ) async throws {
-        while let active = selectedModelPaths[role], active != modelPath {
+        while let active = selectedModels[role],
+              !isCompatible(
+                  active: active,
+                  modelPath: modelPath,
+                  requiresToolCalling: requiresToolCalling) {
             let waiterID = UUID()
             nextWaiterOrder &+= 1
             let order = nextWaiterOrder
@@ -152,6 +218,7 @@ actor InferenceBroker {
                     modelWaiters[role, default: []].append(ModelWaiter(
                         id: waiterID,
                         modelPath: modelPath,
+                        requiresToolCalling: requiresToolCalling,
                         priority: priority,
                         order: order,
                         continuation: continuation))
@@ -160,8 +227,10 @@ actor InferenceBroker {
                 Task { [weak self] in await self?.cancelWaiter(id: waiterID, role: role) }
             }
         }
-        if selectedModelPaths[role] == nil {
-            selectedModelPaths[role] = modelPath
+        if selectedModels[role] == nil {
+            selectedModels[role] = ActiveSelection(
+                modelPath: modelPath,
+                supportsToolCalling: requiresToolCalling)
         }
     }
 
@@ -172,23 +241,48 @@ actor InferenceBroker {
         if modelWaiters[role]?.isEmpty == true { modelWaiters[role] = nil }
     }
 
+    private func resumeCompatibleWaiters(for role: InferenceRole) {
+        guard let active = selectedModels[role],
+              let waiting = modelWaiters[role], !waiting.isEmpty else { return }
+        let admitted = waiting.filter {
+            isCompatible(
+                active: active,
+                modelPath: $0.modelPath,
+                requiresToolCalling: $0.requiresToolCalling)
+        }
+        guard !admitted.isEmpty else { return }
+        let admittedIDs = Set(admitted.map(\.id))
+        modelWaiters[role] = waiting.filter { !admittedIDs.contains($0.id) }
+        if modelWaiters[role]?.isEmpty == true { modelWaiters[role] = nil }
+        for waiter in admitted { waiter.continuation.resume() }
+    }
+
     private func resumeEligibleWaiters(for role: InferenceRole) {
-        guard selectedModelPaths[role] == nil,
+        guard selectedModels[role] == nil,
               book.activeCount(for: role) == 0,
               let waiting = modelWaiters[role], !waiting.isEmpty else { return }
         let selected = waiting.min {
             ($0.priority.rawValue, $0.order) < ($1.priority.rawValue, $1.order)
         }!
-        let admitted = waiting.filter { $0.modelPath == selected.modelPath }
-        selectedModelPaths[role] = selected.modelPath
-        modelWaiters[role] = waiting.filter { $0.modelPath != selected.modelPath }
+        let selection = ActiveSelection(
+            modelPath: selected.modelPath,
+            supportsToolCalling: selected.requiresToolCalling)
+        let admitted = waiting.filter {
+            isCompatible(
+                active: selection,
+                modelPath: $0.modelPath,
+                requiresToolCalling: $0.requiresToolCalling)
+        }
+        let admittedIDs = Set(admitted.map(\.id))
+        selectedModels[role] = selection
+        modelWaiters[role] = waiting.filter { !admittedIDs.contains($0.id) }
         if modelWaiters[role]?.isEmpty == true { modelWaiters[role] = nil }
         for waiter in admitted { waiter.continuation.resume() }
     }
 
     private func releaseModelTurnIfUnused(_ role: InferenceRole) {
         guard book.activeCount(for: role) == 0 else { return }
-        selectedModelPaths[role] = nil
+        selectedModels[role] = nil
         resumeEligibleWaiters(for: role)
     }
 

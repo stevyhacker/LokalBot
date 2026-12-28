@@ -250,4 +250,67 @@ final class OpenRouterModelCatalogTests: XCTestCase {
         XCTAssertEqual(unapproved.0, 16_384)
         XCTAssertEqual(unapproved.1, 0, "an unapproved origin is never contacted")
     }
+
+    func testConcurrentContextLookupsCoalesceIntoSingleRequest() async throws {
+        let server = Server([.delayed(endpoints([(262_144, nil)]))])
+        let catalog = catalog(server, defaults: defaults())
+
+        async let first = catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+        async let second = catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+        let results = await [first, second]
+
+        XCTAssertEqual(results, [262_144, 262_144])
+        let requests = await server.recorded()
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    func testACancelledContextCallerDoesNotCancelTheLookup() async throws {
+        let server = Server([.delayed(endpoints([(131_072, nil)]))])
+        let catalog = catalog(server, defaults: defaults())
+
+        let first = Task {
+            await catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+        }
+        while await server.recorded().isEmpty { await Task.yield() }
+        first.cancel()
+        let second = await catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+
+        XCTAssertEqual(second, 131_072)
+        let firstValue = await first.value
+        XCTAssertEqual(firstValue, 131_072)
+        let requests = await server.recorded()
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    func testContextLookupsScopeCacheCooldownAndPersistenceByOriginAndBasePath() async throws {
+        let defaultBase = URL(string: "https://openrouter.ai/api/v1")!
+        let euBase = URL(string: "https://eu.openrouter.ai/api/v1")!
+        let v2Base = URL(string: "https://openrouter.ai/api/v2")!
+        let origins = ["https://openrouter.ai", "https://eu.openrouter.ai"]
+        let store = defaults()
+        let server = Server([
+            .endpoints(endpoints([(131_072, nil)])),
+            .endpoints(endpoints([(262_144, nil)])),
+            .endpoints(endpoints([(65_536, nil)])),
+        ])
+        let catalog = catalog(server, defaults: store)
+
+        let defaultWindow = await catalog.contextTokens(model: "acme/shared", baseURL: defaultBase, approvedOrigins: origins)
+        let euWindow = await catalog.contextTokens(model: "acme/shared", baseURL: euBase, approvedOrigins: origins)
+        let v2Window = await catalog.contextTokens(model: "acme/shared", baseURL: v2Base, approvedOrigins: origins)
+
+        XCTAssertEqual(defaultWindow, 131_072)
+        XCTAssertEqual(euWindow, 262_144)
+        XCTAssertEqual(v2Window, 65_536)
+        let requests = await server.recorded()
+        XCTAssertEqual(requests.count, 3)
+
+        let relaunched = self.catalog(Server([.failure, .failure, .failure]), defaults: store)
+        let restoredDefault = await relaunched.contextTokens(model: "acme/shared", baseURL: defaultBase, approvedOrigins: origins)
+        let restoredEU = await relaunched.contextTokens(model: "acme/shared", baseURL: euBase, approvedOrigins: origins)
+        let restoredV2 = await relaunched.contextTokens(model: "acme/shared", baseURL: v2Base, approvedOrigins: origins)
+        XCTAssertEqual(restoredDefault, 131_072)
+        XCTAssertEqual(restoredEU, 262_144)
+        XCTAssertEqual(restoredV2, 65_536)
+    }
 }

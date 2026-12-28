@@ -32,8 +32,8 @@ enum LocalLlamaServerAuthentication {
         path.hasSuffix("/llama-server") || path.hasSuffix("/lokalbot-inferd")
     }
 
-    static func validatedToken(port: Int) -> String? {
-        validatedToken(
+    static func validatedMarker(port: Int) -> LocalLlamaServerMarker? {
+        validatedMarker(
             marker: readMarker(port: port),
             port: port,
             processExists: { kill($0, 0) == 0 },
@@ -41,13 +41,13 @@ enum LocalLlamaServerAuthentication {
             listeningPIDs: listeningPIDs(onPort:))
     }
 
-    static func validatedToken(
+    static func validatedMarker(
         marker: LocalLlamaServerMarker?,
         port: Int,
         processExists: (pid_t) -> Bool,
         processPath: (pid_t) -> String?,
         listeningPIDs: (Int) -> [pid_t]
-    ) -> String? {
+    ) -> LocalLlamaServerMarker? {
         guard let marker,
               marker.port == port,
               marker.pid > 0,
@@ -57,7 +57,26 @@ enum LocalLlamaServerAuthentication {
               processPath(marker.pid) == marker.binaryPath,
               isSupportedServerBinaryPath(marker.binaryPath),
               listeningPIDs(port).contains(marker.pid) else { return nil }
-        return token
+        return marker
+    }
+
+    static func validatedToken(port: Int) -> String? {
+        validatedMarker(port: port)?.authenticationToken
+    }
+
+    static func validatedToken(
+        marker: LocalLlamaServerMarker?,
+        port: Int,
+        processExists: (pid_t) -> Bool,
+        processPath: (pid_t) -> String?,
+        listeningPIDs: (Int) -> [pid_t]
+    ) -> String? {
+        validatedMarker(
+            marker: marker,
+            port: port,
+            processExists: processExists,
+            processPath: processPath,
+            listeningPIDs: listeningPIDs)?.authenticationToken
     }
 
     static func apply(to request: inout URLRequest, token: String) {
@@ -72,19 +91,38 @@ enum LocalLlamaServerAuthentication {
         return result > 0 ? String(cString: buffer) : nil
     }
 
+    static func ipv4LoopbackListeningPIDs(fromLsofOutput output: String, port: Int) -> [pid_t] {
+        let expectedName = "127.0.0.1:\(port)"
+        var currentPID: pid_t?
+        var matched: [pid_t] = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let prefix = line.first else { continue }
+            let value = String(line.dropFirst())
+            switch prefix {
+            case "p":
+                currentPID = pid_t(value)
+            case "n":
+                if value == expectedName, let pid = currentPID, !matched.contains(pid) {
+                    matched.append(pid)
+                }
+            default:
+                break
+            }
+        }
+        return matched
+    }
+
     private static func listeningPIDs(onPort port: Int) -> [pid_t] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        process.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"]
+        process.arguments = ["-nP", "-i4TCP:\(port)", "-sTCP:LISTEN", "-F", "pn"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return [] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
-            .split(whereSeparator: { $0.isWhitespace })
-            .compactMap { pid_t($0) }
+        return ipv4LoopbackListeningPIDs(fromLsofOutput: String(decoding: data, as: UTF8.self), port: port)
     }
 }
 
@@ -94,28 +132,67 @@ protocol LlamaChatClient {
 }
 
 struct URLSessionLlamaChatClient: LlamaChatClient {
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    private static let noRedirectDelegate = NoRedirectDelegate()
+
+    static let loopbackSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        return URLSession(
+            configuration: configuration,
+            delegate: noRedirectDelegate,
+            delegateQueue: nil)
+    }()
+
     static var mainServerBaseURL: URL {
         URL(string: "http://127.0.0.1:\(LlamaServerRole.main.port)")!
     }
 
     var baseURL = URLSessionLlamaChatClient.mainServerBaseURL
-    var authenticationToken: () -> String? = {
-        LocalLlamaServerAuthentication.validatedToken(port: LlamaServerRole.main.port)
+    var session = URLSessionLlamaChatClient.loopbackSession
+    var validatedMarker: () -> LocalLlamaServerMarker? = {
+        LocalLlamaServerAuthentication.validatedMarker(port: LlamaServerRole.main.port)
+    }
+    var authenticationToken: (() -> String?)?
+
+    private func resolvedCredentials() -> (token: String, modelPath: String?)? {
+        if let authenticationToken {
+            guard let token = authenticationToken() else { return nil }
+            return (token, nil)
+        }
+        guard let marker = validatedMarker(), let token = marker.authenticationToken else {
+            return nil
+        }
+        return (token, marker.modelPath)
     }
 
     func healthy() async -> Bool {
-        guard let token = authenticationToken() else { return false }
+        guard let (token, _) = resolvedCredentials() else { return false }
         var request = URLRequest(url: baseURL.appendingPathComponent("health"))
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 2
-        guard let (_, response) = try? await URLSession.shared.data(for: request) else {
+        guard let (_, response) = try? await session.data(for: request) else {
             return false
         }
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
     func complete(messages: [[String: String]]) async throws -> String {
-        guard let token = authenticationToken() else {
+        guard let (token, modelPath) = resolvedCredentials() else {
             throw URLError(.userAuthenticationRequired)
         }
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
@@ -123,9 +200,14 @@ struct URLSessionLlamaChatClient: LlamaChatClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 300
-        request.httpBody = try JSONSerialization.data(withJSONObject: Self.body(messages: messages))
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: Self.body(messages: messages, modelPath: modelPath))
 
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = object["choices"] as? [[String: Any]],
               let message = choices.first?["message"] as? [String: Any],
@@ -135,14 +217,42 @@ struct URLSessionLlamaChatClient: LlamaChatClient {
         return content
     }
 
-    static func body(messages: [[String: String]]) -> [String: Any] {
-        [
-            "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
-            "temperature": 0.2,
-            "max_tokens": 1024,
-            "thinking_budget_tokens": 0,
-            "chat_template_kwargs": ["enable_thinking": false],
-        ]
+    static func body(messages: [[String: String]], modelPath: String? = nil) -> [String: Any] {
+        let lowerModel = (modelPath ?? "").lowercased()
+        var payload: [String: Any]
+        if lowerModel.contains("muse-glimmer") {
+            payload = [
+                "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
+                "temperature": 0.2,
+                "max_tokens": 1536,
+                "thinking_budget_tokens": 512,
+                "chat_template_kwargs": ["reasoning_effort": "low"],
+            ]
+        } else if lowerModel.contains("inkling-2-mini") {
+            payload = [
+                "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
+                "temperature": 0.2,
+                "max_tokens": 1024,
+                "thinking_budget_tokens": 0,
+                "chat_template_kwargs": [
+                    "enable_thinking": false,
+                    "reasoning_effort": "none",
+                ],
+            ]
+        } else {
+            payload = [
+                "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
+                "temperature": 0.2,
+                "max_tokens": 1024,
+                "thinking_budget_tokens": 0,
+                "chat_template_kwargs": ["enable_thinking": false],
+            ]
+        }
+        if lowerModel.contains("qwen4-35b-a3b") {
+            payload["min_p"] = 0.0
+            payload["top_k"] = 20
+        }
+        return payload
     }
 }
 

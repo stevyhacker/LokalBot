@@ -54,10 +54,17 @@ final class DreamingTests: XCTestCase {
 
 
     private actor LanguageRequests {
-        private(set) var systems: [String] = []
-        func record(_ system: String) -> Int {
-            systems.append(system)
-            return systems.count
+        struct Entry: Sendable {
+            var system: String
+            var prompt: String
+            var context: [String]
+            var localPrefix: LocalPromptPrefix?
+        }
+        private(set) var entries: [Entry] = []
+        var systems: [String] { entries.map(\.system) }
+        func record(_ system: String, prompt: String, context: [String], options: TextGenerationOptions) -> Int {
+            entries.append(Entry(system: system, prompt: prompt, context: context, localPrefix: options.localPrefix))
+            return entries.count
         }
     }
 
@@ -67,7 +74,9 @@ final class DreamingTests: XCTestCase {
         func generate(system: String, prompt: String, context: [String]) async throws -> String { "unused" }
         func generate(system: String, prompt: String, context: [String],
                       schema: [String: Any], options: TextGenerationOptions) async throws -> String {
-            if await requests.record(system) == 1 { throw TextEngineError.outputTruncated }
+            if await requests.record(system, prompt: prompt, context: context, options: options) == 1 {
+                throw TextEngineError.outputTruncated
+            }
             return #"{"narrative":"Проверили выпуск.","attention":[],"repeated_work":[],"suggested_checks":[],"frictions":[],"top_actions":[],"active_projects":[],"work_goals":[],"recurring_patterns":[]}"#
         }
     }
@@ -102,6 +111,48 @@ final class DreamingTests: XCTestCase {
         XCTAssertEqual(systems.count, 2)
         XCTAssertTrue(systems.allSatisfy { $0.contains("memory text in Russian.") })
         XCTAssertTrue(systems.allSatisfy { $0.contains("quoted source text unchanged") })
+        let entries = await requests.entries
+        XCTAssertTrue(entries.allSatisfy { $0.prompt.isEmpty })
+        XCTAssertEqual(entries[0].context, entries[1].context)
+        XCTAssertTrue(entries[0].context.last?.contains("Conduct the retrospective of \(evidence.dayKey)") == true)
+        let prefix = try XCTUnwrap(entries[0].localPrefix)
+        XCTAssertEqual(prefix, entries[1].localPrefix)
+        XCTAssertEqual(prefix.userBytes, entries[0].context.joined(separator: "\n\n").utf8.count)
+    }
+
+    func testDreamRollupDoesNotStampCooldownWhenGenerationFailsOrReturnsEmpty() async throws {
+        struct ScriptedRollupEngine: TextEngine {
+            var displayName: String { "Rollup test" }
+            var result: Result<String, Error>
+            func generate(system: String, prompt: String, context: [String]) async throws -> String {
+                try result.get()
+            }
+        }
+        let root = try temporaryRoot()
+        let now = try date("2026-10-15T03:00:00Z")
+        try DreamStore(root: root).save(DreamReport(
+            day: "2026-10-06", generatedAt: try date("2026-10-06T22:00:00Z"),
+            engineName: "test", narrative: "Shipped the rollup fix."))
+
+        do {
+            _ = try await DreamRollupService.run(root: root, now: now, calendar: calendar) {
+                ScriptedRollupEngine(result: .failure(TextEngineError.serverUnreachable("http://127.0.0.1", transportCode: nil)))
+            }
+            XCTFail("expected generation error")
+        } catch {}
+        XCTAssertNil(DreamRollupService.lastGeneration(root: root))
+
+        let emptyOutcome = try await DreamRollupService.run(root: root, now: now, calendar: calendar) {
+            ScriptedRollupEngine(result: .success("   \n  "))
+        }
+        XCTAssertTrue(emptyOutcome.written.isEmpty)
+        XCTAssertNil(DreamRollupService.lastGeneration(root: root))
+
+        let successOutcome = try await DreamRollupService.run(root: root, now: now, calendar: calendar) {
+            ScriptedRollupEngine(result: .success("Shipped the rollup fix."))
+        }
+        XCTAssertEqual(successOutcome.written.map(\.key), ["2026-W41"])
+        XCTAssertEqual(DreamRollupService.lastGeneration(root: root), now)
     }
 
     func testRussianFallbackLocalizesAppTextAndPreservesEvidenceAndIDs() throws {

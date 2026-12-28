@@ -839,3 +839,203 @@ fn completing_an_action_keeps_digest_signature_and_watermark() {
     );
     assert!(after_correction.meetings[0].artifact_modified_at.is_some());
 }
+
+#[test]
+fn retries_append_retry_instruction_after_cached_evidence_and_preserve_prefix() {
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<(bool, String)>::new()));
+    let captured = seen.clone();
+    let focus_calls = Arc::new(AtomicUsize::new(0));
+    let focus_counter = focus_calls.clone();
+    let agg_calls = Arc::new(AtomicUsize::new(0));
+    let agg_counter = agg_calls.clone();
+    let server = StubServer::start(move |request| {
+        if request.path != "/v1/chat/completions" {
+            return Reply::Text(404, String::new());
+        }
+        let body = request.json();
+        let system = body["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let user = body["messages"][1]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let is_focus = system.starts_with("You extract substantive work");
+        captured.lock().push((is_focus, user));
+        if is_focus {
+            let n = focus_counter.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                return Reply::Json(
+                    200,
+                    json!({"choices":[{"message":{"content":"{"},"finish_reason":"length"}]}),
+                );
+            }
+            return chat(focus("Caching review", true));
+        }
+        let n = agg_counter.fetch_add(1, Ordering::SeqCst);
+        if n == 0 {
+            return Reply::Json(
+                200,
+                json!({"choices":[{"message":{"content":"{"},"finish_reason":"length"}]}),
+            );
+        }
+        chat(json!({
+            "tasks": [{"title": "Caching review", "status": "in_progress", "summary": "Reviewed caching.", "next_step": "", "block_indices": [0]}],
+            "decisions": [],
+            "blockers": [],
+        }))
+    });
+    let think = ThinkClient::llama_server(&server.url("/v1"), "t", "retry-prefix-test");
+    let (start, end) = lokalbot_core::time::local_day_bounds(day() + Duration::days(900));
+    let mut evidence = DayEvidence::build(
+        day() + Duration::days(900),
+        start,
+        end,
+        vec![lokalbot_core::model::ActivityBlock {
+            id: 1,
+            app: "Code".into(),
+            title: "Cache.rs".into(),
+            start: start + Duration::hours(9),
+            end: start + Duration::hours(10),
+        }],
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    evidence.day = day() + Duration::days(900);
+    let result = generate_overview(
+        &think,
+        &evidence,
+        "",
+        &DailySummaryLanguage::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(result.quality, DigestQuality::Complete);
+    let recorded = seen.lock();
+    assert_eq!(recorded.len(), 4);
+    assert!(recorded[0].0 && recorded[1].0);
+    assert!(
+        recorded[1].1.starts_with(&recorded[0].1),
+        "focus retry must keep evidence as prefix"
+    );
+    assert!(recorded[1].1.ends_with(prompts::DIGEST_FOCUS_RETRY));
+    assert!(!recorded[2].0 && !recorded[3].0);
+    assert!(
+        recorded[3].1.starts_with(&recorded[2].1),
+        "aggregation retry must keep evidence as prefix"
+    );
+    assert!(recorded[3].1.ends_with(prompts::DIGEST_AGGREGATION_RETRY));
+    drop(recorded);
+    purge_cache(&[evidence.day]);
+}
+
+#[test]
+fn per_segment_input_http_statuses_continue_remaining_segments() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let server = StubServer::start(move |request| {
+        if request.path != "/v1/chat/completions" {
+            return Reply::Text(404, String::new());
+        }
+        let body = request.json();
+        let system = body["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        if !system.starts_with("You extract substantive work") {
+            return chat(json!({
+                "tasks": [{"title": "Survived segment", "status": "in_progress", "summary": "Later segment succeeded.", "next_step": "", "block_indices": [0]}],
+                "decisions": [],
+                "blockers": [],
+            }));
+        }
+        match counter.fetch_add(1, Ordering::SeqCst) {
+            0 => Reply::Json(400, json!({"error": {"message": "bad segment payload"}})),
+            1 => Reply::Json(413, json!({"error": {"message": "payload too large"}})),
+            2 => Reply::Json(422, json!({"error": {"message": "unprocessable entity"}})),
+            _ => chat(focus("Survived segment", true)),
+        }
+    });
+    let think = ThinkClient::llama_server(&server.url("/v1"), "t", "per-segment-error-test");
+    let mut evidence = synthetic();
+    evidence.day = day() + Duration::days(901);
+    let overview = generate_overview(
+        &think,
+        &evidence,
+        "",
+        &DailySummaryLanguage::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(overview.quality, DigestQuality::Partial);
+    assert!(overview.summary.contains("Survived segment"));
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
+    purge_cache(&[evidence.day]);
+}
+
+#[test]
+fn provider_wide_http_statuses_and_bad_response_stop_segment_loop() {
+    let mut evidence = synthetic();
+    for (offset, code) in [(902, 403_u16), (903, 404), (904, 407)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let server = StubServer::start(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Reply::Json(code, json!({"error": {"message": "provider failure"}}))
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", &format!("stop-{code}"));
+        evidence.day = day() + Duration::days(offset);
+        let overview = generate_overview(
+            &think,
+            &evidence,
+            "",
+            &DailySummaryLanguage::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(overview.quality, DigestQuality::Fallback, "HTTP {code}");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "HTTP {code}");
+    }
+
+    for (offset, code) in [(905, 409_u16), (906, 429)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let server = StubServer::start(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Reply::Json(code, json!({"error": {"message": "provider failure"}}))
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", &format!("stop-{code}"));
+        evidence.day = day() + Duration::days(offset);
+        let overview = generate_overview(
+            &think,
+            &evidence,
+            "",
+            &DailySummaryLanguage::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(overview.quality, DigestQuality::Fallback, "HTTP {code}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "HTTP {code}");
+    }
+
+    let bad_calls = Arc::new(AtomicUsize::new(0));
+    let bad_counter = bad_calls.clone();
+    let bad_server = StubServer::start(move |_| {
+        bad_counter.fetch_add(1, Ordering::SeqCst);
+        Reply::Json(200, json!({"choices": []}))
+    });
+    let bad_think = ThinkClient::llama_server(&bad_server.url("/v1"), "t", "stop-bad-response");
+    evidence.day = day() + Duration::days(907);
+    let bad_overview = generate_overview(
+        &bad_think,
+        &evidence,
+        "",
+        &DailySummaryLanguage::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(bad_overview.quality, DigestQuality::Fallback);
+    assert_eq!(bad_calls.load(Ordering::SeqCst), 1);
+}

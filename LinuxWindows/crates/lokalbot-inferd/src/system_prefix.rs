@@ -16,8 +16,12 @@ pub(crate) struct RecentPrompts {
 }
 
 impl RecentPrompts {
+    pub(crate) fn is_current(&self, model: &str) -> bool {
+        self.model.as_deref() == Some(model)
+    }
+
     pub(crate) fn select_model(&mut self, model: &str) -> Option<String> {
-        if self.model.as_deref() == Some(model) {
+        if self.is_current(model) {
             return None;
         }
         self.anchors.clear();
@@ -25,7 +29,7 @@ impl RecentPrompts {
     }
 
     pub(crate) fn forget_model(&mut self, model: &str) {
-        if self.model.as_deref() == Some(model) {
+        if self.is_current(model) {
             *self = Self::default();
         }
     }

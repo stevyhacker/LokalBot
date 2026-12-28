@@ -983,6 +983,42 @@ fn kept_answers_are_per_device_and_expire() {
 }
 
 #[test]
+fn revoking_ask_or_clearing_answers_prevents_cached_replay() {
+    let host = Host::new();
+    let asked = Arc::new(AtomicUsize::new(0));
+    host.delegate.on_ask(answer_slowly(&asked, Duration::ZERO));
+    let phone = Phone::paired(&host);
+    let ask = || {
+        phone
+            .client
+            .ask(question("q1"), vec![], Box::new(Collector(Arc::default())))
+    };
+    ask().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    host.delegate
+        .accepts_questions
+        .store(false, Ordering::SeqCst);
+    let refused = ask();
+    assert!(
+        matches!(refused, Err(SyncError::Protocol(ref msg)) if msg.contains("turned off")),
+        "{refused:?}"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    host.delegate
+        .accepts_questions
+        .store(true, Ordering::SeqCst);
+    host.server.clear_answers();
+    ask().unwrap();
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "clearing answers forces a fresh ask instead of replaying the cached answer"
+    );
+}
+
+#[test]
 fn queued_questions_leave_the_queue_only_once_answered() {
     let host = Host::new();
     let asked = Arc::new(AtomicUsize::new(0));
@@ -1089,6 +1125,7 @@ fn records_published_while_connected_are_pushed() {
         items,
         last_seq,
         done,
+        ..
     }) = seen.last()
     else {
         panic!("expected records")
@@ -1255,6 +1292,7 @@ fn a_newer_protocol_version_is_refused() {
             device_id: phone.device_id.clone(),
             cursor: 0,
             purpose: "sync".into(),
+            resume: None,
         })
         .unwrap();
     let seen = recv_until(&channel, &mut inbox, |m| matches!(m, Message::Error { .. }));

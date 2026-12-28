@@ -296,6 +296,84 @@ final class AgentSessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.status(), .saved, "a closed agent's task is no longer shown as just done")
     }
 
+    private func writeFile(_ id: String, _ path: String, tool: String = "write") {
+        transport.inject(#"{"type":"tool_execution_start","toolCallId":"\#(id)","toolName":"\#(tool)","args":{"path":"\#(path)","content":"x"}}"#)
+        transport.inject(#"{"type":"tool_execution_end","toolCallId":"\#(id)","result":{"content":[]},"isError":false}"#)
+    }
+
+    private func beginTurn(_ controller: AgentSessionController, _ prompt: String) async throws {
+        let sent = transport.sentLines.count
+        let send = Task { await controller.send(prompt: prompt) }
+        try await pump()
+        let line = try XCTUnwrap(transport.sentLines.dropFirst(sent).first { $0.contains(#""type":"prompt""#) })
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        let id = try XCTUnwrap(request["id"] as? String)
+        transport.inject(#"{"type":"response","id":"\#(id)","command":"prompt","success":true}"#)
+        _ = await send.value
+        transport.inject(#"{"type":"agent_start"}"#)
+    }
+
+    private func finishTurn() async throws {
+        transport.inject(#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#)
+        transport.inject(#"{"type":"agent_settled"}"#)
+        try await pump()
+    }
+
+    func testChangedFilesAreCountedOncePerFinishedTurn() async throws {
+        let controller = makeController()
+        await controller.start()
+        try await beginTurn(controller, "Write two notes")
+        writeFile("w1", "one.md")
+        writeFile("w2", "two.md")
+        try await finishTurn()
+        let before = controller.changedFileCountPasses
+        for _ in 0..<50 {
+            controller.draft += "x"
+            XCTAssertFalse(controller.isUntouched(hasSavedConversation: false))
+        }
+        XCTAssertEqual(controller.changedFileCountPasses, before, "hiding empty tasks never counts files")
+        for _ in 0..<50 {
+            controller.draft += "x"
+            XCTAssertEqual(controller.status(), .done(changedFiles: 2))
+        }
+        XCTAssertLessThanOrEqual(controller.changedFileCountPasses - before, 1)
+        await controller.shutdown()
+    }
+
+    func testChangedFileCountFollowsTheTurnAndTheWorkingFolder() async throws {
+        let controller = makeController()
+        await controller.start()
+        try await beginTurn(controller, "Write a note")
+        writeFile("w1", "one.md")
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 1))
+
+        writeFile("w2", "two.md")
+        writeFile("w3", "one.md", tool: "edit")
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 2), "a file added late in the same turn counts once")
+
+        writeFile("w4", controller.workspace.appendingPathComponent("two.md").path)
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 2))
+        controller.workspace = fixtureRoot.appendingPathComponent("elsewhere")
+        XCTAssertEqual(controller.status(), .done(changedFiles: 3), "relative paths now name files in the new folder")
+
+        try await beginTurn(controller, "Only answer")
+        try await pump()
+        XCTAssertEqual(controller.status(), .working)
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 0))
+
+        try await beginTurn(controller, "Remove a note")
+        transport.inject(#"{"type":"tool_execution_start","toolCallId":"b1","toolName":"bash","args":{"command":"rm one.md"}}"#)
+        transport.inject(#"{"type":"tool_execution_end","toolCallId":"b1","result":{"content":[]},"isError":false}"#)
+        writeFile("w5", "three.md")
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 1))
+        await controller.shutdown()
+    }
+
     func testApprovalCardKnowsWhetherItsFileExistsAndWhereItIs() async throws {
         let controller = makeController()
         await controller.start()
@@ -1560,5 +1638,108 @@ final class AgentSessionControllerTests: XCTestCase {
             if case .notice(_, "Resumed \"Saved planning session\".", false) = $0 { return true }
             return false
         })
+    }
+
+    func testOpenRouterDataPolicyChangeUpdatesSidecarImmediatelyForOpenSession() async throws {
+        let box = SettingsBox()
+        box.settings.summarizerBackend = .openAICompatible
+        box.settings.openAIBaseURL = "https://openrouter.ai/api/v1"
+        box.settings.openAIModel = "z-ai/glm-5.3"
+        box.settings.approvedRemoteInferenceOrigins = ["https://openrouter.ai"]
+        box.settings.openRouterDataPolicy = .accountPolicy
+        let fake = FakeTransport()
+        var plan: PiLaunchPlan?
+        let controller = AgentSessionController(
+            settings: { box.settings },
+            storage: fixtureStorage,
+            sessionsDirectory: fixtureRoot.appendingPathComponent("sessions"),
+            defaultWorkspace: fixtureRoot.appendingPathComponent("workspace"),
+            makeTransport: { plan = $0; return fake },
+            approvalModeDefaults: makeApprovalModeDefaults())
+
+        await controller.start()
+        XCTAssertEqual(controller.state, .ready)
+        let path = try XCTUnwrap(plan?.environment["LOKALBOT_LLM_REASONING_FILE"])
+        func policy() throws -> String? {
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?[
+                "openRouterDataCollection"
+            ] as? String
+        }
+
+        XCTAssertEqual(try policy(), "allow")
+        box.settings.openRouterDataPolicy = .privateOnly
+        controller.openRouterDataPolicyDidChange()
+        XCTAssertEqual(try policy(), "deny")
+        box.settings.openRouterDataPolicy = .accountPolicy
+        controller.openRouterDataPolicyDidChange()
+        XCTAssertEqual(try policy(), "allow")
+        await controller.shutdown()
+    }
+
+    func testRevokedAttachmentDuringLeaseWaitIsNotDispatched() async throws {
+        let root = fixtureRoot.appendingPathComponent("revoked-attachment-lease")
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("models"), withIntermediateDirectories: true)
+        let entry = ModelCatalog.Entry(
+            id: "agent-revoke-attachment-fixture", displayName: "Agent Revoke Fixture",
+            fileName: "agent-revoke-attachment-fixture.gguf", url: "", sizeGB: 0,
+            blurb: "", disablesThinking: false)
+        try Data("GGUF".utf8).write(to: root.appendingPathComponent("models/\(entry.fileName)"))
+        let attachedFile = root.appendingPathComponent("secret-note.txt")
+        try Data("Sensitive meeting notes".utf8).write(to: attachedFile)
+        let attachment = AgentAttachment.file(attachedFile)
+
+        var settings = AppSettings()
+        settings.summarizerBackend = .builtIn
+        settings.builtInModelID = entry.id
+        settings.customBuiltInModels = [entry]
+        let gate = BlockingBrokerEnsure()
+        let ensures = EnsureCount()
+        var hooks: [InferenceRole: InferenceBroker.RuntimeHooks] = [:]
+        for role in InferenceRole.allCases {
+            hooks[role] = .init(
+                ensure: { _ in
+                    if role == .mainLLM, await ensures.next() > 1 { await gate.block() }
+                },
+                stop: {})
+        }
+        let broker = InferenceBroker(hooks: hooks, leaseStateSink: { _, _ in })
+        let fake = FakeTransport()
+        let controller = AgentSessionController(
+            settings: { settings },
+            storage: StorageManager(rootURL: root),
+            sessionsDirectory: root.appendingPathComponent("sessions"),
+            defaultWorkspace: fixtureRoot.appendingPathComponent("workspace"),
+            broker: broker,
+            makeTransport: { _ in fake },
+            approvalModeDefaults: makeApprovalModeDefaults())
+
+        await controller.start()
+        XCTAssertEqual(controller.state, .ready)
+        var initialLeases = await broker.activeLeaseCount(.mainLLM)
+        for _ in 0..<80 where initialLeases != 0 {
+            try await Task.sleep(for: .milliseconds(25))
+            initialLeases = await broker.activeLeaseCount(.mainLLM)
+        }
+
+        let send = Task {
+            await controller.send(prompt: "Summarize", attachments: [attachment])
+        }
+        await gate.waitUntilStarted()
+        try FileManager.default.removeItem(at: attachedFile)
+        await gate.release()
+        let sent = await send.value
+
+        XCTAssertFalse(sent)
+        XCTAssertNotNil(controller.composerError)
+        XCTAssertTrue(fake.sentLines.isEmpty)
+        var activeLeases = await broker.activeLeaseCount(.mainLLM)
+        for _ in 0..<80 where activeLeases != 0 {
+            try await Task.sleep(for: .milliseconds(25))
+            activeLeases = await broker.activeLeaseCount(.mainLLM)
+        }
+        XCTAssertEqual(activeLeases, 0)
+        await controller.shutdown()
     }
 }

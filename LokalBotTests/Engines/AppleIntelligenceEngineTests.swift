@@ -170,4 +170,39 @@ final class AppleIntelligenceEngineTests: XCTestCase {
         #endif
         #endif
     }
+
+    func testRespondRethrowsCancellationError() {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            XCTAssertTrue(AppleIntelligenceEngine.mappedRespondError(CancellationError()) is CancellationError)
+            let mapped = AppleIntelligenceEngine.mappedRespondError(URLError(.timedOut))
+            guard case TextEngineError.badResponse = mapped else {
+                return XCTFail("expected badResponse, got \(mapped)")
+            }
+
+            let legacyRateLimited = AppleIntelligenceEngine.mappedRespondError(
+                LanguageModelSession.GenerationError.rateLimited(.init(debugDescription: "busy"))
+            )
+            guard case TextEngineError.httpStatus(429, let detail, nil) = legacyRateLimited else {
+                return XCTFail("expected HTTP 429, got \(legacyRateLimited)")
+            }
+            XCTAssertTrue(detail.contains("busy"))
+            XCTAssertEqual((legacyRateLimited as? TextEngineError)?.isRateLimit, true)
+            XCTAssertEqual((legacyRateLimited as? TextEngineError)?.isRetryable, true)
+        }
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            let modernRateLimited = AppleIntelligenceEngine.mappedRespondError(
+                LanguageModelError.rateLimited(.init(resetDate: nil, debugDescription: "busy"))
+            )
+            guard case TextEngineError.httpStatus(429, let detail, nil) = modernRateLimited else {
+                return XCTFail("expected HTTP 429, got \(modernRateLimited)")
+            }
+            XCTAssertTrue(detail.contains("busy"))
+            XCTAssertEqual((modernRateLimited as? TextEngineError)?.isRateLimit, true)
+            XCTAssertEqual((modernRateLimited as? TextEngineError)?.isRetryable, true)
+        }
+        #endif
+        #endif
+    }
 }

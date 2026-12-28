@@ -59,6 +59,8 @@ final class CompanionSyncServer: CompanionServer, @unchecked Sendable {
 
     func cancelPairing() { server.cancelPairing() }
 
+    func clearAnswers() { server.clearAnswers() }
+
     func pairedDevices() throws -> [CompanionPairedDevice] {
         try server.pairedDevices().map {
             CompanionPairedDevice(
@@ -95,6 +97,10 @@ private final class CompanionSyncDelegate: ServerDelegate, @unchecked Sendable {
     func applyOp(opJson: String) -> OpOutcome {
         let result = events.applyOp(opJson)
         return OpOutcome(status: result.status.rawValue, message: result.message)
+    }
+
+    func acceptsQuestions() -> Bool {
+        events.acceptsQuestions()
     }
 
     func ask(requestJson: String, sink: AskSink) {

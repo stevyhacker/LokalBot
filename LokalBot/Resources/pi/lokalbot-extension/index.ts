@@ -44,9 +44,10 @@ export function takeAgentCapability(): string | undefined {
   return store[AGENT_CAPABILITY];
 }
 
-export function isPlainLokalBotCLICommand(command: string): boolean {
+export function isPlainLokalBotCLICommand(command: unknown): boolean {
+  if (typeof command !== "string") return false;
   const stripped = command.replace(/(\s+2>&1)?(\s*\|\s*(head|tail)(\s+-n\s+[0-9]+|\s+-[0-9]+))?\s*$/, "");
-  if (!/^[A-Za-z0-9 \-_. ,:="'/]+$/.test(stripped)) return false;
+  if (!/^[\p{L}\p{N}\p{M} \-._,:="'/]+$/u.test(stripped)) return false;
   const trimmed = stripped.trim();
   return trimmed === "lokalbot-cli" || trimmed.startsWith("lokalbot-cli ");
 }
@@ -99,13 +100,22 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
   const dialect = reasoningDialect(process.env.LOKALBOT_LLM_REASONING_DIALECT);
   const api = providerAPI(process.env.LOKALBOT_LLM_API);
   const servedBy = process.env.LOKALBOT_LLM_SERVED_BY || undefined;
+  const openRouterPolicy = openRouterDataCollection(process.env.LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION);
+  const requestOverrides = parseRequestOverrides(process.env.LOKALBOT_LLM_REQUEST_OVERRIDES);
   const reasoningFile = process.env.LOKALBOT_LLM_REASONING_FILE;
   const reasoningDefaults = {
     defaultOff: process.env.LOKALBOT_LLM_REASONING_DEFAULT_OFF === "1",
     effortTemplate: process.env.LOKALBOT_LLM_REASONING_EFFORT_TEMPLATE === "1",
   };
   const streams = api === "openai-responses" ? openAIResponsesApi() : openAICompletionsApi();
-  const inferenceFetch = retryRejectedReasoning(inferenceFetchForOrigin(endpoint));
+  const inferenceFetch = retryRejectedReasoning(
+    inferenceFetchForOrigin(endpoint),
+    (body) => applyOpenRouterDataPolicy(
+      body,
+      dialect,
+      readOpenRouterDataCollection(reasoningFile, openRouterPolicy),
+    ),
+  );
 
   pi.registerProvider("lokalbot", {
     baseUrl,
@@ -115,15 +125,22 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
         ...options,
         fetch: inferenceFetch,
         onPayload: async (payload, payloadModel) => {
-          const upstream = (await options?.onPayload?.(payload, payloadModel)) ?? payload;
+          const upstream = ((await options?.onPayload?.(payload, payloadModel)) ?? payload) as Record<string, unknown>;
           const { level, defaultOff, effortTemplate } = readReasoningPreference(
             reasoningFile, reasoningDefaults,
           );
-          return api === "openai-responses"
-            ? applyResponsesReasoningLevel(upstream as Record<string, unknown>, level)
+          let shaped = api === "openai-responses"
+            ? applyResponsesReasoningLevel(upstream, level)
             : applyReasoningLevel(
-              upstream as Record<string, unknown>, level, dialect, model, defaultOff, effortTemplate,
+              upstream, level, dialect, model, defaultOff, effortTemplate,
             );
+          shaped = applyRequestOverrides(shaped, dialect, requestOverrides);
+          shaped = applyOpenRouterDataPolicy(
+            shaped,
+            dialect,
+            readOpenRouterDataCollection(reasoningFile, openRouterPolicy),
+          );
+          return shaped;
         },
       },
     ),
@@ -319,7 +336,7 @@ export function applyReasoningLevel(
       return shaped;
     }
     case "openai":
-      return /^(o1|o3|o4|gpt-5)/i.test(model) ? { ...payload, reasoning_effort: effort } : payload;
+      return /^(o1|o3|o4|gpt-5|gpt-6)/i.test(model) ? { ...payload, reasoning_effort: effort } : payload;
     case "openrouter":
       return { ...payload, reasoning: { effort } };
     case "ollama":
@@ -327,6 +344,70 @@ export function applyReasoningLevel(
     case "generic":
       return { ...payload, reasoning_effort: effort };
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function openRouterDataCollection(value: string | undefined): "deny" | "allow" {
+  return value === "allow" ? "allow" : "deny";
+}
+
+export function readOpenRouterDataCollection(
+  path: string | undefined,
+  fallback: "deny" | "allow",
+): "deny" | "allow" {
+  if (!path) return fallback;
+  try {
+    const file = JSON.parse(readFileSync(path, "utf8")) as {
+      openRouterDataCollection?: unknown;
+    };
+    return openRouterDataCollection(
+      typeof file.openRouterDataCollection === "string"
+        ? file.openRouterDataCollection
+        : undefined,
+    );
+  } catch {
+    return "deny";
+  }
+}
+
+export function applyOpenRouterDataPolicy(
+  payload: Record<string, unknown>,
+  dialect: ReasoningDialect,
+  dataCollection: "deny" | "allow",
+): Record<string, unknown> {
+  if (dialect !== "openrouter") return payload;
+  const provider = isRecord(payload.provider) ? payload.provider : {};
+  return { ...payload, provider: { ...provider, data_collection: dataCollection } };
+}
+
+export function parseRequestOverrides(raw: string | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return {};
+    const safe: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+      if (typeof value === "number" && Number.isFinite(value)) {
+        safe[key] = value;
+      }
+    }
+    return safe;
+  } catch {
+    return {};
+  }
+}
+
+export function applyRequestOverrides(
+  payload: Record<string, unknown>,
+  dialect: ReasoningDialect,
+  overrides: Record<string, unknown>,
+): Record<string, unknown> {
+  if (dialect !== "llama-server" || Object.keys(overrides).length === 0) return payload;
+  return { ...payload, ...overrides };
 }
 
 export function applyResponsesReasoningLevel(
@@ -338,7 +419,10 @@ export function applyResponsesReasoningLevel(
   return { ...payload, reasoning: { ...reasoning, effort: level === "off" ? "none" : level } };
 }
 
-export function retryRejectedReasoning(implementation: typeof globalThis.fetch) {
+export function retryRejectedReasoning(
+  implementation: typeof globalThis.fetch,
+  shapeRetry?: (body: Record<string, unknown>) => Record<string, unknown>,
+) {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await implementation(input, init);
     if ((response.status !== 400 && response.status !== 422) || typeof init?.body !== "string") {
@@ -354,7 +438,7 @@ export function retryRejectedReasoning(implementation: typeof globalThis.fetch) 
     const effort = body.reasoning_effort ?? nested?.effort;
     if (typeof effort !== "string") return response;
     if (!/reasoning/i.test(await response.clone().text())) return response;
-    const retried = { ...body };
+    let retried: Record<string, unknown> = { ...body };
     if (effort === "none") {
       if (body.reasoning_effort !== undefined) retried.reasoning_effort = "low";
       else retried.reasoning = { ...nested, effort: "low" };
@@ -362,6 +446,7 @@ export function retryRejectedReasoning(implementation: typeof globalThis.fetch) 
       delete retried.reasoning_effort;
       delete retried.reasoning;
     }
+    if (shapeRetry) retried = shapeRetry(retried);
     return implementation(input, { ...init, body: JSON.stringify(retried) });
   };
 }

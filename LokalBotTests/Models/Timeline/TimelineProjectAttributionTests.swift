@@ -74,6 +74,24 @@ final class TimelineProjectAttributionTests: XCTestCase {
         shares.first { $0.project == project }?.seconds ?? 0
     }
 
+    func testBatchMatchesIndividualSharesWhenWindowFieldsContainSeparators() {
+        var curation = ProjectCuration()
+        curation.tracked = [.init(id: UUID(), name: "Atlas", otherNames: [], createdAt: base)]
+        let attribution = TimelineProjectAttribution(bursts: [], curation: curation)
+        let windows = [
+            block(1, app: "Editor", title: "Atlas\u{1f}plan", start: 0, end: 60),
+            block(2, app: "Editor\u{1f}Atlas", title: "plan", start: 60, end: 120),
+        ]
+        XCTAssertEqual(attribution.shares(for: windows), windows.map { attribution.shares(for: $0) })
+    }
+
+    func testUnmatchedAgentNamesKeepTheirOriginalSpelling() {
+        let first = burst("Caf\u{e9}", start: 0, end: 60)
+        let second = burst("Cafe\u{301}", start: 60, end: 120)
+        let attribution = TimelineProjectAttribution(bursts: [first, second])
+        XCTAssertEqual(attribution.canonicalProject(for: second).map { Array($0.utf8) }, Array(second.project.utf8))
+    }
+
     func testAgentAppTimeIsSharedAmongOverlappingBursts() {
         let attribution = TimelineProjectAttribution(bursts: [
             burst("bizstats", start: 0, end: 1_800),

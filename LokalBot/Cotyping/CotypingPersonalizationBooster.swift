@@ -44,11 +44,13 @@ struct CotypingPersonalizationBooster: Equatable, Sendable {
 
     @discardableResult
     mutating func prune(now: Date = Date()) -> Bool {
-        let before = snapshot
+        var removed = false
+        let unigramsBefore = snapshot.unigrams.count
         snapshot.unigrams = snapshot.unigrams.filter { isRetained($0.value, now: now) }
-        snapshot.bigrams = pruneContextMap(snapshot.bigrams, now: now)
-        snapshot.trigrams = pruneContextMap(snapshot.trigrams, now: now)
-        return snapshot != before
+        if snapshot.unigrams.count != unigramsBefore { removed = true }
+        if pruneContextMap(&snapshot.bigrams, now: now) { removed = true }
+        if pruneContextMap(&snapshot.trigrams, now: now) { removed = true }
+        return removed
     }
 
     @discardableResult
@@ -75,6 +77,7 @@ struct CotypingPersonalizationBooster: Equatable, Sendable {
             wordsToLearn[0] = prefixWord + firstTail
         }
 
+        var changed = false
         for word in wordsToLearn {
             guard Self.isLearnableToken(word) else {
                 history.append(word)
@@ -84,9 +87,11 @@ struct CotypingPersonalizationBooster: Equatable, Sendable {
             let key = word.lowercased()
             if word.count >= 4, !CotypingMemoryContext.everydayTerms.contains(key) {
                 increment(&snapshot.unigrams, key: key, surface: word, now: now)
+                changed = true
             }
             if let prev1 = history.last?.lowercased(), !prev1.isEmpty {
                 incrementContext(&snapshot.bigrams, contextKey: prev1, wordKey: key, surface: word, now: now)
+                changed = true
                 if history.count >= 2 {
                     let prev2 = history[history.count - 2].lowercased()
                     if !prev2.isEmpty {
@@ -102,8 +107,10 @@ struct CotypingPersonalizationBooster: Equatable, Sendable {
             history.append(word)
             if history.count > 2 { history.removeFirst(history.count - 2) }
         }
-        enforceCaps()
-        return true
+        if changed {
+            enforceCaps()
+        }
+        return changed
     }
 
     func logitBoosts(
@@ -211,15 +218,28 @@ struct CotypingPersonalizationBooster: Equatable, Sendable {
     }
 
     private func pruneContextMap(
-        _ map: [String: [String: CotypingPersonalizationEntry]],
+        _ map: inout [String: [String: CotypingPersonalizationEntry]],
         now: Date
-    ) -> [String: [String: CotypingPersonalizationEntry]] {
-        var result: [String: [String: CotypingPersonalizationEntry]] = [:]
-        for (context, entries) in map {
+    ) -> Bool {
+        var removed = false
+        var keysToRemove: [String] = []
+        for key in map.keys {
+            guard let entries = map[key] else { continue }
+            let beforeCount = entries.count
             let kept = entries.filter { isRetained($0.value, now: now) }
-            if !kept.isEmpty { result[context] = kept }
+            if kept.count != beforeCount {
+                removed = true
+                if kept.isEmpty {
+                    keysToRemove.append(key)
+                } else {
+                    map[key] = kept
+                }
+            }
         }
-        return result
+        for key in keysToRemove {
+            map.removeValue(forKey: key)
+        }
+        return removed
     }
 
     private func increment(

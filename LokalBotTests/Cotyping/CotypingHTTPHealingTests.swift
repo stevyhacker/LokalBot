@@ -65,4 +65,38 @@ final class CotypingHTTPHealingTests: XCTestCase {
         XCTAssertEqual(server.requests.first?.prompt, request.prompt)
         XCTAssertEqual(result.text, "this weekend")
     }
+
+    func testRawPromptSkipsHealingConfidenceGatingAndNormalization() async throws {
+        let prompt = "List up to 5 alternatives for \"fast\".\n1."
+        let rawRequest = CotypingRequest(
+            prompt: prompt,
+            prefixText: "The server was ",
+            trailingText: " today.",
+            isMultiLine: true,
+            maxTokens: 48,
+            maxWords: 20,
+            temperature: 0.3,
+            topP: 0.85,
+            topK: 30,
+            minP: 0.05,
+            repeatPenalty: 1.1,
+            seed: 0x00C0_FFEE,
+            generation: 1,
+            isRawPrompt: true)
+        let healed = LocalLlamaCotypingEngine.healedGeneration(for: rawRequest)
+        XCTAssertEqual(healed.prompt, prompt)
+        XCTAssertTrue(healed.requiredPrefixUTF8.isEmpty)
+
+        let server = RecordingCompletionEngine(reply: " rapid\n2. swift\n3. quick")
+        let result = try await CotypingEngine(
+            makeEngine: { server },
+            healsCaretBoundary: true,
+            restoresWordSpace: true).generate(rawRequest)
+
+        XCTAssertEqual(server.requests.first?.prompt, prompt)
+        XCTAssertEqual(server.requests.first?.requiredPrefix, "")
+        XCTAssertEqual(server.requests.first?.checkFirstWord, false)
+        XCTAssertEqual(result.text, " rapid\n2. swift\n3. quick")
+        XCTAssertNil(result.suppression)
+    }
 }
