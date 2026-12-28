@@ -357,6 +357,44 @@ struct AskModelTests {
         #expect(reader.current?.turns.first?.state == .answered)
     }
 
+    @Test func aQueuedTurnStaysInFlightWhileAnotherWindowSaves() async throws {
+        let session = try await session(reachable: true)
+        let reader = AskModel()
+        let writer = AskModel()
+        let request = AskRequest(conversationId: "one", question: "First question?", history: [], scope: nil)
+        let id = request.requestId
+        try await session.store.queueQuestion(request)
+        await reader.load(session)
+        reader.currentID = request.conversationId
+        #expect(reader.turn(id)?.state == .queued)
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        session.discoverAddresses = {
+            started.continuation.yield()
+            for await _ in release.stream { break }
+            return []
+        }
+        let sending = Task { await reader.retry(id, session: session) }
+        for await _ in started.stream { break }
+        session.discoverAddresses = { [] }
+        #expect(reader.turn(id)?.state == .answering)
+        #expect(reader.turn(id)?.interrupted == false)
+        let before = session.askRevision
+        writer.draft = "Second question?"
+        await writer.submit(session)
+        #expect(session.askRevision != before)
+        #expect(try await session.store.queuedQuestions().map(\.requestId) == [id])
+        if session.askRevision != before { await reader.load(session) }
+        #expect(reader.conversations.count == 2)
+        #expect(reader.turn(id)?.state == .answering, "in-flight queued question was reset by another window")
+        release.continuation.finish()
+        await sending.value
+        #expect(reader.turn(id)?.state == .answered)
+        #expect(try await session.store.queuedQuestions().isEmpty)
+        #expect(try await session.store.askHistory(limit: 3).count == 2)
+    }
+
     @Test func interruptedAndThenAnsweredQuestionsUpdateOnlyAsk() async throws {
         let store = try FixtureStore.sampleLibrary(configuration: .init(
             now: { SampleLibrary.referenceDate }, pairedStatus: SyncStatus(paired: true), droppedAnswers: 1))
