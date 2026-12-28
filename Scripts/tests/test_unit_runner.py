@@ -17,7 +17,7 @@ class UnitRunnerTests(unittest.TestCase):
             (root / folder).mkdir(parents=True)
         shutil.copyfile(ROOT / "Scripts/test/unit-tests.sh", root / "Scripts/test/unit-tests.sh")
         (root / "LokalBotBenchmarks/SpeedTests.swift").touch()
-        for name in ("sync", "infer"):
+        for name in ("sync", "infer", "tinyasr"):
             self.stub(f"Scripts/build/build-{name}-xcframework.sh", f"echo {name} >> calls")
         self.stub("xcodebuild", """
 echo xcodebuild >> calls
@@ -45,7 +45,7 @@ exit "${BUILD_STATUS:-0}"
 
     def test_classes_and_methods_share_one_build_and_skip_check(self):
         self.assertEqual(self.runner("FirstTests", "LokalBotTests/SecondTests/testExample").returncode, 0)
-        self.assertEqual(self.lines("calls"), ["sync", "infer", "xcodebuild", "skips"])
+        self.assertEqual(self.lines("calls"), ["sync", "infer", "tinyasr", "xcodebuild", "skips"])
         args = self.lines("args")
         self.assertIn("-skip-testing:LokalBotUITests", args)
         self.assertIn("-only-testing:LokalBotTests/FirstTests", args)
