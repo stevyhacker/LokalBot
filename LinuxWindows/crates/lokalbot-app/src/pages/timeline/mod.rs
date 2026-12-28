@@ -525,6 +525,7 @@ impl TimelinePage {
 
     fn mutate_project_curation(
         &mut self,
+        chosen: Option<Uuid>,
         mutate: impl FnOnce(&mut ProjectCuration) -> bool + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -532,7 +533,15 @@ impl TimelinePage {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { library.update_project_curation(mutate) })
+                .background_spawn(async move {
+                    let mut is_tracked = true;
+                    let changed = library.update_project_curation(|curation| {
+                        is_tracked = chosen.is_none_or(|id| curation.tracked_by_id(id).is_some());
+                        is_tracked && mutate(curation)
+                    })?;
+                    crate::pages::projects::still_tracked(is_tracked)?;
+                    anyhow::Ok(changed)
+                })
                 .await;
             match result {
                 Ok(true) => {
@@ -568,6 +577,7 @@ impl TimelinePage {
             .format("%Y-%m-%d")
             .to_string();
         self.mutate_project_curation(
+            project_id,
             move |curation| curation.assign_work(&day_key, start, end, project_id),
             cx,
         );
@@ -583,6 +593,7 @@ impl TimelinePage {
             .format("%Y-%m-%d")
             .to_string();
         self.mutate_project_curation(
+            None,
             move |curation| curation.clear_work_assignment(&day_key, start, end),
             cx,
         );
@@ -597,6 +608,7 @@ impl TimelinePage {
         cx: &mut Context<Self>,
     ) {
         self.mutate_project_curation(
+            Some(project_id),
             move |curation| curation.add_rule(kind, &value, app.as_deref(), project_id),
             cx,
         );
@@ -617,6 +629,7 @@ impl TimelinePage {
             .format("%Y-%m-%d")
             .to_string();
         self.mutate_project_curation(
+            None,
             move |curation| {
                 let mut changed = false;
                 let project_id = if let Some(existing) = curation.tracked_named(&cleaned) {
@@ -1197,6 +1210,71 @@ mod tests {
         page.read_with(cx, |page, _| assert!(page.model.is_none()));
         cx.run_until_parked();
         page.read_with(cx, |page, _| assert_eq!(moments(page), Some(0)));
+    }
+
+    #[gpui_kit::test]
+    fn choosing_a_project_that_is_gone_says_so(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let (kept, gone) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        test.library
+            .update_project_curation(|curation| {
+                for (id, name) in [(kept, "Atlas"), (gone, "Borealis")] {
+                    curation.tracked.push(TrackedProject {
+                        id,
+                        name: name.into(),
+                        other_names: Vec::new(),
+                        created_at: lokalbot_core::time::now_seconds(),
+                    });
+                }
+                true
+            })
+            .unwrap();
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.show(Section::Timeline, cx);
+        test.library
+            .update_project_curation(|curation| curation.stop_tracking(gone))
+            .unwrap();
+        let saved = || test.library.project_curation().unwrap();
+        let before = saved();
+        let end = lokalbot_core::time::now_seconds();
+        let start = end - chrono::Duration::minutes(5);
+        let assign = |id: Uuid, cx: &mut TestAppContext| {
+            page.update(cx, |page, cx| page.assign_session(start, end, Some(id), cx));
+            cx.run_until_parked();
+            test.data.update(cx, |data, _| data.toast.take())
+        };
+        let add_rule = |id: Uuid, cx: &mut TestAppContext| {
+            page.update(cx, |page, cx| {
+                page.add_project_rule(MatchRuleKind::WindowTitle, "board".into(), None, id, cx)
+            });
+            cx.run_until_parked();
+            test.data.update(cx, |data, _| data.toast.take())
+        };
+
+        for toast in [assign(gone, cx), add_rule(gone, cx)] {
+            let toast = toast.expect("an error");
+            assert!(toast.is_error);
+            assert!(toast.message.contains("no longer tracked"));
+        }
+        assert_eq!(saved(), before);
+
+        for _ in 0..2 {
+            assert!(assign(kept, cx).is_none());
+            assert!(add_rule(kept, cx).is_none());
+            let current = saved();
+            assert_eq!(current.assignments.len(), 1);
+            assert_eq!(current.assignments[0].project_id, Some(kept));
+            assert_eq!(current.rules.len(), 1);
+            assert_eq!(current.rules[0].project_id, kept);
+        }
+        page.update(cx, |page, cx| {
+            page.clear_session_assignment(start, end, cx);
+            page.clear_session_assignment(start, end, cx);
+        });
+        cx.run_until_parked();
+        assert!(test.data.read_with(cx, |data, _| data.toast.is_none()));
+        assert!(saved().assignments.is_empty());
     }
 
     fn page_with_a_selected_meeting(
