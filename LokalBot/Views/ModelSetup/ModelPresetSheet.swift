@@ -18,8 +18,15 @@ struct ModelPresetSheet: View {
             ModelCatalog.entry(id: $0, custom: app.settings.customBuiltInModels)
         }.filter { ModelCatalog.localURL(for: $0, storage: app.storage) == nil }
             .reduce(Int64(0)) { $0 + ($1.sizeBytes ?? 0) }
-        let transcription = TranscriptionModelStore.isDownloaded(selected.transcription)
-            ? 0 : ModelSettingsPresentation.estimatedTranscriptionBytes(selected.transcription, granite: app.settings.graniteSpeechModel) ?? 0
+        let transcription = TranscriptionModelStore.isDownloaded(
+            selected.transcription,
+            graniteConfiguration: app.settings.graniteSpeechModel,
+            tinyASRLanguage: app.settings.transcriptionLanguage.code)
+            ? 0
+            : ModelSettingsPresentation.estimatedTranscriptionBytes(
+                selected.transcription,
+                granite: app.settings.graniteSpeechModel,
+                language: app.settings.transcriptionLanguage.code) ?? 0
         return gguf + transcription
     }
 

@@ -31,9 +31,16 @@ enum DictationTranscriptionFallback {
         return candidates.first { $0.isLanguageSelectable(language) && isDownloaded($0) }
     }
 
-    static func localChoice(for settings: AppSettings) -> TranscriptionModelChoice? {
+    static func localChoice(
+        for settings: AppSettings,
+        environment: TranscriptionModelStore.Environment = .live
+    ) -> TranscriptionModelChoice? {
         localChoice(for: settings) { choice in
-            TranscriptionModelStore.isDownloaded(choice, graniteConfiguration: settings.graniteSpeechModel)
+            TranscriptionModelStore.isDownloaded(
+                choice,
+                environment: environment,
+                graniteConfiguration: settings.graniteSpeechModel,
+                tinyASRLanguage: settings.transcriptionLanguage.code)
         }
     }
 

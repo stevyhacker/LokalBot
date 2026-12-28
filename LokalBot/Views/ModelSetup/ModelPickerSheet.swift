@@ -572,7 +572,10 @@ struct ModelPickerSheet: View {
     private func transcriptionSize(_ choice: TranscriptionModelChoice) -> String {
         if choice == .appleSpeech { return app.settings.appLanguage.localized("Built into macOS") }
         if choice == .funASRNano { return app.settings.appLanguage.localized("Local model folder") }
-        guard let bytes = ModelSettingsPresentation.estimatedTranscriptionBytes(choice, granite: granite) else {
+        guard let bytes = ModelSettingsPresentation.estimatedTranscriptionBytes(
+            choice,
+            granite: granite,
+            language: app.settings.transcriptionLanguage.code) else {
             return "Download size varies"
         }
         return "About " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " download"

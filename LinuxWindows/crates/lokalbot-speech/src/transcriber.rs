@@ -1511,39 +1511,65 @@ fn word_rows(decoded: &Decoded, span: Span) -> Option<Vec<(f64, f64, String, Tim
     if decoded.words.is_empty() {
         return None;
     }
+    let starts = crate::attribution::word_starts(&decoded.words, &decoded.text);
     let mut rows = Vec::new();
-    let mut text = String::new();
+    let mut fallback_text = String::new();
+    let mut row_first: Option<usize> = None;
     let mut row_start: Option<f64> = None;
     let mut last_end = span.start;
-    for word in &decoded.words {
+    let slice_text = |first: usize, next: Option<usize>| -> Option<&str> {
+        let starts = starts.as_ref()?;
+        let from = if first == 0 { 0 } else { starts[first] };
+        let to = next.map_or(decoded.text.len(), |idx| starts[idx]);
+        decoded.text.get(from..to)
+    };
+    for (idx, word) in decoded.words.iter().enumerate() {
         let start = (span.start + word.start).clamp(span.start, span.end);
         let end = (span.start + word.end).clamp(start, span.end);
         let gap = row_start.is_some() && start - last_end > 1.0;
-        let sentence_end = text.chars().count() >= 200
-            && text.trim_end().ends_with(['.', '?', '!', '。', '？', '！']);
-        if (gap || sentence_end) && !text.trim().is_empty() {
+        let current = row_first
+            .and_then(|first| slice_text(first, Some(idx)))
+            .unwrap_or(&fallback_text);
+        let sentence_end = current.chars().count() >= 200
+            && current
+                .trim_end()
+                .ends_with(['.', '?', '!', '。', '？', '！']);
+        if (gap || sentence_end) && !current.trim().is_empty() {
+            let row_text = row_first
+                .and_then(|first| slice_text(first, Some(idx)).map(str::to_string))
+                .unwrap_or_else(|| std::mem::take(&mut fallback_text));
+            fallback_text.clear();
             rows.push((
                 row_start.unwrap_or(span.start),
                 last_end.max(row_start.unwrap_or(span.start)),
-                std::mem::take(&mut text),
+                row_text,
             ));
             row_start = None;
+            row_first = None;
         }
         if row_start.is_none() {
             row_start = Some(start);
+            row_first = Some(idx);
         }
-        if !text.is_empty() {
-            text.push(' ');
+        if starts.is_none() {
+            if !fallback_text.is_empty() {
+                fallback_text.push(' ');
+            }
+            fallback_text.push_str(word.text.trim());
         }
-        text.push_str(word.text.trim());
         last_end = end.max(last_end);
     }
-    if !text.trim().is_empty() {
-        rows.push((
-            row_start.unwrap_or(span.start),
-            last_end.max(row_start.unwrap_or(span.start)),
-            text,
-        ));
+    if let Some(first) = row_first {
+        let row_text = slice_text(first, None)
+            .map(str::to_string)
+            .unwrap_or(fallback_text);
+        if !row_text.trim().is_empty() {
+            rows.push((
+                row_start.unwrap_or(span.start),
+                last_end.max(row_start.unwrap_or(span.start)),
+                row_text,
+            ));
+        }
     }
     let rows: Vec<_> = rows
         .into_iter()
@@ -2285,5 +2311,68 @@ mod tests {
             err_a.downcast_ref::<SpeechError>(),
             Some(SpeechError::Cancelled)
         ));
+    }
+
+    #[test]
+    fn word_rows_preserves_joined_cjk_text_from_decoded_output() {
+        let joined = crate::tinyasr_engine::decoded_from_words(&[
+            tinyasr::Word {
+                text: "你".into(),
+                start: 0.1,
+                end: 0.3,
+                join: false,
+            },
+            tinyasr::Word {
+                text: "好".into(),
+                start: 0.3,
+                end: 0.5,
+                join: true,
+            },
+            tinyasr::Word {
+                text: "世界".into(),
+                start: 0.5,
+                end: 0.9,
+                join: true,
+            },
+            tinyasr::Word {
+                text: "！".into(),
+                start: 0.9,
+                end: 1.0,
+                join: true,
+            },
+        ]);
+        let span = Span {
+            start: 10.0,
+            end: 15.0,
+            precision: TimingPrecision::Token,
+        };
+        let single = word_rows(&joined, span).unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].2, "你好世界！");
+
+        let split = crate::tinyasr_engine::decoded_from_words(&[
+            tinyasr::Word {
+                text: "你".into(),
+                start: 0.1,
+                end: 0.3,
+                join: false,
+            },
+            tinyasr::Word {
+                text: "好".into(),
+                start: 0.3,
+                end: 0.5,
+                join: true,
+            },
+            tinyasr::Word {
+                text: "世界！".into(),
+                start: 2.0,
+                end: 2.5,
+                join: true,
+            },
+        ]);
+        let rows = word_rows(&split, span).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].2, "你好");
+        assert_eq!(rows[1].2, "世界！");
     }
 }

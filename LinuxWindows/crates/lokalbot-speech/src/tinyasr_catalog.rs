@@ -572,12 +572,14 @@ pub fn uninstall_pack(paths: &LibraryPaths, pack: &'static TinyAsrPack) -> Resul
 }
 
 pub fn gunzip_in_place(gz_path: &Path) -> Result<PathBuf> {
-    let raw = gz_path.to_string_lossy();
-    let Some(stripped) = raw.strip_suffix(".gz") else {
+    if gz_path.extension().and_then(|ext| ext.to_str()) != Some("gz") {
         return Ok(gz_path.to_path_buf());
-    };
-    let dst = PathBuf::from(stripped);
-    let parent = dst.parent().unwrap_or_else(|| Path::new("."));
+    }
+    let dst = gz_path.with_extension("");
+    let parent = dst
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).with_context(|| format!("could not create {}", parent.display()))?;
     let input =
         File::open(gz_path).with_context(|| format!("could not open {}", gz_path.display()))?;
@@ -724,5 +726,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["fr-de"]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gunzip_in_place_preserves_non_utf8_parent_paths() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let non_utf8_dir = dir.path().join(OsStr::from_bytes(b"lib-\xff-root"));
+        fs::create_dir_all(&non_utf8_dir).unwrap();
+        let gz = non_utf8_dir.join("en-ru-uk.tzf.gz");
+        {
+            let file = File::create(&gz).unwrap();
+            let mut enc = GzEncoder::new(file, Compression::default());
+            enc.write_all(b"non-utf8-path-payload").unwrap();
+            enc.finish().unwrap();
+        }
+        let unpacked = gunzip_in_place(&gz).unwrap();
+        assert_eq!(unpacked, non_utf8_dir.join("en-ru-uk.tzf"));
+        assert!(!gz.exists());
+        assert_eq!(fs::read(&unpacked).unwrap(), b"non-utf8-path-payload");
     }
 }

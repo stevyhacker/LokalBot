@@ -220,7 +220,7 @@ struct SpeakerPiece {
     precision: TimingPrecision,
 }
 
-fn word_starts(words: &[TimedWord], text: &str) -> Option<Vec<usize>> {
+pub(crate) fn word_starts(words: &[TimedWord], text: &str) -> Option<Vec<usize>> {
     let mut cursor = 0;
     let mut starts = Vec::with_capacity(words.len());
     for word in words {

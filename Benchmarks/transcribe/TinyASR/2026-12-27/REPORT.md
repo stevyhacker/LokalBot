@@ -52,13 +52,13 @@ On Serbian FLEURS (`700` clips), `sr_latn` (`6.48%` WER, `0.00%` non-Latin lette
 
 ### Montenegrin Dialect Conditioning (`worldspeech_cnr_test`, `250` clips, `129` Ijekavica words)
 
-TinyASR's per-language decoder conditioning enforces standard dialect spelling aggressively. Passing `sr_latn` rewrites `89.9%` of Montenegrin Ijekavica forms into Serbian Ekavica (`vješto` to `vešto`, `uvijek` to `uvek`, `mjere` to `mere`, `prijedlogom` to `predlogom`), while `bs` and `hr` preserve `88.4-89.1%` of Ijekavica and beat `Qwen3-ASR-1.7B-v5` and `OmniASR-LLM-7B-v2` zero-shot.
+TinyASR's per-language decoder conditioning enforces standard dialect spelling aggressively. Passing `sr_latn` rewrites `89.1%` of Montenegrin Ijekavica forms into Serbian Ekavica (`vješto` to `vešto`, `uvijek` to `uvek`, `mjere` to `mere`, `prijedlogom` to `predlogom`), while `bs` and `hr` preserve `88.4-89.1%` of Ijekavica and beat `Qwen3-ASR-1.7B-v5` and `OmniASR-LLM-7B-v2` zero-shot.
 
 | TinyASR language tag | WER | CER | Ijekavica kept | Ekavica rewrite | Non-Latin |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `pinned bs` | **9.62%** | **3.96%** | 88.4% | **7.8%** | 0.00% |
 | `pinned hr` | 9.88% | 3.97% | **89.1%** | **7.8%** | 0.00% |
-| `pinned sr_latn` | 11.49% | 4.67% | 6.2% | 89.9% | 0.00% |
+| `pinned sr_latn` | 11.49% | 4.67% | 6.2% | 89.1% | 0.00% |
 | `auto_lid` | 12.48% | 4.80% | 55.8% | 39.5% | 5.61% |
 
 In `auto_lid`, `tinylid` routed Montenegrin clips `38.8%` to `sr_latn`, `38.8%` to `bs`, `16.4%` to `hr`, and `6.0%` to `mk` (which accounts for the `5.61%` Cyrillic output). Any LokalBot integration serving Montenegrin or Ijekavica speakers must map that preference to `bs` or `hr`, not `sr_latn`.

@@ -93,28 +93,35 @@ def non_latin_letters(text: str) -> tuple[int, int]:
 
 def score_ijekavica(ref: str, hyp: str) -> tuple[int, int, int]:
     rw = normalize_eval_asr(ref, fold_cyrillic=True)
-    hw_list = normalize_eval_asr(hyp, fold_cyrillic=True)
-    hw_set = set(hw_list)
-    hw_str = " ".join(hw_list)
-    total_ij, kept_ij, rewritten_ekav = 0, 0, 0
+    hw_counts = Counter(normalize_eval_asr(hyp, fold_cyrillic=True))
+    targets = []
     for w in rw:
-        matched = None
         for ij_stem, ek_stem in IJEK_TO_EKAV_STEMS:
-            if ij_stem == ek_stem:
-                continue
-            if w.startswith(ij_stem):
-                matched = (ij_stem, ek_stem)
+            if ij_stem != ek_stem and w.startswith(ij_stem):
+                targets.append((w, ij_stem, ek_stem, ek_stem + w[len(ij_stem):]))
                 break
-        if matched is None:
+    status = [None] * len(targets)
+    for idx, (w, _ij_stem, _ek_stem, _ek_word) in enumerate(targets):
+        if hw_counts[w] > 0:
+            hw_counts[w] -= 1
+            status[idx] = "kept"
+    for idx, (_w, _ij_stem, _ek_stem, ek_word) in enumerate(targets):
+        if status[idx] is None and hw_counts[ek_word] > 0:
+            hw_counts[ek_word] -= 1
+            status[idx] = "ekav"
+    for idx, (_w, ij_stem, ek_stem, _ek_word) in enumerate(targets):
+        if status[idx] is not None:
             continue
-        ij_stem, ek_stem = matched
-        total_ij += 1
-        ek_word = ek_stem + w[len(ij_stem):]
-        if w in hw_set or any(hw.startswith(ij_stem) for hw in hw_set):
-            kept_ij += 1
-        elif ek_word in hw_set or (len(ek_stem) >= 4 and f" {ek_stem}" in f" {hw_str}"):
-            rewritten_ekav += 1
-    return total_ij, kept_ij, rewritten_ekav
+        ij_match = next((h for h, count in hw_counts.items() if count > 0 and h.startswith(ij_stem)), None)
+        if ij_match is not None:
+            hw_counts[ij_match] -= 1
+            status[idx] = "kept"
+        elif len(ek_stem) >= 4:
+            ek_match = next((h for h, count in hw_counts.items() if count > 0 and h.startswith(ek_stem)), None)
+            if ek_match is not None:
+                hw_counts[ek_match] -= 1
+                status[idx] = "ekav"
+    return len(targets), status.count("kept"), status.count("ekav")
 
 
 def read_jsonl(path: Path) -> list[dict]:

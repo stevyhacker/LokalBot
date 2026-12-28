@@ -163,4 +163,38 @@ final class TinyASREngineTests: XCTestCase {
             XCTAssertFalse(TinyASREngine.isDownloaded(language: "de", appSupport: root))
         }
     }
+
+    @MainActor
+    func testEstimatedDownloadBytesIncludesSelectedRegionalPack() throws {
+        let base = TinyASRCatalog.baseDownloadBytes
+        let southSlavic = try XCTUnwrap(TinyASRCatalog.pack(id: "bg-sr-hr-bs-sl-mk"))
+        XCTAssertEqual(
+            ModelSettingsPresentation.estimatedTranscriptionBytes(
+                .tinyASR, granite: .defaultModel, language: nil),
+            base)
+        XCTAssertEqual(
+            ModelSettingsPresentation.estimatedTranscriptionBytes(
+                .tinyASR, granite: .defaultModel, language: "en"),
+            base)
+        XCTAssertEqual(
+            ModelSettingsPresentation.estimatedTranscriptionBytes(
+                .tinyASR, granite: .defaultModel, language: "sr"),
+            base + southSlavic.file.bytes)
+
+        var serbianSettings = AppSettings()
+        serbianSettings.transcriptionModel = .tinyASR
+        serbianSettings.transcriptionLanguage = .language(.sr)
+        let plan = OnboardingDownloadPlan(
+            settings: serbianSettings,
+            statuses: [:],
+            includeAutocomplete: false,
+            started: false,
+            readyBefore: [],
+            availableBytes: nil)
+        XCTAssertEqual(
+            plan.models.first(where: { $0.role == .transcribe })?.bytes,
+            base + southSlavic.file.bytes)
+        let page = ModelsPagePresentation(settings: serbianSettings, statuses: [:])
+        XCTAssertEqual(page.row(.transcribe)?.bytes, base + southSlavic.file.bytes)
+    }
 }

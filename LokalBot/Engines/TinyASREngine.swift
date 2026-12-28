@@ -501,14 +501,35 @@ actor TinyASREngine: TranscriptionEngine {
     private static let maxWindowGapSeconds: TimeInterval = 5.0
     private static let maxLidProbeSamples = 30 * 16_000
 
-    private struct UncheckedPointer: @unchecked Sendable {
+    private final class NativeModelHandle: @unchecked Sendable {
         let raw: OpaquePointer
+
+        init(_ raw: OpaquePointer) {
+            self.raw = raw
+        }
+
+        deinit {
+            lb_tinyasr_model_free(raw)
+        }
+    }
+
+    private final class NativeLidHandle: @unchecked Sendable {
+        let raw: OpaquePointer
+
+        init(_ raw: OpaquePointer) {
+            self.raw = raw
+        }
+
+        deinit {
+            lb_tinyasr_lid_free(raw)
+        }
     }
 
     private let appSupport: URL
     private let downloadSession: URLSession
-    private var loadedModels: [String: UncheckedPointer] = [:]
-    private var loadedLid: UncheckedPointer?
+    private var loadedModels: [String: NativeModelHandle] = [:]
+    private var loadedLid: NativeLidHandle?
+    private var lifecycleGeneration: UInt64 = 0
     private let preparation = AsyncSingleFlight()
     private var activeUses = 0
     private lazy var idle = IdleTimer(seconds: 120) { [weak self] in await self?.unload() }
@@ -637,27 +658,26 @@ actor TinyASREngine: TranscriptionEngine {
             throw TinyASRError.unsupportedLanguage(code)
         }
         let required = TinyASRCatalog.requiredFiles(for: language)
-        if required.allSatisfy({ Self.isFileInstalled($0, in: Self.modelsRoot(appSupport: appSupport)) }) {
+        let root = Self.modelsRoot(appSupport: appSupport)
+        if required.allSatisfy({ Self.isFileInstalled($0, in: root) }) {
             Self.report(.init(fractionCompleted: 1, status: "Ready"), to: progress)
             return
         }
         Self.report(.init(fractionCompleted: nil, status: "Checking..."), to: progress)
-        try await preparation.run { [weak self] in
-            guard let self else { return }
-            try await self.installMissing(files: required, progress: progress)
+        while !required.allSatisfy({ Self.isFileInstalled($0, in: root) }) {
+            try Task.checkCancellation()
+            try await preparation.run { [weak self] in
+                guard let self else { throw CancellationError() }
+                try await self.installMissing(files: required, progress: progress)
+            }
         }
         Self.report(.init(fractionCompleted: 1, status: "Ready"), to: progress)
     }
 
     func shutdown() async {
-        for (_, ptr) in loadedModels {
-            lb_tinyasr_model_free(ptr.raw)
-        }
+        lifecycleGeneration &+= 1
         loadedModels.removeAll()
-        if let lid = loadedLid {
-            lb_tinyasr_lid_free(lid.raw)
-            loadedLid = nil
-        }
+        loadedLid = nil
         await ModelRuntimeRegistry.shared.unregister(id: Self.runtimeID)
     }
 
@@ -794,6 +814,9 @@ actor TinyASREngine: TranscriptionEngine {
             DownloadIntegrity.removeFileAndMarker(at: stashed)
             completedBytes += Double(file.bytes)
         }
+        if let stillMissing = files.first(where: { !Self.isFileInstalled($0, in: root) }) {
+            throw TinyASRError.missingModelFiles(stillMissing.name)
+        }
     }
 
     private nonisolated static func gunzipAndRecord(
@@ -887,10 +910,11 @@ actor TinyASREngine: TranscriptionEngine {
         throw TinyASRError.missingModelFiles(displayName)
     }
 
-    private func ensureModelLoaded(pack: TinyASRCatalog.Pack) async throws -> UncheckedPointer {
+    private func ensureModelLoaded(pack: TinyASRCatalog.Pack) async throws -> NativeModelHandle {
         if let cached = loadedModels[pack.id] {
             return cached
         }
+        let generation = lifecycleGeneration
         let root = Self.modelsRoot(appSupport: appSupport)
         let tzf = Self.unpackedURL(for: pack.file, in: root)
         let vad = Self.unpackedURL(for: TinyASRCatalog.sileroVad, in: root)
@@ -904,14 +928,20 @@ actor TinyASREngine: TranscriptionEngine {
             label: displayName,
             estimatedBytes: Self.estimatedRuntimeBytes)
         do {
-            let loaded = try await Task.detached(priority: .userInitiated) { () throws -> UncheckedPointer in
+            let loaded = try await Task.detached(priority: .userInitiated) { () throws -> NativeModelHandle in
                 var errorPtr: UnsafeMutablePointer<CChar>?
                 guard let ptr = lb_tinyasr_model_load(tzf.path, vad.path, Self.defaultThreads, &errorPtr) else {
                     let message = Self.takeCString(errorPtr) ?? "could not load \(pack.displayName)"
                     throw TinyASRError.runtimeError(message)
                 }
-                return UncheckedPointer(raw: ptr)
+                return NativeModelHandle(ptr)
             }.value
+            if lifecycleGeneration != generation {
+                return loaded
+            }
+            if let cached = loadedModels[pack.id] {
+                return cached
+            }
             loadedModels[pack.id] = loaded
             await ModelRuntimeRegistry.shared.register(
                 id: Self.runtimeID,
@@ -927,10 +957,11 @@ actor TinyASREngine: TranscriptionEngine {
         }
     }
 
-    private func ensureLidLoaded() async throws -> UncheckedPointer {
+    private func ensureLidLoaded() async throws -> NativeLidHandle {
         if let cached = loadedLid {
             return cached
         }
+        let generation = lifecycleGeneration
         let root = Self.modelsRoot(appSupport: appSupport)
         let lid = Self.unpackedURL(for: TinyASRCatalog.tinylid, in: root)
         let vad = Self.unpackedURL(for: TinyASRCatalog.sileroVad, in: root)
@@ -938,14 +969,20 @@ actor TinyASREngine: TranscriptionEngine {
               FileManager.default.fileExists(atPath: vad.path) else {
             throw TinyASRError.missingModelFiles("TinyASR language detector")
         }
-        let loaded = try await Task.detached(priority: .userInitiated) { () throws -> UncheckedPointer in
+        let loaded = try await Task.detached(priority: .userInitiated) { () throws -> NativeLidHandle in
             var errorPtr: UnsafeMutablePointer<CChar>?
             guard let ptr = lb_tinyasr_lid_load(lid.path, vad.path, Self.defaultThreads, &errorPtr) else {
                 let message = Self.takeCString(errorPtr) ?? "could not load tinylid"
                 throw TinyASRError.runtimeError(message)
             }
-            return UncheckedPointer(raw: ptr)
+            return NativeLidHandle(ptr)
         }.value
+        if lifecycleGeneration != generation {
+            return loaded
+        }
+        if let cached = loadedLid {
+            return cached
+        }
         loadedLid = loaded
         return loaded
     }
@@ -968,7 +1005,7 @@ actor TinyASREngine: TranscriptionEngine {
     }
 
     private nonisolated static func runLidDetect(
-        lid: UncheckedPointer,
+        lid: NativeLidHandle,
         samples: [Float],
         candidates: [String]
     ) async throws -> String? {
@@ -976,8 +1013,10 @@ actor TinyASREngine: TranscriptionEngine {
         return try await Task.detached(priority: .userInitiated) {
             var jsonPtr: UnsafeMutablePointer<CChar>?
             var errorPtr: UnsafeMutablePointer<CChar>?
-            let rc = samples.withUnsafeBufferPointer { buffer in
-                lb_tinyasr_lid_detect(lid.raw, buffer.baseAddress, buffer.count, csv, &jsonPtr, &errorPtr)
+            let rc = withExtendedLifetime(lid) {
+                samples.withUnsafeBufferPointer { buffer in
+                    lb_tinyasr_lid_detect(lid.raw, buffer.baseAddress, buffer.count, csv, &jsonPtr, &errorPtr)
+                }
             }
             if rc != 0 {
                 let message = Self.takeCString(errorPtr) ?? "lid error \(rc)"
@@ -992,7 +1031,7 @@ actor TinyASREngine: TranscriptionEngine {
     }
 
     private nonisolated static func runTranscribe(
-        model: UncheckedPointer,
+        model: NativeModelHandle,
         samples: [Float],
         languageTag: String,
         phrasesJSON: String?,
@@ -1001,13 +1040,15 @@ actor TinyASREngine: TranscriptionEngine {
         try await Task.detached(priority: .userInitiated) {
             var jsonPtr: UnsafeMutablePointer<CChar>?
             var errorPtr: UnsafeMutablePointer<CChar>?
-            let rc = samples.withUnsafeBufferPointer { buffer in
-                if let phrasesJSON {
+            let rc = withExtendedLifetime(model) {
+                samples.withUnsafeBufferPointer { buffer in
+                    if let phrasesJSON {
+                        return lb_tinyasr_transcribe(
+                            model.raw, buffer.baseAddress, buffer.count, languageTag, phrasesJSON, beamWidth, &jsonPtr, &errorPtr)
+                    }
                     return lb_tinyasr_transcribe(
-                        model.raw, buffer.baseAddress, buffer.count, languageTag, phrasesJSON, beamWidth, &jsonPtr, &errorPtr)
+                        model.raw, buffer.baseAddress, buffer.count, languageTag, nil, beamWidth, &jsonPtr, &errorPtr)
                 }
-                return lb_tinyasr_transcribe(
-                    model.raw, buffer.baseAddress, buffer.count, languageTag, nil, beamWidth, &jsonPtr, &errorPtr)
             }
             if rc != 0 {
                 let message = Self.takeCString(errorPtr) ?? "transcribe error \(rc)"
