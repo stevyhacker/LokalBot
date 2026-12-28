@@ -955,6 +955,7 @@ fn restore_system_prefix<B: ModelBackend>(
             let anchor = state.anchors.peek(&key)?;
             let saved = state.anchor_tokens.get(&anchor.id)?;
             (saved.len() == anchor.token_count as usize
+                && saved.len() < user_end
                 && tokens.starts_with(saved)
                 && system_prefix::keeps_other_splits(saved.len(), user_end, exact))
             .then_some((anchor.token_count, anchor.id, key))

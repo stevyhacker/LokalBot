@@ -243,6 +243,21 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_snapshot_cannot_displace_the_question_key_at_the_same_boundary() {
+        let engine = engine_on(HardwareProfile::metal("GPU", 24_576), hybrid(), 24_576);
+        let system = "rule ".repeat(SPLIT_TOKENS);
+        Ask::new("long", &system, 100).run(&engine);
+        assert_eq!(engine.with_backend_ref(|b| b.anchor_count()), 2);
+        Ask::new("short", &system, 4).run(&engine);
+        assert_eq!(engine.with_backend_ref(|b| b.anchor_count()), 3);
+        for word in ["a ", "different "] {
+            Ask::new(word, &word.repeat(SPLIT_TOKENS), 100).run(&engine);
+        }
+        let (cached, _) = Ask::new("short", &system, 4).run(&engine);
+        assert_eq!(cached, SPLIT_TOKENS);
+    }
+
+    #[test]
     fn a_changed_system_prompt_reuses_only_the_text_both_contain() {
         let engine = engine(hybrid(), 24_576);
         let [one, two, three] =

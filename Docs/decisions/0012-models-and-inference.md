@@ -63,7 +63,7 @@ Snapshots stay in the daemon's byte-limited, least-recently-used cache until rep
 
 ### Ask reuses a matching system prefix at selected batch boundaries
 
-Each question gets its own key, so its first request used to read the whole prompt again. While reading a keyed interactive Think prompt on a hybrid model, the daemon also saves the state near the end of the system prompt. The next request whose key misses can start from that state if every saved token matches. To find a shared boundary when the system prompt changes, the daemon remembers up to four recent prompt cache IDs. Evicting a prompt removes its tokens from consideration without keeping another copy of them.
+Each question gets its own key, so its first request used to read the whole prompt again. While reading a keyed interactive Think prompt on a hybrid model, the daemon also saves the state near the end of the system prompt. The next request whose key misses can start from that state if every saved token matches. The shared state must end before the question’s own prefix boundary. At an exact tie the daemon reads the prompt to that point and saves the question’s keyed state, so later steps can reuse it after the shared state is evicted. To find a shared boundary when the system prompt changes, the daemon remembers up to four recent prompt cache IDs. Evicting a prompt removes its tokens from consideration without keeping another copy of them.
 
 Batch sizes can change the logits and the wording of a reply. The daemon keeps later batch boundaries where they were. The rules below come from tests on llama.cpp b13604 with Qwen3.5 0.8B and 4B.
 
