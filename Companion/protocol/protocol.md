@@ -199,7 +199,10 @@ A client whose cursor is 0 and that can read compressed messages says
 `"deflate": true` in its `sync` `hello`. A client with any other cursor doesn't
 offer. The host stores, for each paired device, its seq at that device's first
 sync `hello` with cursor 0, or 0 if the first one it sees has another cursor.
-The host sets this limit to 0 for all existing pairings when upgrading.
+The host stores the limit before sending `welcome`. If it cannot store the
+limit, the sync ends before `welcome` and the client can retry. Existing
+pairings get a limit of 0 when upgrading, including those created during a
+rollback. Approving a replacement closes the previous pairing's connections.
 A nonzero cursor always gets plain records, even if the client offers compression.
 Resuming with cursor 0 keeps that limit even as the position changes.
 The value never changes until the device is removed or pairs again. The host may

@@ -184,6 +184,7 @@ pub(crate) fn inflate(packed: &[u8], limit: usize) -> Result<Vec<u8>> {
 #[derive(Default)]
 pub(crate) struct FrameAssembler {
     pending: Vec<u8>,
+    pending_deflate: Option<bool>,
     accepts_deflate: bool,
 }
 
@@ -205,13 +206,18 @@ impl FrameAssembler {
                 "A compressed message arrived that this side did not offer to read.",
             ));
         }
+        if self.pending_deflate.is_some_and(|first| first != deflated) {
+            return Err(SyncError::protocol("Compression changed within a message."));
+        }
         if self.pending.len() + payload.len() > MAX_MESSAGE {
             return Err(SyncError::protocol("A message was larger than the limit."));
         }
         self.pending.extend_from_slice(payload);
         if flag & FLAG_MORE != 0 {
+            self.pending_deflate = Some(deflated);
             return Ok(None);
         }
+        self.pending_deflate = None;
         let message = std::mem::take(&mut self.pending);
         if deflated {
             inflate(&message, MAX_MESSAGE).map(Some)

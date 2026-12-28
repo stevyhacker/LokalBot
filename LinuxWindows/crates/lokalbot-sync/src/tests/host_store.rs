@@ -275,32 +275,70 @@ fn legacy_pairings_stay_plain_even_when_their_first_cursor_after_upgrade_is_zero
     drop(store);
     rusqlite::Connection::open(&path)
         .unwrap()
-        .execute("DROP TABLE first_syncs", [])
+        .execute_batch("DROP TRIGGER forget_sync_pairing; DROP TABLE sync_pairings;")
         .unwrap();
 
     let mut upgraded = HostStore::open(&path).unwrap();
-    assert_eq!(upgraded.first_sync_snapshot("legacy", 0).unwrap(), 0);
+    let legacy = upgraded.device_by_key(&[1; 32]).unwrap().unwrap();
+    assert_eq!(upgraded.first_sync_snapshot(&legacy, 0).unwrap(), 0);
     upgraded
         .add_device("fresh", "Phone", "android", &[2; 32], now)
         .unwrap();
     drop(upgraded);
 
     let mut reopened = HostStore::open(&path).unwrap();
+    let fresh = reopened.device_by_key(&[2; 32]).unwrap().unwrap();
     let limit = reopened.current_seq().unwrap();
     assert!(limit > 0);
-    assert_eq!(reopened.first_sync_snapshot("fresh", 0).unwrap(), limit);
+    assert_eq!(reopened.first_sync_snapshot(&fresh, 0).unwrap(), limit);
     reopened
         .publish("person", "p2", &json!({"id":"p2"}), now)
         .unwrap();
-    assert_eq!(reopened.first_sync_snapshot("fresh", 0).unwrap(), limit);
-    assert_eq!(reopened.first_sync_snapshot("legacy", 0).unwrap(), 0);
+    assert_eq!(reopened.first_sync_snapshot(&fresh, 0).unwrap(), limit);
+    assert_eq!(reopened.first_sync_snapshot(&legacy, 0).unwrap(), 0);
     reopened
         .add_device("legacy", "Phone", "ios", &[3; 32], now)
         .unwrap();
+    assert!(!reopened.has_pairing(&legacy).unwrap());
+    let replacement = reopened.device_by_key(&[3; 32]).unwrap().unwrap();
+    assert!(reopened.first_sync_snapshot(&legacy, 1).is_err());
     assert_eq!(
-        reopened.first_sync_snapshot("legacy", 0).unwrap(),
+        reopened.first_sync_snapshot(&replacement, 0).unwrap(),
         limit + 1
     );
+}
+
+#[test]
+fn replacing_a_pairing_on_an_older_host_forgets_its_compression_limit() {
+    use crate::server::store::HostStore;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("companion.sqlite");
+    let now = "2026-12-01T10:00:00Z";
+    let mut store = HostStore::open(&path).unwrap();
+    store
+        .add_device("same", "Phone", "ios", &[1; 32], now)
+        .unwrap();
+    store
+        .publish("person", "p1", &json!({"id":"p1"}), now)
+        .unwrap();
+    let first = store.device_by_key(&[1; 32]).unwrap().unwrap();
+    assert_eq!(store.first_sync_snapshot(&first, 0).unwrap(), 1);
+    drop(store);
+
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute("DELETE FROM devices WHERE device_id = 'same'", [])
+        .unwrap();
+    old.execute(
+        "INSERT INTO devices (device_id, name, platform, public_key, paired_at) VALUES ('same', 'Phone', 'ios', ?1, ?2)",
+        rusqlite::params![&[1_u8; 32], now],
+    ).unwrap();
+    drop(old);
+
+    let store = HostStore::open(&path).unwrap();
+    let second = store.device_by_key(&[1; 32]).unwrap().unwrap();
+    assert_ne!(first.pairing_id, second.pairing_id);
+    assert_eq!(store.first_sync_snapshot(&second, 0).unwrap(), 0);
 }
 
 #[test]

@@ -404,3 +404,24 @@ fn a_compressed_message_is_refused_unless_it_was_offered() {
         b"{\"type\":\"ping\"}"
     );
 }
+
+#[test]
+fn every_frame_of_a_message_must_agree_on_compression() {
+    let body = b"two parts";
+    let packed = deflate(body).unwrap();
+    for (first, last, bytes) in [(3, 0, body.as_slice()), (1, 2, packed.as_slice())] {
+        let mut assembler = FrameAssembler::default();
+        assembler.accept_deflate();
+        assert!(assembler.push(&[first, bytes[0]]).unwrap().is_none());
+        let mut final_frame = vec![last];
+        final_frame.extend_from_slice(&bytes[1..]);
+        assert!(is_protocol_error(assembler.push(&final_frame)));
+    }
+    let mut assembler = FrameAssembler::default();
+    assembler.accept_deflate();
+    assert!(assembler.push(&[3, packed[0]]).unwrap().is_none());
+    let mut final_frame = vec![2];
+    final_frame.extend_from_slice(&packed[1..]);
+    assert_eq!(assembler.push(&final_frame).unwrap().unwrap(), body);
+    assert_eq!(assembler.push(&[0, 42]).unwrap().unwrap(), [42]);
+}

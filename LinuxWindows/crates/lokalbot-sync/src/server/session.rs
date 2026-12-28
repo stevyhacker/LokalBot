@@ -96,13 +96,18 @@ fn pair_device(
     }
     let approved = await_approval(inner, channel, &device_name, &platform, tuning);
     if approved {
-        inner.store.lock().add_device(
-            &device_id,
-            &device_name,
-            &platform,
-            device_key,
-            &now_iso(),
-        )?;
+        let mut store = inner.store.lock();
+        let previous = store.device_by_key(device_key)?;
+        store.add_device(&device_id, &device_name, &platform, device_key, &now_iso())?;
+        for session in inner.sessions.lock().values() {
+            if session.device_id == device_id
+                || previous
+                    .as_ref()
+                    .is_some_and(|old| old.device_id == session.device_id)
+            {
+                session.channel.close();
+            }
+        }
     }
     channel.send(&Message::PairResult {
         approved,
@@ -192,7 +197,14 @@ fn run_session(
 ) -> Result<()> {
     let device_id = device.device_id.clone();
     let (events, received) = mpsc::channel();
-    let session_id = inner.register(&device_id, events.clone(), Arc::clone(&channel));
+    let session_id = {
+        let store = inner.store.lock();
+        if !store.has_pairing(&device)? {
+            channel.close();
+            return Ok(());
+        }
+        inner.register(&device_id, events.clone(), Arc::clone(&channel))
+    };
     if !inner.running() {
         inner.unregister(session_id);
         channel.close();
@@ -338,7 +350,16 @@ impl Worker<'_> {
                 Some(Event::Closed) | None => return Ok(()),
             }
         };
-        let manifest = self.inner.store.lock().manifest()?;
+        let manifest = {
+            let store = self.inner.store.lock();
+            if purpose == "sync" {
+                let first_sync = store.first_sync_snapshot(&self.device, cursor)?;
+                if deflate && cursor == 0 {
+                    self.deflate_upto = first_sync;
+                }
+            }
+            store.manifest()?
+        };
         self.channel.send(&Message::Welcome {
             mac_name: self.inner.mac_name.clone(),
             server_time: now_iso(),
@@ -347,12 +368,6 @@ impl Worker<'_> {
         match purpose.as_str() {
             "sync" => {
                 self.syncing = true;
-                let first_sync = self.first_sync_snapshot(cursor);
-                self.deflate_upto = if deflate && cursor == 0 {
-                    first_sync
-                } else {
-                    0
-                };
                 self.catch_up(cursor, resume.as_deref())?;
             }
             "ask" => {}
@@ -439,15 +454,6 @@ impl Worker<'_> {
                 Err(RecvTimeoutError::Disconnected) => return None,
             }
         }
-    }
-
-    fn first_sync_snapshot(&self, cursor: u64) -> u64 {
-        self.inner
-            .store
-            .lock()
-            .first_sync_snapshot(&self.device.device_id, cursor)
-            .inspect_err(|e| log::warn!("companion session: sending plain records: {e}"))
-            .unwrap_or(0)
     }
 
     fn catch_up(&mut self, cursor: u64, token: Option<&str>) -> Result<()> {
@@ -553,7 +559,7 @@ impl Worker<'_> {
             r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}{resume}}}"#,
             items.join(",")
         );
-        if newest <= self.deflate_upto {
+        if self.deflate_upto > 0 && newest <= self.deflate_upto {
             self.channel.send_bulk_json(json.as_bytes())
         } else {
             self.channel.send_json(json.as_bytes())

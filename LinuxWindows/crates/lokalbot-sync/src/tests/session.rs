@@ -1476,6 +1476,7 @@ fn syncs_after_the_first_are_plain() {
 #[test]
 fn a_device_that_always_claims_a_first_sync_gets_changed_records_plain() {
     let host = Host::empty();
+    publish_transcript(&host, DESIGN_REVIEW, "before");
     publish_long_transcript(&host);
     let phone = Phone::paired(&host);
     assert!(sends_compressed(&phone, 0));
@@ -1493,6 +1494,43 @@ fn a_device_that_synced_before_compression_existed_stays_plain() {
     let phone = Phone::paired(&host);
     assert!(!sends_compressed(&phone, 1));
     assert!(!sends_compressed(&phone, 0));
+}
+
+#[test]
+fn a_first_sync_must_save_its_cutoff_before_welcome() {
+    let host = Host::empty();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let db =
+        rusqlite::Connection::open(host._dir.path().join("companion/companion.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_cutoff BEFORE UPDATE OF snapshot ON sync_pairings
+         BEGIN SELECT RAISE(ABORT, 'cutoff unavailable'); END;",
+    )
+    .unwrap();
+    let (channel, mut inbox) = say_hello(&phone, 0);
+    let deadline = Some(Instant::now() + Duration::from_secs(5));
+    let first = inbox.recv(&channel, &fast_tuning(), deadline);
+    assert!(first.is_err(), "unexpected reply before cutoff: {first:?}");
+    db.execute_batch("DROP TRIGGER reject_cutoff").unwrap();
+    assert!(sends_compressed(&phone, 0));
+}
+
+#[test]
+fn pairing_again_retires_a_connection_waiting_for_hello() {
+    let host = Host::empty();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (channel, mut inbox) = phone.client.connect_raw().unwrap();
+    wait_for(|| {
+        host.server
+            .connected_device_ids()
+            .contains(&phone.device_id)
+    });
+    phone.client.pair(host.offer()).unwrap();
+    let deadline = Some(Instant::now() + Duration::from_secs(5));
+    assert!(inbox.recv(&channel, &fast_tuning(), deadline).is_err());
+    assert!(sends_compressed(&phone, 0));
 }
 
 #[test]
