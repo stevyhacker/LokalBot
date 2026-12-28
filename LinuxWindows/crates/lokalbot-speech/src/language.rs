@@ -81,10 +81,20 @@ impl UkrainianSupport {
 }
 
 pub fn is_language_selectable(model_id: &str, code: &str) -> bool {
+    if model_id == "peel-listen-1" {
+        return matches!(code, "auto" | "en");
+    }
     code != "uk" || UkrainianSupport::for_model(model_id).is_available()
 }
 
 pub fn language_selection_message(model_id: &str, code: &str) -> Option<&'static str> {
+    if model_id == "peel-listen-1" {
+        return match code {
+            "en" => None,
+            "auto" => Some("Peel Listen 1 always transcribes in English."),
+            _ => Some("Peel Listen 1 transcribes English only. Choose English or switch models."),
+        };
+    }
     let support = UkrainianSupport::for_model(model_id);
     if code == "uk" || support == UkrainianSupport::Unsupported {
         support.explanation()
@@ -107,10 +117,14 @@ pub fn validate_language(
     display_name: &str,
     code: Option<&str>,
 ) -> Result<(), UnsupportedTranscriptionLanguage> {
-    let is_ukrainian = code.is_some_and(|code| code.trim().eq_ignore_ascii_case("uk"));
-    if is_ukrainian && !UkrainianSupport::for_model(model_id).is_available() {
+    let code = code.unwrap_or_default().trim().to_ascii_lowercase();
+    if !code.is_empty() && !is_language_selectable(model_id, &code) {
+        let language = TRANSCRIPTION_LANGUAGES
+            .iter()
+            .find(|(known, _)| *known == code)
+            .map_or(code.as_str(), |(_, name)| *name);
         return Err(UnsupportedTranscriptionLanguage {
-            language: "Ukrainian".to_string(),
+            language: language.to_string(),
             model: display_name.to_string(),
         });
     }
@@ -120,6 +134,27 @@ pub fn validate_language(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peel_accepts_only_english_or_automatic() {
+        let id = "peel-listen-1";
+        for (code, _) in TRANSCRIPTION_LANGUAGES {
+            let allowed = matches!(code, "auto" | "en");
+            assert_eq!(is_language_selectable(id, code), allowed);
+            assert_eq!(
+                validate_language(id, "Peel Listen 1", Some(code)).is_ok(),
+                allowed
+            );
+        }
+        assert!(validate_language(id, "Peel Listen 1", None).is_ok());
+        assert!(validate_language(id, "Peel Listen 1", Some(" EN ")).is_ok());
+        assert_eq!(
+            validate_language(id, "Peel Listen 1", Some("sr"))
+                .unwrap_err()
+                .language,
+            "Serbian"
+        );
+    }
 
     #[test]
     fn ukrainian_follows_the_model() {

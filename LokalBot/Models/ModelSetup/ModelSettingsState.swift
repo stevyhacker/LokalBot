@@ -319,6 +319,7 @@ enum ModelSettingsPresentation {
         case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
         case .parakeetUltra: 630_000_000
         case .cohere2Nano: 509_944_000
+        case .peelListen1: OnnxTranscriptionEngine.Model.peelListen1.pinnedFiles.reduce(Int64(0)) { $0 + $1.bytes }
         case .parakeetV2, .parakeetV3: 600_000_000
         case .whisperLarge: 1_600_000_000
         case .graniteSpeech:

@@ -81,6 +81,9 @@ final class DictationTranscriptionFallbackTests: XCTestCase {
 
         XCTAssertNil(choice(settings(), onDisk: [.parakeetV2, .gigaamRussian, .senseVoice]))
         XCTAssertEqual(choice(settings(language: .en), onDisk: [.parakeetV2, .gigaamRussian]), .parakeetV2)
+        XCTAssertEqual(choice(settings(language: .en), onDisk: [.peelListen1]), .peelListen1)
+        XCTAssertNil(choice(settings(), onDisk: [.peelListen1]))
+        XCTAssertNil(choice(settings(language: .de), onDisk: [.peelListen1]))
         XCTAssertEqual(choice(settings(language: .uk), onDisk: [.qwenASR17B, .whisperLarge]), .whisperLarge)
         XCTAssertNil(choice(settings(language: .uk), onDisk: [.qwenASR17B]))
     }

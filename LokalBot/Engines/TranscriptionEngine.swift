@@ -41,6 +41,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     case qwenASR06BLokalBotV1 = "qwen3-asr-0.6b-lokalbot-v1"
     case parakeetUltra = "parakeet-ultra"
     case cohere2Nano = "cohere-transcribe-2.0-nano"
+    case peelListen1 = "peel-listen-1"
     case whisperLarge = "whisper-large-v3-turbo"
     case appleSpeech = "apple-speech"
     case qwenASR17BLokalBotV3 = "qwen3-asr-1.7b-lokalbot-v3"
@@ -61,7 +62,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     var isLegacy: Bool {
         switch self {
         case .qwenASR17BLokalBotV5, .qwenASR06BLokalBotV1, .parakeetUltra, .cohere2Nano,
-             .whisperLarge, .appleSpeech, .remoteServer:
+             .peelListen1, .whisperLarge, .appleSpeech, .remoteServer:
             false
         case .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2,
              .graniteSpeech5, .graniteSpeech, .senseVoice, .gigaamRussian, .funASRNano, .cohere:
@@ -77,6 +78,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .parakeetUltra: "Parakeet Ultra 0.6B (multilingual)"
         case .cohere2Nano: "Cohere Transcribe 2 Nano (14 languages)"
+        case .peelListen1: "Peel Listen 1 (English)"
         case .parakeetV3: "Parakeet TDT 0.6B v3 (multilingual)"
         case .parakeetV2: "Parakeet TDT 0.6B v2 (English)"
         case .qwenASR17BLokalBotV5: "Qwen3-ASR 1.7B (LokalBot v5)"
@@ -133,6 +135,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
         case .parakeetUltra: 630_000_000
         case .cohere2Nano: 509_944_000
+        case .peelListen1: 200_000_000
         case .parakeetV3: 600_000_000
         case .parakeetV2: 460_000_000
         case .graniteSpeech: 2_000_000_000
@@ -148,6 +151,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .parakeetUltra: "0.63 GB · 25 European languages, fast multilingual transcription"
         case .cohere2Nano: "0.51 GB · 14 languages, fast CoreML, auto language detection, word timestamps (no vocab prompts)"
+        case .peelListen1: "71 MB · English only, runs on CPU with punctuation and capitalization"
         case .parakeetV3: "0.6 GB · 25 European languages, ~190× realtime"
         case .parakeetV2: "0.46 GB · English only, slightly higher recall"
         case .qwenASR17BLokalBotV5: "2.52 GB · llama.cpp, 52 languages/dialects + South Slavic, default LokalBot fine-tune"
@@ -171,6 +175,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .parakeetUltra: ParakeetEngine.ultra
         case .cohere2Nano: CohereEngine.transcribe2Nano
+        case .peelListen1: OnnxTranscriptionEngine.peelListen1
         case .parakeetV3: ParakeetEngine.v3
         case .parakeetV2: ParakeetEngine.v2
         case .qwenASR17BLokalBotV5: QwenASREngine.accuracyLokalBotV5
