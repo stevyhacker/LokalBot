@@ -76,11 +76,12 @@ final class DictationCoordinator: ObservableObject {
     private let onDictatedForLearning: (_ spokenText: String, _ appName: String) -> Void
     private var learningReadTask: Task<Void, Never>?
     private let focusSnapshotExecutor: DictationFocusSnapshotExecutor
+    private let services: DictationCaptureServices
     private let recorder: MicRecorder
     private let inputMonitor = DictationInputMonitor()
     private let overlay: DictationOverlayController
     private let settingsStore: SettingsStore
-    private lazy var inserter = CotypingInserter()
+    private lazy var inserter = services.makeInserter()
     private var tick: AnyCancellable?
     private var prewarmTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
@@ -92,6 +93,7 @@ final class DictationCoordinator: ObservableObject {
     private var screenContextTask: Task<DictationScreenContext?, Never>?
     private var mediaCleanupTask: Task<Void, Never>?
     private var mediaCleanupGeneration = 0
+    private var resumingBundleIDs: Set<String> = []
     private struct PendingTranscriptionRetry {
         var audioURL: URL
         var startedAt: Date
@@ -130,8 +132,10 @@ final class DictationCoordinator: ObservableObject {
             await DictationScreenContextCapture.shared.capture(
                 target: target, policy: policy)
         },
-        historyStore: DictationHistoryStore? = nil
+        historyStore: DictationHistoryStore? = nil,
+        services: DictationCaptureServices = .live
     ) {
+        self.services = services
         self.storageRoot = storageRoot
         self.historyStore = historyStore ?? DictationHistoryStore(root: storageRoot)
         self.settingsStore = settingsStore
@@ -385,6 +389,7 @@ final class DictationCoordinator: ObservableObject {
         if source == "rehearsal" { initialConfig.dictationOutputMode = .showInLokalBot }
         activeConfig = initialConfig
         let outputMode = initialConfig.dictationOutputMode
+        let resumingAtPress = resumingBundleIDs
         let screenTarget = DictationScreenTarget.frontmost()
         let fullFocusCapture = Task { [focusSnapshotExecutor] in
             await focusSnapshotExecutor.capture(
@@ -446,7 +451,7 @@ final class DictationCoordinator: ObservableObject {
                     }
                 }
             }
-            guard await MicRecorder.requestPermission() else {
+            guard await self.services.requestMicrophone() else {
                 guard self.generation == session, !Task.isCancelled else { return }
                 self.onMicPermissionDenied()
                 return
@@ -460,7 +465,7 @@ final class DictationCoordinator: ObservableObject {
                 candidateAudioURL = audioURL
                 let pausedMedia: MediaPlaybackController.PauseSession
                 if self.settingsProvider().dictationPauseMedia {
-                    pausedMedia = await MediaPlaybackController.pauseActiveMediaPlayers(reason: "dictation")
+                    pausedMedia = await self.services.pauseMedia("dictation")
                 } else {
                     pausedMedia = .empty
                 }
@@ -469,7 +474,7 @@ final class DictationCoordinator: ObservableObject {
                     try await Task.sleep(for: .milliseconds(250))
                 }
                 guard self.generation == session, !Task.isCancelled else {
-                    await MediaPlaybackController.resume(pausedMedia, reason: "cancelled dictation start")
+                    await self.services.resumeMedia(pausedMedia, "cancelled dictation start")
                     return
                 }
                 self.recorder.onFirstAudio = { [weak self] in
@@ -479,7 +484,8 @@ final class DictationCoordinator: ObservableObject {
                 let focusCapture = await focusCaptureTask.value
                 try Task.checkCancellation()
                 guard self.generation == session else { throw CancellationError() }
-                self.deliveryTarget = Self.deliveryTarget(for: outputMode, capture: focusCapture)
+                self.deliveryTarget = Self.deliveryTarget(
+                    for: outputMode, capture: focusCapture, resumingAtPress: resumingAtPress)
                 self.deliveryTargetIssue = Self.initialDeliveryTargetIssue(
                     for: focusCapture, outputMode: outputMode)
                 if let screenTarget,
@@ -504,6 +510,7 @@ final class DictationCoordinator: ObservableObject {
                         fullFocusCapture,
                         outputMode: outputMode,
                         pressedProcessID: screenTarget?.processID,
+                        resumingAtPress: resumingAtPress,
                         generation: session)
                 }
                 lokalbotLog("dictation recording started source=\(source)")
@@ -514,8 +521,8 @@ final class DictationCoordinator: ObservableObject {
                 }
             } catch where error is CancellationError || self.generation != session {
                 if let localMediaSession {
-                    await MediaPlaybackController.resume(
-                        localMediaSession, reason: "cancelled dictation start")
+                    await self.services.resumeMedia(
+                        localMediaSession, "cancelled dictation start")
                 } else {
                     await self.resumePausedMedia(reason: "cancelled dictation start")
                 }
@@ -526,8 +533,8 @@ final class DictationCoordinator: ObservableObject {
                 self.activeAudioURL = nil
             } catch {
                 if let localMediaSession {
-                    await MediaPlaybackController.resume(
-                        localMediaSession, reason: "failed dictation start")
+                    await self.services.resumeMedia(
+                        localMediaSession, "failed dictation start")
                 } else {
                     await self.resumePausedMedia(reason: "failed dictation start")
                 }
@@ -569,15 +576,14 @@ final class DictationCoordinator: ObservableObject {
         refreshOverlay()
         generation += 1
         let session = generation
-        let mediaCleanup = mediaSession.map {
-            scheduleMediaResume($0, reason: "dictation capture finished")
+        if let mediaSession {
+            scheduleMediaResume(mediaSession, reason: "dictation capture finished")
         }
         transcribeTask?.cancel()
         pendingAudioHandoff?.discard()
         let handoff = DictationAudioHandoff(audioURL: audioURL)
         pendingAudioHandoff = handoff
         transcribeTask = Task { [weak self] in
-            if let mediaCleanup { await mediaCleanup.value }
             guard !Task.isCancelled, let self, self.generation == session else {
                 handoff.discard()
                 return
@@ -642,7 +648,7 @@ final class DictationCoordinator: ObservableObject {
         }
         let config = activeConfig ?? settingsProvider()
         let choice = config.transcriptionModel
-        let engine = config.transcriptionEngine()
+        let engine = services.transcriptionEngine(config)
         beginModelPreparation()
         do {
             try await engine.prepare { [weak self] update in
@@ -834,8 +840,7 @@ final class DictationCoordinator: ObservableObject {
                 onError("LokalBot could not confirm that the app accepted the paste, so the text was left on the clipboard.")
             case .failed:
                 guard !Task.isCancelled else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                _ = services.copyText(text)
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError("Dictation finished, but LokalBot could not insert the text. It was copied to the clipboard.")
             case .cancelled:
@@ -965,8 +970,7 @@ final class DictationCoordinator: ObservableObject {
             guard contextIsCurrent() else { return .cancelled }
             guard check == .deliverable else {
                 guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
-                NSPasteboard.general.clearContents()
-                return NSPasteboard.general.setString(text, forType: .string)
+                return services.copyText(text)
                     ? .notDelivered(check) : .failed
             }
             guard !Task.isCancelled, generation == session else { return .cancelled }
@@ -989,8 +993,7 @@ final class DictationCoordinator: ObservableObject {
             let authorized = sessionIsCurrent && contextIsCurrent()
             if sessionIsCurrent, queuedCheck == .secureField { deliveryTargetIssue = .secureField }
             if outcome == .skipped, authorized, let queuedCheck, queuedCheck != .deliverable {
-                NSPasteboard.general.clearContents()
-                return NSPasteboard.general.setString(text, forType: .string)
+                return services.copyText(text)
                     ? .notDelivered(queuedCheck) : .failed
             }
             return Self.pasteDeliveryResult(
@@ -1000,8 +1003,7 @@ final class DictationCoordinator: ObservableObject {
                 typeFallback: { inserter.typeInChunks(pastedText) })
         case .copyToClipboard:
             guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
-            NSPasteboard.general.clearContents()
-            return NSPasteboard.general.setString(text, forType: .string) ? .copied : .failed
+            return services.copyText(text) ? .copied : .failed
         }
     }
 
@@ -1216,11 +1218,13 @@ final class DictationCoordinator: ObservableObject {
 
     nonisolated private static func deliveryTarget(
         for mode: DictationOutputMode,
-        capture: DictationFocusCaptureResult
+        capture: DictationFocusCaptureResult,
+        resumingAtPress: Set<String>
     ) -> DictationDeliveryTarget? {
         guard mode == .pasteIntoFocusedApp else { return nil }
         guard !capture.timedOut, let snapshot = capture.snapshot else { return nil }
-        return DictationDeliveryTarget.captured(from: snapshot)
+        return DictationDeliveryTarget.captured(
+            from: snapshot, requiresFieldIdentity: snapshot.bundleID.map(resumingAtPress.contains) ?? false)
     }
 
     nonisolated static func deliveryTargetIssue(
@@ -1245,16 +1249,33 @@ final class DictationCoordinator: ObservableObject {
 
     private func deliveryTargetCheck() async -> DictationDeliveryCheck {
         guard let deliveryTarget else { return deliveryTargetIssue ?? .fieldUnreadable }
+        let session = generation
+        let pendingMediaCleanup = mediaCleanupTask
+        let resumingTheTargetApp = deliveryTarget.bundleID.map(resumingBundleIDs.contains) ?? false
         let capture = await focusSnapshotExecutor.capture(
             deadlineMilliseconds: Self.deliveryCheckDeadlineMilliseconds)
+        guard let pendingMediaCleanup,
+              capture.timedOut || (resumingTheTargetApp && deliveryTarget.isAppWithoutField(capture.snapshot))
+        else { return Self.deliveryVerdict(for: capture, target: deliveryTarget) }
+        await pendingMediaCleanup.value
+        guard !Task.isCancelled, generation == session else { return .fieldUnreadable }
+        let recheck = await focusSnapshotExecutor.capture(
+            deadlineMilliseconds: Self.deliveryCheckDeadlineMilliseconds)
+        return Self.deliveryVerdict(for: recheck, target: deliveryTarget)
+    }
+
+    nonisolated private static func deliveryVerdict(
+        for capture: DictationFocusCaptureResult, target: DictationDeliveryTarget
+    ) -> DictationDeliveryCheck {
         guard !capture.timedOut, let snapshot = capture.snapshot else { return .fieldUnreadable }
-        return deliveryTarget.check(snapshot)
+        return target.check(snapshot)
     }
 
     private func bindLateDeliveryTarget(
         _ fullCapture: Task<DictationFocusCaptureResult, Never>,
         outputMode: DictationOutputMode,
         pressedProcessID: pid_t?,
+        resumingAtPress: Set<String>,
         generation session: Int
     ) {
         deliveryTargetRetryTask?.cancel()
@@ -1262,7 +1283,8 @@ final class DictationCoordinator: ObservableObject {
             let capture = await fullCapture.value
             guard let self, !Task.isCancelled, self.generation == session,
                   self.state.isRecording, self.deliveryTarget == nil else { return }
-            let binding = Self.lateDeliveryBinding(capture: capture, pressedProcessID: pressedProcessID)
+            let binding = Self.lateDeliveryBinding(
+                capture: capture, pressedProcessID: pressedProcessID, resumingAtPress: resumingAtPress)
             if outputMode == .pasteIntoFocusedApp {
                 self.deliveryTarget = binding.target
                 self.deliveryTargetIssue = binding.issue
@@ -1278,14 +1300,15 @@ final class DictationCoordinator: ObservableObject {
 
     nonisolated static func lateDeliveryBinding(
         capture: DictationFocusCaptureResult,
-        pressedProcessID: pid_t?
+        pressedProcessID: pid_t?,
+        resumingAtPress: Set<String> = []
     ) -> (target: DictationDeliveryTarget?, issue: DictationDeliveryCheck?) {
         if let snapshot = capture.snapshot, !capture.timedOut,
            let pressedProcessID, snapshot.processID != pressedProcessID {
             return (nil, .focusMoved)
         }
         if pressedProcessID == nil { return (nil, .fieldUnreadable) }
-        let target = deliveryTarget(for: .pasteIntoFocusedApp, capture: capture)
+        let target = deliveryTarget(for: .pasteIntoFocusedApp, capture: capture, resumingAtPress: resumingAtPress)
         return (target, target == nil ? deliveryTargetIssue(for: capture) ?? .fieldUnreadable : nil)
     }
 
@@ -1325,25 +1348,26 @@ final class DictationCoordinator: ObservableObject {
     private func resumePausedMedia(reason: String) async {
         guard let pausedMediaSession else { return }
         self.pausedMediaSession = nil
-        await MediaPlaybackController.resume(pausedMediaSession, reason: reason)
+        await services.resumeMedia(pausedMediaSession, reason)
     }
 
-    @discardableResult
     private func scheduleMediaResume(
         _ session: MediaPlaybackController.PauseSession,
         reason: String
-    ) -> Task<Void, Never> {
+    ) {
+        guard !session.isEmpty else { return }
         mediaCleanupGeneration += 1
         let cleanupGeneration = mediaCleanupGeneration
         let precedingCleanup = mediaCleanupTask
-        let task = Task { [weak self] in
+        resumingBundleIDs.formUnion(session.targets.map(\.controlBundleID))
+        let task = Task { [weak self, services] in
             if let precedingCleanup { await precedingCleanup.value }
-            await MediaPlaybackController.resume(session, reason: reason)
+            await services.resumeMedia(session, reason)
             guard let self, self.mediaCleanupGeneration == cleanupGeneration else { return }
             self.mediaCleanupTask = nil
+            self.resumingBundleIDs = []
         }
         mediaCleanupTask = task
-        return task
     }
 
     private func completeWithMessage(_ message: String, notice: DictationProblemNotice) {
@@ -1507,12 +1531,12 @@ final class DictationCoordinator: ObservableObject {
     ) async throws -> TranscriptionOutcome {
         let precedingTask = asrHandoffTask
         let result = DictationASRResultBox()
-        let task = Task {
+        let task = Task { [services] in
             if let precedingTask { await precedingTask.value }
             do {
                 try Task.checkCancellation()
-                result.store(.success(try await Self.transcribeOutcome(
-                    audioURL, config: config, retriesWithoutVocabulary: retriesWithoutVocabulary)))
+                result.store(.success(try await services.transcribe(
+                    audioURL, config, retriesWithoutVocabulary)))
             } catch {
                 result.store(.failure(error))
             }
@@ -1775,7 +1799,7 @@ final class DictationCoordinator: ObservableObject {
         prewarmTask?.cancel()
         let config = settingsProvider()
         let choice = config.transcriptionModel
-        let engine = config.transcriptionEngine()
+        let engine = services.transcriptionEngine(config)
         let session = generation
         beginModelPreparation()
         prewarmTask = Task { [weak self, choice, engine, reason, session] in
