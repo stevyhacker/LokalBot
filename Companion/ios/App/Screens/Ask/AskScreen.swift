@@ -21,10 +21,8 @@ struct AskSplit: View {
                     .companionDestinations()
             }
         }
-        .task(id: session.revision) {
-            await model.load(session)
-            await model.loadSubjects(session)
-        }
+        .task(id: session.askRevision) { await model.load(session) }
+        .task(id: session.revision) { await model.loadSubjects(session) }
         .task(id: model.scope) { await model.nameScope(session) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.resumeWaiting(session) } }

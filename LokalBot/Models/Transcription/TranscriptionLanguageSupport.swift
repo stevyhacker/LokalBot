@@ -32,13 +32,14 @@ extension TranscriptionModelChoice {
         case .whisperLarge, .tinyASR, .appleSpeech: .languageToken
         case .parakeetUltra, .parakeetV3: .scriptHint
         case .remoteServer: .serverDependent
-        case .parakeetV2, .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
+        case .peelListen1, .parakeetV2, .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
              .qwenASR06BLokalBotV1, .qwenASR06B, .graniteSpeech, .graniteSpeech5,
              .funASRNano, .senseVoice, .gigaamRussian, .cohere2Nano, .cohere: .unsupported
         }
     }
 
     func isLanguageSelectable(_ language: TranscriptionLanguage) -> Bool {
+        if self == .peelListen1 { return language == .auto || language == .en }
         if self == .appleSpeech {
             return AppleSpeechLocaleResolver.isLanguageSupported(language)
         }
@@ -50,6 +51,11 @@ extension TranscriptionModelChoice {
     }
 
     func languageSelectionMessage(for language: TranscriptionLanguage) -> String? {
+        if self == .peelListen1 {
+            if language == .auto { return "Peel Listen 1 always transcribes in English." }
+            guard !isLanguageSelectable(language) else { return nil }
+            return "\(displayName) does not support \(language.displayName). Choose English or switch models."
+        }
         if self == .appleSpeech {
             if language == .auto {
                 return "Apple Speech uses your preferred macOS language when supported. Choose a language for recordings in another language."
@@ -92,9 +98,10 @@ extension TranscriptionModelChoice {
             }
             return
         }
-        if self == .cohere2Nano {
+        if self == .cohere2Nano || self == .peelListen1 {
             guard let normalized, !normalized.isEmpty, normalized != "auto" else { return }
-            guard Self.cohereSupportedLanguageCodes.contains(normalized) else {
+            let supported = self == .peelListen1 ? normalized == "en" : Self.cohereSupportedLanguageCodes.contains(normalized)
+            guard supported else {
                 let languageName = LanguageCode(rawValue: normalized)?.transcriptionDisplayName ?? normalized
                 throw UnsupportedTranscriptionLanguage(language: languageName, model: displayName)
             }

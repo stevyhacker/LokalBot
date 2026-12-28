@@ -100,11 +100,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 Scripts/ci/build-relevance.py "$BASE_SHA" "$HEAD_SHA"
 
+  pick:
+    name: Pick a Mac runner
+    uses: ./.github/workflows/pick-mac-runner.yml
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
   build:
     name: xcodebuild (macOS)
-    needs: changes
-    if: needs.changes.outputs.relevant == 'true'
-    runs-on: macos-26
+    needs: [changes, pick]
+    if: ${{ !cancelled() && needs.changes.outputs.relevant == 'true' }}
+    runs-on: ${{ fromJSON(needs.pick.outputs.runner || '"macos-26"') }}
     # A cold checksum-pinned llama.cpp source build can take more than 40
     # minutes on GitHub's macOS runners. Keep enough headroom for that first
     # build to finish and populate the shared Vendor cache.
@@ -137,7 +143,17 @@ jobs:
       - name: Cache Swift packages
         id: swift-packages
         background: true
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .build/SourcePackages
+          key: packages-${{ runner.os }}-${{ runner.arch }}-xcode26.4.1-${{ hashFiles('**/Package.resolved') }}
+
+      - name: Restore Swift packages
+        id: swift-packages-copy
+        background: true
+        if: runner.environment == 'self-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .build/SourcePackages
           key: packages-${{ runner.os }}-${{ runner.arch }}-xcode26.4.1-${{ hashFiles('**/Package.resolved') }}
@@ -167,6 +183,7 @@ jobs:
       # models are user-selected downloads, not bundled in CI artifacts.
       - name: Cache native vendors
         id: runtimes
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -174,8 +191,18 @@ jobs:
             Vendor/sherpa-onnx
           key: runtimes-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
 
+      - name: Restore native vendors
+        id: runtimes-copy
+        if: runner.environment == 'self-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            Vendor/llama-cpp
+            Vendor/sherpa-onnx
+          key: runtimes-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
+
       - name: Seed native runtimes from the previous cache
-        if: steps.runtimes.outputs.cache-hit != 'true'
+        if: steps.runtimes.outputs.cache-hit != 'true' && steps.runtimes-copy.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: Vendor
@@ -208,7 +235,7 @@ jobs:
         run: bash Scripts/build/fetch-llama.sh
 
       - name: Wait for Swift packages
-        wait: swift-packages
+        wait: [swift-packages, swift-packages-copy]
 
       # Only the content-addressed compiler store is restored. Build products,
       # build databases and provenance always belong to this workflow attempt.
@@ -255,7 +282,7 @@ jobs:
         background: true
         timeout-minutes: 3
         continue-on-error: true
-        if: steps.compiler-seal.outputs.save == 'true'
+        if: steps.compiler-seal.outputs.save == 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .build/compilation-cache
@@ -287,11 +314,21 @@ jobs:
       - name: Wait for the compiler cache and evidence
         wait-all:
 
+  pick-tests:
+    name: Pick a Mac for unit tests
+    needs: [build, pick]
+    if: ${{ !cancelled() && needs.build.result == 'success' && !inputs.products_only }}
+    uses: ./.github/workflows/pick-mac-runner.yml
+    with:
+      after_vm_build: ${{ contains(needs.pick.outputs.runner, 'self-hosted') }}
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
   tests:
     name: xcodebuild test (macOS)
-    needs: build
-    if: ${{ !inputs.products_only }}
-    runs-on: macos-26
+    needs: [build, pick-tests]
+    if: ${{ !cancelled() && needs.build.result == 'success' && !inputs.products_only }}
+    runs-on: ${{ fromJSON(needs.pick-tests.outputs.runner || '"macos-26"') }}
     timeout-minutes: 30
     outputs:
       workday: ${{ steps.workday.outcome }}

@@ -16,7 +16,7 @@ enum DictationTranscriptionFallback {
         .qwenASR06BLokalBotV1, .qwenASR06B, .parakeetV3, .parakeetUltra, .graniteSpeech5,
         .graniteSpeech, .tinyASR,
     ]
-    static let englishOnly: [TranscriptionModelChoice] = [.parakeetV2]
+    static let englishOnly: [TranscriptionModelChoice] = [.parakeetV2, .peelListen1]
 
     static let nothingDownloadedHint =
         "Download a speech model in Settings → Models to dictate without the server."

@@ -19,7 +19,9 @@ Where: `LokalBot/AppLifecycle.swift` (`AppDelegate.applicationDidFinishLaunching
 
 The llama-server folder holds the installed llama-server binary, its PID markers, owner locks and bearer tokens, and is the identity's Application Support home. The unit-test host carries the release bundle id, so it gets its own folder and never writes the installed app's markers or reads its tokens. The storage-root override does not redirect this folder either.
 
-Where: `LokalBot/Models/App/AppDirectories.swift` (`AppDirectories.localServerSupport`).
+The orphan-recovery tests need a real listener whose executable lives in a specific runtime folder. Copying Apple's `nc` and replacing its signature made macOS terminate the listener at launch in the CI VM. Keeping the original signature failed on a developer Mac. The tests compile a loopback listener from a bundled fixture into each temporary runtime folder so the same process ownership and cleanup checks run on both machines.
+
+Where: `LokalBot/Models/App/AppDirectories.swift` (`AppDirectories.localServerSupport`), `LokalBotTests/Engines/LlamaServerIsolationTests.swift` (`OrphanedLlamaServerReclaimTests`), `LokalBotTests/Fixtures/loopback-listener.c`.
 
 ### Unit tests stay off the network, and a model download fails the test that reached it
 

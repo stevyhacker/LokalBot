@@ -44,10 +44,15 @@ public final class AskModel {
         }
     }
 
+    private static let historyLimit = 500
+    private static let contextLimit = 6
+    @ObservationIgnored private var retryIDs: [String] = []
     public private(set) var conversations: [Conversation] = []
     public var currentID: String? {
         didSet {
-            guard currentID != oldValue, let last = current?.turns.last else { return }
+            guard currentID != oldValue else { return }
+            retryIDs.removeAll()
+            guard let last = current?.turns.last else { return }
             scope = last.request.scope
             scopeTitle = nil
         }
@@ -75,9 +80,9 @@ public final class AskModel {
     }
 
     public func loadSubjects(_ session: CompanionSession) async {
-        let people = (try? await session.store.people()) ?? []
+        let people = (await session.read { try await $0.people() }) ?? []
         let person = people.first { $0.openWork.contains { !$0.theirs } } ?? people.first
-        let project = ((try? await session.store.projects()) ?? []).first
+        let project = ((await session.read { try await $0.projects() }) ?? []).first
         subjects = Subjects(person: person?.displayName, project: project?.name)
     }
 
@@ -118,17 +123,34 @@ public final class AskModel {
     }
 
     public func load(_ session: CompanionSession) async {
-        let history = (try? await session.store.askHistory(limit: 500)) ?? []
-        let queued = (try? await session.store.queuedQuestions()) ?? []
+        let revision = session.askRevision
+        let page = await session.read { try await $0.askHistory(limit: Self.historyLimit) }
+        let queued = (await session.read { try await $0.queuedQuestions() }) ?? []
+        guard revision == session.askRevision else { return }
+        var history = page ?? []
+        var saved = Set(history.map(\.id))
+        let active = current?.turns.filter { $0.state == .answered }.map(\.id) ?? []
+        let missing = Array((retryIDs + active).filter { !saved.contains($0) }.suffix(Self.contextLimit))
+        if history.count == Self.historyLimit, !missing.isEmpty, let selected = currentID {
+            let exchanges = await session.read { try await $0.askExchanges(requestIDs: missing) }
+            guard revision == session.askRevision else { return }
+            if currentID == selected {
+                retryIDs = exchanges == nil ? missing : []
+                for exchange in exchanges ?? [] where exchange.request.conversationId == selected && missing.contains(exchange.id) {
+                    if saved.insert(exchange.id).inserted { history.append(exchange) }
+                }
+            }
+        } else {
+            retryIDs = page == nil ? missing : []
+        }
         var turnsByConversation: [String: [Turn]] = [:]
         for exchange in history {
             turnsByConversation[exchange.request.conversationId, default: []].append(Turn(
                 request: exchange.request, answer: exchange.result.answer, result: exchange.result,
                 state: .answered, askedAt: exchange.result.answeredAt))
         }
-        let saved = Set(history.map(\.request.requestId))
         for request in queued where !saved.contains(request.requestId) {
-            if let memory = memoryTurn(request.requestId), memory.interrupted {
+            if let memory = memoryTurn(request.requestId), memory.interrupted || memory.state == .answering {
                 turnsByConversation[request.conversationId, default: []].append(memory)
                 continue
             }
@@ -167,7 +189,7 @@ public final class AskModel {
         guard !question.isEmpty, !isAnswering else { return }
         draft = ""
         let conversationID = currentID ?? UUID().uuidString.lowercased()
-        let history = (current?.turns ?? []).filter { $0.state == .answered }.suffix(6).flatMap { turn in
+        let history = (current?.turns ?? []).filter { $0.state == .answered }.suffix(Self.contextLimit).flatMap { turn in
             [AskRequest.HistoryTurn(role: .user, text: turn.request.question),
              AskRequest.HistoryTurn(role: .assistant, text: AskCitationParser.plainText(turn.answer))]
         }
@@ -220,10 +242,12 @@ public final class AskModel {
                 $0.answer = result.answer
                 $0.state = .answered
             }
+            session.askHistoryDidChange()
         } catch where turn(id)?.state == .stopped {
             return
         } catch CompanionStoreError.interrupted {
             update(id) { $0.state = .waiting; $0.interrupted = true }
+            session.askHistoryDidChange()
         } catch CompanionStoreError.revoked {
             update(id) { $0.state = .failed(CompanionStoreError.revoked.errorDescription ?? "") }
             await session.handleRevoked()
@@ -239,6 +263,7 @@ public final class AskModel {
         do {
             try await session.store.queueQuestion(turn.request)
             update(turnID) { $0.state = .queued }
+            session.askHistoryDidChange()
         } catch {
             update(turnID) { $0.state = .failed(error.localizedDescription) }
         }

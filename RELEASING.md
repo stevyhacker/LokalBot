@@ -21,6 +21,7 @@ The release tooling lives in
 | `Scripts/release/sign-android-bundle.sh` | sign the Android App Bundle (`.aab`) with the Play upload key, then check its certificate |
 | `Scripts/release/publish_google_play.py` | upload the signed `.aab`, R8 mapping and release notes to Google Play |
 | `Scripts/release/publish_app_store.py` | upload the signed iPhone and iPad app to App Store Connect and submit it for review |
+| `Scripts/release/publish_microsoft_store.py` | verify the signed Windows installer and submit its versioned URL to the Microsoft Store |
 | `LinuxWindows/scripts/release-feeds.sh` | sign the Linux/Windows archives and write their update feeds |
 | `LinuxWindows/scripts/linux-repos.sh` | add the `.deb` and `.rpm` to the signed apt and dnf repositories ([Linux package repositories](Docs/releasing/linux-package-repos.md)) |
 | `LinuxWindows/scripts/third-party-licenses.sh` | regenerate the Linux/Windows crate license list ([Third-party licenses](Docs/releasing/linux-and-windows.md#third-party-licenses)) |
@@ -61,6 +62,7 @@ These have their own pages under [`Docs/releasing/`](Docs/releasing/):
 - [One-time setup](Docs/releasing/one-time-setup.md): the GitHub repository, the Sparkle key pair, the Developer ID certificate and notarization credentials.
 - [Linux and Windows](Docs/releasing/linux-and-windows.md): the port's signed archives and update feeds, third-party licenses, AUR, Scoop and winget.
 - [Windows code signing](Docs/releasing/windows-signing.md): SignPath Foundation Authenticode signing for Windows binaries and the Inno Setup installer.
+- [Microsoft Store](Docs/releasing/microsoft-store.md) covers the first Win32 EXE listing, credentials and automated package updates.
 - [Linux package repositories](Docs/releasing/linux-package-repos.md): the signed apt and dnf repositories at pkg.lokalbot.com and their key.
 - [Android](Docs/releasing/android.md): the signed APK and Google Play.
 - [iPhone and iPad](Docs/releasing/ios.md): the App Store upload and review submission.
@@ -220,7 +222,9 @@ stale products fail instead of rebuilding silently. When a Build or UI Tests job
 fails or never gets a runner ("The job was not acquired by Runner"), use **Re-run
 failed jobs**: the jobs that passed keep their results, and the re-run ones
 reuse the build from the earlier attempt of the same run. **Re-run all jobs**
-rebuilds everything. UI Tests runs on pull requests that are
+rebuilds everything. When GitHub is short of Mac runners, the maintainer's Mac can take the
+Build and Companion iOS jobs in a VM ([Mac CI in a VM](Scripts/ci/mac-vm/README.md)).
+Release jobs never run there. UI Tests runs on pull requests that are
 ready for review, weekly on `master`, and for a release candidate that its
 merged pull request's run doesn't cover, when `Scripts/release/prepare-release.sh`
 dispatches it with the candidate's SHA; it no longer runs on every `master`
@@ -491,6 +495,10 @@ Optional: `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` and
 let stable releases sign the iPhone and iPad app, upload it and submit it for
 review once the `APP_STORE_PUBLISH` repository variable is `true`
 ([iPhone and iPad](Docs/releasing/ios.md)).
+
+Stable Windows releases submit the signed EXE to the [Microsoft Store](Docs/releasing/microsoft-store.md)
+when both `MS_STORE_PUBLISH=true` and `SIGNPATH_ENABLED=true`. Configure the
+five `MS_STORE_*` secrets after the first manual Partner Center submission.
 
 Set the certificate and credential secrets without pasting them into source or
 shell history. `gh secret set NAME` prompts for the value securely:

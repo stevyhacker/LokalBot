@@ -264,6 +264,26 @@ Every thread that writes to an encrypted connection shares its sending half, and
 
 Where: `LinuxWindows/crates/lokalbot-sync/src/wire.rs` (`Channel`).
 
+### Only a device's first sync is compressed, and never a record that changed since
+
+Records travelled as plain JSON inside the encrypted channel, about three times the bytes they need, and a first sync over a slow connection waited for them. A phone with cursor 0 offers `deflate` in its `sync` hello, and the host sends `records` messages of 16 KiB or more as separate zlib streams, compressed before encryption. An older host ignores the offer and an older phone never makes it, so either one gets plain records.
+
+Compressing before encrypting makes the encrypted length depend on the content as well as its size. The known attack on this (CRIME) needs text the attacker chose compressed next to a secret, and many observations while that text changes. The first part is possible here: an invitation's title, a page title when window titles are shared, or words said in a call can share a batch with private records. Limiting compression to first syncs isn't enough to rule out the second part, because someone on the network can cut a first sync again and again and change the text in between.
+
+So the host decides from its own state. It stores its seq at a pairing's first sync (`sync_pairings`) and compresses a batch only if every record in it has a seq no higher than that. Any change gives a record a higher seq, so text that reacts to an observed length is never compressed, however often the sync is cut or the phone claims cursor 0. The host records the limit before sending `welcome`. A failed write ends that attempt before acknowledgment. Existing pairings get 0 on upgrade, so all their records stay plain.
+
+A pairing has a local sequence number independent of its device ID. Approving a replacement closes the old sessions. An earlier connection can neither register against the replacement nor set its limit. A database trigger removes the pairing row whenever a device is deleted, even by an older host after a rollback. The next upgrade treats pairings made on that older host like other existing pairings.
+
+What remains: someone who watches the traffic during a first sync learns roughly how repetitive each batch of the library is, on top of the exact plain lengths they could already see, and text they planted before that sync can influence those sizes.
+
+The cost is that a large catch-up after the first sync, such as after weeks away, travels plain, and so do records the computer publishes only after the first sync has begun. Batches are not padded, because the sizes left to observe come from fixed content.
+
+The level is 2. In a measurement on synthetic records it used about a third of level 6's CPU time for about 6% more bytes, so compressing doesn't hold up a sync on home Wi-Fi.
+
+A phone refuses, rather than shortens, a message that expands past the 64 MiB limit for plain messages, because a shortened batch could look complete. It also refuses a compressed message it didn't offer to read; the host never offers, so it never expands anything a device sends.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::first_sync_snapshot`), `LinuxWindows/crates/lokalbot-sync/src/server/session.rs` (`Worker::send_records`, `Worker::send_batch`), `LinuxWindows/crates/lokalbot-sync/src/wire.rs` (`Channel::send_bulk_json`, `inflate`, `FrameAssembler`), `LinuxWindows/crates/lokalbot-sync/src/client/mod.rs` (`SyncClient::hello`).
+
 ### Opening the sync stores clears removed Review Desk state
 
 v0.15.0 briefly shipped an experimental Review Desk that published `reviewDocument` and `reviewFollowUp` records and queued `review:*` ops with a `review_op_failures` table on the phone. Opening `HostStore` tombstones any still-live legacy `reviewDocument` or `reviewFollowUp` rows so paired older apps withdraw them on the next sync, and opening `ClientStore` drops `review_op_failures` and deletes any leftover `reviewDocument`/`reviewFollowUp` rows and `review:*` queued ops so upgraded devices never keep retrying ops the host no longer accepts.
@@ -277,6 +297,22 @@ Where: `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::open
 The Rust sync core's calls block, so on iOS reads and local changes run on one serial queue and pairing, sync and unpairing on another, and a slow Mac never holds up the screens. Uploads get their own queue, because sending a long recording mustn't hold up syncing or Ask, and so does Ask, which the core lets run beside a sync: an answer can take minutes, and a new question mustn't wait for a sync or for a queued question's answer. For the same reason Android sends queued changes outside the sync lock, so a change made during an answer goes without waiting for it.
 
 Where: `Companion/ios/App/Platform/RustStore.swift` (`RustStore`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
+
+### A sync that changed nothing does not reload the screens
+
+Every screen reads its records again when the library's revision changes, which costs more the larger the library is. A sync that brought nothing leaves the revision alone. The last sync time, sync errors and recording progress are observed on their own, so they still update.
+
+A sync reloads when in doubt. Both apps reload when records arrived or were removed, when a change was waiting or was made while the sync ran (a refused change counts nowhere in the report), when the day or time zone moved, and on the first success after a failed or cancelled sync. That last rule is about correctness: a sync that stops halfway may already have stored records or removals, and the next one reports them as nothing new. An iOS background sync that stops halfway counts as failed too. iOS also compares the pairing, manifest, recordings and sync cursor with what it last showed.
+
+On iOS, foreground and background syncs use the same rule. They check the sync report, whether edits were pending at the start and whether the library revision changed during sync. Pull to refresh always reloads, even when the sync brings nothing or fails. A recording update can trigger an earlier reload before a failing sync stores a deletion.
+
+An iOS screen shows nothing when a read of the local copy fails, so it can't keep removed records. Screens therefore read through `CompanionSession.read`, which makes the next successful sync reload after a failed read. Only a reload clears that request, so a read that fails after a sync cleared it asks again.
+
+Each iOS window has its own Ask conversation and draft. Saving an answer or queuing a question changes shared history independently of sync. Ask observes both library and history changes through `askRevision`, so other windows pick up those writes immediately while unrelated screens stay put. A history read that spans a change yields to the newer read, and reloading keeps local turns still in progress.
+
+On iOS a new answer in any window can push a turn from the open conversation past the newest 500 exchanges. The next question includes up to six exchanges. When the page is full, Ask checks up to six missing request IDs from the selected conversation against the local store. An index on `ask_history.request_id` keeps that lookup independent of the size of the conversation list. Only records returned by the store for that conversation reappear. A failed read leaves just the missing IDs for a retry, and changing conversations clears those IDs. Android already keeps the active turns separate from its recent list.
+
+Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`refresh(changed:)`, `read`, `pullToRefresh`, `askRevision`), `Companion/ios/App/Screens/Ask/AskScreen.swift`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/ReloadGate.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
 
 ### Phones show five destinations and a More page; Record is a button, not a menu item
 

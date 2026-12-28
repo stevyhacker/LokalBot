@@ -67,6 +67,33 @@ final class TranscriptionModelStoreTests: XCTestCase {
         XCTAssertTrue(TranscriptionModelStore.isDownloaded(.graniteSpeech5, environment: environment))
     }
 
+    func testPeelRequiresAllFourFilesAndDeletesOnlyItsOwnFolder() throws {
+        let (root, environment) = try makeEnvironment()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = OnnxTranscriptionEngine.Model.peelListen1
+        let parent = environment.appSupport.appendingPathComponent("sherpa-models")
+        let directory = parent.appendingPathComponent(model.folderName)
+        let other = parent.appendingPathComponent(OnnxTranscriptionEngine.Model.senseVoice.folderName)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        for file in model.pinnedFiles {
+            XCTAssertThrowsError(try OnnxTranscriptionEngine.markInstalled(in: directory, model: model))
+            let url = directory.appendingPathComponent(file.name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("test".utf8).write(to: url)
+        }
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.peelListen1, environment: environment))
+        try OnnxTranscriptionEngine.markInstalled(in: directory, model: model)
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.peelListen1, environment: environment))
+        let joiner = directory.appendingPathComponent("71mb/joiner.int8.onnx")
+        try Data("oops".utf8).write(to: joiner)
+        XCTAssertFalse(OnnxTranscriptionEngine.isModelInstalled(in: directory, model: model))
+        try FileManager.default.removeItem(at: joiner)
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.peelListen1, environment: environment))
+        try TranscriptionModelStore.delete(.peelListen1, environment: environment)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+    }
+
     func testDownloadedChoicesReadDiskCaches() throws {
         let (root, environment) = try makeEnvironment()
         defer { try? FileManager.default.removeItem(at: root) }

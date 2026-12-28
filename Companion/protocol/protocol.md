@@ -53,7 +53,8 @@ length followed by that many bytes (max 65535).
    **frame**: 1 flag byte + payload. Flag bit 0 = "more frames follow for
    this message". A message is the concatenation of its frames' payloads:
    UTF-8 JSON, one object, with a `type` field. Senders split messages into
-   frames of at most 60000 payload bytes.
+   frames of at most 60000 payload bytes. Flag bit 1 = "this message is
+   compressed" (see Compression) and is set on every frame of it.
 
 Idle connections send `{"type":"ping"}` every 20 s; either side closes after
 60 s without a packet.
@@ -114,7 +115,7 @@ Client → host:
 
 | type | fields | meaning |
 | --- | --- | --- |
-| `hello` | `protocolVersion` (1), `schemaVersion` (1), `deviceId`, `cursor` (u64), `purpose` (`"sync"`, `"ask"` or `"upload"`), `resume`? (string, sync only) | First message of every session |
+| `hello` | `protocolVersion` (1), `schemaVersion` (1), `deviceId`, `cursor` (u64), `purpose` (`"sync"`, `"ask"` or `"upload"`), `resume`? (string, sync only), `deflate`? (bool, sync only) | First message of every session |
 | `op` | `op` (see records.md, Ops) | A change made on the phone |
 | `ask` | `request` (see records.md, Ask) | A question for the Mac |
 | `uploadBegin` | `uploadId` (UUID), `byteCount`, `sha256` (hex), `recording` | A recording this device wants to send |
@@ -191,6 +192,36 @@ database. A step whose mark the host doesn't hold is ignored, so a recreated
 library, one restored from before the snapshot, or a value the host can't read
 means everything after `cursor` is sent, as without `resume`. A host or client
 from before `resume` ignores the field, which has the same result.
+
+### Compression
+
+A client whose cursor is 0 and that can read compressed messages says
+`"deflate": true` in its `sync` `hello`. A client with any other cursor doesn't
+offer. The host stores, for each paired device, its seq at that device's first
+sync `hello` with cursor 0, or 0 if the first one it sees has another cursor.
+The host stores the limit before sending `welcome`. If it cannot store the
+limit, the sync ends before `welcome` and the client can retry. Existing
+pairings get a limit of 0 when upgrading, including those created during a
+rollback. Approving a replacement closes the previous pairing's connections.
+A nonzero cursor always gets plain records, even if the client offers compression.
+Resuming with cursor 0 keeps that limit even as the position changes.
+The value never changes until the device is removed or pairs again. The host may
+compress a `records` message only if it is at least 16 KiB of JSON and every
+record in it has a `seq` no higher than that value. A record that changed since
+then travels plain, and so does everything else in its message, even when a cut
+first sync starts over or a client claims cursor 0 again. Every other message,
+in either direction and for every other purpose, stays plain.
+
+A compressed message is one complete zlib stream (RFC 1950), made before the
+message is split into frames and encrypted. Each message is compressed on its
+own. Nothing carries over from one to the next.
+
+The receiver closes the connection when a compressed message arrives that it
+didn't offer to read, expands past 64 MiB (the limit for a plain message), is
+damaged or cut short, or has bytes after the end of its stream.
+
+An older host ignores the field and sends plain records. An older client never
+offers, so it gets plain records.
 
 Flow for `purpose: "ask"`: `hello` → `welcome` → `ask` → `askDelta`* →
 `askDone` or `askFailed` → close. No records are sent.

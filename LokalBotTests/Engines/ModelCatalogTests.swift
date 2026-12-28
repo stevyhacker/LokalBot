@@ -459,14 +459,16 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage)?.lastPathComponent, entry.fileName)
     }
 
-    func testSuggestedTranscriptionChoicesKeepOnlyCuratedFiveByDefault() {
+    func testSuggestedTranscriptionChoicesKeepLegacyModelsHiddenByDefault() {
         let suggested = TranscriptionModelChoice.allCases.filter { !$0.isLegacy && !$0.isRemote }
         XCTAssertEqual(suggested, [
             .qwenASR17BLokalBotV5,
             .qwenASR06BLokalBotV1,
             .parakeetUltra,
             .cohere2Nano,
+            .peelListen1,
             .whisperLarge,
+            .tinyASR,
             .appleSpeech,
         ])
         for legacy: TranscriptionModelChoice in [

@@ -712,6 +712,7 @@ fn a_phone_that_does_not_ask_gets_no_position() {
                 cursor: 0,
                 purpose: "sync".into(),
                 resume,
+                deflate: false,
             })
             .unwrap();
         let mut received = 0;

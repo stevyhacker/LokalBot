@@ -63,7 +63,7 @@ npx lokalbot
 
 <sub>Built by <a href="https://stevan.bogosavljevic.me/">Stevan Bogosavljević</a>. Available for senior applied AI, post-training, and evaluation engineering roles (remote European hours, or relocation) · <a href="https://x.com/stevyhacker">X</a> · <a href="https://www.linkedin.com/in/stevan-bogosavljevic/">LinkedIn</a></sub>
 
-**English** · [简体中文](README.zh-CN.md) · [Türkçe](README.tr.md)
+**English** · [简体中文](README.zh-CN.md) · [Türkçe](README.tr.md) · [Deutsch](README.de.md)
 
 [Agents & CLI](#for-developers--agents) · [Features](#features) · [Windows & Linux](#windows-and-linux) · [iOS & Android](#on-your-phone) · [Compare](#how-it-compares) · [Performance](#performance) · [Benchmarks](https://www.lokalbot.com/benchmarks) · [Hardware calculator](https://www.lokalbot.com/hardware) · [Cost calculator](https://www.lokalbot.com/calculator) · [Agent Wrapped](https://www.lokalbot.com/wrapped) · [Privacy](#privacy) · [Get started](#get-started) · [Models](#local-ai-your-choice) · [Discussions](https://github.com/stevyhacker/lokalbot/discussions) · [Website](https://www.lokalbot.com/)
 
@@ -94,6 +94,8 @@ claude mcp add lokalbot -- lokalbot-cli mcp
 ```
 
 **Codex:** `codex plugin marketplace add stevyhacker/lokalbot --sparse .agents/plugins --sparse Distribution/openai-plugin`, then `codex plugin add lokalbot@lokalbot`. See the [ChatGPT and Codex plugin](Distribution/openai-plugin/README.md).
+
+**Hermes Agent:** [Install the plugin](https://www.lokalbot.com/hermes) and run `/lokalbot demo` for a synthetic API decision with timestamps. Use `/lokalbot setup` to search your meetings, read one summary or check your open commitments. [Source and permissions](Distribution/hermes-plugin/README.md).
 
 Access is off by default: you turn it on in LokalBot and choose what agents may read. External clients may send results to their own model providers.
 

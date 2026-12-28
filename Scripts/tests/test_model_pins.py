@@ -22,7 +22,7 @@ class ModelPinTests(unittest.TestCase):
         by_source = {source: [pin for pin in found if pin.source == source]
                      for source in (pins.KOKORO, pins.ONNX, pins.SWIFT_TINYASR, pins.RUST, pins.RUST_TINYASR)}
         self.assertEqual([pin.asset for pin in by_source[pins.KOKORO]], ["kokoro-multi-lang-v1_0.tar.bz2"])
-        self.assertEqual(len(by_source[pins.ONNX]), 4)
+        self.assertEqual(len(by_source[pins.ONNX]), 8)
         self.assertTrue(all(pin.hf is not None for pin in by_source[pins.ONNX]))
         self.assertEqual(len(by_source[pins.SWIFT_TINYASR]), 39)
         self.assertTrue(all(pin.hf is not None for pin in by_source[pins.SWIFT_TINYASR]))
@@ -60,6 +60,19 @@ class ModelPinTests(unittest.TestCase):
 
     def test_both_apps_pin_the_same_files(self):
         self.assertEqual(pins.disagreements(pins.all_pins()), [])
+
+    def test_peel_listen_uses_the_same_four_int8_files_on_all_desktops(self):
+        found = pins.all_pins()
+        for source in (pins.ONNX, pins.RUST):
+            files = [pin for pin in found if pin.source == source and pin.hf
+                     and pin.hf[0] == "BananaPeelLabs/peel-listen-1"]
+            self.assertCountEqual([pin.hf[2] for pin in files], [
+                "71mb/encoder.int8.onnx", "71mb/decoder.int8.onnx",
+                "71mb/joiner.int8.onnx", "71mb/tokens.txt",
+            ])
+            self.assertEqual(sum(pin.size for pin in files), 70_734_559)
+        self.assertEqual(len({pin.hf[1] for pin in found if pin.hf
+                              and pin.hf[0] == "BananaPeelLabs/peel-listen-1"}), 1)
 
     def test_two_pins_for_one_url_must_agree(self):
         other = PIN._replace(source="other", sha256="b" * 64)

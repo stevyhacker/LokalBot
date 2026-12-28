@@ -20,6 +20,7 @@ on:
       - "Scripts/build/build-sync-*"
       - ".github/actions/lokalbot-sync/**"
       - ".github/workflows/companion-ios.yml"
+      - ".github/workflows/pick-mac-runner.yml"
   pull_request:
     branches: [master, dev]
     paths:
@@ -33,6 +34,7 @@ on:
       - "Scripts/build/build-sync-*"
       - ".github/actions/lokalbot-sync/**"
       - ".github/workflows/companion-ios.yml"
+      - ".github/workflows/pick-mac-runner.yml"
   workflow_dispatch:
 
 concurrency:
@@ -47,9 +49,17 @@ defaults:
     shell: bash
 
 jobs:
+  pick:
+    name: Pick a Mac runner
+    uses: ./.github/workflows/pick-mac-runner.yml
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
   ios:
     name: Kit tests, app build and end-to-end test
-    runs-on: macos-26
+    needs: pick
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(needs.pick.outputs.runner || '"macos-26"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

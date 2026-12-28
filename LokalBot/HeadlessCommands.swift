@@ -413,6 +413,7 @@ struct HeadlessCommandRunner {
                 return
             }
             app.stopRecording(process: false)
+            await app.recording.waitForSettlements()
             guard let meeting = app.meetings.first else {
                 print("LokalBot --record: no meeting")
                 finish(1)

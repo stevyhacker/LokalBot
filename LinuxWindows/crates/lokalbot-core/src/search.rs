@@ -27,6 +27,16 @@ const DOCUMENT_SOURCES: &[(DocKind, &str)] = &[
     (DocKind::Outcome, "outcomes.json"),
 ];
 
+const STORED_MEETING_IDS_SQL: &str = "SELECT meeting_id FROM ( \
+        SELECT DISTINCT stored.c1 AS meeting_id \
+        FROM docs CROSS JOIN docs_content AS stored ON stored.id = docs.rowid \
+        WHERE docs MATCH ?1 \
+    ) AS matched \
+    WHERE NOT EXISTS (SELECT 1 FROM deleted_meetings AS deleted \
+        WHERE deleted.meeting_id = matched.meeting_id)";
+const FULL_ROW_MEETING_IDS_SQL: &str = "SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1 \
+    AND NOT EXISTS (SELECT 1 FROM deleted_meetings AS deleted \
+        WHERE deleted.meeting_id = docs.meeting_id)";
 const DOCUMENT_ROWS_MIGRATION: &str = "search-document-rows-v1";
 const NOTES_OUTCOMES_MIGRATION: &str = "search-notes-outcomes-v1";
 
@@ -169,6 +179,26 @@ pub fn source_mtime(folder: &Path) -> f64 {
         .iter()
         .filter_map(|name| mtime(&folder.join(name)))
         .fold(0.0, f64::max)
+}
+
+fn query_plan(db: &Connection, sql: &str, expression: &str) -> Result<Vec<String>> {
+    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+    let steps = statement
+        .query_map([expression], |row| row.get(3))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(steps)
+}
+
+fn matching_meeting_ids_sql(db: &Connection, expression: &str) -> &'static str {
+    let reads_by_rowid = query_plan(db, STORED_MEETING_IDS_SQL, expression).is_ok_and(|plan| {
+        plan.iter()
+            .any(|step| step.starts_with("SEARCH stored USING INTEGER PRIMARY KEY"))
+    });
+    if reads_by_rowid {
+        STORED_MEETING_IDS_SQL
+    } else {
+        FULL_ROW_MEETING_IDS_SQL
+    }
 }
 
 pub(crate) fn migrate(db: &Connection) -> Result<()> {
@@ -654,12 +684,14 @@ impl Library {
             if !table_exists(db, "docs")? {
                 return Ok(Vec::new());
             }
-            let mut statement = db.prepare(
-                "SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1 AND NOT EXISTS \
-                 (SELECT 1 FROM deleted_meetings AS deleted WHERE deleted.meeting_id = docs.meeting_id)",
-            )?;
-            let ids: Vec<String> = statement.query_map([expression], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-            Ok(ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect())
+            let mut statement = db.prepare(matching_meeting_ids_sql(db, &expression))?;
+            let ids: Vec<String> = statement
+                .query_map([expression], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(ids
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect())
         })
     }
 
@@ -1069,6 +1101,181 @@ mod tests {
         library.delete_meeting(&updated).unwrap();
         assert!(library.rename_meeting(&meeting, "Gone").is_err());
         assert!(!library.meeting_dir(&meeting).exists());
+    }
+
+    #[test]
+    fn the_meetings_filter_finds_the_meetings_stored_with_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let meetings: Vec<String> = (0..8)
+            .map(|_| crate::ids::uuid_upper(&Uuid::new_v4()))
+            .collect();
+        let long = "long summary about pricing ".repeat(2_000);
+        let texts = [
+            "Pricing plan for the spring launch",
+            "The plan changes pricing",
+            "Sastanak je u četvrtak, ponuda ide sutra",
+            "Састанак о понуди: понуда је спремна",
+            "Café naïve résumé",
+            "pricing AND plan NEAR(topic)",
+            "a_b path\\name isn't here, 50% done",
+            "深色模式下设置页面有几行字对比度太低",
+            long.as_str(),
+        ];
+        library
+            .with_db(|db| {
+                for (row, text) in texts.iter().cycle().take(texts.len() * 3).enumerate() {
+                    let owner = &meetings[row % meetings.len()];
+                    db.execute(
+                        "INSERT INTO docs (text, meeting_id, kind, start, speaker) VALUES (?1, ?2, 'segment', 0.0, 'Me')",
+                        params![text, owner],
+                    )?;
+                    let mapped = match row % 3 {
+                        0 => Some(owner),
+                        1 => None,
+                        _ => Some(&meetings[(row + 1) % meetings.len()]),
+                    };
+                    if let Some(mapped) = mapped {
+                        db.execute(
+                            "INSERT INTO search_document_rows (doc_rowid, meeting_id) VALUES (?1, ?2)",
+                            params![db.last_insert_rowid(), mapped],
+                        )?;
+                    }
+                }
+                db.execute(
+                    "INSERT INTO deleted_meetings (meeting_id, deleted_at) VALUES (?1, 1.0)",
+                    [&meetings[0]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let removed = Uuid::parse_str(&meetings[0]).unwrap();
+        let from_full_rows = |query: &str| -> Vec<Uuid> {
+            let Some(expression) = fts_query(query, MatchMode::All) else {
+                return Vec::new();
+            };
+            library
+                .with_db(|db| {
+                    let mut statement = db.prepare(
+                        "SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1 AND NOT EXISTS \
+                         (SELECT 1 FROM deleted_meetings AS deleted WHERE deleted.meeting_id = docs.meeting_id)",
+                    )?;
+                    let ids: Vec<String> = statement
+                        .query_map([expression], |row| row.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    Ok(ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect())
+                })
+                .unwrap()
+        };
+        let long_query = "pricing ".repeat(400);
+        let long_word = "x".repeat(20_000);
+        let mut answered = 0;
+        for query in [
+            "p",
+            "pri",
+            "pricing",
+            "pricing plan",
+            "plan pricing",
+            "PRICING",
+            "missing",
+            "čet",
+            "cet",
+            "четвртак",
+            "понуда",
+            "пон",
+            "café",
+            "cafe",
+            "\"pricing\"",
+            "pricing\"",
+            "\"",
+            "pricing AND plan",
+            "NOT pricing",
+            "NEAR(pricing plan)",
+            "text:pricing",
+            "pric*",
+            "*",
+            "(pricing",
+            "50%",
+            "a_b",
+            "'",
+            "",
+            " ",
+            "深色",
+            "对比度",
+            long_query.as_str(),
+            long_word.as_str(),
+        ] {
+            let found = library.matching_meeting_ids(query).unwrap();
+            assert_eq!(found, from_full_rows(query), "{query:.40}");
+            assert!(!found.contains(&removed));
+            answered += usize::from(!found.is_empty());
+        }
+        assert!(answered > 15, "{answered}");
+    }
+
+    #[test]
+    fn the_meetings_filter_reads_stored_rows_directly_with_and_without_planner_statistics() {
+        let (_dir, library, meeting) = semantic_library();
+        assert_eq!(
+            library.matching_meeting_ids("pricing").unwrap(),
+            vec![meeting.id]
+        );
+        library
+            .with_db(|db| {
+                for analyzed in [false, true] {
+                    if analyzed {
+                        db.execute_batch("ANALYZE")?;
+                    }
+                    assert_eq!(table_exists(db, "sqlite_stat1")?, analyzed);
+                    let sql = matching_meeting_ids_sql(db, "\"a\" *");
+                    let plan = query_plan(db, sql, "\"a\" *")?;
+                    assert!(
+                        plan.iter().any(|step| step
+                            == "SEARCH stored USING INTEGER PRIMARY KEY (rowid=?)"),
+                        "{plan:?}"
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        library.delete_meeting(&meeting).unwrap();
+        assert!(library.matching_meeting_ids("pricing").unwrap().is_empty());
+    }
+
+    #[test]
+    fn stale_statistics_never_scan_the_stored_rows_for_every_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let meetings: Vec<Uuid> = (0..501).map(|_| Uuid::new_v4()).collect();
+        let add = |db: &Connection, id: &Uuid| {
+            db.execute(
+                "INSERT INTO docs (text, meeting_id, kind, start, speaker) VALUES ('pricing', ?1, 'segment', 0.0, 'Me')",
+                [crate::ids::uuid_upper(id)],
+            )
+        };
+        open()
+            .with_db(|db| {
+                add(db, &meetings[0])?;
+                db.execute_batch("ANALYZE")?;
+                for id in &meetings[1..] {
+                    add(db, id)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let library = open();
+        library
+            .with_db(|db| {
+                let sql = matching_meeting_ids_sql(db, "\"pricing\" *");
+                let plan = query_plan(db, sql, "\"pricing\" *")?;
+                assert!(
+                    !plan.iter().any(|step| step.starts_with("SCAN stored")),
+                    "{plan:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(library.matching_meeting_ids("pricing").unwrap(), meetings);
     }
 
     #[test]

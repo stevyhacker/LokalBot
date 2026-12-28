@@ -264,5 +264,38 @@ class NotRespondingTests(unittest.TestCase):
         self.assertEqual(self.answer(WELCOME), (False, []))
 
 
+class NewestOnTopTests(unittest.TestCase):
+    TITLES = ["Product standup", "Call with Northwind", "1:1 with Maya", "Product standup"]
+
+    def newest(self, *labels):
+        return android_trip.newest_meeting_bounds([(label, at(line)) for line, label in enumerate(labels)], self.TITLES)
+
+    def test_the_newest_two_meetings_in_order_are_on_top(self):
+        self.assertTrue(self.newest("Meetings", "Friday", "Product standup", "Thursday", "Call with Northwind", "1:1 with Maya"))
+
+    def test_an_older_meeting_with_the_same_title_is_not_the_newest(self):
+        self.assertFalse(self.newest("Meetings", "Product standup"))
+        self.assertFalse(self.newest("Meetings", "1:1 with Maya", "Product standup"))
+
+    def test_a_list_that_has_not_loaded_is_not_ready(self):
+        self.assertFalse(self.newest("Meetings"))
+
+    def test_the_top_row_wins_when_the_older_duplicate_is_listed_first(self):
+        rows = [(title, at(i)) for i, title in enumerate(self.TITLES, 1)]
+        self.assertEqual(android_trip.newest_meeting_bounds(rows[::-1], self.TITLES), at(1))
+
+    @quietly
+    def test_a_dropped_tap_retries_the_verified_row(self):
+        rows = [(title, at(i)) for i, title in enumerate(self.TITLES, 1)][::-1]
+        phone = Phone(rows, {self.TITLES[0]: [("Transcript", at(1))]}, drops=1)
+        with (
+            mock.patch.object(android_trip, "nodes", phone.nodes),
+            mock.patch.object(android_trip, "press", wraps=phone.press) as press,
+        ):
+            meeting = android_trip.open_newest_meeting()
+        self.assertTrue(meeting["id"].endswith("4e02"))
+        self.assertEqual(press.call_args_list, [mock.call(at(1)), mock.call(at(1))])
+
+
 if __name__ == "__main__":
     unittest.main()

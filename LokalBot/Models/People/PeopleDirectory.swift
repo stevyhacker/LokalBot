@@ -282,7 +282,7 @@ enum PeopleDirectory {
 
     static func isNamed(_ name: String, in text: String) -> Bool {
         let nameWords = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .components(separatedBy: CharacterSet.letters.union(.decimalDigits).inverted)
+            .components(separatedBy: wordSeparators)
             .filter { !$0.isEmpty }
         guard let first = nameWords.first else { return false }
         var tokens: [(word: String, folded: String, startsSentence: Bool)] = []
@@ -339,31 +339,65 @@ enum PeopleDirectory {
         return first.count == 1 ? first[0] : nil
     }
 
+    private static let wordCharacters = CharacterSet.letters.union(.decimalDigits)
+    private static let wordSeparators = wordCharacters.inverted
+
     static func normalized(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .components(separatedBy: CharacterSet.letters.union(.decimalDigits).inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        let isASCII = value.utf8.allSatisfy { $0 < 0x80 }
+        let folded = isASCII ? value
+            : value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        var result = String.UnicodeScalarView()
+        var needsSpace = false
+        for scalar in folded.unicodeScalars {
+            let kept: Unicode.Scalar
+            switch scalar.value {
+            case 0x61...0x7A, 0x30...0x39: kept = scalar
+            case 0x41...0x5A: kept = Unicode.Scalar(UInt8(scalar.value) | 0x20)
+            case 0x80... where wordCharacters.contains(scalar): kept = scalar
+            default:
+                needsSpace = !result.isEmpty
+                continue
+            }
+            if needsSpace {
+                result.append(" ")
+                needsSpace = false
+            }
+            result.append(kept)
+        }
+        return String(result)
     }
+
+    private static let collective: Set<String> = [
+        "you", "we", "us", "team", "everyone", "all", "both", "someone", "nobody", "the team",
+        "everybody", "group", "unknown", "owner unclear",
+    ]
+
+    private static let placeholderFirstWords: Set<String> = [
+        "me", "them", "local", "speaker", "remote", "other", "unknown", "participant", "guest",
+    ]
 
     static func isPlaceholder(_ name: String) -> Bool {
         let key = normalized(cleanedName(name))
         guard !key.isEmpty else { return true }
-        let collective: Set<String> = [
-            "you", "we", "us", "team", "everyone", "all", "both", "someone", "nobody", "the team",
-            "everybody", "group", "unknown", "owner unclear",
-        ]
         if collective.contains(key) { return true }
+        guard let first = key.split(separator: " ").first, placeholderFirstWords.contains(String(first)) else {
+            return false
+        }
         return key.range(
             of: #"^(me|them|local|local speaker|speaker|remote|remote speaker|other speaker|unknown speaker|participant|guest)( \d+)?$"#,
             options: .regularExpression) != nil
     }
 
     static func cleanedName(_ name: String) -> String {
-        name.replacingOccurrences(of: #"(\s*·\s*source\s*\d+)+\s*$"#, with: "",
-                                  options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"(\s*\([^)]*\))+\s*$"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleaned = name
+        if cleaned.unicodeScalars.contains("·") {
+            cleaned = cleaned.replacingOccurrences(of: #"(\s*·\s*source\s*\d+)+\s*$"#, with: "",
+                                                   options: [.regularExpression, .caseInsensitive])
+        }
+        if cleaned.unicodeScalars.contains("(") {
+            cleaned = cleaned.replacingOccurrences(of: #"(\s*\([^)]*\))+\s*$"#, with: "", options: .regularExpression)
+        }
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func isPersonName(_ name: String) -> Bool {

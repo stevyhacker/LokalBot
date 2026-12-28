@@ -97,13 +97,13 @@ def kokoro_pins(source):
 
 
 def onnx_pins(source):
-    repo_template = re.search(r'var repository: String \{\s*"([^"]+)\\\(folderName\)"', source)
+    repositories = swift_cases(source, "repository")
     folders = swift_cases(source, "folderName")
     revisions = swift_cases(source, "revision")
     file_blocks = swift_case_blocks(source, "pinnedFiles")
     pins = []
     for case, folder in folders.items():
-        repo = f"{repo_template[1]}{folder}"
+        repo = repositories[case].replace(r"\(folderName)", folder)
         revision = revisions[case]
         for name, size, digest in re.findall(
             r'PinnedFile\(\s*name:\s*"([^"]+)",\s*bytes:\s*([\d_]+),\s*sha256:\s*"([0-9a-f]{64})"',

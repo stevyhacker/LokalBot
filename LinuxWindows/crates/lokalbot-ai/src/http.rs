@@ -290,7 +290,7 @@ fn parse_http_date(value: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         .map(|dt| dt.with_timezone(&Utc))
 }
 
-fn retry_after(value: &str) -> Option<Duration> {
+pub(crate) fn retry_after(value: &str) -> Option<Duration> {
     retry_after_at(value, Utc::now())
 }
 
@@ -856,6 +856,7 @@ mod tests {
                             break;
                         }
                         let mut length = 0usize;
+                        let mut credentials = Vec::new();
                         loop {
                             let mut header = String::new();
                             if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -865,18 +866,20 @@ mod tests {
                             if trimmed.is_empty() {
                                 break;
                             }
-                            if let Some((k, v)) = trimmed.split_once(':')
-                                && k.eq_ignore_ascii_case("content-length")
-                            {
-                                length = v.trim().parse().unwrap_or(0);
+                            if let Some((k, v)) = trimmed.split_once(':') {
+                                if k.eq_ignore_ascii_case("content-length") {
+                                    length = v.trim().parse().unwrap_or(0);
+                                } else if k.eq_ignore_ascii_case("authorization") {
+                                    credentials.push(v.trim().to_owned());
+                                }
                             }
                         }
                         let mut body = vec![0u8; length];
                         if reader.read_exact(&mut body).is_err() {
                             break;
                         }
-                        let count = requests_server.fetch_add(1, Ordering::SeqCst) + 1;
-                        let payload = format!(r#"{{"n":{count}}}"#);
+                        requests_server.fetch_add(1, Ordering::SeqCst);
+                        let payload = serde_json::to_string(&credentials).unwrap();
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{payload}",
                             payload.len()
@@ -892,15 +895,21 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
         let first_client = client(&url, Duration::from_secs(5));
         let second_client = client(&url, Duration::from_secs(30));
-        let r1 = post_json(&first_client, &url, None, &serde_json::json!({"a": 1})).unwrap();
-        let r2 = post_json(&second_client, &url, None, &serde_json::json!({"a": 2})).unwrap();
-        assert_eq!(r1.status, 200);
-        assert_eq!(r2.status, 200);
-        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        for (client, key) in [
+            (&first_client, Some("first")),
+            (&second_client, Some("second")),
+            (&first_client, None),
+        ] {
+            let reply = post_json(client, &url, key, &serde_json::json!({})).unwrap();
+            assert_eq!(reply.status, 200);
+            let expected: Vec<_> = key.into_iter().map(|key| format!("Bearer {key}")).collect();
+            assert_eq!(reply.json().unwrap(), serde_json::json!(expected));
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
         assert_eq!(
             accepts.load(Ordering::SeqCst),
             1,
-            "two sequential requests with different timeouts should reuse one pooled TCP connection"
+            "requests with different timeouts and credentials should reuse one pooled TCP connection"
         );
     }
 

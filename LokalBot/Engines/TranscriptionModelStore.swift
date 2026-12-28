@@ -153,6 +153,8 @@ struct TranscriptionModelStore {
             return (try? FunASRNanoModel.load(directory: funASRNanoDirectory)) != nil
         case .senseVoice:
             return onnxModelExists(model: .senseVoice, environment: environment)
+        case .peelListen1:
+            return onnxModelExists(model: .peelListen1, environment: environment)
         case .gigaamRussian:
             return onnxModelExists(model: .gigaamRussian, environment: environment)
         case .appleSpeech:
@@ -211,6 +213,9 @@ struct TranscriptionModelStore {
             [cohereDirectory(.cohereTranscribe2NanoCoreml, environment: environment)]
         case .funASRNano:
             []
+        case .peelListen1:
+            [onnxDirectory(folderName: OnnxTranscriptionEngine.Model.peelListen1.folderName,
+                           environment: environment)]
         case .senseVoice:
             [onnxDirectory(folderName: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
                            environment: environment)]

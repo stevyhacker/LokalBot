@@ -113,6 +113,9 @@ struct MeetingLibraryDetailView: View {
                 ProgressView("Loading meeting…")
                     .accessibilityIdentifier("meeting.selection.loading")
             }
+        } else if app.settlingMeetings.contains(where: { app.selectedMeetingIDs.contains($0.id) }) {
+            ProgressView("Loading meeting…")
+                .accessibilityIdentifier("meeting.selection.loading")
         } else if !app.libraryReady {
             ProgressView("Loading your meeting library...")
         } else {

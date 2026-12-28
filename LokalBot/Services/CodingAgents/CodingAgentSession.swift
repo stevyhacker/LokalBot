@@ -439,7 +439,7 @@ enum CodingAgentBurstBuilder {
         return name == unknownProject
             || checkoutFolders.contains(lowered)
             || lowered == NSUserName().lowercased()
-            || lowered.range(of: #"^scratch(-[0-9a-f-]+)?$"#, options: .regularExpression) != nil
+            || lowered.hasPrefix("scratch") && lowered.range(of: #"^scratch(-[0-9a-f-]+)?$"#, options: .regularExpression) != nil
     }
 
     private static let checkoutFolders: Set<String> = [

@@ -12,32 +12,59 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
     }
 
     enum Model: Sendable {
+        case peelListen1
         case senseVoice
         case gigaamRussian
 
+        var choice: TranscriptionModelChoice {
+            switch self {
+            case .peelListen1: .peelListen1
+            case .senseVoice: .senseVoice
+            case .gigaamRussian: .gigaamRussian
+            }
+        }
+
         var displayName: String {
             switch self {
+            case .peelListen1: choice.displayName
             case .senseVoice: "SenseVoice (ONNX)"
             case .gigaamRussian: "GigaAM Russian (ONNX)"
             }
         }
         var folderName: String {
             switch self {
+            case .peelListen1: "peel-listen-1"
             case .senseVoice: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
             case .gigaamRussian: "sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16"
             }
         }
         var repository: String {
-            "csukuangfj/\(folderName)"
+            switch self {
+            case .peelListen1: "BananaPeelLabs/\(folderName)"
+            case .senseVoice: "csukuangfj/\(folderName)"
+            case .gigaamRussian: "csukuangfj/\(folderName)"
+            }
         }
         var revision: String {
             switch self {
+            case .peelListen1: "53107e98fa259856a11193e615781767f2d0a968"
             case .senseVoice: "355f4d4884d8afd08aef04b9007a8556d7b463b2"
             case .gigaamRussian: "32a4c7cc81809bd132e2d935ab99e9e6ab47fbec"
             }
         }
         var pinnedFiles: [PinnedFile] {
             switch self {
+            case .peelListen1:
+                [
+                    PinnedFile(name: "71mb/encoder.int8.onnx", bytes: 69_150_050,
+                               sha256: "1d4aebf88769c32a29b0c57a27b66cb6e857b2816a42543f44715a92bb903299"),
+                    PinnedFile(name: "71mb/decoder.int8.onnx", bytes: 1_317_934,
+                               sha256: "f563130651337cc46c051b1610feca10c546efe0831d4a9e4add25b896543baa"),
+                    PinnedFile(name: "71mb/joiner.int8.onnx", bytes: 261_395,
+                               sha256: "7aa80a0f34fc9892ced0786ca352e479462386dba265788535a198fa718b2cb7"),
+                    PinnedFile(name: "71mb/tokens.txt", bytes: 5_180,
+                               sha256: "a238b7a0fa67aa6be998ca13dd129d69c50639970583e32232dd149e5448210a"),
+                ]
             case .senseVoice:
                 [
                     PinnedFile(name: "model.int8.onnx", bytes: 237_115_547,
@@ -54,8 +81,9 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
                 ]
             }
         }
-        var legacyArchiveSHA256: String {
+        var legacyArchiveSHA256: String? {
             switch self {
+            case .peelListen1: nil
             case .senseVoice: "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"
             case .gigaamRussian: "e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52"
             }
@@ -68,12 +96,14 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
         }
         var modelType: String {
             switch self {
+            case .peelListen1: "transducer"
             case .senseVoice: "sense_voice"
             case .gigaamRussian: "nemo_ctc"
             }
         }
     }
 
+    static let peelListen1 = OnnxTranscriptionEngine(model: .peelListen1)
     static let senseVoice = OnnxTranscriptionEngine(model: .senseVoice)
     static let gigaamRussian = OnnxTranscriptionEngine(model: .gigaamRussian)
 
@@ -87,22 +117,23 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
     static let sampleRate = 16_000
 
     func transcribe(audio url: URL, language: String?) async throws -> Transcript {
-        let choice: TranscriptionModelChoice = model == .senseVoice ? .senseVoice : .gigaamRussian
-        try choice.validateLanguage(language)
+        try model.choice.validateLanguage(language)
         let runtime = try SherpaOnnxRuntime.installedRuntime(executableName: "sherpa-onnx-offline")
         let modelDir = try await preparedModelDir()
-        let modelFile = try Self.locateModel(in: modelDir)
-        let tokens = modelDir.appendingPathComponent("tokens.txt")
 
         let work = try Self.makeWorkDir()
         defer { try? FileManager.default.removeItem(at: work) }
 
-        let spans = try await SpeechActivity.shared.spans(in: url, maxSegmentSeconds: nil)
+        let spans = try await SpeechActivity.shared.spans(in: url, maxSegmentSeconds: model == .peelListen1 ? 15 : nil)
         let reader = try SpanAudioReader(url: url)
         var regions: [(span: SpeechSpan, wav: URL)] = []
         for (index, span) in spans.enumerated() {
-            let samples = try reader.samples(from: span.start, to: span.end)
+            try Task.checkCancellation()
+            var samples = try reader.samples(from: span.start, to: span.end)
             guard !samples.isEmpty else { continue }
+            if model == .peelListen1, samples.count < Self.sampleRate {
+                samples.append(contentsOf: repeatElement(0, count: Self.sampleRate - samples.count))
+            }
             let wav = work.appendingPathComponent("\(index).wav")
             try Self.writeWav(samples, to: wav)
             regions.append((span, wav))
@@ -110,7 +141,7 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
 
         let started = Date()
         let texts = try await Self.transcribeBatch(
-            runtime: runtime, modelFile: modelFile, tokens: tokens,
+            runtime: runtime, modelDir: modelDir,
             model: model, language: language, wavs: regions.map(\.wav))
         let elapsed = Date().timeIntervalSince(started)
         let total = regions.last?.span.end ?? 0
@@ -198,13 +229,15 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
         appSupport.appendingPathComponent("sherpa-models", isDirectory: true)
     }
 
-    private nonisolated static func locateModel(in dir: URL) throws -> URL {
-        guard validFile(dir.appendingPathComponent("tokens.txt")) else { throw EngineError.modelUnavailable }
-        for name in ["model.int8.onnx", "model.onnx"] {
-            let candidate = dir.appendingPathComponent(name)
-            if validFile(candidate) { return candidate }
+    private nonisolated static func installedNames(in directory: URL, model: Model) throws -> [String] {
+        var names = model.pinnedFiles.map(\.name)
+        if model != .peelListen1, !validFile(directory.appendingPathComponent("model.int8.onnx")) {
+            names = ["model.onnx", "tokens.txt"]
         }
-        throw EngineError.modelUnavailable
+        guard names.allSatisfy({ validFile(directory.appendingPathComponent($0)) }) else {
+            throw EngineError.modelUnavailable
+        }
+        return names
     }
 
     private nonisolated static func validFile(_ file: URL) -> Bool {
@@ -222,10 +255,10 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
     }
 
     nonisolated static func markInstalled(in directory: URL, model: Model) throws {
-        let weights = try locateModel(in: directory)
         var files: [String: Receipt.File] = [:]
-        for file in [weights, directory.appendingPathComponent("tokens.txt")] {
-            files[file.lastPathComponent] = try .init(
+        for name in try installedNames(in: directory, model: model) {
+            let file = directory.appendingPathComponent(name)
+            files[name] = try .init(
                 sha256: NativeRuntimeInstaller.sha256(file),
                 bytes: file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }
@@ -235,11 +268,11 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
     }
 
     nonisolated static func isModelInstalled(in directory: URL, model: Model, verifyContents: Bool = true) -> Bool {
-        guard let weights = try? locateModel(in: directory),
+        guard let names = try? installedNames(in: directory, model: model),
               let data = try? Data(contentsOf: directory.appendingPathComponent(".lokalbot-model.json")),
               let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
               receipt.archiveSHA256 == model.receiptKey || receipt.archiveSHA256 == model.legacyArchiveSHA256,
-              Set(receipt.files.keys) == [weights.lastPathComponent, "tokens.txt"] else { return false }
+              Set(receipt.files.keys) == Set(names) else { return false }
         return receipt.files.allSatisfy { name, expected in
             let file = directory.appendingPathComponent(name)
             guard (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) == expected.bytes else { return false }
@@ -257,24 +290,77 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
     private struct ResultLine: Decodable { let text: String }
 
     private static func transcribeBatch(runtime: (binary: URL, libDir: URL),
-                                        modelFile: URL, tokens: URL, model: Model,
+                                        modelDir: URL, model: Model,
                                         language: String?, wavs: [URL]) async throws -> [String] {
         guard !wavs.isEmpty else { return [] }
+        let names = try installedNames(in: modelDir, model: model)
+        let files = names.map { modelDir.appendingPathComponent($0) }
+        if model == .peelListen1 {
+            var texts: [String] = []
+            let batchSize = 4
+            for start in stride(from: 0, to: wavs.count, by: batchSize) {
+                try Task.checkCancellation()
+                let batch = Array(wavs[start..<min(start + batchSize, wavs.count)])
+                let results = try await runBatch(
+                    runtime: runtime, arguments: peelArguments(in: modelDir), weights: files,
+                    modelID: model.choice.id, label: model.displayName, wavs: batch, requireAllResults: true)
+                texts.append(contentsOf: results.map(peelText))
+            }
+            return texts
+        }
+        let modelFile = files[0]
+        let tokens = modelDir.appendingPathComponent("tokens.txt")
         var args = [
             "--tokens=\(tokens.path)",
             "--num-threads=4",
             "--model-type=\(model.modelType)",
         ]
-        switch model {
-        case .senseVoice:
+        if model == .senseVoice {
             args.append("--sense-voice-model=\(modelFile.path)")
             args.append("--sense-voice-use-itn=true")
             args.append("--sense-voice-language=\(Self.senseVoiceLanguage(language))")
-        case .gigaamRussian:
+        } else {
             args.append("--nemo-ctc-model=\(modelFile.path)")
         }
         return try await runBatch(runtime: runtime, arguments: args, weights: [modelFile],
                                   modelID: model.modelType, label: model.displayName, wavs: wavs)
+    }
+
+    static func peelArguments(in directory: URL) -> [String] {
+        let folder = directory.appendingPathComponent("71mb", isDirectory: true)
+        return [
+            "--model-type=transducer", "--num-threads=3",
+            "--decoding-method=modified_beam_search", "--max-active-paths=4",
+            "--encoder=\(folder.appendingPathComponent("encoder.int8.onnx").path)",
+            "--decoder=\(folder.appendingPathComponent("decoder.int8.onnx").path)",
+            "--joiner=\(folder.appendingPathComponent("joiner.int8.onnx").path)",
+            "--tokens=\(folder.appendingPathComponent("tokens.txt").path)",
+        ]
+    }
+
+    static func peelText(_ raw: String) -> String {
+        let spaced = raw.replacingOccurrences(of: "<", with: " <").replacingOccurrences(of: ">", with: "> ")
+        var words: [String] = []
+        for part in spaced.split(whereSeparator: \.isWhitespace) {
+            guard part.hasPrefix("<") else {
+                words.append(String(part))
+                continue
+            }
+            guard let last = words.indices.last else { continue }
+            switch part {
+            case "<cap>":
+                if let index = words[last].firstIndex(where: { $0.isLowercase }) {
+                    let capital = words[last][index].uppercased()
+                    words[last].replaceSubrange(index...index, with: capital)
+                }
+            case "<upp>": words[last] = words[last].uppercased()
+            case "<.>": words[last] += "."
+            case "<,>": words[last] += ","
+            case "<?>": words[last] += "?"
+            default: break
+            }
+        }
+        return words.joined(separator: " ")
     }
 
     static func runBatch(runtime: (binary: URL, libDir: URL), arguments: [String], weights: [URL],

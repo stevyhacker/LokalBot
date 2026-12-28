@@ -218,6 +218,10 @@ final class RustStore: CompanionStore, @unchecked Sendable {
         try await read { Self.decodeAll(AskExchange.self, try $0.askHistory(limit: Self.limit(limit))) }
     }
 
+    func askExchanges(requestIDs: [String]) async throws -> [AskExchange] {
+        try await read { Self.decodeAll(AskExchange.self, try $0.askExchanges(requestIds: requestIDs)) }
+    }
+
     private static func converted(_ info: RecordingInfo) -> RecordingItem {
         RecordingItem(id: info.id, title: info.title, state: RecordingItem.State(rawValue: info.state) ?? .waiting,
                       startedAt: CompanionJSON.parseInstant(info.startedAt) ?? Date(),

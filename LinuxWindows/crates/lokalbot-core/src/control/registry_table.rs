@@ -858,6 +858,7 @@ pub(super) fn table() -> Vec<SettingSpec> {
                 c!("qwenASR17BLokalBotV5", "qwen3-asr-1.7b-lokalbot-v5"),
                 c!("qwenASR06BLokalBotV1", "qwen3-asr-0.6b-lokalbot-v1"),
                 c!("parakeetV3", "parakeet-v3"),
+                c!("peelListen1", "peel-listen-1"),
                 c!("whisperLarge", "whisper-large-v3-turbo"),
                 c!("tinyASR", "tinyasr"),
                 c!("qwenASR17BLokalBotV3", "qwen3-asr-1.7b-lokalbot-v3"),

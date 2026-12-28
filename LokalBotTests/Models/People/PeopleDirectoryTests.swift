@@ -25,6 +25,18 @@ final class PeopleDirectoryTests: XCTestCase {
             followUp: FollowUpDraft.seeded(for: meeting, outcomes: outcomes))
     }
 
+    func testNormalizedNamesKeepLettersAndDigitsOfEveryScript() {
+        let separators = CharacterSet.letters.union(.decimalDigits).inverted
+        for value in [
+            "", " ", "Ana", "  Ana--MARIA  O'Neil ", "Đorđe Šćepanović", "Žarko (Ops) · source 2", "ÅSA Öberg",
+            "Straße 12", "Мила Петровић", "李小龍 2", "محمد علي", "e\u{301}clair", "a\u{200B}b", "١٢ sprint", "🙂 Ana 🙂",
+        ] {
+            let expected = value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .components(separatedBy: separators).filter { !$0.isEmpty }.joined(separator: " ")
+            XCTAssertEqual(PeopleDirectory.normalized(value), expected, value)
+        }
+    }
+
     func testJoinsCalendarAttendeesAppliedNamesAndOwnersIntoOnePerson() throws {
         let first = meeting("Pricing sync", day: -7, attendees: [("Ana Petrović", "ana@example.com", "a1")])
         let second = meeting("Pricing sync", day: -1, attendees: [(nil, "ana@example.com", "a2")])

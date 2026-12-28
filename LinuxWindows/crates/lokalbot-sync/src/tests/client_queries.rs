@@ -533,6 +533,35 @@ fn a_record_keeps_its_highest_version() {
 }
 
 #[test]
+fn active_ask_exchanges_are_looked_up_beyond_the_page_and_disappear_on_removal() {
+    let phone = Phone::new();
+    let db = rusqlite::Connection::open(phone.dir.path().join("companion.sqlite")).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 501)
+         INSERT INTO ask_history (request_id, request, result, answered_at)
+         SELECT 'q' || n, json_object('requestId', 'q' || n), json_object('answer', n), '' FROM ids;",
+    )
+    .unwrap();
+    let page = phone.client.ask_history(500).unwrap();
+    assert_eq!(page.len(), 500);
+    let ids = vec!["q1".into(), "absent".into(), "q501".into()];
+    let saved = phone.client.ask_exchanges(ids.clone()).unwrap();
+    assert_eq!(saved.len(), 2);
+    let original: Value = serde_json::from_str(&saved[0]).unwrap();
+    assert_eq!(original["result"]["answer"], 1);
+    assert!(!page.contains(&saved[0]));
+    assert_eq!(saved[1], page[0]);
+    db.execute("DELETE FROM ask_history WHERE request_id = 'q1'", [])
+        .unwrap();
+    assert_eq!(
+        phone.client.ask_exchanges(ids.clone()).unwrap(),
+        [page[0].clone()]
+    );
+    phone.client.unpair().unwrap();
+    assert!(phone.client.ask_exchanges(ids).unwrap().is_empty());
+}
+
+#[test]
 fn unpairing_erases_everything() {
     let phone = Phone::sample();
     phone

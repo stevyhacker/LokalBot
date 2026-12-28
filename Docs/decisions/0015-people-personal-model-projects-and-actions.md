@@ -251,6 +251,8 @@ The first profile in a build clips the week's activity blocks and computes their
 
 Work sessions, agent work and suggestions reuse the same resolution of each distinct agent project name. Swift keys the names by UTF-8 bytes because an unmatched name must retain its original spelling even when two strings compare equal. Both tables live only for the build. The next build sees changed names, rules and assignments, and no transcript text is kept between phone publishes.
 
+On the Mac, each digest entry, agent session, action and window title is also reduced to its words once per build, before any project is matched, because redoing that for every project took most of the build. `WorkMemoryConnections` keeps prepared digests and summary lines between its own builds and reuses them only while the source text is unchanged.
+
 Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`AttributedActivity`), `LokalBot/Models/Timeline/TimelineProjectAttribution.swift` (`canonicalProject`), `LinuxWindows/crates/lokalbot-core/src/projects.rs` (`attributed_activity`), `LinuxWindows/crates/lokalbot-core/src/coding_agents/attribution.rs` (`canonical_project`).
 
 ## Memory routines
