@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod agent;
 pub mod ask;
+pub mod library_profiles;
 pub mod meetings;
 pub mod people;
 pub mod projects;
