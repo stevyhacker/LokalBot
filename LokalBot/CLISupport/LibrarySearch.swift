@@ -48,8 +48,13 @@ enum LibrarySearch {
         let phrase = folded(quoted ? String(trimmed.dropFirst().dropLast()) : trimmed)
         guard !phrase.isEmpty else { return [] }
         let terms = quoted ? [phrase] : searchTerms(phrase)
-        let all = try meetings ?? SessionLookup.loadAllMeetings()
+        var all = try meetings ?? SessionLookup.loadAllMeetings()
         let root = SessionLookup.storageRootURL
+        if !quoted && requireAllWords {
+            let plan = MeetingRetrieval(query, meetings: all, databaseURL: root.appendingPathComponent("lokalbotv3.sqlite"))
+            if !plan.actions.isEmpty { return plan.actionHits(in: all, limit: limit) }
+            all = all.filter { plan.allowed.contains($0.id) }
+        }
         var prefilter = LibrarySearchPrefilter(terms: terms)
 
         var candidates: [Candidate] = []

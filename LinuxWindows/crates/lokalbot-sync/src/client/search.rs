@@ -152,11 +152,7 @@ enum MatchMode {
 }
 
 fn fts_query(raw: &str, mode: MatchMode) -> Option<String> {
-    let mut terms: Vec<String> = raw
-        .split_whitespace()
-        .map(|t| t.replace('"', ""))
-        .filter(|t| !t.is_empty())
-        .collect();
+    let mut terms = lokalbot_retrieval::terms(raw);
     if mode == MatchMode::Any {
         let content: Vec<String> = terms
             .iter()
@@ -194,8 +190,110 @@ fn fts_query(raw: &str, mode: MatchMode) -> Option<String> {
     })
 }
 
-const NOT_MERGED: &str = "(m.meeting_id IS NULL OR m.meeting_id NOT IN \
-    (SELECT key FROM records WHERE kind = 'meeting' AND deleted = 0 AND json_extract(body, '$.mergedInto') IS NOT NULL))";
+struct Visibility {
+    condition: String,
+    values: Vec<String>,
+}
+
+fn visible(
+    query: &lokalbot_retrieval::Query,
+    excluded: &std::collections::HashSet<String>,
+) -> Visibility {
+    let mut sql = "(m.meeting_id IS NULL OR EXISTS (SELECT 1 FROM records r WHERE r.kind='meeting' AND r.key=m.meeting_id AND r.deleted=0 AND json_extract(r.body,'$.mergedInto') IS NULL))".to_owned();
+    let day = "COALESCE(m.date,(SELECT json_extract(r.body,'$.day') FROM records r WHERE r.kind='meeting' AND r.key=m.meeting_id AND r.deleted=0))";
+    if let Some(start) = query.dates.since {
+        sql.push_str(&format!(" AND {day} >= '{start}'"));
+    }
+    if let Some(end) = query.dates.until {
+        sql.push_str(&format!(" AND {day} < '{end}'"));
+    }
+    let mut values = Vec::new();
+    if !excluded.is_empty() {
+        values.push(serde_json::json!(excluded).to_string());
+        sql.push_str(" AND m.meeting_id IS NOT NULL AND m.meeting_id NOT IN (SELECT value FROM json_each(?1))");
+    }
+    Visibility {
+        condition: sql,
+        values,
+    }
+}
+
+fn actions(
+    db: &Connection,
+    query: &lokalbot_retrieval::Query,
+    limit: usize,
+) -> Result<(Vec<Row>, std::collections::HashSet<String>)> {
+    let mut statement=db.prepare("SELECT key, json_extract(body,'$.people'), json_extract(body,'$.projects'),json_extract(body,'$.actions')
+        FROM records WHERE kind='meeting' AND deleted=0 AND json_extract(body,'$.mergedInto') IS NULL
+        AND (?1 IS NULL OR json_extract(body,'$.day')>=?1) AND (?2 IS NULL OR json_extract(body,'$.day')<?2)
+        ORDER BY sort_key DESC, key")?;
+    let mut rows = statement.query(params![
+        query.dates.since.map(|d| d.to_string()),
+        query.dates.until.map(|d| d.to_string())
+    ])?;
+    let mut candidates = lokalbot_retrieval::Candidates::default();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let items = |col| -> rusqlite::Result<Vec<Value>> {
+            Ok(row
+                .get::<_, Option<String>>(col)?
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default())
+        };
+        for person in items(1)? {
+            if let Some(name) = str_field(&person, "displayName") {
+                candidates
+                    .participants
+                    .entry(id.clone())
+                    .or_default()
+                    .push(name.to_owned());
+            }
+        }
+        for project in items(2)? {
+            if let Some(name) = str_field(&project, "name")
+                && query.mentions(name)
+            {
+                if query.excludes(name) {
+                    candidates.excluded.insert(id.clone());
+                } else {
+                    candidates.project_requested = true;
+                    candidates.projects.insert(id.clone());
+                }
+            }
+        }
+        for action in items(3)? {
+            if let Some(text) = str_field(&action, "text") {
+                let mine = action["ownerIsUser"] == true && action["ownerUnclear"] != true;
+                let owner = str_field(&action, "owner").unwrap_or_default();
+                candidates
+                    .actions
+                    .push((id.clone(), mine, owner.to_owned(), text.to_owned()));
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let evidence = candidates.select(query);
+    let (mut first, others): (Vec<_>, Vec<_>) = evidence
+        .actions
+        .into_iter()
+        .partition(|(id, _)| seen.insert(id.clone()));
+    first.extend(others);
+    Ok((
+        first
+            .into_iter()
+            .take(limit)
+            .map(|(id, text)| Row {
+                kind: MEETING.into(),
+                key: id.clone(),
+                meeting_id: Some(id),
+                at: None,
+                date: None,
+                snippet: text.chars().take(600).collect(),
+            })
+            .collect(),
+        evidence.excluded,
+    ))
+}
 
 struct Row {
     kind: String,
@@ -207,19 +305,31 @@ struct Row {
 }
 
 pub(crate) fn search(db: &Connection, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-    let rows = if cjk::contains_cjk(query) {
-        let mut rows = substring_search(db, query, limit, true, false)?;
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let intent = lokalbot_retrieval::Query::parse(query);
+    let (structured, excluded) = if intent.actions {
+        actions(db, &intent, limit)?
+    } else {
+        Default::default()
+    };
+    let condition = visible(&intent, &excluded);
+    let rows = if !structured.is_empty() {
+        structured
+    } else if cjk::contains_cjk(query) {
+        let mut rows = substring_search(db, query, &condition, limit, true, false)?;
         if rows.is_empty() {
-            rows = substring_search(db, query, limit, false, false)?;
+            rows = substring_search(db, query, &condition, limit, false, false)?;
         }
         rows
     } else {
-        let mut rows = fts_search(db, query, MatchMode::All, limit)?;
+        let mut rows = fts_search(db, query, &condition, MatchMode::All, limit)?;
         if rows.is_empty() {
-            rows = fts_search(db, query, MatchMode::Any, limit)?;
+            rows = fts_search(db, query, &condition, MatchMode::Any, limit)?;
         }
         if rows.is_empty() {
-            rows = substring_search(db, query, limit, true, true)?;
+            rows = substring_search(db, query, &condition, limit, true, true)?;
         }
         rows
     };
@@ -272,18 +382,28 @@ fn meeting_title(db: &Connection, meeting_id: &str) -> Result<Option<(String, Op
     })
 }
 
-fn fts_search(db: &Connection, query: &str, mode: MatchMode, limit: usize) -> Result<Vec<Row>> {
+fn fts_search(
+    db: &Connection,
+    query: &str,
+    visible: &Visibility,
+    mode: MatchMode,
+    limit: usize,
+) -> Result<Vec<Row>> {
     let Some(expression) = fts_query(query, mode) else {
         return Ok(Vec::new());
     };
+    let condition = &visible.condition;
+    let mut values = visible.values.clone();
+    values.push(expression);
+    let param = values.len();
     let sql = format!(
         "SELECT m.record_kind, m.record_key, m.meeting_id, m.at, m.date, snippet(docs, 0, '«', '»', '…', 14) \
          FROM docs JOIN doc_meta AS m ON m.id = docs.rowid \
-         WHERE docs MATCH ?1 AND {NOT_MERGED} ORDER BY docs.rank LIMIT {limit}"
+         WHERE docs MATCH ?{param} AND {condition} ORDER BY docs.rank, m.date DESC, m.meeting_id, m.id LIMIT {limit}"
     );
     let mut statement = db.prepare(&sql)?;
     let rows = statement
-        .query_map([expression], |row| {
+        .query_map(params_from_iter(values.iter()), |row| {
             Ok(Row {
                 kind: row.get(0)?,
                 key: row.get(1)?,
@@ -300,6 +420,7 @@ fn fts_search(db: &Connection, query: &str, mode: MatchMode, limit: usize) -> Re
 fn substring_search(
     db: &Connection,
     query: &str,
+    visible: &Visibility,
     limit: usize,
     match_all: bool,
     cjk_rows_only: bool,
@@ -312,7 +433,7 @@ fn substring_search(
     if terms.is_empty() {
         return Ok(Vec::new());
     }
-    let mut values: Vec<String> = Vec::new();
+    let mut values = visible.values.clone();
     let clauses: Vec<String> = terms
         .iter()
         .map(|term| {
@@ -328,7 +449,7 @@ fn substring_search(
         values.push(cjk::ROW_GLOB.to_owned());
         conditions.push(format!("docs.text GLOB ?{}", values.len()));
     }
-    conditions.push(NOT_MERGED.to_owned());
+    conditions.push(visible.condition.clone());
     let sql = format!(
         "SELECT m.record_kind, m.record_key, m.meeting_id, m.at, m.date, docs.text \
          FROM docs JOIN doc_meta AS m ON m.id = docs.rowid WHERE {} ORDER BY length(docs.text), m.id LIMIT {}",

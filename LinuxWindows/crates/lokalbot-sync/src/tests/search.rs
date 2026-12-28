@@ -121,3 +121,58 @@ fn cjk_helpers_match_the_mac() {
     assert_eq!(snippet.chars().filter(|c| *c == 'y').count(), 54);
     assert!(cjk::snippet("nothing here", &["zebra".into()]).is_none());
 }
+
+#[test]
+fn commitments_respect_owner_participant_and_date_before_limiting() {
+    let phone = Phone::sample();
+    let records = [
+        ("jan", "2026-01-20", "Alex West"),
+        ("feb", "2026-02-01", "Alex East"),
+        ("apr", "2026-04-01", "Alex West"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(idx, (id, day, name))| {
+        let start = format!("{day}T12:30:00.000Z");
+        json!({"kind":"meeting","key":id,"seq":100+idx,"version":1,"deleted":false,"sortKey":start,
+          "body":{"id":id,"title":"Mercury","startedAt":start,"day":day,
+            "people":[{"displayName":name}],"projects":[{"name":"Mercury"}],
+            "actions":[{"text":"Other assignment","owner":"Chris","ownerIsUser":false},
+                {"text":"Unconfirmed assignment","ownerIsUser":true,"ownerUnclear":true},
+                {"text":"Write briefing","ownerIsUser":true,"owner":"You"}]}})
+    })
+    .collect::<Vec<_>>();
+    phone
+        .client
+        .import_records(json!(records).to_string())
+        .unwrap();
+    let hits = phone
+        .client
+        .search(
+            "My commitments for Mercury in meetings with Alex West in Q1 2026".into(),
+            1,
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].key, "jan");
+    assert_eq!(hits[0].snippet, "Write briefing");
+    let hits = phone
+        .client
+        .search(
+            "Action items assigned to Chris for Mercury as of January 31, 2026".into(),
+            10,
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].snippet, "Other assignment");
+    let excluded = phone
+        .client
+        .search("My commitments in Q1 2026 excluding Mercury".into(), 10)
+        .unwrap();
+    assert!(excluded.is_empty(), "{excluded:?}");
+    let hits = phone
+        .client
+        .search("Mercury’s before 2026-02-01".into(), 1)
+        .unwrap();
+    assert_eq!(hits[0].key, "jan");
+}

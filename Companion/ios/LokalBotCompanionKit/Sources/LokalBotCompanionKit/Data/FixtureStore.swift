@@ -164,7 +164,8 @@ public actor FixtureStore: CompanionStore {
     public func search(_ query: String, limit: Int) -> [SearchHit] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return [] }
-        let terms = needle.split(whereSeparator: \.isWhitespace).map(String.init)
+        let words = needle.hasSuffix("?") ? AskModel.searchTerms(needle) : needle
+        let terms = (words.isEmpty ? needle : words).split(whereSeparator: \.isWhitespace).map(String.init)
         func matches(_ text: String) -> Bool {
             terms.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }

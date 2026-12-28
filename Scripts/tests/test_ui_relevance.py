@@ -25,6 +25,7 @@ class UIRelevanceTests(unittest.TestCase):
                      "Scripts/build/fetch-llama.sh", "Scripts/build/build-sync-xcframework.sh",
                      "Scripts/build/sign-bundled-native-code.sh",
                      "LinuxWindows/crates/lokalbot-sync/src/lib.rs",
+                     "LinuxWindows/crates/lokalbot-retrieval/src/lib.rs",
                      ".github/actions/lokalbot-sync/action.yml",
                      "Scripts/build/build-tinyasr-xcframework.sh",
                      "LinuxWindows/crates/lokalbot-tinyasr-ffi/src/lib.rs",

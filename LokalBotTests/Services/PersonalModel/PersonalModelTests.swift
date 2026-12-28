@@ -273,6 +273,18 @@ final class PersonalContextBuilderTests: XCTestCase {
                       createdAt: base.addingTimeInterval(minutes * 60))
     }
 
+    func testUpdatedClaimsKeepPinsAndShortAcronyms() {
+        let claims = [
+            claim("Atlas launch is Monday", .fact, minutes: 1),
+            claim("Atlas launch is now Tuesday", .fact, minutes: 2),
+            claim("Atlas launch is Monday", .fact, minutes: 0, alwaysUse: true),
+            claim("AI research", .fact, minutes: 3),
+            claim("More recent distraction", .fact, minutes: 4),
+        ]
+        let ranked = PersonalContextSelection.ordered(claims, query: "AI")
+        XCTAssertEqual(ranked.map(\.id), [claims[2].id, claims[3].id, claims[4].id, claims[1].id])
+    }
+
     func testEmptyModelAddsNothing() {
         XCTAssertEqual(PersonalContextBuilder.select(claims: [], question: "Anything"), .empty)
     }

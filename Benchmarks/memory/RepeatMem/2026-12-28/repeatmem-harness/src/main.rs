@@ -696,6 +696,19 @@ fn cmd_commitments(args: &[String]) -> Result<()> {
     library.reindex_stale()?;
     let ingest_ms = ingest_started.elapsed().as_secs_f64() * 1000.0;
 
+    if args.iter().any(|arg| arg == "--production") {
+        for m in &deleted_meetings {
+            library.delete_meeting(m)?;
+        }
+        return production_commitments(
+            &library,
+            &fixture,
+            &all_ingested,
+            &source_id_by_uuid,
+            &permitted_ids,
+            out_path,
+        );
+    }
     let embedder = embed_url
         .as_deref()
         .map(|url| EmbeddingClient::for_server(url, None));
@@ -1555,5 +1568,72 @@ fn cmd_cognoscenti_stream(args: &[String]) -> Result<()> {
         "repeatmem_index": final_index_stats,
     });
     std::fs::write(out_path, serde_json::to_string_pretty(&output)?)?;
+    Ok(())
+}
+
+fn production_commitments(
+    library: &Library,
+    fixture: &CommitmentFixture,
+    meetings: &[Meeting],
+    sources: &HashMap<Uuid, String>,
+    permitted: &HashSet<Uuid>,
+    path: &str,
+) -> Result<()> {
+    let retrieve = |question: &str| -> Result<Vec<(String, String)>> {
+        let scope = meetings.iter().filter(|m| {
+            permitted.contains(&m.id)
+                || fixture
+                    .deleted_meetings
+                    .iter()
+                    .any(|d| d.source_id == sources[&m.id])
+        });
+        let plan = lokalbot_core::retrieval::MeetingRetrieval::new(library, question, scope)?;
+        let hits = plan.search(library, &SearchQuery::new(question, 30))?;
+        let mut ids = Vec::new();
+        for hit in &hits {
+            if !ids.contains(&hit.meeting_id) {
+                ids.push(hit.meeting_id);
+            }
+        }
+        Ok(plan
+            .ranked(&ids, &[])
+            .into_iter()
+            .map(|id| {
+                let text = hits
+                    .iter()
+                    .filter(|h| h.meeting_id == id)
+                    .map(|h| h.snippet.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (sources[&id].clone(), text)
+            })
+            .collect())
+    };
+    let mut rows = Vec::new();
+    let mut leaks = Vec::new();
+    for q in &fixture.queries {
+        let hits = retrieve(&q.question)?;
+        let top: Vec<_> = hits.iter().take(5).collect();
+        let complete = q
+            .required_source_ids
+            .iter()
+            .all(|id| top.iter().any(|h| &h.0 == id));
+        let facts = q.facts_covered(&hits, 5) == q.required_facts.len();
+        rows.push(json!({"id":q.question_id,"category":q.category,"sources":complete,"facts":facts,"returned":hits.len()}));
+    }
+    for trap in &fixture.trap_queries {
+        let hits = retrieve(&trap.question)?;
+        if hits.iter().any(|(id, text)| {
+            *id == trap.forbidden_source_id || text.contains(&trap.forbidden_token)
+        }) {
+            leaks.push(&trap.question_id);
+        }
+    }
+    std::fs::write(
+        path,
+        serde_json::to_vec_pretty(
+            &json!({"queries":rows,"traps":fixture.trap_queries.len(),"leaks":leaks}),
+        )?,
+    )?;
     Ok(())
 }

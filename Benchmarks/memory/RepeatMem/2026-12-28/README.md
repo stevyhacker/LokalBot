@@ -1,6 +1,6 @@
 # RepeatMem Cross-Meeting Retrieval Benchmark (28 December 2026)
 
-Benchmark evaluating a RepeatMem-inspired SQLite index (`project`, `participant`, `date`, `action_owner`) with source permissions checked before ranking, compared against LokalBot's unmodified baseline retrieval under identical held-out questions, embeddings (`EmbeddingGemma 2`), and context budgets, followed by a complete Task 1 (Cognoscenti) rerun. Production defaults are unchanged.
+Benchmark evaluating a RepeatMem-inspired SQLite index (`project`, `participant`, `date`, `action_owner`) with source permissions checked before ranking, compared against LokalBot's unmodified baseline retrieval under identical held-out questions, embeddings (`EmbeddingGemma 2`), and context budgets, followed by a complete Task 1 (Cognoscenti) rerun. The archived report describes the experiment at the time it ran. Use the production replay below to check the current retrieval implementation.
 
 ## Contents
 
@@ -36,3 +36,16 @@ bash Benchmarks/memory/RepeatMem/2026-12-28/run.sh \
   --llama-server /path/to/llama-server \
   --model /path/to/embeddinggemma-2-Q8_0.gguf
 ```
+
+## Replay the commitment questions through production retrieval
+
+Run these commands from the repository root with the fixtures from the run above. The replay creates a temporary library, applies corrections and deletions through the library APIs, and uses the desktop meeting search and ranking code. It skips the experimental index, embedding server and answer generation.
+
+```sh
+here=Benchmarks/memory/RepeatMem/2026-12-28
+work=Local/repeatmem-work
+cargo run --locked --manifest-path "$here/repeatmem-harness/Cargo.toml" -- \
+  commitments "$work/repeatmem_commitments.json" "$work/production.json" --production
+```
+
+Each row in `production.json` records whether the top five distinct meetings include every required source and whether each fact appears in the snippet from its required meeting. The replay also checks all returned meetings and snippets for forbidden IDs and tokens on the trap questions. These checks measure evidence retrieval. They do not measure generated answers or general topical search.

@@ -4901,6 +4901,7 @@ dependencies = [
  "log",
  "lokalbot-i18n",
  "lokalbot-infer-ipc",
+ "lokalbot-retrieval",
  "parking_lot",
  "regex",
  "rusqlite",
@@ -5107,6 +5108,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lokalbot-retrieval"
+version = "0.17.1"
+dependencies = [
+ "chrono",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "lokalbot-speech"
 version = "0.17.1"
 dependencies = [
@@ -5137,6 +5149,7 @@ dependencies = [
  "hex",
  "if-addrs",
  "log",
+ "lokalbot-retrieval",
  "markdown",
  "parking_lot",
  "qrcode",

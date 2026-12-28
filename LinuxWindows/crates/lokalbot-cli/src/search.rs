@@ -116,6 +116,74 @@ pub fn hits(
 ) -> Vec<SearchHit> {
     let trimmed = query.trim();
     let quoted = trimmed.chars().count() > 2 && trimmed.starts_with('"') && trimmed.ends_with('"');
+    if !quoted {
+        let Ok(plan) =
+            lokalbot_core::retrieval::MeetingRetrieval::new(&session.library, query, meetings)
+        else {
+            return Vec::new();
+        };
+        if !plan.actions.is_empty() {
+            return action_hits(&plan, meetings, limit);
+        }
+        if plan.allowed.len() != meetings.len() {
+            let scoped: Vec<_> = meetings
+                .iter()
+                .filter(|m| plan.allowed.contains(&m.id))
+                .cloned()
+                .collect();
+            return text_hits(
+                session,
+                query,
+                limit,
+                &scoped,
+                transcript_hits_per_meeting,
+                require_all_words,
+            );
+        }
+    }
+    text_hits(
+        session,
+        query,
+        limit,
+        meetings,
+        transcript_hits_per_meeting,
+        require_all_words,
+    )
+}
+
+pub fn action_hits(
+    plan: &lokalbot_core::retrieval::MeetingRetrieval,
+    meetings: &[Meeting],
+    limit: usize,
+) -> Vec<SearchHit> {
+    let by_id: HashMap<_, _> = meetings.iter().map(|m| (m.id, m)).collect();
+    plan.actions
+        .iter()
+        .filter_map(|action| {
+            let m = by_id.get(&action.meeting_id)?;
+            Some(SearchHit {
+                meeting_id: short_id(m),
+                meeting_title: m.title.clone(),
+                match_kind: "outcome".into(),
+                snippet: action.snippet.clone(),
+                timestamp: None,
+                sample: m.is_sample().then_some(true),
+            })
+        })
+        .take(limit)
+        .collect()
+}
+
+pub fn text_hits(
+    session: &Session,
+    query: &str,
+    limit: usize,
+    meetings: &[Meeting],
+    transcript_hits_per_meeting: Option<usize>,
+    require_all_words: bool,
+) -> Vec<SearchHit> {
+    let trimmed = query.trim();
+    let quoted = trimmed.chars().count() > 2 && trimmed.starts_with('"') && trimmed.ends_with('"');
     let phrase = fold(if quoted {
         &trimmed[1..trimmed.len() - 1]
     } else {

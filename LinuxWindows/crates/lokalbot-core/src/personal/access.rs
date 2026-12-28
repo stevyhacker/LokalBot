@@ -39,6 +39,9 @@ impl ContextItem for SharedClaim {
     fn updated_at(&self) -> DateTime<Utc> {
         self.updated_at
     }
+    fn learned(&self) -> bool {
+        self.source.starts_with("learned_")
+    }
     fn always_use(&self) -> bool {
         self.always_use
     }

@@ -22,6 +22,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
+lokalbot-retrieval.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true

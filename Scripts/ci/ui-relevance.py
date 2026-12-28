@@ -34,7 +34,7 @@ UI_PATTERNS = [
     "LokalBot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
     "Scripts/ci/**", "Scripts/build/**",
     "LinuxWindows/Cargo.toml", "LinuxWindows/Cargo.lock", "LinuxWindows/rust-toolchain.toml",
-    "LinuxWindows/crates/lokalbot-sync/**", ".github/actions/lokalbot-sync/**",
+    "LinuxWindows/crates/lokalbot-sync/**", "LinuxWindows/crates/lokalbot-retrieval/**", ".github/actions/lokalbot-sync/**",
     *infer_crate_patterns(), ".github/actions/lokalbot-infer/**",
     "LinuxWindows/crates/lokalbot-tinyasr-ffi/**", ".github/actions/lokalbot-tinyasr/**",
     "LokalBotTests/Fixtures/stub-openai.ts",

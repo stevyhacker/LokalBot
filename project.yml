@@ -512,6 +512,8 @@ targets:
     dependencies:
       - package: ArgumentParser
         product: ArgumentParser
+      - package: LokalBotSync
+        product: LokalBotSync
       # search-files and search_files read the Files index with DigUp's search.
       - package: DigUp
         product: DigUpKit

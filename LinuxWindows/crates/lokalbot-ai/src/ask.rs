@@ -7,13 +7,13 @@ use chrono::{DateTime, Local, Utc};
 use regex::Regex;
 use uuid::Uuid;
 
-use lokalbot_core::embeddings::{RRF_K, rrf_fuse};
 use lokalbot_core::files::FileHit;
 use lokalbot_core::model::{ChatActivity, ChatMessage, ChatRole, Meeting, Transcript};
-use lokalbot_core::search::{DocKind, MatchMode, SearchQuery};
+use lokalbot_core::retrieval::MeetingRetrieval;
+use lokalbot_core::search::{DocKind, SearchQuery};
 use lokalbot_core::{Library, ids};
 
-use crate::embeddings::semantic_meeting_hits;
+use crate::embeddings::scoped_meeting_hits;
 use crate::think::{ChatRequest, TaskReasoning, ThinkClient};
 use crate::{prompts, sanitize};
 
@@ -382,23 +382,22 @@ fn gather(
             until: scope.until,
             limit: 30,
         };
-        let mut keyword = library.search(&query)?;
-        if keyword.is_empty() {
-            keyword = library.search_with_mode(&query, MatchMode::Any)?;
-        }
-        let semantic = match think.embedder() {
-            Some(embedder) => semantic_meeting_hits(&embedder, library, &query_text, 15)
-                .unwrap_or_else(|err| {
-                    log::warn!("meaning search unavailable for Ask: {err:#}");
-                    Vec::new()
-                }),
+        let plan = MeetingRetrieval::new(library, question, &meetings)?;
+        let allowed = plan.scoped_ids();
+        let keyword = plan.search(library, &query)?;
+        let semantic = match think
+            .embedder()
+            .filter(|_| scope.search_by_meaning && plan.actions.is_empty())
+        {
+            Some(embedder) => {
+                scoped_meeting_hits(&embedder, library, &query_text, 15, Some(&allowed))
+                    .unwrap_or_else(|err| {
+                        log::warn!("meaning search unavailable for Ask: {err:#}");
+                        Vec::new()
+                    })
+            }
             None => Vec::new(),
         };
-        let allowed: HashSet<Uuid> = meetings.iter().map(|m| m.id).collect();
-        let semantic: Vec<_> = semantic
-            .into_iter()
-            .filter(|h| allowed.contains(&h.meeting_id))
-            .collect();
         record(
             activity,
             on_event,
@@ -439,11 +438,7 @@ fn gather(
             }
         }
         let mut ranked: Vec<Uuid> = Vec::new();
-        for id in first.into_iter().chain(
-            rrf_fuse(&lexical, &meaning, RRF_K)
-                .into_iter()
-                .map(|(id, _)| id),
-        ) {
+        for id in first.into_iter().chain(plan.ranked(&lexical, &meaning)) {
             if !ranked.contains(&id) && allowed.contains(&id) {
                 ranked.push(id);
             }
@@ -463,6 +458,14 @@ fn gather(
                 number + 1,
                 meeting_marker(&meeting.id, None)
             )];
+            for action in plan
+                .actions
+                .iter()
+                .filter(|hit| hit.meeting_id == id)
+                .take(6)
+            {
+                block.push(sanitize::single_line(&action.snippet, 600));
+            }
             if let Some(summary) = library
                 .summary(meeting)?
                 .map(|s| summary_excerpt(&s))
@@ -910,6 +913,20 @@ pub(crate) fn sources_tombstoned(library: &Library, sources: &Sources) -> bool {
     library.any_meeting_tombstoned(&meeting_ids) || library.has_deleted_screenshots(&screen_ids)
 }
 
+pub(crate) fn dated_scope<'a>(
+    scope: &'a AskScope,
+    question: &str,
+) -> std::borrow::Cow<'a, AskScope> {
+    if scope.include_meetings && MeetingRetrieval::has_date_filter(question) {
+        let mut filtered = scope.clone();
+        filtered.work_memory.clear();
+        filtered.personal_context.clear();
+        std::borrow::Cow::Owned(filtered)
+    } else {
+        std::borrow::Cow::Borrowed(scope)
+    }
+}
+
 pub fn answer(
     think: &ThinkClient,
     library: &Library,
@@ -919,6 +936,8 @@ pub fn answer(
     cancel: &AtomicBool,
     on_event: &mut dyn FnMut(AskEvent),
 ) -> Result<ChatMessage> {
+    let scope = dated_scope(scope, question);
+    let scope = scope.as_ref();
     let mut activity = Vec::new();
     let mut sources = gather(
         think,
@@ -1063,6 +1082,12 @@ pub fn ask_library(think: &ThinkClient, library: &Library, question: &str) -> Re
     if meetings.is_empty() {
         return Ok("The meeting library is empty — record a meeting in LokalBot first.".into());
     }
+    let plan = MeetingRetrieval::new(library, question, &meetings)?;
+    let allowed = plan.scoped_ids();
+    let meetings: Vec<_> = meetings
+        .into_iter()
+        .filter(|m| allowed.contains(&m.id))
+        .collect();
     let day = |m: &Meeting| {
         m.started_at
             .with_timezone(&Local)
@@ -1088,7 +1113,9 @@ pub fn ask_library(think: &ThinkClient, library: &Library, question: &str) -> Re
     let mut titled: Vec<&Meeting> = meetings
         .iter()
         .filter(|m| {
-            m.title.trim().chars().count() >= 4 && lowered.contains(&m.title.trim().to_lowercase())
+            plan.actions.is_empty()
+                && m.title.trim().chars().count() >= 4
+                && lowered.contains(&m.title.trim().to_lowercase())
         })
         .collect();
     titled.sort_by(|a, b| {
@@ -1121,8 +1148,7 @@ pub fn ask_library(think: &ThinkClient, library: &Library, question: &str) -> Re
         .map(str::to_string)
         .collect();
     if !terms.is_empty() {
-        let hits =
-            library.search_with_mode(&SearchQuery::new(terms.join(" "), 50), MatchMode::Any)?;
+        let hits = plan.search(library, &SearchQuery::new(terms.join(" "), 50))?;
         let mut per_meeting: HashMap<Uuid, usize> = HashMap::new();
         let mut seen = HashSet::new();
         let (mut first, mut rest) = (Vec::new(), Vec::new());

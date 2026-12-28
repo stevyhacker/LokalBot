@@ -31,7 +31,8 @@ enum RecallSearch {
     }
 
     static func fusedMeetings(keyword: [SearchIndex.Hit], semantic: [SearchIndex.Hit],
-                              limit: Int = displayLimit) -> [MeetingRecallGroup] {
+                              limit: Int = displayLimit, dates: [UUID: Date] = [:],
+                              oldestFirst: Bool = false, projects: Set<UUID> = []) -> [MeetingRecallGroup] {
         guard limit > 0 else { return [] }
         let lexical = groups(keyword, limit: Int.max)
         let conceptual = groups(semantic, limit: Int.max)
@@ -46,9 +47,13 @@ enum RecallSearch {
         let matches = Dictionary(grouping: keyword + semantic, by: \.meetingID)
         let lexicalIDs = Set(lexical.map(\.id))
         let order = scores.keys.sorted {
+            if projects.contains($0) != projects.contains($1) { return projects.contains($0) }
             if scores[$0] != scores[$1] { return scores[$0, default: 0] > scores[$1, default: 0] }
             if lexicalIDs.contains($0) != lexicalIDs.contains($1) { return lexicalIDs.contains($0) }
             if firstRanks[$0] != firstRanks[$1] { return firstRanks[$0, default: .max] < firstRanks[$1, default: .max] }
+            if let left = dates[$0], let right = dates[$1], left != right {
+                return oldestFirst ? left < right : left > right
+            }
             return $0.uuidString < $1.uuidString
         }
         struct Passage: Hashable { let kind: String; let start: TimeInterval }

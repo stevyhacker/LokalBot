@@ -802,13 +802,13 @@ struct SQLiteScreenMemoryReader: ScreenMemoryReading {
     }
 }
 
-private enum SQLiteReadValue {
+enum SQLiteReadValue {
     case int64(Int64)
     case double(Double)
     case text(String)
 }
 
-private final class ReadOnlySQLiteConnection {
+final class ReadOnlySQLiteConnection {
     private let handle: OpaquePointer
 
     init(url: URL) throws {

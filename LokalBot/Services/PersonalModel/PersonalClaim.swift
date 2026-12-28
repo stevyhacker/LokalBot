@@ -68,6 +68,8 @@ struct PersonalClaim: Codable, Identifiable, Equatable, Sendable, PersonalContex
         self.lastUsedAt = lastUsedAt
     }
 
+    var learnedForRetrieval: Bool { authority == .learned }
+
     var isLearned: Bool {
         switch origin {
         case .learned, .typed, .workMemory: true

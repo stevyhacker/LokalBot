@@ -35,6 +35,11 @@ enum AskLibraryContext {
     }
 
     static func build(question: String, meetings: [Meeting], timeZone: TimeZone = .current) -> ContextBundle {
+        let plan = MeetingRetrieval(question, meetings: meetings,
+                                    databaseURL: SessionLookup.storageRootURL.appendingPathComponent("lokalbotv3.sqlite"),
+                                    timeZone: timeZone)
+        let allowed = plan.scopedIDs
+        let meetings = meetings.filter { allowed.contains($0.id) }
         let dayFormatter = DateFormatter()
         dayFormatter.locale = Locale(identifier: "en_US_POSIX")
         dayFormatter.timeZone = timeZone
@@ -49,7 +54,7 @@ enum AskLibraryContext {
         let lowered = question.lowercased()
         let titleMatches = meetings.compactMap { meeting -> (meeting: Meeting, title: String)? in
             let title = meeting.title.trimmingCharacters(in: .whitespaces)
-            guard title.count >= 4,
+            guard plan.actions.isEmpty, title.count >= 4,
                   lowered.contains(title.lowercased()) else { return nil }
             return (meeting, title)
         }
@@ -78,7 +83,7 @@ enum AskLibraryContext {
         }
 
         let terms = searchTerms(from: question)
-        let hits = terms.isEmpty ? [] : (try? LibrarySearch.hits(
+        let hits = !plan.actions.isEmpty ? plan.actionHits(in: meetings, limit: maxSnippets) : terms.isEmpty ? [] : (try? LibrarySearch.hits(
             query: terms.joined(separator: " "),
             limit: LibraryInputPolicy.maximumSearchHits,
             meetings: meetings,

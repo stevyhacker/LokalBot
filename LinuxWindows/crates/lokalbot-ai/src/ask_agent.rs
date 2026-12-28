@@ -20,9 +20,10 @@ use crate::ask::{
     AskEvent, AskScope, NO_ANSWER, NOT_FOUND, Sources, assistant, sources_invalidated,
     sources_tombstoned, time_zone_name, verified, verified_partial,
 };
-use crate::embeddings::semantic_meeting_hits;
+use crate::embeddings::scoped_meeting_hits;
 use crate::json::extract_json_object;
 use crate::think::{ChatRequest, EmbeddingClient, LocalPromptPrefix, ThinkClient};
+use lokalbot_core::retrieval::MeetingRetrieval;
 
 pub const MAX_STEPS: usize = 6;
 pub const MIN_TOOL_LOOP_CONTEXT: u32 = 16_384;
@@ -487,6 +488,7 @@ pub struct Tools<'a> {
     scope: AskScope,
     now: DateTime<Utc>,
     meetings: Vec<Meeting>,
+    action_question: Option<String>,
 }
 
 impl<'a> Tools<'a> {
@@ -511,6 +513,7 @@ impl<'a> Tools<'a> {
             scope,
             now,
             meetings,
+            action_question: None,
         })
     }
 
@@ -659,7 +662,12 @@ impl<'a> Tools<'a> {
             ));
         };
         let live = self.live_meetings();
-        let allowed: BTreeSet<Uuid> = live.iter().map(|m| m.id).collect();
+        let plan = MeetingRetrieval::new(
+            self.library,
+            self.action_question.as_deref().unwrap_or(query),
+            live.iter().copied(),
+        )?;
+        let allowed = plan.scoped_ids();
         let search = SearchQuery {
             text: query.to_string(),
             kinds: None,
@@ -669,9 +677,8 @@ impl<'a> Tools<'a> {
             until: self.scope.until,
             limit: 8,
         };
-        let keyword: Vec<_> = self
-            .library
-            .search(&search)?
+        let keyword: Vec<_> = plan
+            .search(self.library, &search)?
             .into_iter()
             .filter(|h| allowed.contains(&h.meeting_id))
             .take(8)
@@ -681,12 +688,14 @@ impl<'a> Tools<'a> {
             .map(|h| (h.meeting_id, h.start.unwrap_or(0.0) as i64))
             .collect();
         let semantic: Vec<_> = match &self.embedder {
-            Some(embedder) => semantic_meeting_hits(embedder, self.library, query, 15)
-                .unwrap_or_else(|err| {
-                    log::warn!("meaning search unavailable for Ask: {err:#}");
-                    Vec::new()
-                }),
-            None => Vec::new(),
+            Some(embedder) if plan.actions.is_empty() => {
+                scoped_meeting_hits(embedder, self.library, query, 15, Some(&allowed))
+                    .unwrap_or_else(|err| {
+                        log::warn!("meaning search unavailable for Ask: {err:#}");
+                        Vec::new()
+                    })
+            }
+            _ => Vec::new(),
         }
         .into_iter()
         .filter(|h| {
@@ -928,15 +937,23 @@ impl<'a> Tools<'a> {
             .iter()
             .filter_map(|m| self.library.outcome_projection(m).ok().flatten())
             .collect();
-        let threads: Vec<_> = lokalbot_core::actions::cluster_threads(
-            projections
+        let mut actions: Vec<_> = projections
+            .iter()
+            .flat_map(|p| p.action_references())
+            .collect();
+        if let Some(question) = &self.action_question {
+            let (owners, mine): (Vec<_>, Vec<_>) = actions
                 .iter()
-                .flat_map(|p| p.action_references())
-                .collect(),
-        )
-        .into_iter()
-        .filter(|t| keep(t.status()) == Some(true))
-        .collect();
+                .map(|r| (r.owner.clone().unwrap_or_default(), r.is_for_user))
+                .unzip();
+            let mut matches =
+                MeetingRetrieval::matching_owners(question, &owners, &mine).into_iter();
+            actions.retain(|_| matches.next() == Some(true));
+        }
+        let threads: Vec<_> = lokalbot_core::actions::cluster_threads(actions)
+            .into_iter()
+            .filter(|t| keep(t.status()) == Some(true))
+            .collect();
         let mut evidence = Sources::default();
         let mut sections = Vec::new();
         if !threads.is_empty() {
@@ -1721,8 +1738,29 @@ pub fn answer_with_tools(
     cancel: &AtomicBool,
     on_event: &mut dyn FnMut(AskEvent),
 ) -> Result<ChatMessage> {
+    let scope = crate::ask::dated_scope(scope, question);
+    let scope = scope.as_ref();
     let now = Utc::now();
-    let tools = Tools::new(library, think.embedder(), scope.clone(), now)?;
+    let mut tools = Tools::new(
+        library,
+        think.embedder().filter(|_| scope.search_by_meaning),
+        scope.clone(),
+        now,
+    )?;
+    if scope.include_meetings {
+        let plan = MeetingRetrieval::new(library, question, &tools.meetings)?;
+        let allowed = plan.scoped_ids();
+        tools.meetings.retain(|m| allowed.contains(&m.id));
+        if !plan.actions.is_empty() || MeetingRetrieval::has_date_filter(question) {
+            tools.scope.meeting_ids = tools.meetings.iter().map(|m| m.id).collect();
+        }
+        if !plan.actions.is_empty() {
+            tools.action_question = Some(question.to_owned());
+            tools
+                .meetings
+                .sort_by_key(|m| plan.actions.iter().position(|h| h.meeting_id == m.id));
+        }
+    }
     let specs = tools.specs();
     let names: BTreeSet<&str> = specs.iter().map(|s| s.name).collect();
     let system = format!(

@@ -1,4 +1,5 @@
 import Foundation
+import LokalBotSync
 
 enum MeetingChatFormat {
 
@@ -467,22 +468,32 @@ final class MeetingChatTools: ChatToolRunner {
         }
     }
 
+    func meetingPlan(_ question: String, ids: Set<UUID>?, day: String?) async -> MeetingRetrieval? {
+        let dateScope = day.flatMap(AskDateScope.init(storageKey:))
+        let live = meetingsProvider().filter { meeting in
+            (ids?.contains(meeting.id) ?? true) && (dateScope?.contains(meeting.startedAt) ?? (day == nil))
+        }
+        let url = activityStore.databaseURL
+        return await Task.detached(priority: .userInitiated) {
+            MeetingRetrieval(question, meetings: live, databaseURL: url)
+        }.value
+    }
+
     private func search(_ call: ChatToolCall) async -> ChatToolResult {
         guard let query = call.string("query") else {
             return ChatToolResult(text: "Provide a 'query' argument.", summary: "missing query")
         }
         let meetings = scopedMeetings(meetingsProvider(), call: call)
-        let hasDayScope = call.string("_lokalbot_day_scope") != nil
-        let allowedIDs: Set<UUID>? = hasDayScope || call.scope("_lokalbot_meeting_ids") != nil
-            ? Set(meetings.map(\.id)) : nil
-        var keyword = searchIndex.search(query, limit: 8, meetingIDs: allowedIDs)
-        if keyword.isEmpty {
-            keyword = searchIndex.search(
-                query, limit: 8, matchAll: false, dropStopWords: true,
-                meetingIDs: allowedIDs)
-        }
+        let url = activityStore.databaseURL
+        let plan = await Task.detached(priority: .userInitiated) {
+            MeetingRetrieval(query, meetings: meetings, databaseURL: url)
+        }.value
+        let allowedIDs = plan.scopedIDs
+        let keyword = plan.actions.isEmpty
+            ? searchIndex.meetingHits(query, limit: 8, meetingIDs: allowedIDs, plan: plan)
+            : searchIndex.actionHits(plan.actions, limit: 8)
         var semantic: [EmbeddingIndex.Hit] = []
-        if settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
+        if plan.actions.isEmpty, settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
             let seen = Set(keyword.map { "\($0.meetingID)-\(Int($0.start))" })
             semantic = await embeddingIndex.search(query, limit: 5, meetingIDs: allowedIDs)
                 .filter {
@@ -579,8 +590,18 @@ final class MeetingChatTools: ChatToolRunner {
                 scopeLabel = "last \(days) days"
             }
         }
-        let projections = scoped.compactMap { meeting in
+        var projections = scoped.compactMap { meeting in
             MeetingOutcomeProjection.load(for: meeting, storage: storage)
+        }
+        if let question = call.string("_lokalbot_action_question") {
+            let references = projections.flatMap(\.actionReferences)
+            let matches = matchingActionOwners(raw: question, owners: references.map { $0.owner ?? "" },
+                                                mine: references.map(\.isForUser))
+            let selected = Set(zip(references, matches).compactMap { $1 ? $0.id : nil })
+            for index in projections.indices {
+                let meetingID = projections[index].meeting.id
+                projections[index].outcomes.actionItems.removeAll { !selected.contains("\(meetingID.uuidString):\($0.id)") }
+            }
         }
         let threads = ActionThreadClusterer.cluster(
             projections.flatMap(\.actionReferences))

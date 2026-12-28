@@ -11,6 +11,15 @@ final class RecallRankingTests: XCTestCase {
         XCTAssertFalse(ranked.contains { $0.id == lexical.last?.meetingID })
     }
 
+    func testTiedMeetingRanksPreferRecentUnlessAskingForTheOriginal() {
+        let old = UUID(), new = UUID()
+        let dates = [old: Date(timeIntervalSince1970: 100), new: Date(timeIntervalSince1970: 200)]
+        let keyword = [hit(old, "Old"), hit(new, "New")]
+        let semantic = Array(keyword.reversed())
+        XCTAssertEqual(RecallSearch.fusedMeetings(keyword: keyword, semantic: semantic, dates: dates).first?.id, new)
+        XCTAssertEqual(RecallSearch.fusedMeetings(keyword: keyword, semantic: semantic, dates: dates, oldestFirst: true).first?.id, old)
+    }
+
     func testMeetingsListFilterFindsEveryMatchingMeeting() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("recall-filter-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

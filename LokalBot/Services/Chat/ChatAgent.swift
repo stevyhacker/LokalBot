@@ -70,6 +70,7 @@ enum ChatAgentEvent: Sendable {
 protocol ChatToolRunner: AnyObject {
     var specs: [ChatToolSpec] { get }
     func libraryOverview() -> String
+    func meetingPlan(_ question: String, ids: Set<UUID>?, day: String?) async -> MeetingRetrieval?
     func questionScope() -> String
     func run(_ call: ChatToolCall) async -> ChatToolResult
     func attachedScreenEvidence(ids: Set<Int64>, dayScopeKey: String?) -> ChatEvidence
@@ -77,6 +78,8 @@ protocol ChatToolRunner: AnyObject {
 }
 
 extension ChatToolRunner {
+    func meetingPlan(_ question: String, ids: Set<UUID>?, day: String?) async -> MeetingRetrieval? { nil }
+
     func questionScope() -> String { "" }
 
     func attachedScreenEvidence(ids: Set<Int64>, dayScopeKey: String?) -> ChatEvidence {

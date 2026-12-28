@@ -261,6 +261,18 @@ Where: `LokalBot/Services/Search/EmbeddingIndex.swift` (`EmbeddingIndex.remove`)
 
 ## Ranking
 
+### Commitment questions start with corrected actions
+
+A question such as “What did I promise for Atlas in Q1 2026?” often shares no words with an action such as “Send the draft.” The desktop search index records the corrected owner and participant names alongside the existing outcome rows. The first writable open schedules a one-time refresh through the normal stale-meeting queue. Reindexing replaces these records in the same transaction as the searchable text. Removing the meeting clears its records. Checking the identity, size and modification time of each source catches corrections even when the newest timestamp in the folder stays the same. The indexer checks the files again inside the write transaction to keep a slower worker from replacing newer results.
+
+Each query starts from the meetings available to that caller. Explicit calendar dates narrow that set in local time. The search checks tracked project names and aliases against the meeting text, removes excluded projects, then looks for the requested owners and participants. The first pass returns one action per matching meeting so a long list from a single call cannot fill the answer. The tools retain that scope when a model shortens the question. Keyword and optional meaning search remain available for ordinary questions and when structured evidence is missing. Tied meeting ranks favor recent evidence, or older evidence when the question asks for the original.
+
+Both phone and tablet apps use the same parser and action selection against the records already on the device. This requires no extra sync fields or access grants. The date and action phrases are English rules. Project and participant names come from the library.
+
+Personal Context ranking retains short uppercase terms such as AI. A newer revision can suppress a closely overlapping older claim of the same kind and authority for that prompt. Pinned claims remain eligible and the stored claims stay intact.
+
+The shared rules live in `LinuxWindows/crates/lokalbot-retrieval`. The desktop adapters are `LokalBot/CLISupport/MeetingRetrieval.swift` and `LinuxWindows/crates/lokalbot-core/src/retrieval.rs`. Offline lookup lives in `LinuxWindows/crates/lokalbot-sync/src/client/search.rs`.
+
 ### Keyword and meaning results are fused per meeting
 
 Fusion happens at the level of meetings, so a meeting with many keyword rows cannot bury a relevant one found by meaning alone. Keyword excerpts are kept, and one passage found both ways is listed once, deduplicated deterministically.

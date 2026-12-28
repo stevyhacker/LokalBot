@@ -35,6 +35,7 @@ pub mod personal;
 pub mod projects;
 pub mod remote_transcription;
 pub mod retention;
+pub mod retrieval;
 pub mod routines;
 pub mod screen;
 pub mod screen_search;

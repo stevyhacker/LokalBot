@@ -62,7 +62,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: Vendor/lokalbot-sync
-        key: swift-sync-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/.cargo/**', 'LinuxWindows/crates/lokalbot-sync/**', 'Scripts/build/build-sync-xcframework.sh') }}
+        key: swift-sync-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/.cargo/**', 'LinuxWindows/crates/lokalbot-sync/**', 'LinuxWindows/crates/lokalbot-retrieval/**', 'Scripts/build/build-sync-xcframework.sh') }}
 
     - name: Restore the generated Swift package
       if: inputs.cache-package == 'true' && runner.environment == 'self-hosted'
@@ -70,7 +70,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: Vendor/lokalbot-sync
-        key: swift-sync-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/.cargo/**', 'LinuxWindows/crates/lokalbot-sync/**', 'Scripts/build/build-sync-xcframework.sh') }}
+        key: swift-sync-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/.cargo/**', 'LinuxWindows/crates/lokalbot-sync/**', 'LinuxWindows/crates/lokalbot-retrieval/**', 'Scripts/build/build-sync-xcframework.sh') }}
 
     - name: Cache Rust build
       if: steps.package.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
@@ -81,7 +81,7 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/git/db
           LinuxWindows/target
-        key: lokalbot-sync-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-sync/**', 'Scripts/build/build-sync-xcframework.sh') }}
+        key: lokalbot-sync-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-sync/**', 'LinuxWindows/crates/lokalbot-retrieval/**', 'Scripts/build/build-sync-xcframework.sh') }}
         restore-keys: |
           lokalbot-sync-${{ runner.os }}-${{ runner.arch }}-
 
@@ -94,7 +94,7 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/git/db
           LinuxWindows/target
-        key: lokalbot-sync-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-sync/**', 'Scripts/build/build-sync-xcframework.sh') }}
+        key: lokalbot-sync-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-sync/**', 'LinuxWindows/crates/lokalbot-retrieval/**', 'Scripts/build/build-sync-xcframework.sh') }}
         restore-keys: |
           lokalbot-sync-${{ runner.os }}-${{ runner.arch }}-
 
