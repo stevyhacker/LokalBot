@@ -40,7 +40,9 @@ SHA-256 and the signature before unpacking, and refuses an archive whose
 `LokalBot-<version>-<platform>` folder does not match the feed's version.
 
 If the macOS release succeeded but a Linux/Windows job failed, fix the cause
-and use **Re-run failed jobs**: the publish job uploads with `--clobber`.
+and use **Re-run failed jobs**. The publish job can replace archives and feeds.
+It reuses an existing stable installer only when the SHA-256 matches. Changed
+bytes require a new version because Store customers install from that URL.
 
 ## Third-party licenses
 
@@ -141,6 +143,12 @@ expected namcap warnings are in
 
 - **Authenticode signing (SignPath Foundation):** `.github/workflows/windows-sign.yml` signs `lokalbot.exe`, `lokalbot-cli.exe`, `lokalbot-inferd.exe`, and `LokalBot-<version>-windows-x86_64-setup.exe` on stable tags once `SIGNPATH_ENABLED=true`. The binaries and installer require separate manual approvals. See [Windows code signing](windows-signing.md).
 - **Scoop bucket (`stevyhacker/scoop-bucket`):** mirrors `stevyhacker/homebrew-tap` with an hourly workflow (`sync-lokalbot.yml`) that verifies the latest stable release's `LokalBot-<version>-windows-x86_64.zip` SHA-256 and `windows-x86_64.json` feed before updating `bucket/lokalbot.json`. No secret in this repository is needed.
+
+## Microsoft Store
+
+After signing and publication, stable tags can submit that same x64 EXE for
+Store certification. See [Microsoft Store](microsoft-store.md) for the first
+listing, `MS_STORE_PUBLISH`, dry runs and recovery.
 
 ## winget
 
