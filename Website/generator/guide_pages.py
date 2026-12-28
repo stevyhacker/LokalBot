@@ -10,6 +10,9 @@ Website/generator/assistant_roundup.py.
 from assistant_roundup import ROUNDUP
 from meeting_notes_roundup import MEETING_NOTES_ROUNDUP
 
+HERMES_PIN = "c744f5cb259cd3660eaf309e5834ff4826998711"
+HERMES_INSTALL = f"hermes plugins install stevyhacker/LokalBot/Distribution/hermes-plugin --ref {HERMES_PIN}"
+
 GUIDES_INDEX = {
     "title": "LokalBot Guides: Private AI Meeting Notes on Your Computer",
     "description": "Practical guides to local AI meeting notes, offline transcription, bot-free recording, open-source privacy, model choice, requirements, and comparisons.",
@@ -641,6 +644,47 @@ GUIDES = [
         "related": ["best-local-ai-meeting-notes", "local-ai-meeting-notes-linux", "local-ai-meeting-notes-windows"],
     },
     {
+        "slug": "hermes",
+        "published": "2026-12-28",
+        "updated": "2026-12-28",
+        "updated_label": "December 28, 2026",
+        "title": "Search local meeting notes with Hermes Agent and LokalBot",
+        "description": "Find the moment a decision changed, check a meeting summary and look up your open commitments in Hermes Agent with the read-only LokalBot plugin.",
+        "eyebrow": "Hermes Agent",
+        "h1": "Ask Hermes what changed in a meeting",
+        "lead": "A team agreed to replace an API field, then reversed the decision a minute later. Which version should you ship? Try the example in Hermes, then check your own meeting notes with LokalBot.",
+        "read_time": "3 min read",
+        "body": f"""
+        <h2>Did we agree to replace ETA?</h2>
+        <p>In the synthetic Orders API meeting, Maya proposes replacing ETA at <strong>00:56</strong>. At <strong>01:59</strong> she changes the plan. Daniel confirms it at <strong>02:15</strong>. Keep ETA in v2 and omit the new delivery window when it is unknown.</p>
+        <p>Run <code>/lokalbot demo</code> after installing the plugin to see this example without granting access. Already have LokalBot? <a href="#connect">Connect your library</a> after installing the plugin.</p>
+
+        <h2>Install the plugin in Hermes</h2>
+        <p>Run this command in a terminal on the computer that holds your meetings. Use Hermes Agent 1.1.0 or later. This installs directly from <a href="https://github.com/stevyhacker/LokalBot/tree/{HERMES_PIN}/Distribution/hermes-plugin">the pinned GitHub source</a> without Marketplace review.</p>
+        <pre class="code" aria-label="Install the Hermes plugin">{HERMES_INSTALL}</pre>
+        <div class="tool-links"><button class="btn btn--ghost btn--sm" type="button" data-copy-text="{HERMES_INSTALL}"><i class="ph ph-copy" aria-hidden="true"></i>Copy install command</button><span role="status" aria-live="polite" data-copy-status></span></div>
+        <p>Enable it when prompted or run <code>hermes plugins enable lokalbot</code>. Start a new private chat and enter <code>/lokalbot demo</code>.</p>
+
+        <h2 id="connect">Connect your library</h2>
+        <div class="tool-links"><a class="btn btn--ghost" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac">Download LokalBot</a></div>
+        <ol>
+          <li>Run <code>/lokalbot setup</code> in Hermes. If the helper is missing, use <strong>Settings → AI agents → Agent CLI</strong> in LokalBot. Windows and Linux are in alpha.</li>
+          <li>In <strong>Settings → AI agents</strong> on Mac, enable <strong>Allow external agents to read your LokalBot data</strong> and select <strong>Meetings</strong>. On Windows and Linux, enable <strong>Allow external agents to read your meeting library</strong>.</li>
+          <li>For an empty library, choose <strong>Try a sample meeting</strong> in Meetings. Wait for model downloads and transcription. Ask in the sample’s language.</li>
+        </ol>
+        <p><strong>Before granting access</strong>, remember that other external agents can also read the meeting library. Searches may match other calls. Hermes can store excerpts and send them to your selected model provider.</p>
+        <h2>Check a live answer</h2>
+        <p>Ask “Use LokalBot to check the Orders API meeting. Did we agree to replace ETA? Cite where the decision changed.” Look for a meeting search and check the cited time against the recording. The sample also leaves a question open. Did anyone agree to backfill older orders?</p>
+        <p>Choose <strong>Remove sample</strong> when finished. With your own meetings, try “What did I agree to do in the last seven days? Cite the meetings.” The sample stays out of your personal action list.</p>
+        """,
+        "faq": [
+            ("Does the demo read my data?", "No. The preview uses a fixed synthetic example. Live answers use the local CLI to search meetings, read a summary or find your active commitments."),
+            ("Can I use a remote Hermes server?", "The plugin requires a private interactive session on the same computer as your library. It declines messaging, shared and unattended sessions."),
+            ("How do I disconnect?", "Run hermes plugins disable lokalbot and hermes plugins remove lokalbot. Separately turn off meeting access in LokalBot if other agents no longer need it. Earlier results can remain in Hermes."),
+        ],
+        "related": ["claude-code-codex-plugins", "claude-code-codex-meeting-notes", "system-requirements"],
+    },
+    {
         "slug": "claude-code-codex-meeting-notes",
         "kind": "question",
         "published": "2026-10-14",
@@ -708,7 +752,7 @@ GUIDES = [
             ("Does the agent receive raw meeting audio or screenshots?", "No. The MCP server returns text only: meeting metadata, summaries, transcripts, action items, names, cited answers, and (if explicitly enabled) extracted screen text. It never returns audio files or screenshot pixels."),
             ("Can the MCP server edit or delete my meetings?", "No. The read-only MCP server cannot edit or delete meetings. Changing settings or reprocessing a meeting via CLI requires a separate opt-in toggle."),
         ],
-        "related": ["claude-code-codex-plugins", "best-local-ai-meeting-notes", "open-source-ai-meeting-notes"],
+        "related": ["hermes", "claude-code-codex-plugins", "open-source-ai-meeting-notes"],
     },
     {
         "slug": "claude-code-codex-plugins",
@@ -773,7 +817,7 @@ GUIDES = [
             ("Do the plugins cost anything?", "No. The plugins and LokalBot are free and open source under GPLv3, and there's no account."),
             ("Can other agents use LokalBot?", "Yes. Install for your coding agent… installs the lokalbot-cli skill for agents that read skills, and any MCP client that can start a local command, such as Cursor, can run lokalbot-cli mcp."),
         ],
-        "related": ["claude-code-codex-meeting-notes", "local-ai-meeting-notes-mac", "system-requirements"],
+        "related": ["hermes", "claude-code-codex-meeting-notes", "system-requirements"],
     },
     {
         "slug": "ai-notetaker-bots-blocked-at-work",
