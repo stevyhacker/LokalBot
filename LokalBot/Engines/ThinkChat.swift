@@ -11,16 +11,27 @@ enum ThinkChat {
                                     usage: .init(), finishReason: "stop")
     }
 
+    @TaskLocal static var sessionPrefixID: UUID?
+
     static func toolCall(from engine: TextEngine, messages: [[String: Any]], tools: [[String: Any]],
-                         options: TextGenerationOptions) async throws -> MuseChatClient.Reply {
+                         schemaTools: [[String: Any]]? = nil,
+                         options: TextGenerationOptions,
+                         prefixID: UUID? = nil) async throws -> MuseChatClient.Reply {
         let request = request(messages: messages, tools: tools)
-        let names = Set(functions(tools).map(\.name))
-        let schema = toolCallSchema(tools)
+        let activeTools = schemaTools ?? tools
+        let names = Set(functions(activeTools).map(\.name))
+        let schema = toolCallSchema(activeTools)
         let id = "call_\(messages.filter { $0["role"] as? String == "assistant" }.count)"
+        var callOptions = options
+        if callOptions.localPrefix == nil,
+           let resolvedPrefixID = prefixID ?? sessionPrefixID,
+           !request.context.isEmpty {
+            callOptions.localPrefix = LocalPromptPrefix(id: resolvedPrefixID, blocks: request.context)
+        }
         var output = ""
         for prompt in [request.prompt, request.prompt + "\n\n" + retry] {
             output = try await engine.generate(system: request.system, prompt: prompt, context: request.context,
-                                               schema: schema, options: options)
+                                               schema: schema, options: callOptions)
             try Task.checkCancellation()
             if let call = toolCall(in: output, names: names, id: id) {
                 return MuseChatClient.Reply(content: "", toolCalls: [call], usage: .init(), finishReason: "tool_calls")

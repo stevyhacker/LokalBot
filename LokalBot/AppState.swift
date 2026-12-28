@@ -316,6 +316,9 @@ final class AppState: ObservableObject {
                     agentSessions.remoteApprovalsDidChange()
                     shadow.remoteApprovalsDidChange()
                 }
+                if settings.openRouterDataPolicy != oldValue.openRouterDataPolicy {
+                    agentSessions.openRouterDataPolicyDidChange()
+                }
             }
         }
     }
@@ -334,6 +337,7 @@ final class AppState: ObservableObject {
             || old.cotypingAppOverrides != new.cotypingAppOverrides
             || old.cotypingUseVisibleContext != new.cotypingUseVisibleContext
             || old.cotypingUseWindowText != new.cotypingUseWindowText
+            || old.cotypingUseLocalLearning != new.cotypingUseLocalLearning
             || old.excludedApps != new.excludedApps
             || old.excludedScreenDomains != new.excludedScreenDomains
             || old.cotypingUseMeetingMemory != new.cotypingUseMeetingMemory

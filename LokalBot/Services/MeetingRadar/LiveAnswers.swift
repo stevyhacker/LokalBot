@@ -168,6 +168,7 @@ enum LiveAnswerSession {
                                                context: context, places: places)],
         ]
         var nextReference = 1
+        let prefixID = UUID()
 
         for turn in 0..<maximumTurns {
             try Task.checkCancellation()
@@ -178,7 +179,9 @@ enum LiveAnswerSession {
             if turn == maximumTurns - 1 {
                 messages.append(["role": "user", "content": "Answer now with what you have read, or call no_answer."])
             }
-            let reply = try await call(messages, tools, model)
+            let reply = try await ThinkChat.$sessionPrefixID.withValue(prefixID) {
+                try await call(messages, tools, model)
+            }
             outcome.usage = outcome.usage + reply.usage
             outcome.turns += 1
             messages.append(MuseChatClient.assistantMessage(for: reply))

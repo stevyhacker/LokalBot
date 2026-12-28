@@ -1720,6 +1720,12 @@ pub fn answer_with_tools(
         crate::ask::ambient_block(scope)
     );
     let clock = current_time_line(now);
+    let personal_context = scope.personal_context.trim();
+    let turn_header = if personal_context.is_empty() {
+        clock.clone()
+    } else {
+        format!("{clock}\n\n{personal_context}")
+    };
     let mut transcript = replayed_history(history, HISTORY_MESSAGES, HISTORY_CHARACTERS);
     transcript.push(match &scope.attached_context {
         Some(context) => format!("User: {context}\n\nQuestion: {}", question.trim()),
@@ -1730,13 +1736,7 @@ pub fn answer_with_tools(
 
     let prefix_id = Uuid::new_v4();
     let turn_request = |transcript: &[String], instruction: &str| {
-        let prefix = transcript.join("\n\n");
-        let mut request = ChatRequest::new(
-            system.clone(),
-            format!("{prefix}\n\n{clock}\n\n{instruction}"),
-        );
-        request.local_prefix = Some(LocalPromptPrefix::new(prefix_id, &[], &prefix));
-        request
+        build_turn_request(&system, transcript, &turn_header, instruction, prefix_id)
     };
 
     let turn = |instruction: &str,
@@ -1840,6 +1840,20 @@ pub fn answer_with_tools(
         verified(&final_text(&output), &evidence),
         activity,
     ))
+}
+
+fn build_turn_request(
+    system: &str,
+    transcript: &[String],
+    turn_header: &str,
+    instruction: &str,
+    prefix_id: Uuid,
+) -> ChatRequest {
+    let prefix = transcript.join("\n\n");
+    let mut request = ChatRequest::new(system, format!("{turn_header}\n\n{instruction}"))
+        .context(transcript.to_vec());
+    request.local_prefix = Some(LocalPromptPrefix::new(prefix_id, &[], &prefix));
+    request
 }
 
 #[cfg(test)]
@@ -2675,5 +2689,83 @@ mod tests {
         let none = system_prompt(&[], "", "");
         assert!(none.contains("No tools are available"));
         assert!(!none.contains("Available tools:"));
+    }
+
+    #[test]
+    fn turn_request_places_transcript_in_context_and_keeps_system_static_across_personal_context() {
+        let prefix_id = Uuid::new_v4();
+        let transcript = vec![
+            "User: What did we decide?".to_string(),
+            r#"Assistant: {"tool": "search_meetings", "arguments": {"query": "decision"}}"#
+                .to_string(),
+            "Observation: Use Redis.".to_string(),
+        ];
+        let request = build_turn_request(
+            "system",
+            &transcript,
+            "Current local time: now.\n\nAbout the user: prefers Redis.",
+            "Continue.",
+            prefix_id,
+        );
+        assert_eq!(request.context, transcript);
+        assert_eq!(
+            request.user,
+            "Current local time: now.\n\nAbout the user: prefers Redis.\n\nContinue."
+        );
+        assert_eq!(
+            request.local_prefix,
+            Some(LocalPromptPrefix::new(
+                prefix_id,
+                &[],
+                &transcript.join("\n\n")
+            ))
+        );
+
+        let Some((_dir, library)) = crate::test_support::fixture_library() else {
+            return;
+        };
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::<(String, String)>::new()));
+        let captured = seen.clone();
+        let server = StubServer::start(move |request| {
+            if request.path.ends_with("/props") {
+                return props(32_768);
+            }
+            let body = request.json();
+            captured.lock().push((
+                body["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                user_prompt(&body),
+            ));
+            reply(&body, "FINAL_ANSWER: Done.")
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+        for personal in [
+            "About the user: prefers Redis.",
+            "About the user: leads billing.",
+        ] {
+            let scope = AskScope {
+                personal_context: personal.into(),
+                ..AskScope::default()
+            };
+            let _ = answer_with_tools(
+                &think,
+                &library,
+                "What did we decide?",
+                &[],
+                &scope,
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+            .unwrap();
+        }
+        let recorded = seen.lock();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].0, recorded[1].0);
+        assert!(!recorded[0].0.contains("prefers Redis"));
+        assert!(!recorded[1].0.contains("leads billing"));
+        assert!(recorded[0].1.contains("prefers Redis"));
+        assert!(recorded[1].1.contains("leads billing"));
     }
 }

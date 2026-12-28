@@ -35,6 +35,7 @@ const LOOPBACK_VARIABLE: &str = "LOKALBOT_COMPANION_LOOPBACK";
 
 pub(super) enum HostMessage {
     Apply(Sharing),
+    ApplyQueued { sharing: Sharing, generation: u64 },
     Command(CompanionCommand),
     EvidenceChanged(Vec<NaiveDate>),
     LibraryChanged,
@@ -161,11 +162,112 @@ impl RecordSink for SyncServer {
     }
 }
 
+#[derive(Default)]
+struct ControlState {
+    current: Option<Sharing>,
+    generation: u64,
+}
+
+pub(super) struct ActiveAskControl {
+    responder: Arc<AskResponder>,
+    server: RwLock<Option<Arc<SyncServer>>>,
+    state: Mutex<ControlState>,
+}
+
+impl ActiveAskControl {
+    pub(super) fn new(responder: Arc<AskResponder>) -> Self {
+        Self {
+            responder,
+            server: RwLock::new(None),
+            state: Mutex::new(ControlState::default()),
+        }
+    }
+
+    pub(super) fn apply_now(&self, new: Sharing) -> u64 {
+        let mut state = self.state.lock();
+        state.generation += 1;
+        let generation = state.generation;
+        self.update_policy_locked(&mut state, new);
+        generation
+    }
+
+    fn update_policy(&self, new: Sharing) {
+        let mut state = self.state.lock();
+        self.update_policy_locked(&mut state, new);
+    }
+
+    pub(super) fn update_policy_if_generation(
+        &self,
+        new: Sharing,
+        expected_generation: Option<u64>,
+    ) -> bool {
+        let mut state = self.state.lock();
+        if let Some(expected) = expected_generation
+            && state.generation != expected
+        {
+            return false;
+        }
+        self.update_policy_locked(&mut state, new);
+        true
+    }
+
+    fn update_policy_locked(&self, state: &mut ControlState, new: Sharing) {
+        let narrowed = state
+            .current
+            .is_some_and(|old| should_cancel_active_questions(old, new) || old.port != new.port);
+        if narrowed {
+            self.cancel_and_clear_answers();
+        }
+        state.current = new.enabled.then_some(new);
+    }
+
+    fn cancel_and_clear_answers(&self) {
+        self.responder.cancel_all();
+        if let Some(server) = self.server.read().as_ref() {
+            server.clear_answers();
+        }
+    }
+
+    pub(super) fn clear_now(&self) {
+        let mut state = self.state.lock();
+        self.cancel_and_clear_answers();
+        state.current = None;
+    }
+
+    fn set_running(
+        &self,
+        server: Arc<SyncServer>,
+        sharing: Sharing,
+        expected_generation: Option<u64>,
+    ) {
+        *self.server.write() = Some(server);
+        let mut state = self.state.lock();
+        if expected_generation.is_none_or(|expected| state.generation == expected) {
+            state.current = Some(sharing);
+        }
+    }
+
+    fn clear_running(&self) {
+        self.clear_now();
+        *self.server.write() = None;
+    }
+
+    fn is_current_generation(&self, expected: u64) -> bool {
+        self.state.lock().generation == expected
+    }
+
+    #[cfg(test)]
+    pub(super) fn current_policy(&self) -> Option<Sharing> {
+        self.state.lock().current
+    }
+}
+
 struct Bridge {
     library: Library,
     environment: Arc<dyn Environment>,
     host: Sender<HostMessage>,
-    responder: AskResponder,
+    responder: Arc<AskResponder>,
+    control: Arc<ActiveAskControl>,
     publisher: RwLock<Option<Arc<Publisher>>>,
     approval: Mutex<Option<(u64, Sender<bool>)>>,
     next_approval: AtomicU64,
@@ -241,17 +343,33 @@ impl ServerDelegate for Delegate {
         outcome.result
     }
 
+    fn accepts_questions(&self) -> bool {
+        self.bridge.upgrade().is_some_and(|bridge| {
+            if bridge.publisher.read().is_none() {
+                return false;
+            }
+            let sharing = Sharing::new(&bridge.environment.settings());
+            bridge.control.update_policy(sharing);
+            sharing.enabled && sharing.answers_questions
+        })
+    }
+
     fn ask(&self, request_json: String, sink: Arc<AskSink>) {
         let Some(bridge) = self.bridge.upgrade() else {
             sink.failed("Sharing with phones and tablets is turned off on your computer.".into());
             return;
         };
-        if bridge.publisher.read().is_none() {
-            sink.failed("Sharing with phones and tablets is turned off on your computer.".into());
-            return;
-        }
-        let sharing = Sharing::new(&bridge.environment.settings());
-        bridge.responder.answer(&request_json, sharing, sink);
+        let bridge_ref = Arc::clone(&bridge);
+        bridge.responder.answer_with_sharing(
+            &request_json,
+            move || {
+                if bridge_ref.publisher.read().is_none() {
+                    return None;
+                }
+                Some(Sharing::new(&bridge_ref.environment.settings()))
+            },
+            sink,
+        );
     }
 
     fn devices_changed(&self) {
@@ -338,11 +456,14 @@ impl Host {
         emit: Box<dyn Fn(CompanionSnapshot) + Send>,
     ) -> Self {
         let advertiser = environment.advertiser();
+        let responder = Arc::new(AskResponder::new(library.clone(), engine));
+        let control = Arc::new(ActiveAskControl::new(responder.clone()));
         let bridge = Arc::new(Bridge {
             library: library.clone(),
             environment: environment.clone(),
             host: sender,
-            responder: AskResponder::new(library.clone(), engine),
+            responder,
+            control,
             publisher: RwLock::new(None),
             approval: Mutex::new(None),
             next_approval: AtomicU64::new(1),
@@ -363,6 +484,10 @@ impl Host {
         }
     }
 
+    pub(super) fn control(&self) -> Arc<ActiveAskControl> {
+        self.bridge.control.clone()
+    }
+
     pub fn run(mut self, messages: Receiver<HostMessage>) {
         loop {
             match messages.recv_timeout(TICK) {
@@ -376,7 +501,11 @@ impl Host {
 
     fn handle(&mut self, message: HostMessage) {
         match message {
-            HostMessage::Apply(sharing) => self.apply(sharing),
+            HostMessage::Apply(sharing) => self.apply_with_generation(sharing, None),
+            HostMessage::ApplyQueued {
+                sharing,
+                generation,
+            } => self.apply_with_generation(sharing, Some(generation)),
             HostMessage::Command(command) => self.command(command),
             HostMessage::EvidenceChanged(days) => {
                 if let Some(running) = &self.running {
@@ -404,19 +533,41 @@ impl Host {
         }
     }
 
+    #[cfg(test)]
     pub fn apply(&mut self, sharing: Sharing) {
+        self.apply_with_generation(sharing, None);
+    }
+
+    fn apply_with_generation(&mut self, sharing: Sharing, expected_generation: Option<u64>) {
+        if expected_generation.is_some_and(|g| !self.bridge.control.is_current_generation(g)) {
+            return;
+        }
         if !sharing.enabled {
+            if !self
+                .bridge
+                .control
+                .update_policy_if_generation(sharing, expected_generation)
+            {
+                return;
+            }
             self.stop();
             let _ = std::fs::remove_dir_all(self.uploads_dir());
             return;
         }
         let Some(running) = &mut self.running else {
-            self.start(sharing);
+            self.start(sharing, expected_generation);
             return;
         };
         if running.sharing.port != sharing.port {
             self.stop();
-            self.start(sharing);
+            self.start(sharing, expected_generation);
+            return;
+        }
+        if !self
+            .bridge
+            .control
+            .update_policy_if_generation(sharing, expected_generation)
+        {
             return;
         }
         running.publisher.update(Context {
@@ -431,12 +582,13 @@ impl Host {
     pub fn stop(&mut self) {
         self.advertiser.stop();
         self.announced = None;
-        self.bridge.responder.cancel_all();
+        self.bridge.control.clear_running();
         self.bridge.refuse_approval();
         *self.bridge.publisher.write() = None;
         let was_running = self.running.take();
         let was_off = was_running.is_none() && self.snapshot.status == CompanionStatus::Off;
         if let Some(running) = was_running {
+            running.server.clear_answers();
             running.publisher.stop();
             running.server.stop();
         }
@@ -446,7 +598,7 @@ impl Host {
         }
     }
 
-    fn start(&mut self, sharing: Sharing) {
+    fn start(&mut self, sharing: Sharing, expected_generation: Option<u64>) {
         self.snapshot.status = CompanionStatus::Starting;
         self.snapshot.action_error = None;
         self.publish_snapshot();
@@ -458,6 +610,12 @@ impl Host {
                 running.publisher.reconcile_all();
                 self.reconciled_day = Some(today());
                 self.last_refresh = Utc::now();
+                let env_sharing = Sharing::new(&self.environment.settings());
+                self.bridge.control.set_running(
+                    running.server.clone(),
+                    env_sharing,
+                    expected_generation,
+                );
                 *self.bridge.publisher.write() = Some(running.publisher.clone());
                 self.running = Some(running);
                 self.update_announcement();
@@ -677,6 +835,32 @@ impl Host {
             (self.emit)(self.snapshot.clone());
         }
     }
+}
+
+pub(crate) fn should_cancel_active_questions(old: Sharing, new: Sharing) -> bool {
+    if !new.enabled {
+        return true;
+    }
+    if old.answers_questions && !new.answers_questions {
+        return true;
+    }
+    let old_classes = old.data_classes.effective();
+    let new_classes = new.data_classes.effective();
+    let class_removed = (old_classes.meetings && !new_classes.meetings)
+        || (old_classes.transcripts && !new_classes.transcripts)
+        || (old_classes.digests && !new_classes.digests)
+        || (old_classes.timeline && !new_classes.timeline)
+        || (old_classes.window_titles && !new_classes.window_titles)
+        || (old_classes.people && !new_classes.people)
+        || (old_classes.projects && !new_classes.projects);
+    if class_removed {
+        return true;
+    }
+    let rank = |window: super::sharing::HistoryWindow| match window {
+        super::sharing::HistoryWindow::All => u32::MAX,
+        other => other.days(),
+    };
+    rank(new.history) < rank(old.history)
 }
 
 fn routable(addresses: &[String]) -> Vec<String> {

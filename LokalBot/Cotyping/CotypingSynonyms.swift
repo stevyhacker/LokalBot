@@ -46,7 +46,8 @@ enum CotypingSynonyms {
         limit: Int = defaultLimit
     ) -> [String] {
         let normalizedOriginal = original.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let scrubbed = CotypingControlTokens.sanitize(raw.replacingOccurrences(of: "\r", with: ""))
+        let scrubbed = stripThinkingBlocks(
+            CotypingControlTokens.sanitize(raw.replacingOccurrences(of: "\r", with: "")))
         var results: [String] = []
         var seen = Set<String>([normalizedOriginal])
         for rawLine in scrubbed.split(whereSeparator: \.isNewline) {
@@ -78,6 +79,18 @@ enum CotypingSynonyms {
             return candidate.prefix(1).lowercased() + candidate.dropFirst()
         }
         return candidate
+    }
+
+    private static func stripThinkingBlocks(_ text: String) -> String {
+        guard text.contains("<think>") else { return text }
+        var result = text
+        while let complete = result.range(of: #"<think>[\s\S]*?</think>"#, options: .regularExpression) {
+            result.removeSubrange(complete)
+        }
+        if let dangling = result.range(of: #"<think>[\s\S]*"#, options: .regularExpression) {
+            result.removeSubrange(dangling)
+        }
+        return result
     }
 
     private static func cleanCandidateLine(_ line: String) -> String? {

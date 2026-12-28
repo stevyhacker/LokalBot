@@ -1366,7 +1366,7 @@ enum UpcomingMeetingBriefGenerator {
             context: [evidence.promptContext],
             schema: schema,
             options: TextGenerationOptions(
-                maxTokens: 420,
+                maxTokens: 420 + engine.minimumStructuredOutputTokens,
                 temperature: 0.2))
         guard let json = ChatPrompt.extractJSONObject(strippingReasoning(output)),
               let data = json.data(using: .utf8),

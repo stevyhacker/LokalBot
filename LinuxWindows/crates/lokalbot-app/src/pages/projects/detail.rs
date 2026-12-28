@@ -109,7 +109,7 @@ impl ProjectsPage {
                 main.push(meetings);
             }
         } else {
-            let shown = model::list_projects(&self.projects, None);
+            let shown = model::list_projects(&self.snapshot.projects, None);
             let home = model::suggestion_home(project, &shown);
             main.push(self.suggestion_card(project, home.as_ref(), now, cx));
             if let Some(work) = self.recent_work(project, now, cx) {

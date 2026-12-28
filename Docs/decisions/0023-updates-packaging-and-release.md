@@ -247,9 +247,9 @@ UI products are built with the release toolchain on macOS 26 and run on the olde
 
 Where: `Scripts/ci/test-products.py` (`CROSS_TOOLCHAIN_KEYS`).
 
-### The UI suite runs as two shards, with Reduce Motion last
+### Reduce Motion runs last on the critical runner
 
-The complete suite runs on two macOS runners after the build, about 30 and 35 minutes each (2026-11-18 timings): every runner is another job GitHub can fail to place when hosted macOS capacity is short, and a failed-jobs-only rerun repeats one group, not the suite. Each phase still writes its own report for `verify()` to check. Reduce Motion runs last so its preference can't reach another phase even if restoring it fails.
+The [four-runner plan](0024-testing.md#balance-whole-ui-jobs-by-measured-test-duration) keeps a separate report per phase and a separate artifact per runner. Failed jobs can reuse passing results from the same run. Reduce Motion runs last on its runner so a failed preference reset cannot affect another phase.
 
 Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
@@ -259,11 +259,23 @@ Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
 Where: `Scripts/ci/compiler-cache.py` (`prepare`, `clean_products`).
 
+### Validation jobs cache each native Swift dependency separately
+
+The Rust sync and inference packages share a Cargo target directory. Restoring it once per package copied many of the same files twice and still required Cargo work. Build, UI Tests and Companion iOS can instead restore the generated package for the selected Xcode build, architecture, toolchain, workspace, crate and build script. They remove the copy from the broader vendor cache before lookup so a hit cannot mix two packages. On a miss they restore Cargo's build cache. In either case the package builder checks its source stamp and required files before XcodeGen runs.
+
+Build, UI Tests, Mac Release and the landing demo host share only `Vendor/llama-cpp` and `Vendor/sherpa-onnx`. Saving the whole directory after a validation job would copy the generated packages into a cache that release builds can read without checking which Xcode built them. On a runtime cache miss, only Build and UI Tests may read the previous whole-directory cache to avoid rebuilding llama.cpp. Both discard any generated packages before their separate lookups. No job writes the previous cache.
+
+Mac Release, the demo host and App Store leave package reuse disabled. App builds, test bundles and results stay outside these caches.
+
 ### A website push never cancels a release candidate's gate runs
 
 A new run cancels the same group's running one, so a website push must either start no run or land in a group of its own.
 
 Where: `Scripts/tests/test_ci_pipeline.py` (`test_a_website_push_starts_nothing_that_cancels_a_candidates_gates`).
+
+### Mac validation downloads products outside the checkout
+
+Unit, UI and nightly jobs can download the current run's products while Git checks out the source. They use the runner's temporary directory so checkout cleanup cannot remove a partial download. Each job waits for both operations and selects Xcode before validating the manifest and unpacking. The build jobs restore Swift packages to their own directory during native setup, using the checked-in dependency pins. Compiler cache and evidence uploads can finish alongside product packaging because they read different directories.
 
 ### Workflows learn whether a secret is set through env, not from an `if:`
 
@@ -315,7 +327,7 @@ Where: `Scripts/ci/mac-vm/guest/pf.conf`, `Scripts/ci/mac-vm/guest/provision.sh`
 
 ### Self-hosted Macs read GitHub's caches but never write them
 
-`release.yml` restores the same `vendor-` and `lokalbot-sync-`/`lokalbot-infer-` caches as Build, and their keys don't name the machine that built them. Anything saved from a self-hosted Mac could end up in a release, so those steps use `actions/cache/restore` there and `actions/cache` only when `runner.environment` is `github-hosted`.
+`release.yml` restores the same `runtimes-`, `packages-` and `lokalbot-sync-`/`lokalbot-infer-` caches as Build, and their keys don't name the machine that built them. Anything saved from a self-hosted Mac could end up in a release, so those steps use `actions/cache/restore` there and `actions/cache` only when `runner.environment` is `github-hosted`. The generated Swift packages and the compiler cache, which only validation jobs restore, follow the same rule.
 
 Where: `.github/workflows/build.yml`, `.github/actions/lokalbot-sync/action.yml`, `.github/actions/lokalbot-infer/action.yml`.
 

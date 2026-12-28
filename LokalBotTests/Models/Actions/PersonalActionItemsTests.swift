@@ -19,11 +19,11 @@ final class PersonalActionItemsTests: XCTestCase {
         var displayName: String { "Personal actions fixture" }
         func tokenCount(_ text: String) async throws -> Int? { max(1, text.utf8.count / 4) }
         func generate(system: String, prompt: String, context: [String]) async throws -> String {
-            try await script.next(prompt)
+            try await script.next((context + [prompt]).joined(separator: "\n\n"))
         }
         func generate(system: String, prompt: String, context: [String],
                       schema: [String: Any], options: TextGenerationOptions) async throws -> String {
-            try await script.next(prompt)
+            try await script.next((context + [prompt]).joined(separator: "\n\n"))
         }
     }
 

@@ -145,6 +145,19 @@ final class ChatGPTPlanRelayTests: XCTestCase {
         XCTAssertEqual((body["tools"] as? [[String: Any]])?.first?["name"] as? String, "read")
         XCTAssertEqual(body["include"] as? [String], ["reasoning.encrypted_content"])
         XCTAssertThrowsError(try ChatGPTPlanRelayPolicy.upstreamBody(Data("[1]".utf8)))
+
+        let raw = try JSONSerialization.data(withJSONObject: Self.piBody)
+        let first = try ChatGPTPlanRelayPolicy.upstreamBody(raw)
+        let second = try ChatGPTPlanRelayPolicy.upstreamBody(raw)
+        XCTAssertEqual(first, second)
+        let encoded = String(decoding: first, as: UTF8.self)
+        let includeRange = try XCTUnwrap(encoded.range(of: "\"include\""))
+        let inputRange = try XCTUnwrap(encoded.range(of: "\"input\""))
+        let modelRange = try XCTUnwrap(encoded.range(of: "\"model\""))
+        let storeRange = try XCTUnwrap(encoded.range(of: "\"store\""))
+        XCTAssertLessThan(includeRange.lowerBound, inputRange.lowerBound)
+        XCTAssertLessThan(inputRange.lowerBound, modelRange.lowerBound)
+        XCTAssertLessThan(modelRange.lowerBound, storeRange.lowerBound)
     }
 
     func testPlanLimitsAreNotRetriedButOutagesAre() {

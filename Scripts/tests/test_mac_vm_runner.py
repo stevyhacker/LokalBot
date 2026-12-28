@@ -94,16 +94,38 @@ class WorkflowTests(unittest.TestCase):
                 if 'uses: actions/cache@' in step or 'uses: actions/cache/save@' in step:
                     writers += 1
                     self.assertRegex(step, r"if: .*runner\.environment == 'github-hosted'", step)
-        self.assertEqual(writers, 5)
+        self.assertEqual(writers, 7)
 
     def test_the_vm_restores_what_github_saved(self):
+        def inputs(step):
+            return step.split('with:\n', 1)[1].split('\n\n')[0].rstrip()
+
+        texts = [job('build.yml', 'build')]
+        texts += [(ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text() for name in ('sync', 'infer')]
+        for text in texts:
+            hosted = [step for step in steps(text) if 'uses: actions/cache@' in step]
+            own = [step for step in steps(text) if 'uses: actions/cache/restore@' in step
+                   and "runner.environment == 'self-hosted'" in step]
+            self.assertTrue(hosted)
+            self.assertEqual([inputs(step) for step in hosted], [inputs(step) for step in own])
+
+    def test_a_cache_hit_counts_the_same_on_both_kinds_of_runner(self):
         for text in (job('build.yml', 'build'), *((ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text()
                                                  for name in ('sync', 'infer'))):
-            keys = {kind: re.findall(r' key: (.+)', '\n'.join(
-                step for step in steps(text) if f'uses: actions/{kind}@' in step and 'compiler-key' not in step))
-                for kind in ('cache', 'cache/restore')}
-            self.assertTrue(keys['cache'])
-            self.assertEqual(keys['cache'], keys['cache/restore'])
+            defined = set(re.findall(r'\bid: ([\w-]+)', text))
+            for step in steps(text):
+                condition = next(iter(re.findall(r'\n\s+if: (.+)', step)), '')
+                used = set(re.findall(r'steps\.([\w-]+)\.outputs\.cache-hit', condition)) - {'compiler-restore'}
+                self.assertLessEqual(used, defined)
+                if used and "== 'self-hosted'" in condition:
+                    self.assertTrue(all(name.endswith('-copy') for name in used), condition)
+                elif used and "== 'github-hosted'" in condition:
+                    self.assertFalse(any(name.endswith('-copy') for name in used), condition)
+                elif used:
+                    self.assertEqual({name.removesuffix('-copy') for name in used}, {name for name in used if not name.endswith('-copy')})
+                    self.assertEqual(len(used), 2, condition)
+            waits = re.findall(r'wait: (.*swift-packages.*)', text)
+            self.assertTrue(all('swift-packages-copy' in wait for wait in waits))
 
 
 class PinTests(unittest.TestCase):
