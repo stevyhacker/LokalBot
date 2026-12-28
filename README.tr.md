@@ -61,7 +61,7 @@ npx lokalbot
 
 <sub>⭐ LokalBot işinize yarıyorsa depoya yıldız verin. Tek bir geliştirici tarafından yapılmıştır ve yıldızlar başkalarının onu bulma yoludur.</sub>
 
-[English](README.md) · [简体中文](README.zh-CN.md) · **Türkçe**
+[English](README.md) · [简体中文](README.zh-CN.md) · **Türkçe** · [Deutsch](README.de.md)
 
 [Ajanlar ve CLI](#geliştiriciler-ve-ajanlar-için) · [Özellikler](#özellikler) · [Windows ve Linux](#windows-and-linux) · [iOS ve Android](#on-your-phone) · [Karşılaştırma](#nasıl-karşılaştırılır) · [Performans](#performans) · [Kıyaslamalar](https://www.lokalbot.com/benchmarks) · [Donanım hesaplayıcı](https://www.lokalbot.com/hardware) · [Maliyet hesaplayıcı](https://www.lokalbot.com/calculator) · [Agent Wrapped](https://www.lokalbot.com/wrapped) · [Gizlilik](#gizlilik) · [Başlarken](#başlarken) · [Modeller](#yerel-yapay-zeka-sizin-seçiminiz) · [Tartışmalar](https://github.com/stevyhacker/lokalbot/discussions) · [Web Sitesi](https://www.lokalbot.com/)
 
