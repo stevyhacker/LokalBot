@@ -209,7 +209,7 @@ svg .score { fill: var(--text); font-family: var(--mono); font-size: 11px; font-
   <div class="sec" style="gap:14px">
     <div class="eyebrow">LokalBot <span>·</span> Files <span>·</span> Mac</div>
     <h1>Find any file by what it says,<br>shows or sounds like</h1>
-    <p class="lede">Choose the folders LokalBot may read. It reads the documents, PDFs, pictures, screenshots, recordings and videos in them on your Mac, and Ask, Quick Recall and the Ask assistant can then find a file by what is in it, not only by its name. Nothing leaves your Mac.</p>
+    <p class="lede">Choose the folders LokalBot may read. It reads the documents, PDFs, pictures, screenshots, recordings and videos in them on your Mac, and Ask, Quick Recall and the Ask assistant can then find a file by what is in it, not only by its name. The index stays on your Mac.</p>
     <div class="kinds"><span class="kind">PDFs, page by page</span><span class="kind">Documents</span><span class="kind">Pictures</span><span class="kind">Screenshots</span><span class="kind">Recordings</span><span class="kind">Video</span></div>
   </div>
 
@@ -271,7 +271,7 @@ svg .score { fill: var(--text); font-family: var(--mono); font-size: 11px; font-
     <div class="facts">
       <div class="fact"><span class="k">Your files</span><p>Read where they are, never copied, moved or changed.</p></div>
       <div class="fact"><span class="k">The index</span><p>Each file's path, its text, and a vector of what it says, shows or sounds like, in the LokalBot library. About 3 KB a picture and 8 KB a PDF page.</p></div>
-      <div class="fact"><span class="k">Network</span><p>None for your files. The model LokalBot reads with downloads once, 555 MB for its image part the first time.</p></div>
+      <div class="fact"><span class="k">Network</span><p>Indexing runs locally after the model downloads. Check what your approved agents and remote models can receive.</p></div>
       <div class="fact"><span class="k">Compute</span><p>The model runs only while new or changed files are read and stops 2 minutes later. Reading pauses while a meeting records, in Low Power Mode and while the Mac is warm.</p></div>
       <div class="fact"><span class="k">Battery</span><p>A folder's first read waits for a charger unless <b>Read big folders on battery</b> is on. New files are still read.</p></div>
       <div class="fact"><span class="k">Turning it off</span><p>Turning off <b>Search my files</b> deletes the index. Removing a folder removes its files from it.</p></div>
@@ -284,8 +284,8 @@ svg .score { fill: var(--text); font-family: var(--mono); font-size: 11px; font-
       <p class="dim">With <b>Settings → Screen &amp; Activity</b> set to <b>Text + visual context</b> and <b>Settings → Ask → Enable search by meaning</b> on, each screenshot LokalBot keeps also gets a vector of its picture. Screen search then finds a screen by what it showed, not only by its text.</p>
     </div>
     <div class="sec">
-      <h2>External agents, if you allow it</h2>
-      <p class="dim">Off by default. In <b>Settings → External Agents</b>, turn on reading your LokalBot data and tick <b>Files</b> (the Files page has the same box). Agents such as Claude Code or Codex can then search your files by their words with <code>lokalbot-cli search-files</code> or the MCP tool <code>search_files</code>.</p>
+      <h2>Search Files in Raycast</h2>
+      <p class="dim">Choose folders in <b>Settings → Files</b>. In <b>Settings → AI agents</b>, allow external agents to read your data and select <b>Files</b>. This also grants other agents access. If your Raycast extension includes <b>Search Files</b>, preview a passage or reveal its file in Finder. Copied text can leave the app.</p>
     </div>
   </div>
 
