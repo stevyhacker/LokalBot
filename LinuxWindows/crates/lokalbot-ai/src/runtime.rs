@@ -3488,6 +3488,19 @@ impl RuntimeManager {
 mod tests {
     use super::*;
 
+    fn test_server_port() -> u16 {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        (0..10_000)
+            .map(|_| {
+                let offset = NEXT.fetch_add(1, Ordering::Relaxed);
+                20_000 + ((std::process::id().wrapping_mul(31) + offset) % 10_000) as u16
+            })
+            .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+            .expect("no free test server port")
+    }
+
     #[test]
     fn shadow_automatic_needs_known_capacity_and_an_installed_accelerator() {
         let plenty = Some(64 * 1024);
@@ -4484,11 +4497,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = test_server_port();
         let server = ServerInner {
             role: Role::Main,
             port,
@@ -5104,11 +5113,7 @@ mod tests {
             draft_override: Mutex::new(None),
             changed: Condvar::new(),
         };
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = test_server_port();
         let this_process = server_on(port);
         let other_process = server_on(port);
         for server in [&this_process, &this_process, &other_process] {
@@ -5701,11 +5706,7 @@ mod tests {
         let model = Path::new("autocomplete.gguf");
         let backend = LlamaBackend::Cpu;
         let (record, binary) = manager.shared.installer.record(backend).unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = test_server_port();
         let test_server = ServerInner {
             role: Role::Autocomplete,
             port,
@@ -5929,11 +5930,7 @@ mod tests {
         let model = catalog::entry("qwen3.5-4b").unwrap();
         let model_path = catalog::model_path(manager.paths(), model);
         let (record, binary) = manager.shared.installer.record(LlamaBackend::Cpu).unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = test_server_port();
         let server = Arc::new(ServerInner {
             role: Role::Main,
             port,
@@ -6078,11 +6075,7 @@ mod tests {
             cuda_libraries: None,
             cuda_unverified: false,
         };
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = test_server_port();
         let model_path = dir.path().join("model.gguf");
         let draft_path = dir.path().join("mtp-fake.gguf");
         std::fs::write(&model_path, b"GGUFxxxx").unwrap();
