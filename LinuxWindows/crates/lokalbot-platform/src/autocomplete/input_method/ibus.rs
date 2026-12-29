@@ -560,10 +560,11 @@ fn on_engine(event: EngineEvent, core: &mut Core, output: &mut Emitter) {
         }
         EngineEvent::FocusOut => {
             core.deactivate(output);
+            output.content = Content::default();
             output.keys.lock().taken.clear();
         }
         EngineEvent::Surrounding(surrounding) => {
-            if core.refuses_text() {
+            if core.refuses_text() || output.content.refusal().is_some() {
                 return;
             }
             core.update(None, Some(surrounding), output);

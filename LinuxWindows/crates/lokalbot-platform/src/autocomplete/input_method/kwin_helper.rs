@@ -188,6 +188,10 @@ pub(super) fn content_v3(purpose: u32, hint: u32) -> (u32, u32) {
     (purpose, hint)
 }
 
+fn content_blocks_text(content: Option<(u32, u32)>) -> bool {
+    content.is_some_and(|(purpose, hint)| super::Content { purpose, hint }.refusal().is_some())
+}
+
 #[derive(Default)]
 struct Pending {
     left: bool,
@@ -349,7 +353,8 @@ impl Helper {
                 };
                 if delete_before > 0 || delete_after > 0 {
                     let index = -i32::try_from(delete_before).unwrap_or(i32::MAX);
-                    context.delete_surrounding_text(index, delete_before + delete_after);
+                    context
+                        .delete_surrounding_text(index, delete_before.saturating_add(delete_after));
                 }
                 if !text.is_empty() {
                     context.commit_string(self.serial, clipped(&text).to_string());
@@ -421,7 +426,9 @@ impl Helper {
         let Some(app) = &self.app else {
             return;
         };
-        let surrounding = pending.surrounding.filter(|_| app.reading);
+        let surrounding = pending
+            .surrounding
+            .filter(|_| app.reading && !content_blocks_text(self.content));
         if pending.left {
             self.send(&Event::NoField);
         }
@@ -516,7 +523,10 @@ impl Dispatch<ZwpInputMethodV1, ()> for Helper {
                 }
                 state.content = None;
                 state.hide_ghost();
-                state.pending.field = true;
+                state.pending = Pending {
+                    field: true,
+                    ..Pending::default()
+                };
             }
             zwp_input_method_v1::Event::Deactivate { context } => {
                 if state.context.as_ref() != Some(&context) {
@@ -573,7 +583,9 @@ impl Dispatch<ZwpInputMethodContextV1, ()> for Helper {
                 cursor,
                 anchor,
             } => {
-                if state.app.as_ref().is_some_and(|app| app.reading) {
+                if state.app.as_ref().is_some_and(|app| app.reading)
+                    && !content_blocks_text(state.content)
+                {
                     state.pending.surrounding = Some(Surrounding {
                         text,
                         cursor,
@@ -582,12 +594,18 @@ impl Dispatch<ZwpInputMethodContextV1, ()> for Helper {
                 }
             }
             E::Reset => {
+                state.content = None;
                 state.hide_ghost();
+                state.pending.surrounding = None;
+                state.pending.content = None;
                 state.pending.field = true;
             }
             E::ContentType { hint, purpose } => {
                 let content = content_v3(purpose, hint);
                 state.content = Some(content);
+                if content_blocks_text(state.content) {
+                    state.pending.surrounding = None;
+                }
                 state.pending.content = Some(content);
             }
             E::CommitState { serial } => state.serial = serial,
@@ -749,5 +767,14 @@ mod tests {
     fn this_users_own_connection_counts_as_the_same_user() {
         let (a, _b) = UnixStream::pair().unwrap();
         assert!(same_user(&a));
+    }
+
+    #[test]
+    fn password_and_sensitive_content_block_surrounding_text() {
+        assert!(content_blocks_text(Some(content_v3(8, 0))));
+        assert!(content_blocks_text(Some(content_v3(0, 0x40))));
+        assert!(content_blocks_text(Some(content_v3(0, 0x80))));
+        assert!(!content_blocks_text(Some(content_v3(0, 0x200))));
+        assert!(!content_blocks_text(None));
     }
 }

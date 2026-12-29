@@ -261,9 +261,20 @@ pub fn is_sensitive_workspace_path(path: Option<&str>, workspace: Option<&Path>)
         .any(path_looks_sensitive)
 }
 
+fn normalize_sensitive_component(part: &std::ffi::OsStr) -> String {
+    let lower = part.to_string_lossy().to_lowercase();
+    let without_stream = lower.split(':').next().unwrap_or(&lower);
+    without_stream.trim_end_matches(['.', ' ']).to_string()
+}
+
 fn path_looks_sensitive(path: &Path) -> bool {
     let sensitive_dirs = [".ssh", ".aws", ".gnupg"];
+    let sensitive_dir_suffixes = [".keychain", ".keychain-db", ".keystore"];
     let sensitive_names = [
+        ".env",
+        ".keychain-db",
+        ".credentials.json",
+        ".git-credentials",
         ".netrc",
         ".npmrc",
         ".pypirc",
@@ -272,9 +283,24 @@ fn path_looks_sensitive(path: &Path) -> bool {
         "id_ecdsa",
         "id_dsa",
         "credentials",
+        "credentials.json",
+        "secrets.json",
+        "secrets.yaml",
+        "secrets.yml",
         "token.json",
         "auth.json",
         "kubeconfig",
+    ];
+    let sensitive_prefixes = [
+        ".env.",
+        "credentials.",
+        ".credentials.",
+        "secrets.",
+        ".secrets.",
+        "id_rsa_",
+        "id_ed25519_",
+        "id_ecdsa_",
+        "id_dsa_",
     ];
     let sensitive_suffixes = [
         ".pem",
@@ -282,22 +308,47 @@ fn path_looks_sensitive(path: &Path) -> bool {
         ".p12",
         ".pfx",
         ".keychain",
+        ".keychain-db",
         ".kdbx",
         ".jks",
         ".keystore",
     ];
+    let mut parts = Vec::new();
     for component in path.components() {
-        let lower = component.as_os_str().to_string_lossy().to_lowercase();
-        if sensitive_dirs.contains(&lower.as_str()) {
+        let Component::Normal(raw) = component else {
+            continue;
+        };
+        let normalized = normalize_sensitive_component(raw);
+        if normalized.is_empty() {
+            continue;
+        }
+        if sensitive_dirs.contains(&normalized.as_str())
+            || normalized.starts_with("credentials.")
+            || normalized.starts_with(".credentials.")
+            || normalized.starts_with("secrets.")
+            || normalized.starts_with(".secrets.")
+            || sensitive_dir_suffixes
+                .iter()
+                .any(|suffix| normalized.ends_with(suffix))
+        {
+            return true;
+        }
+        parts.push(normalized);
+    }
+    for pair in parts.windows(2) {
+        if (pair[0] == ".kube" && pair[1] == "config")
+            || (pair[0] == ".docker" && pair[1] == "config.json")
+        {
             return true;
         }
     }
-    let Some(base) = path.file_name().map(|n| n.to_string_lossy().to_lowercase()) else {
+    let Some(base) = parts.last() else {
         return false;
     };
     sensitive_names.contains(&base.as_str())
-        || base.starts_with("credentials.")
-        || base.starts_with("secrets.")
+        || sensitive_prefixes
+            .iter()
+            .any(|prefix| base.starts_with(prefix))
         || sensitive_suffixes
             .iter()
             .any(|suffix| base.ends_with(suffix))
@@ -1126,7 +1177,7 @@ mod tests {
             );
             assert_eq!(
                 policy.verdict("read", Some(&env_file), None, Some(&ws), &f.workspace),
-                Verdict::Allow,
+                Verdict::Ask,
                 "{mode:?}"
             );
         }
@@ -1187,13 +1238,21 @@ mod tests {
         let f = fixture();
         let ws = s(&f.workspace);
         let inside = s(&f.workspace.join("inside.txt"));
-        let env_file = s(&f.workspace.join(".env"));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut sensitive_paths = vec![
+            s(&f.workspace.join(".env")),
+            s(&f.workspace.join(".env.local")),
             s(&f.workspace.join("server.pem")),
             s(&f.workspace.join("id_rsa")),
+            s(&f.workspace.join("id_ed25519_work")),
             s(&f.workspace.join(".ssh/authorized_keys")),
+            s(&f.workspace.join(".kube/config")),
+            s(&f.workspace.join(".docker/config.json")),
             s(&f.workspace.join("secrets.yaml")),
             s(&f.workspace.join("credentials.json")),
+            s(&f.workspace.join(".credentials.json")),
+            s(&f.workspace.join(".git-credentials")),
+            s(&f.workspace.join("login.keychain-db")),
         ];
         #[cfg(unix)]
         {
@@ -1242,7 +1301,7 @@ mod tests {
             }
         }
 
-        for ordinary in [&inside, &env_file] {
+        for ordinary in [&inside] {
             for tool in ["write", "edit"] {
                 assert_eq!(
                     mode_policy.verdict(tool, Some(ordinary), None, Some(&ws), &f.workspace),
@@ -1250,6 +1309,55 @@ mod tests {
                     "{tool} {ordinary}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn sensitive_path_matching_covers_segments_env_keys_and_windows_ntfs_suffixes() {
+        for sensitive in [
+            "/ws/.env",
+            "/ws/.env.local",
+            "/ws/.env.production",
+            "/ws/login.keychain-db",
+            "/ws/.keychain-db",
+            "/ws/.credentials.json",
+            "/ws/.git-credentials",
+            "/ws/.kube/config",
+            "/ws/.docker/config.json",
+            "/ws/id_rsa_prod",
+            "/ws/id_ed25519_work",
+            "/ws/id_ecdsa_ci",
+            "/ws/id_dsa_old",
+            "/ws/secrets.d/token.txt",
+            "/ws/.secrets.d/token.txt",
+            "/ws/.secrets.json",
+            "/ws/credentials.bak/notes.txt",
+            "/ws/.credentials.bak/notes.txt",
+            "/ws/.credentials.yaml",
+            "/ws/app.keychain/data",
+            "/ws/app.keychain-db/data",
+            "/ws/vault.keystore/entry",
+            "/ws/server.pem.",
+            "/ws/server.pem. ",
+            "/ws/id_rsa ",
+            "/ws/id_rsa::$DATA",
+            "/ws/server.pem::$DATA",
+            "/ws/.env::$DATA",
+            "/ws/.env.",
+            "/ws/credentials.json:stream",
+            "/ws/secrets.d./note.txt",
+        ] {
+            assert!(path_looks_sensitive(Path::new(sensitive)), "{sensitive}");
+        }
+        for benign in [
+            "/ws/notes.txt",
+            "/ws/environment.ts",
+            "/ws/my_credentials_doc.md",
+            "/ws/.kube/readme.md",
+            "/ws/.docker/dockerfile",
+            "/ws/src/key_handler.rs",
+        ] {
+            assert!(!path_looks_sensitive(Path::new(benign)), "{benign}");
         }
     }
 

@@ -156,7 +156,12 @@ impl Inbox {
                 Ok(0) => return Ok(false),
                 Ok(n) => {
                     self.buf.extend_from_slice(&chunk[..n]);
-                    if self.buf.len() > MAX_LINE && !self.buf.contains(&b'\n') {
+                    let trailing_line = self
+                        .buf
+                        .rsplit(|b| *b == b'\n')
+                        .next()
+                        .map_or(0, <[u8]>::len);
+                    if trailing_line > MAX_LINE || self.buf.len() > MAX_OUTBOX {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "a message was too long",
@@ -329,5 +334,25 @@ mod tests {
         let same = accept_keys(Key::Right, Some(Key::Right), 0);
         assert_eq!(same.accept, InterceptedKey::RightArrow);
         assert_eq!(same.full, None);
+    }
+
+    #[test]
+    fn an_oversized_second_line_after_a_newline_is_refused() {
+        let (mut app, mut helper) = pair();
+        let mut inbox = Inbox::default();
+        let mut payload = b"{}\n".to_vec();
+        payload.extend(vec![b'x'; MAX_LINE + 1]);
+        let mut sent = 0;
+        let refused = loop {
+            if sent < payload.len() {
+                sent += helper.write(&payload[sent..]).unwrap_or(0);
+            }
+            match inbox.fill(&mut app) {
+                Err(err) => break err,
+                Ok(_) if sent >= payload.len() => panic!("oversized trailing line was held"),
+                Ok(_) => {}
+            }
+        };
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
     }
 }

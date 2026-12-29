@@ -66,30 +66,106 @@ function splitPlainWords(input: string): string[] | null {
   return words;
 }
 
+const SECRET_READ_NAMES = new Set([
+  ".env", ".keychain-db", ".credentials.json", ".git-credentials",
+  ".npmrc", ".pypirc", ".netrc",
+  "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+  "credentials", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
+  "token.json", "auth.json", "kubeconfig",
+]);
+const SECRET_READ_PREFIXES = [
+  ".env.", "credentials.", ".credentials.", "secrets.", ".secrets.",
+  "id_rsa_", "id_ed25519_", "id_ecdsa_", "id_dsa_",
+];
+const SECRET_READ_SUFFIXES = [
+  ".pem", ".key", ".p12", ".pfx", ".keychain", ".keychain-db", ".kdbx", ".jks", ".keystore",
+];
+const SECRET_DIR_NAMES = new Set([".ssh", ".aws", ".gnupg"]);
+const SECRET_DIR_SUFFIXES = [".keychain", ".keychain-db", ".keystore"];
+
 export function isPlainLokalBotCLICommand(command: unknown): boolean {
   if (typeof command !== "string") return false;
   const stripped = command.replace(/(\s+2>&1)?(\s*\|\s*(head|tail)(\s+-n\s+[0-9]+|\s+-[0-9]+))?\s*$/, "");
   if (!/^[\p{L}\p{N}\p{M} \-._,:="'/]+$/u.test(stripped)) return false;
   const words = splitPlainWords(stripped.trim());
   if (!words || words.length === 0 || words[0] !== "lokalbot-cli") return false;
-  if (words.length >= 2 && DISALLOWED_CLI_CAPABILITY_SUBCOMMANDS.has(words[1])) return false;
+  let index = 1;
+  while (index < words.length) {
+    const word = words[index];
+    if (word === "--lokalbot-storage-root") {
+      if (index + 1 >= words.length) return false;
+      index += 2;
+      continue;
+    }
+    if (word.startsWith("--lokalbot-storage-root=")) {
+      index += 1;
+      continue;
+    }
+    if (word === "--") {
+      index += 1;
+      break;
+    }
+    if (word.startsWith("-")) return false;
+    break;
+  }
+  if (index >= words.length) return false;
+  if (DISALLOWED_CLI_CAPABILITY_SUBCOMMANDS.has(words[index])) return false;
   return true;
 }
 
-export function isSensitiveWorkspacePath(filePath: string): boolean {
-  const lower = filePath.toLowerCase();
-  const base = basename(lower);
-  if ([
-    ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
-    "credentials", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
-    "token.json", "auth.json", "kubeconfig",
-  ].includes(base)) {
+function normalizeSensitiveSegment(segment: string): string {
+  const lower = segment.toLowerCase();
+  const colon = lower.indexOf(":");
+  const withoutStream = colon >= 0 ? lower.slice(0, colon) : lower;
+  return withoutStream.replace(/[. ]+$/, "");
+}
+
+function segmentLooksSensitive(normalized: string): boolean {
+  if (!normalized) return false;
+  if (SECRET_READ_NAMES.has(normalized)) return true;
+  if (SECRET_READ_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return true;
+  return SECRET_READ_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
+}
+
+function directoryLooksSensitive(normalized: string): boolean {
+  if (!normalized) return false;
+  if (SECRET_DIR_NAMES.has(normalized)) return true;
+  if (
+    normalized.startsWith("credentials.")
+    || normalized.startsWith(".credentials.")
+    || normalized.startsWith("secrets.")
+    || normalized.startsWith(".secrets.")
+  ) {
     return true;
   }
-  if (base.startsWith("credentials.") || base.startsWith("secrets.")) return true;
-  if (/\.(pem|key|p12|pfx|keychain|kdbx|jks|keystore)$/.test(base)) return true;
-  const normalized = lower.replaceAll("\\", "/");
-  return normalized.includes("/.ssh/") || normalized.includes("/.aws/") || normalized.includes("/.gnupg/");
+  return SECRET_DIR_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
+}
+
+function hasSensitivePair(parts: string[]): boolean {
+  for (let i = 0; i + 1 < parts.length; i += 1) {
+    if (parts[i] === ".kube" && parts[i + 1] === "config") return true;
+    if (parts[i] === ".docker" && parts[i + 1] === "config.json") return true;
+  }
+  return false;
+}
+
+export function isSensitiveWorkspacePath(filePath: string, workspaceRoot?: string): boolean {
+  const absoluteParts = filePath.split(/[/\\]+/).filter(Boolean).map(normalizeSensitiveSegment);
+  for (const part of absoluteParts) {
+    if (directoryLooksSensitive(part)) return true;
+  }
+  if (hasSensitivePair(absoluteParts)) return true;
+
+  const inspectParts = workspaceRoot && isInside(filePath, workspaceRoot)
+    ? relative(workspaceRoot, filePath).split(/[/\\]+/).filter(Boolean).map(normalizeSensitiveSegment)
+    : absoluteParts;
+  const base = normalizeSensitiveSegment(basename(filePath));
+  if (base) inspectParts.push(base);
+  if (hasSensitivePair(inspectParts)) return true;
+  for (const part of inspectParts) {
+    if (directoryLooksSensitive(part) || segmentLooksSensitive(part)) return true;
+  }
+  return false;
 }
 
 export default function lokalbotExtension(pi: ExtensionAPI) {
@@ -578,8 +654,8 @@ function approvalPath(
   const workspaceRoot = canonicalize(process.cwd());
   if (workspaceRoot === undefined) return undefined;
   if (
-    isSensitiveWorkspacePath(requested)
-    && !isSensitiveWorkspacePath(canonical)
+    isSensitiveWorkspacePath(requested, workspaceRoot)
+    && !isSensitiveWorkspacePath(canonical, workspaceRoot)
     && !protectedRoots.some((root) => isInside(canonical, root))
   ) {
     return requested;
@@ -612,8 +688,8 @@ function requiresApproval(toolName: string, input: unknown, protectedRoots: stri
   const workspaceRoot = canonicalize(process.cwd());
   return !path || !workspaceRoot || protectedRoots.some((root) => isInside(path, root))
     || !isInside(path, workspaceRoot)
-    || isSensitiveWorkspacePath(path)
-    || (requested !== undefined && isSensitiveWorkspacePath(requested));
+    || isSensitiveWorkspacePath(path, workspaceRoot)
+    || (requested !== undefined && isSensitiveWorkspacePath(requested, workspaceRoot));
 }
 
 function argumentsText(input: unknown): string | undefined {

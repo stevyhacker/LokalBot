@@ -88,7 +88,7 @@ impl Dreams {
         self.wake.notify_all();
     }
 
-    fn abandon(&self) {
+    pub(crate) fn abandon(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -625,5 +625,13 @@ mod tests {
         assert!(!past_the_hour(3, 4));
         assert!(past_the_hour(4, 4));
         assert!(past_the_hour(23, 40));
+    }
+
+    #[test]
+    fn abandon_advances_generation_to_cancel_active_dream() {
+        let dreams = Dreams::default();
+        let before = dreams.generation.load(Ordering::SeqCst);
+        dreams.abandon();
+        assert_ne!(dreams.generation.load(Ordering::SeqCst), before);
     }
 }

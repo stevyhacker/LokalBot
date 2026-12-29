@@ -427,6 +427,15 @@ pub(super) fn table() -> Vec<SettingSpec> {
             "Attribute microphone speech to you unless corrected. Turn off when several people share this computer's microphone.",
         ),
         e(
+            "rememberSpeakerVoices",
+            Recording,
+            "Remember speaker voices",
+            Bool,
+            Consent,
+            "voice profiles biometrics speaker recognition auto name",
+            "Enroll encrypted local voice profiles when you name speakers and recognize returning voices on calls.",
+        ),
+        e(
             "trackingEnabled",
             DayMemory,
             "Track app & window activity",

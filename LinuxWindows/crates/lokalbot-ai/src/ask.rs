@@ -23,6 +23,7 @@ pub struct AskScope {
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
     pub include_meetings: bool,
+    pub include_transcripts: bool,
     pub include_screen: bool,
     pub include_activity: bool,
     pub personal_context: String,
@@ -147,6 +148,7 @@ impl Default for AskScope {
             since: None,
             until: None,
             include_meetings: true,
+            include_transcripts: true,
             include_screen: false,
             include_activity: false,
             personal_context: String::new(),
@@ -376,7 +378,14 @@ fn gather(
             .collect();
         let query = SearchQuery {
             text: query_text.clone(),
-            kinds: None,
+            kinds: (!scope.include_transcripts).then(|| {
+                vec![
+                    DocKind::Title,
+                    DocKind::Summary,
+                    DocKind::Notes,
+                    DocKind::Outcome,
+                ]
+            }),
             meeting_ids: (!scope.meeting_ids.is_empty()).then(|| scope.meeting_ids.clone()),
             since: scope.since,
             until: scope.until,
@@ -384,11 +393,16 @@ fn gather(
         };
         let plan = MeetingRetrieval::new(library, question, &meetings)?;
         let allowed = plan.scoped_ids();
-        let keyword = plan.search(library, &query)?;
-        let semantic = match think
-            .embedder()
-            .filter(|_| scope.search_by_meaning && (plan.mixed || plan.actions.is_empty()))
-        {
+        let keyword: Vec<_> = plan
+            .search(library, &query)?
+            .into_iter()
+            .filter(|hit| scope.include_transcripts || hit.kind != DocKind::Segment)
+            .collect();
+        let semantic = match think.embedder().filter(|_| {
+            scope.include_transcripts
+                && scope.search_by_meaning
+                && (plan.mixed || plan.actions.is_empty())
+        }) {
             Some(embedder) => {
                 scoped_meeting_hits(&embedder, library, &query_text, 15, Some(&allowed))
                     .unwrap_or_else(|err| {
@@ -473,7 +487,11 @@ fn gather(
             {
                 block.push(format!("Summary:\n{summary}"));
             }
-            let transcript = library.transcript(meeting)?;
+            let transcript = if scope.include_transcripts {
+                library.transcript(meeting)?
+            } else {
+                None
+            };
             let mut starts: Vec<f64> = keyword
                 .iter()
                 .filter(|h| h.meeting_id == id && h.kind == DocKind::Segment)
@@ -1663,5 +1681,69 @@ mod tests {
         assert!(!text.contains("X9988"), "{text}");
         assert!(!text.contains("Sources:"), "{text}");
         assert!(text.contains("couldn't find"), "{text}");
+    }
+
+    #[test]
+    fn include_transcripts_false_never_sends_verbatim_transcript_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let meeting = library
+            .create_meeting("Quarterly Sync", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "Summary: roadmap approved.")
+            .unwrap();
+        library
+            .save_transcript(
+                &meeting,
+                &Transcript {
+                    segments: vec![lokalbot_core::model::Segment {
+                        start: 5.0,
+                        end: 12.0,
+                        speaker: "you".into(),
+                        text: "VERBATIM_ONLY_PASSPHRASE_7744".into(),
+                        confidence: None,
+                        timing_precision: None,
+                        attribution: None,
+                    }],
+                    engine: "test".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+
+        let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let recorded = seen.clone();
+        let server = StubServer::start(move |request| {
+            recorded
+                .lock()
+                .push(String::from_utf8_lossy(&request.body).into_owned());
+            sse(&format!(
+                "Roadmap approved [meeting:{}].",
+                ids::uuid_upper(&meeting.id)
+            ))
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+        let _ = answer(
+            &think,
+            &library,
+            "What happened in Quarterly Sync?",
+            &[],
+            &AskScope {
+                include_transcripts: false,
+                search_by_meaning: false,
+                ..AskScope::default()
+            },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        let prompts = seen.lock().join("\n");
+        assert!(
+            !prompts.contains("VERBATIM_ONLY_PASSPHRASE_7744"),
+            "{prompts}"
+        );
+        assert!(prompts.contains("roadmap approved"), "{prompts}");
     }
 }

@@ -17,6 +17,10 @@ pub fn normalize_start_confirmation_seconds(seconds: i64) -> i64 {
     )
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -45,6 +49,8 @@ pub struct Settings {
     pub note_template: NoteTemplate,
     pub summary_language: String,
     pub multi_speaker_diarization: bool,
+    #[serde(default = "default_true")]
+    pub remember_speaker_voices: bool,
     pub microphone_is_user: bool,
     pub suggest_action_completion: bool,
     pub generation_budget_preset: GenerationBudget,
@@ -273,6 +279,7 @@ impl Default for Settings {
             note_template: NoteTemplate::Meeting,
             summary_language: "match".into(),
             multi_speaker_diarization: true,
+            remember_speaker_voices: true,
             microphone_is_user: true,
             suggest_action_completion: true,
             generation_budget_preset: GenerationBudget::Standard,
@@ -1774,5 +1781,15 @@ mod tests {
         assert_eq!(roundtrip["cotypingFullAcceptKey"], -2);
         assert_eq!(roundtrip["cotypingTabMovesToNextField"], true);
         assert_eq!(roundtrip["cotypingPauseInLowPowerMode"], false);
+        assert!(defaults.remember_speaker_voices);
+        let missing_voices: Settings = serde_json::from_str("{}").unwrap();
+        assert!(missing_voices.remember_speaker_voices);
+        let opted_out: Settings =
+            serde_json::from_str(r#"{"rememberSpeakerVoices":false}"#).unwrap();
+        assert!(!opted_out.remember_speaker_voices);
+        assert_eq!(
+            serde_json::to_value(&opted_out).unwrap()["rememberSpeakerVoices"],
+            false
+        );
     }
 }

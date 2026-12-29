@@ -572,14 +572,27 @@ impl Worker<'_> {
             return Ok(());
         };
         let supported = match op["type"].as_str() {
-            Some("action.setStatus") => true,
+            Some("action.setStatus") => {
+                let key = op["meetingId"].as_str().unwrap_or_default();
+                !key.is_empty()
+                    && self
+                        .inner
+                        .store
+                        .lock()
+                        .envelope(crate::records::MEETING, key)?
+                        .is_some_and(|record| !record.deleted)
+            }
             Some("meeting.rename") => {
                 let key = op["meetingId"].as_str().unwrap_or_default();
-                self.inner
-                    .store
-                    .lock()
-                    .envelope(crate::records::MEETING, key)?
-                    .is_some_and(|record| !record.deleted && record.body["mergedInto"].is_null())
+                !key.is_empty()
+                    && self
+                        .inner
+                        .store
+                        .lock()
+                        .envelope(crate::records::MEETING, key)?
+                        .is_some_and(|record| {
+                            !record.deleted && record.body["mergedInto"].is_null()
+                        })
             }
             _ => false,
         };
@@ -633,11 +646,19 @@ impl Worker<'_> {
             return;
         }
         let answers = &self.inner.answers;
-        let (answer, new) = answers.begin(
+        let Some((answer, new)) = answers.begin(
             &self.device.device_id,
             &request_id,
             self.tuning.answer_retention,
-        );
+        ) else {
+            let _ = self.channel.send(&Message::AskFailed {
+                request_id,
+                message: "Too many questions are already running. Wait a moment and try again."
+                    .into(),
+            });
+            let _ = self.events.send(Event::AskFinished);
+            return;
+        };
         if !answer.attach(&self.channel, &self.events) {
             return;
         }

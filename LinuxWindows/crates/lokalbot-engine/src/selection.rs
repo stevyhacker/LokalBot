@@ -162,6 +162,18 @@ impl<H: Host> Controller<H> {
         }
     }
 
+    pub fn cancel_active(&self) {
+        let mut inner = self.inner.lock();
+        if let Some(cancel) = inner.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        if inner.view.phase == SelectionPhase::Generating {
+            inner.generation += 1;
+            inner.view.phase = SelectionPhase::Choosing;
+            self.host.publish(&inner.view, false);
+        }
+    }
+
     fn invoke(&self) {
         if !self.host.enabled() {
             return;
@@ -223,8 +235,10 @@ impl<H: Host> Controller<H> {
                 true
             };
             let result = (|| -> Result<Option<String>> {
+                let (redacted_selection, _) = lokalbot_ai::sanitize::redaction(&selection);
                 let memory = if action.uses_memory {
-                    let memory = host.memory(&selection::memory_query(&action, &selection));
+                    let memory =
+                        host.memory(&selection::memory_query(&action, &redacted_selection));
                     let sources = memory.sources.clone();
                     if !update(&|view| view.memory_sources = sources.clone()) {
                         return Ok(None);
@@ -238,7 +252,7 @@ impl<H: Host> Controller<H> {
                 if !update(&|view| view.model_name = Some(name.clone())) {
                     return Ok(None);
                 }
-                let request = selection::request(&action, &selection, &memory);
+                let request = selection::request(&action, &redacted_selection, &memory);
                 let mut raw = String::new();
                 let reply = generator.generate(&request, &cancel, &mut |delta| {
                     raw.push_str(delta);
@@ -389,8 +403,10 @@ impl Host for LiveHost {
     }
 
     fn capture(&self) -> SelectionCapture {
-        let excluded = self.shared.settings().excluded_app_list();
-        lokalbot_platform::selection::capture(&excluded)
+        let settings = self.shared.settings();
+        let excluded = settings.excluded_app_list();
+        let excluded_domains = settings.excluded_domain_list();
+        lokalbot_platform::selection::capture(&excluded, &excluded_domains)
     }
 
     fn memory(&self, query: &str) -> MemoryContext {
@@ -548,6 +564,7 @@ mod tests {
     struct FakeGenerator {
         reply: Result<String, String>,
         deltas: Vec<String>,
+        seen_prompts: Arc<Mutex<Vec<String>>>,
     }
 
     impl Generator for FakeGenerator {
@@ -560,7 +577,9 @@ mod tests {
             _: &AtomicBool,
             on_delta: &mut dyn FnMut(&str),
         ) -> Result<String> {
-            assert!(!request.user_text().is_empty());
+            let user = request.user_text();
+            assert!(!user.is_empty());
+            self.seen_prompts.lock().push(user);
             for delta in &self.deltas {
                 on_delta(delta);
             }
@@ -579,6 +598,7 @@ mod tests {
         notes: Sender<Note>,
         views: Arc<Mutex<Vec<SelectionView>>>,
         memory_queries: Arc<Mutex<Vec<String>>>,
+        seen_prompts: Arc<Mutex<Vec<String>>>,
     }
 
     impl Host for FakeHost {
@@ -599,6 +619,7 @@ mod tests {
             Ok(Box::new(FakeGenerator {
                 reply: self.reply.clone(),
                 deltas: self.deltas.clone(),
+                seen_prompts: self.seen_prompts.clone(),
             }))
         }
         fn deliver(&self, _: &str, _: &SelectionCapture) -> DeliveryOutcome {
@@ -626,6 +647,7 @@ mod tests {
         notes: Receiver<Note>,
         views: Arc<Mutex<Vec<SelectionView>>>,
         queries: Arc<Mutex<Vec<String>>>,
+        prompts: Arc<Mutex<Vec<String>>>,
     }
 
     fn capture_with_selection() -> SelectionCapture {
@@ -653,6 +675,7 @@ mod tests {
         let (tx, notes) = unbounded();
         let views = Arc::new(Mutex::new(Vec::new()));
         let queries = Arc::new(Mutex::new(Vec::new()));
+        let prompts = Arc::new(Mutex::new(Vec::new()));
         let mut host = FakeHost {
             enabled: true,
             frontmost: false,
@@ -664,6 +687,7 @@ mod tests {
             notes: tx,
             views: views.clone(),
             memory_queries: queries.clone(),
+            seen_prompts: prompts.clone(),
         };
         adjust(&mut host);
         Harness {
@@ -671,6 +695,7 @@ mod tests {
             notes,
             views,
             queries,
+            prompts,
         }
     }
 
@@ -869,5 +894,28 @@ mod tests {
         let view = h.view();
         assert_eq!(view.text, "helo wrld");
         assert_eq!(view.output, "");
+    }
+
+    #[test]
+    fn selection_run_redacts_secrets_before_memory_and_generation() {
+        let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+        let h = harness(|host| {
+            host.capture.text = format!("Use key {secret} for staging");
+        });
+        h.choosing();
+        let explain = Action::built_in()
+            .into_iter()
+            .find(|a| a.id == "explain")
+            .unwrap();
+        h.controller.handle(SelectionCommand::Run(explain));
+        h.wait_for(SelectionPhase::Finished);
+        let queries = h.queries.lock();
+        assert_eq!(queries.len(), 1);
+        assert!(!queries[0].contains(secret), "{}", queries[0]);
+        assert!(queries[0].contains("[REDACTED"), "{}", queries[0]);
+        let prompts = h.prompts.lock();
+        assert_eq!(prompts.len(), 1);
+        assert!(!prompts[0].contains(secret), "{}", prompts[0]);
+        assert!(prompts[0].contains("[REDACTED"), "{}", prompts[0]);
     }
 }

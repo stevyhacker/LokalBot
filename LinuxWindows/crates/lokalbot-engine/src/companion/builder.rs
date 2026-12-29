@@ -619,26 +619,43 @@ impl<'a> RecordBuilder<'a> {
             .people
             .iter()
             .filter_map(|person| {
-                let mut open_work = open_work(&person.their_actions, true);
-                open_work.extend(self::open_work(&person.my_actions, false));
+                let share_meetings = self.classes().meetings;
+                let mut open_work = if share_meetings {
+                    let mut work = open_work(&person.their_actions, true);
+                    work.extend(self::open_work(&person.my_actions, false));
+                    work
+                } else {
+                    Vec::new()
+                };
                 let body = PersonBody {
                     id: person.id.clone(),
                     display_name: person.name.clone(),
-                    last_met_at: person.last_met().map(instant),
-                    open_work,
-                    decisions_together: person
-                        .decisions
-                        .iter()
-                        .map(|(meeting, decision)| DecisionRef {
-                            meeting_id: records::id(meeting.id),
-                            text: decision.text.clone(),
-                        })
-                        .collect(),
-                    meeting_ids: person
-                        .meetings
-                        .iter()
-                        .map(|meeting| records::id(meeting.id))
-                        .collect(),
+                    last_met_at: share_meetings
+                        .then(|| person.last_met())
+                        .flatten()
+                        .map(instant),
+                    open_work: std::mem::take(&mut open_work),
+                    decisions_together: if share_meetings {
+                        person
+                            .decisions
+                            .iter()
+                            .map(|(meeting, decision)| DecisionRef {
+                                meeting_id: records::id(meeting.id),
+                                text: decision.text.clone(),
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    meeting_ids: if share_meetings {
+                        person
+                            .meetings
+                            .iter()
+                            .map(|meeting| records::id(meeting.id))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
                 };
                 Some(Record {
                     kind: RecordKind::Person,
@@ -682,6 +699,7 @@ impl<'a> RecordBuilder<'a> {
                     })
                     .collect();
                 let classes = self.classes();
+                let share_meetings = classes.meetings;
                 let body = ProjectBody {
                     id: key.clone(),
                     name: project.name.clone(),
@@ -690,52 +708,72 @@ impl<'a> RecordBuilder<'a> {
                         .project_summaries
                         .get(&tracked)
                         .and_then(|summary| where_it_stands_for(summary, classes)),
-                    your_actions: project
-                        .my_actions
-                        .iter()
-                        .filter(|thread| thread.status() == ActionStatus::Open)
-                        .map(|thread| {
-                            let reference = thread.latest();
-                            YourAction {
-                                meeting_id: records::id(reference.meeting_id),
-                                action_id: reference.action.id.clone(),
-                                text: thread.text.clone(),
-                                due_date: thread.resolved_due_date.map(day_key),
-                                status: thread.status().raw().to_string(),
-                            }
-                        })
-                        .collect(),
-                    waiting_on_others: project
-                        .others_actions
-                        .iter()
-                        .chain(&project.older_others_actions)
-                        .filter(|thread| thread.status() == ActionStatus::Open)
-                        .map(|thread| {
-                            let reference = thread.latest();
-                            WaitingOn {
-                                meeting_id: records::id(reference.meeting_id),
-                                action_id: reference.action.id.clone(),
-                                text: thread.text.clone(),
-                                owner: thread.owner.as_deref().map(label),
-                                due_date: thread.resolved_due_date.map(day_key),
-                            }
-                        })
-                        .collect(),
-                    decisions: project
-                        .decisions
-                        .iter()
-                        .map(|(meeting, decision)| DecisionRef {
-                            meeting_id: records::id(meeting.id),
-                            text: decision.text.clone(),
-                        })
-                        .collect(),
-                    time_this_week_seconds: project.week_seconds,
+                    your_actions: if share_meetings {
+                        project
+                            .my_actions
+                            .iter()
+                            .filter(|thread| thread.status() == ActionStatus::Open)
+                            .map(|thread| {
+                                let reference = thread.latest();
+                                YourAction {
+                                    meeting_id: records::id(reference.meeting_id),
+                                    action_id: reference.action.id.clone(),
+                                    text: thread.text.clone(),
+                                    due_date: thread.resolved_due_date.map(day_key),
+                                    status: thread.status().raw().to_string(),
+                                }
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    waiting_on_others: if share_meetings {
+                        project
+                            .others_actions
+                            .iter()
+                            .chain(&project.older_others_actions)
+                            .filter(|thread| thread.status() == ActionStatus::Open)
+                            .map(|thread| {
+                                let reference = thread.latest();
+                                WaitingOn {
+                                    meeting_id: records::id(reference.meeting_id),
+                                    action_id: reference.action.id.clone(),
+                                    text: thread.text.clone(),
+                                    owner: thread.owner.as_deref().map(label),
+                                    due_date: thread.resolved_due_date.map(day_key),
+                                }
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    decisions: if share_meetings {
+                        project
+                            .decisions
+                            .iter()
+                            .map(|(meeting, decision)| DecisionRef {
+                                meeting_id: records::id(meeting.id),
+                                text: decision.text.clone(),
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    time_this_week_seconds: if classes.timeline {
+                        project.week_seconds
+                    } else {
+                        0.0
+                    },
                     people,
-                    meeting_ids: project
-                        .meetings
-                        .iter()
-                        .map(|meeting| records::id(meeting.id))
-                        .collect(),
+                    meeting_ids: if share_meetings {
+                        project
+                            .meetings
+                            .iter()
+                            .map(|meeting| records::id(meeting.id))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
                     recent_work: self.recent_work(project),
                 };
                 Some(Record {
@@ -941,7 +979,7 @@ fn sustained_titles(session: &WorkSession, own: &[&ActivityBlock]) -> Vec<String
 
 fn source_permitted(kind: ProjectSourceKind, classes: DataClasses) -> bool {
     match kind {
-        ProjectSourceKind::Meeting => true,
+        ProjectSourceKind::Meeting => classes.meetings,
         ProjectSourceKind::Digest => classes.digests,
         ProjectSourceKind::Agent => classes.timeline,
         ProjectSourceKind::Timeline => classes.shares_window_titles(),

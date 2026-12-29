@@ -163,6 +163,9 @@ impl FocusedWindow {
 
 pub trait WindowCapture: Send {
     fn limitation(&self) -> Option<String>;
+    fn supports_pixels(&mut self) -> bool {
+        true
+    }
     fn focused(&mut self) -> anyhow::Result<Option<FocusedWindow>>;
     fn capture(&mut self, window: &FocusedWindow) -> anyhow::Result<CapturedImage>;
     fn name(&self) -> &'static str;
@@ -254,6 +257,10 @@ pub struct Unavailable(pub String);
 impl WindowCapture for Unavailable {
     fn limitation(&self) -> Option<String> {
         Some(self.0.clone())
+    }
+
+    fn supports_pixels(&mut self) -> bool {
+        false
     }
 
     fn focused(&mut self) -> anyhow::Result<Option<FocusedWindow>> {

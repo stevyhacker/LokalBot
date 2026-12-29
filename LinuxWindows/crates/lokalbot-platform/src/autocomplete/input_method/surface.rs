@@ -205,7 +205,13 @@ fn judge(
         };
         return refused(inner, Refusal::Unsupported(reason));
     }
+    if crate::privacy::is_private_window(&inner.window_title) {
+        return refused(inner, Refusal::Unsupported(reasons::EXCLUDED_SITE));
+    }
     let Some(found) = surroundings(pid) else {
+        if let Some(reason) = site_refusal(policy, &inner) {
+            return refused(inner, Refusal::Unsupported(reason));
+        }
         return Judged {
             inner,
             accessible_key: None,
@@ -230,11 +236,39 @@ fn judge(
     if !found.title.is_empty() {
         inner.window_title = found.title;
     }
+    if let Some(reason) = site_refusal(policy, &inner) {
+        return refused(inner, Refusal::Unsupported(reason));
+    }
     Judged {
         inner,
         accessible_key: Some(found.key),
         refusal: None,
     }
+}
+
+fn site_refusal(policy: &ReadPolicy, surface: &Surface) -> Option<&'static str> {
+    if crate::privacy::is_private_window(&surface.window_title) {
+        return Some(reasons::EXCLUDED_SITE);
+    }
+    let host = surface.url.as_deref().and_then(policy::host_from_url);
+    if policy::is_host_disabled(host.as_deref(), &policy.excluded_domains)
+        || crate::privacy::is_excluded_url(surface.url.as_deref(), &policy.capture_excluded_domains)
+    {
+        return Some(reasons::EXCLUDED_SITE);
+    }
+    let browser = crate::privacy::is_browser(&surface.app_name, &surface.app_id);
+    if browser && surface.window_title.trim().is_empty() {
+        return Some(reasons::UNVERIFIABLE_SITE);
+    }
+    let has_site_rules = policy.excluded_domains.iter().any(|d| !d.trim().is_empty())
+        || policy
+            .capture_excluded_domains
+            .iter()
+            .any(|d| !d.trim().is_empty());
+    if has_site_rules && browser && host.is_none() {
+        return Some(reasons::UNVERIFIABLE_SITE);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -368,5 +402,37 @@ mod tests {
         assert_eq!(judged.inner.single_line, Some(true));
         assert_eq!(judged.inner.window_title, "Doc - Browser");
         assert_eq!(judged.inner.url.as_deref(), Some("https://example.com/a"));
+    }
+
+    #[test]
+    fn private_windows_excluded_sites_and_untitled_browsers_are_refused() {
+        let mut policy = policy();
+        policy.capture_excluded_domains = vec!["bank.example".into()];
+        let mut firefox = window("Firefox", "firefox");
+        firefox.title = "Bank — Private Browsing".into();
+        let judged = judge(1, &policy, 99, Some(&firefox), |_| None);
+        assert_eq!(
+            judged.refusal,
+            Some(Refusal::Unsupported(reasons::EXCLUDED_SITE))
+        );
+
+        firefox.title = String::new();
+        let judged = judge(1, &policy, 99, Some(&firefox), |_| None);
+        assert_eq!(
+            judged.refusal,
+            Some(Refusal::Unsupported(reasons::UNVERIFIABLE_SITE))
+        );
+
+        firefox.title = "Banking".into();
+        let bank = focused::Surroundings {
+            title: "Banking".into(),
+            url: Some("https://app.bank.example/transfer".into()),
+            ..field()
+        };
+        let judged = judge(1, &policy, 99, Some(&firefox), |_| Some(bank));
+        assert_eq!(
+            judged.refusal,
+            Some(Refusal::Unsupported(reasons::EXCLUDED_SITE))
+        );
     }
 }

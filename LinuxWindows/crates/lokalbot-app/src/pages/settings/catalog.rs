@@ -402,6 +402,13 @@ pub const ENTRIES: &[Entry] = &[
         value: |s| on_off(s.microphone_is_user),
     },
     Entry {
+        id: "settings.rememberSpeakerVoices",
+        title: "Remember speaker voices",
+        category: Meetings,
+        aliases: "voice profiles biometrics speaker recognition auto name",
+        value: |s| on_off(s.remember_speaker_voices),
+    },
+    Entry {
         id: "settings.echoCancellation",
         title: "Remove the other side from your microphone track",
         category: Meetings,

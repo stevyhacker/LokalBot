@@ -10,8 +10,9 @@ use super::fast_tuning;
 use crate::keys::key_array;
 use crate::messages::Message;
 use crate::wire::{
-    FrameAssembler, MAX_FRAME_PAYLOAD, MAX_MESSAGE, PacketReader, RawConn, deflate, encode_packet,
-    inflate, pairing_handshake, parse_message, session_handshake, split_frames,
+    FrameAssembler, MAX_FRAME_PAYLOAD, MAX_FRAMES_PER_MESSAGE, MAX_MESSAGE, PacketReader, RawConn,
+    deflate, encode_packet, inflate, pairing_handshake, parse_message, session_handshake,
+    split_frames,
 };
 use crate::{SyncError, generate_static_key};
 
@@ -424,4 +425,24 @@ fn every_frame_of_a_message_must_agree_on_compression() {
     final_frame.extend_from_slice(&packed[1..]);
     assert_eq!(assembler.push(&final_frame).unwrap().unwrap(), body);
     assert_eq!(assembler.push(&[0, 42]).unwrap().unwrap(), [42]);
+}
+
+#[test]
+fn zero_byte_continuation_frames_and_frame_floods_are_protocol_errors() {
+    let mut assembler = FrameAssembler::default();
+    assert!(is_protocol_error(assembler.push(&[1])));
+
+    let mut flooded = FrameAssembler::default();
+    for _ in 0..MAX_FRAMES_PER_MESSAGE {
+        assert_eq!(flooded.push(&[1, b'a']).unwrap(), None);
+    }
+    assert!(is_protocol_error(flooded.push(&[1, b'a'])));
+
+    let tuning = fast_tuning();
+    let ((phone, _phone_inbox), (mac, mut mac_inbox)) = session_pair();
+    phone.send_raw_frame(&[1]).unwrap();
+    let started = Instant::now();
+    let result = mac_inbox.recv(&mac, &tuning, Some(Instant::now() + Duration::from_secs(2)));
+    assert!(is_protocol_error(result));
+    assert!(started.elapsed() < Duration::from_secs(1));
 }

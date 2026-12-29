@@ -28,11 +28,13 @@ pub(crate) const PAIRING_ID_LEN: usize = 16;
 pub(crate) const MAX_PACKET: usize = u16::MAX as usize;
 pub(crate) const MAX_FRAME_PAYLOAD: usize = 60_000;
 pub(crate) const MAX_MESSAGE: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_FRAMES_PER_MESSAGE: usize = MAX_MESSAGE.div_ceil(MAX_FRAME_PAYLOAD) + 64;
 const FLAG_MORE: u8 = 0x01;
 const FLAG_DEFLATE: u8 = 0x02;
 const DEFLATE_MIN: usize = 16 * 1024;
 const DEFLATE_LEVEL: u32 = 2;
 const TAG_LEN: usize = 16;
+const POLL_BUDGET: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug)]
 pub(crate) struct Tuning {
@@ -92,6 +94,7 @@ pub(crate) struct PacketReader {
 }
 
 impl PacketReader {
+    #[cfg(test)]
     pub fn read(&mut self, source: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
         self.read_until(source, None)
     }
@@ -186,6 +189,7 @@ pub(crate) struct FrameAssembler {
     pending: Vec<u8>,
     pending_deflate: Option<bool>,
     accepts_deflate: bool,
+    frame_count: usize,
 }
 
 impl FrameAssembler {
@@ -199,6 +203,16 @@ impl FrameAssembler {
         };
         if payload.len() > MAX_FRAME_PAYLOAD {
             return Err(SyncError::protocol("A frame was larger than 60000 bytes."));
+        }
+        if flag & FLAG_MORE != 0 && payload.is_empty() {
+            return Err(SyncError::protocol("An empty continuation frame arrived."));
+        }
+        self.frame_count += 1;
+        if self.frame_count > MAX_FRAMES_PER_MESSAGE {
+            self.frame_count = 0;
+            self.pending.clear();
+            self.pending_deflate = None;
+            return Err(SyncError::protocol("A message had too many frames."));
         }
         let deflated = flag & FLAG_DEFLATE != 0;
         if deflated && !self.accepts_deflate {
@@ -218,6 +232,7 @@ impl FrameAssembler {
             return Ok(None);
         }
         self.pending_deflate = None;
+        self.frame_count = 0;
         let message = std::mem::take(&mut self.pending);
         if deflated {
             inflate(&message, MAX_MESSAGE).map(Some)
@@ -419,6 +434,27 @@ impl Channel {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn send_raw_frame(&self, frame: &[u8]) -> Result<()> {
+        if self.is_closed() {
+            return Err(SyncError::io("The connection is closed."));
+        }
+        let mut writer = self.writer.lock();
+        let mut ciphertext = vec![0u8; frame.len() + TAG_LEN];
+        let len = self
+            .transport
+            .lock()
+            .write_message(frame, &mut ciphertext)?;
+        let result = encode_packet(&ciphertext[..len]).and_then(|packet| writer.write_all(&packet));
+        if let Err(error) = result {
+            drop(writer);
+            self.close();
+            return Err(error.into());
+        }
+        *self.last_sent.lock() = Instant::now();
+        Ok(())
+    }
+
     fn decrypt(&self, packet: &[u8]) -> Result<Vec<u8>> {
         let mut plaintext = vec![0u8; packet.len()];
         let len = self.transport.lock().read_message(packet, &mut plaintext)?;
@@ -454,14 +490,29 @@ impl Inbox {
     }
 
     pub fn poll(&mut self, channel: &Channel) -> Result<Option<Message>> {
+        self.poll_until(channel, Some(Instant::now() + POLL_BUDGET))
+    }
+
+    fn poll_until(
+        &mut self,
+        channel: &Channel,
+        deadline: Option<Instant>,
+    ) -> Result<Option<Message>> {
+        let stop_at = match deadline {
+            Some(deadline) => deadline.min(Instant::now() + POLL_BUDGET),
+            None => Instant::now() + POLL_BUDGET,
+        };
         loop {
-            let Some(packet) = self.packets.read(&mut self.stream)? else {
+            let Some(packet) = self.packets.read_until(&mut self.stream, Some(stop_at))? else {
                 return Ok(None);
             };
             self.last_received = Instant::now();
             let frame = channel.decrypt(&packet)?;
             if let Some(message) = self.frames.push(&frame)? {
                 return parse_message(&message).map(Some);
+            }
+            if Instant::now() >= stop_at {
+                return Ok(None);
             }
         }
     }
@@ -495,7 +546,7 @@ impl Inbox {
     ) -> Result<Message> {
         loop {
             cancel::check(cancel)?;
-            if let Some(message) = self.poll(channel)? {
+            if let Some(message) = self.poll_until(channel, deadline)? {
                 return Self::received(message, cancel);
             }
             if self.idle() >= tuning.idle_timeout {

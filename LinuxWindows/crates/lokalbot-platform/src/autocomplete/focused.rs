@@ -107,3 +107,19 @@ pub fn visible_text(
 pub(crate) fn active_pid() -> Option<u32> {
     super::atspi::focused::active_pid()
 }
+
+pub(crate) fn focused_url(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        super::atspi::focused::focused_url(pid)
+    }
+    #[cfg(windows)]
+    {
+        super::uia::focused::focused_url(pid)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = pid;
+        None
+    }
+}

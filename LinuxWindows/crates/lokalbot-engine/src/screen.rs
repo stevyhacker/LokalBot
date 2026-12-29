@@ -167,7 +167,8 @@ impl Processor {
         let (accessible, accessible_count) = redaction(request.accessible_text);
         let accessibility_redactions = request.prior_redactions + accessible_count;
         let rich = privacy::has_rich_accessible_text(&accessible);
-        let (ocr, ocr_count, used_ocr) = if rich {
+        let needs_ocr = !rich || (request.may_keep_pixels && accessibility_redactions == 0);
+        let (ocr, ocr_count, used_ocr) = if !needs_ocr {
             (String::new(), 0, false)
         } else {
             match recognize(&frame) {
@@ -178,11 +179,12 @@ impl Processor {
                 None => (String::new(), 0, false),
             }
         };
+        let privacy_redactions = accessibility_redactions + ocr_count;
         let suffix = |redacted: bool| if redacted { "_redacted" } else { "" };
         let (text, text_source) = if rich {
             (
                 accessible,
-                format!("accessibility{}", suffix(accessibility_redactions > 0)),
+                format!("accessibility{}", suffix(privacy_redactions > 0)),
             )
         } else if !accessible.is_empty() && !ocr.is_empty() {
             (
@@ -190,7 +192,7 @@ impl Processor {
                     .chars()
                     .take(MAX_TEXT_CHARS)
                     .collect(),
-                format!("hybrid{}", suffix(accessibility_redactions + ocr_count > 0)),
+                format!("hybrid{}", suffix(privacy_redactions > 0)),
             )
         } else if !accessible.is_empty() {
             (
@@ -200,8 +202,7 @@ impl Processor {
         } else {
             (ocr, format!("ocr{}", suffix(ocr_count > 0)))
         };
-        let privacy_redactions = accessibility_redactions + ocr_count;
-        let keep_pixels = request.may_keep_pixels && privacy_redactions == 0;
+        let keep_pixels = request.may_keep_pixels && used_ocr && privacy_redactions == 0;
         Outcome::Stored(Box::new(Processed {
             content_hash,
             text,
@@ -656,6 +657,7 @@ impl Worker {
         if lokalbot_platform::privacy::is_private_window(&sample.title) {
             return Err(Skipped(Skip::Quiet("private windows are not captured")));
         }
+        let can_capture_pixels = devices.capture.supports_pixels();
         let window = devices
             .capture
             .focused()
@@ -706,14 +708,17 @@ impl Worker {
         let prior_redactions = text_count + title_count + url_count + document_count;
         let app = kept.app.clone();
 
-        let visual = consent.mode == ScreenContextMode::TextAndVisual;
+        let visual = can_capture_pixels && consent.mode == ScreenContextMode::TextAndVisual;
+        let ocr_ready =
+            can_capture_pixels && lokalbot_ai::ocr::is_ready(self.shared.library.paths());
         let image_key = if visual && prior_redactions == 0 {
             self.image_key()
         } else {
             None
         };
-        let ocr_available = !privacy::has_rich_accessible_text(&accessible_text)
-            && lokalbot_ai::ocr::is_ready(self.shared.library.paths());
+        let may_keep_pixels = image_key.is_some() && ocr_ready;
+        let ocr_available =
+            ocr_ready && (!privacy::has_rich_accessible_text(&accessible_text) || may_keep_pixels);
         let ts = Utc::now();
         let mut capture = ScreenCapture {
             ts,
@@ -734,7 +739,7 @@ impl Worker {
             self.last_meeting_capture = Some(Instant::now());
         }
 
-        if image_key.is_none() && !ocr_available {
+        if !may_keep_pixels && !ocr_available {
             let text: String = accessible_text.chars().take(MAX_TEXT_CHARS).collect();
             if text.trim().is_empty() {
                 return Err(Skipped(Skip::Note("no readable text".into())));
@@ -811,7 +816,7 @@ impl Worker {
             trigger,
             accessible_text: &accessible_text,
             prior_redactions,
-            may_keep_pixels: image_key.is_some(),
+            may_keep_pixels,
         };
         let outcome = self.processor.process(&request, &mut |frame| {
             let engine = ocr?;
@@ -988,7 +993,9 @@ fn focus_still_matches(
 ) -> bool {
     let still_in_front = match capture.focused() {
         Ok(Some(current)) => {
-            current.id == window.id && (window.title.is_empty() || current.title == window.title)
+            current.id == window.id
+                && (window.pid.is_none() || current.pid == window.pid)
+                && (window.title.is_empty() || current.title == window.title)
         }
         _ => false,
     };
@@ -1226,5 +1233,108 @@ mod tests {
         };
         let observation = super::observation(&sample, &window, Some(&secure));
         assert!(!privacy::permits_content(&observation, &[], &[], true));
+    }
+
+    #[test]
+    fn unscreened_screenshots_fail_closed_when_ocr_is_missing_or_fails() {
+        let mut processor = Processor::default();
+        let Outcome::Stored(empty_no_ocr) =
+            processor.process(&request(&frame(11), Trigger::Manual, ""), &mut |_| None)
+        else {
+            panic!("stored");
+        };
+        assert!(!empty_no_ocr.used_ocr);
+        assert!(!empty_no_ocr.keep_pixels);
+
+        let Outcome::Stored(thin_no_ocr) = processor.process(
+            &request(&frame(12), Trigger::Manual, "Login screen"),
+            &mut |_| None,
+        ) else {
+            panic!("stored");
+        };
+        assert!(!thin_no_ocr.used_ocr);
+        assert!(!thin_no_ocr.keep_pixels);
+
+        let rich_text = "Quarterly project planning notes with enough accessible text to pass the rich threshold easily without needing optical text.";
+        let Outcome::Stored(rich_no_ocr) = processor.process(
+            &request(&frame(13), Trigger::Manual, rich_text),
+            &mut |_| None,
+        ) else {
+            panic!("stored");
+        };
+        assert!(!rich_no_ocr.used_ocr);
+        assert!(!rich_no_ocr.keep_pixels);
+
+        let Outcome::Stored(rich_ocr_secret) = processor.process(
+            &request(&frame(14), Trigger::Manual, rich_text),
+            &mut |_| Some("token: sk-proj-abcdefghijklmnopqrstuvwxyz123456".into()),
+        ) else {
+            panic!("stored");
+        };
+        assert!(rich_ocr_secret.used_ocr);
+        assert!(!rich_ocr_secret.keep_pixels);
+        assert_eq!(rich_ocr_secret.text_source, "accessibility_redacted");
+
+        let Outcome::Stored(rich_ocr_clean) = processor.process(
+            &request(&frame(15), Trigger::Manual, rich_text),
+            &mut |_| Some("Quarterly project planning".into()),
+        ) else {
+            panic!("stored");
+        };
+        assert!(rich_ocr_clean.used_ocr);
+        assert!(rich_ocr_clean.keep_pixels);
+        assert_eq!(rich_ocr_clean.text_source, "accessibility");
+        assert_eq!(rich_ocr_clean.text, rich_text);
+
+        let mut text_only_ocr = |_: &CapturedImage| -> Option<String> {
+            panic!("text-only rich capture should not run OCR")
+        };
+        let Outcome::Stored(text_only_rich) = processor.process(
+            &Request {
+                may_keep_pixels: false,
+                ..request(&frame(16), Trigger::Manual, rich_text)
+            },
+            &mut text_only_ocr,
+        ) else {
+            panic!("stored");
+        };
+        assert!(!text_only_rich.used_ocr);
+        assert!(!text_only_rich.keep_pixels);
+    }
+
+    struct StubCapture(Option<FocusedWindow>);
+
+    impl WindowCapture for StubCapture {
+        fn limitation(&self) -> Option<String> {
+            None
+        }
+        fn focused(&mut self) -> Result<Option<FocusedWindow>> {
+            Ok(self.0.clone())
+        }
+        fn capture(&mut self, _: &FocusedWindow) -> Result<CapturedImage> {
+            anyhow::bail!("unused")
+        }
+        fn name(&self) -> &'static str {
+            "stub"
+        }
+    }
+
+    #[test]
+    fn focus_still_matches_rejects_portal_pid_change() {
+        let before = FocusedWindow {
+            id: 0,
+            pid: Some(10),
+            title: String::new(),
+            rect: None,
+        };
+        let mut switched = StubCapture(Some(FocusedWindow {
+            id: 0,
+            pid: Some(20),
+            title: String::new(),
+            rect: None,
+        }));
+        assert!(!focus_still_matches(&before, None, None, &mut switched));
+        let mut same = StubCapture(Some(before.clone()));
+        assert!(focus_still_matches(&before, None, None, &mut same));
     }
 }

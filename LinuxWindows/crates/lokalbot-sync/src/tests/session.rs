@@ -1558,3 +1558,52 @@ fn a_cut_first_sync_retries_compressed_except_for_changed_records() {
         "{sent} of {changed} + {unchanged}"
     );
 }
+
+#[test]
+fn action_set_status_rejects_deleted_or_unshared_meetings() {
+    let host = Host::new();
+    apply_status_ops(&host);
+    let phone = Phone::paired(&host);
+    let cursor = phone.client.sync(vec![]).unwrap().cursor;
+    host.server
+        .remove("meeting".into(), DESIGN_REVIEW.into())
+        .unwrap();
+
+    let (channel, mut inbox) = phone.client.open_session("sync", cursor).unwrap();
+    channel
+        .send(&Message::Op {
+            op: set_status_op("op-deleted", "done"),
+        })
+        .unwrap();
+    let seen = recv_until(
+        &channel,
+        &mut inbox,
+        |m| matches!(m, Message::OpResult { op_id, .. } if op_id == "op-deleted"),
+    );
+    assert!(matches!(
+        seen.last(),
+        Some(Message::OpResult { op_id, status, .. })
+            if op_id == "op-deleted" && status == "rejected"
+    ));
+
+    let unknown_op = json!({
+        "type": "action.setStatus",
+        "opId": "op-unknown",
+        "meetingId": "00000000-0000-4000-8000-000000000099",
+        "actionId": DECK,
+        "status": "done",
+        "at": "2026-10-31T07:12:00.000Z"
+    });
+    channel.send(&Message::Op { op: unknown_op }).unwrap();
+    let seen = recv_until(
+        &channel,
+        &mut inbox,
+        |m| matches!(m, Message::OpResult { op_id, .. } if op_id == "op-unknown"),
+    );
+    assert!(matches!(
+        seen.last(),
+        Some(Message::OpResult { op_id, status, .. })
+            if op_id == "op-unknown" && status == "rejected"
+    ));
+    assert!(host.delegate.ops.lock().is_empty());
+}
