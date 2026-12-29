@@ -132,6 +132,26 @@ final class PersonalLearningReplyTests: XCTestCase {
         XCTAssertTrue(prompt.contains("- Maya is my manager"))
         XCTAssertTrue(prompt.contains("never infer their values"))
     }
+
+    func testNextYearIsCountedFromTheReviewedDay() {
+        for (day, year) in [("2026-12-31", "in 2027"), ("2027-01-01", "in 2028")] {
+            let said = PersonalLearning.Utterance(handle: "U1", meetingID: UUID(), meetingTitle: "Sync", dayKey: day,
+                                                  text: "I want to run a marathon next year")
+            let prompt = PersonalLearning.prompt(utterances: [said], known: [])
+            XCTAssertTrue(prompt.contains("(\"next year\" becomes \"\(year)\")"), prompt)
+        }
+    }
+
+    func testSchemaSatisfiesOpenAIStrictValidation() {
+        XCTAssertNil(OpenAIStrictSchemaValidator.validationIssue(in: PersonalLearning.schema))
+    }
+
+    func testProposalsStripReasoningAndTrailingBraces() {
+        let output = #"<think>maybe {"draft":true}</think>{"items":[{"line":"U1","kind":"fact","text":"I live in Belgrade."}]} note {extra}"#
+        let proposals = PersonalLearning.proposals(from: output, utterances: lines)
+        XCTAssertEqual(proposals.map(\.text), ["I live in Belgrade."])
+        XCTAssertEqual(proposals.map(\.kind), [.fact])
+    }
 }
 
 final class PersonalLearningCrossLanguageTests: XCTestCase {

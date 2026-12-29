@@ -17,6 +17,7 @@ struct Options {
     name: String,
     auto_approve: bool,
     loopback: bool,
+    long_meetings: usize,
 }
 
 fn options() -> Options {
@@ -26,6 +27,7 @@ fn options() -> Options {
         name: "Dev Mac".into(),
         auto_approve: false,
         loopback: false,
+        long_meetings: 0,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -40,6 +42,12 @@ fn options() -> Options {
             "--name" => options.name = args.next().expect("--name needs a value"),
             "--auto-approve" => options.auto_approve = true,
             "--loopback" => options.loopback = true,
+            "--long-meetings" => {
+                options.long_meetings = args
+                    .next()
+                    .and_then(|count| count.parse().ok())
+                    .expect("--long-meetings needs a number")
+            }
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);
@@ -147,18 +155,29 @@ impl ServerDelegate for Delegate {
                 message: Some("No such meeting.".into()),
             };
         };
-        let Some(action) = meeting["actions"].as_array_mut().and_then(|actions| {
-            let by_id = actions.iter().position(|a| a["id"] == action_id.as_str());
-            let index =
-                by_id.or_else(|| actions.iter().position(|a| a["text"] == text.as_str()))?;
-            actions.get_mut(index)
-        }) else {
-            return OpOutcome {
-                status: "unmatched".into(),
-                message: Some("No such action item.".into()),
+        if op["type"] == "meeting.rename" {
+            let title = field("title");
+            if title.trim().is_empty() {
+                return OpOutcome {
+                    status: "rejected".into(),
+                    message: None,
+                };
+            }
+            meeting["title"] = Value::String(title);
+        } else {
+            let Some(action) = meeting["actions"].as_array_mut().and_then(|actions| {
+                let by_id = actions.iter().position(|a| a["id"] == action_id.as_str());
+                let index =
+                    by_id.or_else(|| actions.iter().position(|a| a["text"] == text.as_str()))?;
+                actions.get_mut(index)
+            }) else {
+                return OpOutcome {
+                    status: "unmatched".into(),
+                    message: Some("No such action item.".into()),
+                };
             };
-        };
-        action["status"] = Value::String(status);
+            action["status"] = Value::String(status);
+        }
         let body = meeting.to_string();
         drop(meetings);
         match self
@@ -179,6 +198,10 @@ impl ServerDelegate for Delegate {
                 message: Some("Shutting down.".into()),
             },
         }
+    }
+
+    fn accepts_questions(&self) -> bool {
+        true
     }
 
     fn ask(&self, request_json: String, sink: Arc<AskSink>) {
@@ -320,6 +343,30 @@ fn main() {
         envelopes.len(),
         server.current_seq().unwrap_or(0)
     );
+
+    for i in 0..options.long_meetings {
+        let id = format!("00000000-0000-4000-8000-{i:012}");
+        let body = json!({
+            "id": id,
+            "title": format!("Long meeting {i}"),
+            "startedAt": format!("2020-01-01T{:02}:{:02}:00.000Z", i / 60 % 24, i % 60),
+            "endedAt": format!("2020-01-01T{:02}:{:02}:30.000Z", i / 60 % 24, i % 60),
+            "day": "2020-01-01",
+            "timeZoneOffsetMinutes": 0,
+            "durationSeconds": 30.0,
+            "people": [],
+            "projects": [],
+            "summaryMarkdown": "A long discussion. ".repeat(3400),
+            "actions": [],
+            "decisions": [],
+            "openQuestions": [],
+            "hasTranscript": false,
+            "mergedInto": null,
+        });
+        server
+            .publish("meeting".into(), id, body.to_string())
+            .expect("publish a long meeting");
+    }
 
     server.set_loopback_only(options.loopback);
     server.start().expect("start listening");

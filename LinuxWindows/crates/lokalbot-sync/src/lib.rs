@@ -9,6 +9,7 @@ mod net;
 mod pairing;
 mod records;
 mod server;
+pub mod share;
 mod wire;
 
 #[cfg(test)]

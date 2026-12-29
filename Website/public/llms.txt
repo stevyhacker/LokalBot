@@ -52,6 +52,7 @@ Key facts (v0.14.0, updated 2026-11-26):
 - [Best local and open-source AI meeting note takers (2026)](https://www.lokalbot.com/best-local-ai-meeting-notes): LokalBot, Meetily, Anarlog, OpenWhispr, MacWhisper, and Screenpipe compared on WER, RAM, MCP, and licenses
 - [The best open-source AI assistants you can run locally](https://www.lokalbot.com/best-open-source-ai-assistants): Ollama, LM Studio, Jan, AnythingLLM, Open WebUI, and LokalBot compared
 - [Meeting notes MCP for Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity](https://www.lokalbot.com/claude-code-codex-meeting-notes): read-only local stdio MCP setup, tool list, and privacy boundary
+- [Hermes Agent plugin](https://www.lokalbot.com/hermes) — preview a synthetic meeting decision, then search local meetings and personal commitments with permission.
 - [LokalBot plugins for Claude Code and Codex](https://www.lokalbot.com/claude-code-codex-plugins): catch-up brief, recall with citations, and guided setup skills
 - [Granola and Otter alternatives for Linux and Windows](https://www.lokalbot.com/granola-otter-alternatives-linux-windows): how to move Granola CSV notes to Linux and compare five bot-free recording options for Linux and Windows
 - [Best Rewind AI and Limitless Mac alternatives after the Meta shutdown](https://www.lokalbot.com/rewind-limitless-mac-alternatives): active local screen recall and meeting memory options on macOS

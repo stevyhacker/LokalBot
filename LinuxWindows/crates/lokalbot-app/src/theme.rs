@@ -10,7 +10,7 @@ pub struct Palette {
     pub dark: bool,
     pub window: Hsla,
     pub sidebar: Hsla,
-    pub sidebar_selection: Hsla,
+    pub selection: Hsla,
     pub title_bar: Hsla,
     pub elevated: Hsla,
     pub text: Hsla,
@@ -22,6 +22,8 @@ pub struct Palette {
     pub group_stroke: Hsla,
     pub chip_fill: Hsla,
     pub quiet_fill: Hsla,
+    pub footer_fill: Hsla,
+    pub switch_off: Hsla,
     pub page: Hsla,
     pub panel: Hsla,
     pub hover: Hsla,
@@ -46,7 +48,7 @@ impl Palette {
             dark: false,
             window: rgb(0xFFFFFF).into(),
             sidebar: rgb(0xF2F2F3).into(),
-            sidebar_selection: rgba(0x0000_0014).into(),
+            selection: rgba(0x0000_0014).into(),
             title_bar: rgb(0xFFFFFF).into(),
             elevated: rgb(0xFFFFFF).into(),
             text: rgb(0x1D1D1F).into(),
@@ -58,7 +60,9 @@ impl Palette {
             group_stroke: rgba(0x0000_0012).into(),
             chip_fill: rgba(0x0000_000F).into(),
             quiet_fill: rgba(0x0000_000F).into(),
-            page: rgb(0xF6F6F6).into(),
+            footer_fill: rgba(0x0000_0005).into(),
+            switch_off: rgb(0x8A8A8E).into(),
+            page: rgb(0xF3F3F4).into(),
             panel: rgb(0xFFFFFF).into(),
             hover: rgba(0x0000_000A).into(),
             accent_fill: rgb(0x0C8275).into(),
@@ -91,9 +95,9 @@ impl Palette {
             dark: true,
             window: rgb(0x1E1E1F).into(),
             sidebar: rgb(0x262628).into(),
-            sidebar_selection: rgba(0xFFFF_FF1A).into(),
+            selection: rgba(0xFFFF_FF1A).into(),
             title_bar: rgb(0x1E1E1F).into(),
-            elevated: rgb(0x2A2A2C).into(),
+            elevated: rgb(0x333336).into(),
             text: rgba(0xFFFF_FFE0).into(),
             text_secondary: rgba(0xFFFF_FF8C).into(),
             text_tertiary: rgba(0xFFFF_FF59).into(),
@@ -103,8 +107,10 @@ impl Palette {
             group_stroke: rgba(0xFFFF_FF0F).into(),
             chip_fill: rgba(0xFFFF_FF14).into(),
             quiet_fill: rgba(0xFFFF_FF1A).into(),
-            page: rgb(0x282828).into(),
-            panel: rgb(0x1E1E1F).into(),
+            footer_fill: rgba(0xFFFF_FF0A).into(),
+            switch_off: rgb(0x7C7C80).into(),
+            page: rgb(0x19191A).into(),
+            panel: rgb(0x272729).into(),
             hover: rgba(0xFFFF_FF0F).into(),
             accent_fill: rgb(0x0C8275).into(),
             accent_fill_hover: rgb(0x0E9384).into(),
@@ -166,6 +172,10 @@ pub struct LbTheme(pub Palette);
 
 impl Global for LbTheme {}
 
+pub fn focus_ring() -> Hsla {
+    rgb(0x0E9384).into()
+}
+
 pub trait LbThemeExt {
     fn lb(&self) -> &Palette;
 }
@@ -208,6 +218,7 @@ pub mod metric {
     pub const SIDEBAR_ROW_HEIGHT: Pixels = px(32.);
     pub const TOOLBAR_HEIGHT: Pixels = px(52.);
     pub const READING_MAX_WIDTH: Pixels = px(720.);
+    pub const SETTINGS_MAX_WIDTH: Pixels = px(960.);
     pub const COMPOSER_RADIUS: Pixels = px(18.);
     pub const ACTION_TOGGLE: Pixels = px(18.);
     pub const PANEL_INSET: Pixels = px(16.);
@@ -315,7 +326,7 @@ pub fn apply(dark: bool, text_scale: f32, window: Option<&mut Window>, cx: &mut 
         c.link = palette.accent_text;
         c.link_hover = palette.accent_text.opacity(0.85);
         c.link_active = palette.accent_text;
-        c.switch = palette.chip_fill.opacity(2.0);
+        c.switch = palette.switch_off;
         c.switch_thumb = rgb(0xFFFFFF).into();
         c.list = palette.window;
         c.list_hover = palette.hover;
@@ -325,7 +336,7 @@ pub fn apply(dark: bool, text_scale: f32, window: Option<&mut Window>, cx: &mut 
         c.popover_foreground = palette.text;
         c.sidebar = palette.sidebar;
         c.sidebar_foreground = palette.text;
-        c.sidebar_accent = palette.sidebar_selection;
+        c.sidebar_accent = palette.selection;
         c.sidebar_accent_foreground = palette.text;
         c.sidebar_border = palette.separator;
         c.sidebar_primary = palette.accent_fill;
@@ -384,7 +395,7 @@ mod tests {
     fn panel_text_colours_meet_four_and_a_half_to_one() {
         for palette in [Palette::light(), Palette::dark()] {
             let footer = {
-                let fill = gpui_kit::Rgba::from(palette.group_fill);
+                let fill = gpui_kit::Rgba::from(palette.footer_fill);
                 let base = gpui_kit::Rgba::from(palette.panel);
                 let mix = |c: f32, b: f32| c * fill.a + b * (1.0 - fill.a);
                 Hsla::from(gpui_kit::Rgba {
@@ -418,9 +429,38 @@ mod tests {
     }
 
     #[test]
-    fn panels_stand_apart_from_the_page() {
+    fn panels_are_raised_above_the_page() {
         for palette in [Palette::light(), Palette::dark()] {
             assert!(contrast(palette.panel, palette.page) > 1.05);
+            assert!(
+                luminance(palette.panel, palette.panel) > luminance(palette.page, palette.page),
+                "panels sink into the page (dark: {})",
+                palette.dark
+            );
+        }
+    }
+
+    #[test]
+    fn controls_without_text_meet_three_to_one() {
+        for palette in [Palette::light(), Palette::dark()] {
+            for (name, control) in [
+                ("switch that is off", palette.switch_off),
+                ("focus ring", focus_ring()),
+            ] {
+                for (surface, background) in [
+                    ("panel", palette.panel),
+                    ("page", palette.page),
+                    ("window", palette.window),
+                    ("sidebar", palette.sidebar),
+                ] {
+                    let ratio = contrast(control, background);
+                    assert!(
+                        ratio >= 3.0,
+                        "{name} on {surface} (dark: {}) is {ratio:.2}:1",
+                        palette.dark
+                    );
+                }
+            }
         }
     }
 

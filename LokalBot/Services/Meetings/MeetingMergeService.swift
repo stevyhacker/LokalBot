@@ -235,6 +235,7 @@ enum MeetingMergeService {
             }
 
             let initialCount = segments.count
+            let roster = transcript.speakerRoster
             for segment in transcript.segments {
                 guard segment.start >= source.rangeStart,
                       segment.end <= source.rangeEnd,
@@ -249,7 +250,7 @@ enum MeetingMergeService {
                 mergedSegment.end = offset + segment.end - source.rangeStart
                 segments.append(mergedSegment)
 
-                let sourceLabel = transcript.displaySpeaker(for: originalKey)
+                let sourceLabel = transcript.displaySpeaker(for: originalKey, roster: roster)
                 aliases[namespacedKey] = "\(sourceLabel) · source \(sourceIndex + 1)"
                 if let identityID = transcript.speakerCalendarIdentityIDs[originalKey] {
                     identityIDs[namespacedKey] = identityID

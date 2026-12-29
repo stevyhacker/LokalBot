@@ -33,10 +33,13 @@ enum CompanionOpMatcher {
 final class CompanionOpApplier {
     private let outcomes: OutcomeIndex
     private let meetings: () -> [Meeting]
+    private let rename: ((UUID, String) throws -> Void)?
 
-    init(outcomes: OutcomeIndex, meetings: @escaping () -> [Meeting]) {
+    init(outcomes: OutcomeIndex, meetings: @escaping () -> [Meeting],
+         rename: ((UUID, String) throws -> Void)? = nil) {
         self.outcomes = outcomes
         self.meetings = meetings
+        self.rename = rename
     }
 
     struct Outcome: Equatable {
@@ -44,8 +47,30 @@ final class CompanionOpApplier {
         var meetingID: UUID?
     }
 
-    func apply(_ json: String) -> Outcome {
-        guard let op = try? JSONDecoder().decode(CompanionSetStatusOp.self, from: Data(json.utf8)) else {
+    private struct RenameOp: Decodable {
+        let type: String
+        let meetingId: UUID
+        let title: String
+    }
+
+    func apply(_ json: String, sharing: CompanionSharing? = nil) -> Outcome {
+        let data = Data(json.utf8)
+        if let op = try? JSONDecoder().decode(RenameOp.self, from: data), op.type == "meeting.rename" {
+            guard let sharing, sharing.enabled, sharing.dataClasses.meetings, let rename else {
+                return Outcome(result: .init(status: .rejected, message: "Meetings are not shared."))
+            }
+            guard let meeting = meetings().first(where: { $0.id == op.meetingId }),
+                  CompanionLibrary.isShared(meeting, history: sharing.history, now: Date(), calendar: .current) else {
+                return Outcome(result: .init(status: .unmatched, message: "This meeting is no longer shared."))
+            }
+            do {
+                try rename(meeting.id, op.title)
+                return Outcome(result: .init(status: .applied), meetingID: meeting.id)
+            } catch {
+                return Outcome(result: .init(status: .rejected, message: "Your Mac could not rename the meeting."))
+            }
+        }
+        guard let op = try? JSONDecoder().decode(CompanionSetStatusOp.self, from: data) else {
             return Outcome(result: .init(status: .rejected, message: "The change could not be read."))
         }
         guard op.type == CompanionSetStatusOp.typeName else {

@@ -73,7 +73,13 @@ pub fn plan(
         });
     }
     let base = match scope {
-        AcceptScope::Whole => suggestion.to_string(),
+        AcceptScope::Whole => {
+            if options.auto_accept_trailing_punctuation {
+                suggestion.to_string()
+            } else {
+                whole_trimming_trailing_punctuation(suggestion).to_string()
+            }
+        }
         AcceptScope::Chunk => match options.granularity {
             AcceptGranularity::Word => {
                 next_word(suggestion, options.auto_accept_trailing_punctuation).to_string()
@@ -106,6 +112,25 @@ pub fn plan(
         forward_delete,
         backward_delete: 0,
     })
+}
+
+pub fn whole_trimming_trailing_punctuation(text: &str) -> &str {
+    if text.is_empty() {
+        return "";
+    }
+    let end = text.trim_end().len();
+    let token_start = text[..end]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| !c.is_whitespace())
+        .last()
+        .map_or(end, |(i, _)| i);
+    if token_start < end
+        && let Some(word_end) = word_end_trimming_trailing_punctuation(text, token_start, end)
+    {
+        return &text[..word_end];
+    }
+    text
 }
 
 pub fn next_word(text: &str, auto_accept_trailing_punctuation: bool) -> &str {
@@ -424,11 +449,40 @@ mod tests {
                 "",
                 AcceptOptions {
                     granularity,
+                    auto_accept_trailing_punctuation: true,
                     ..AcceptOptions::default()
                 },
             )
             .unwrap();
             assert_eq!(all.chunk, " up on the timeline.");
+
+            let trimmed = plan(
+                " up on the timeline.",
+                AcceptScope::Whole,
+                "I wanted to follow",
+                "",
+                AcceptOptions {
+                    granularity,
+                    auto_accept_trailing_punctuation: false,
+                    ..AcceptOptions::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(trimmed.chunk, " up on the timeline");
+
+            let punctuation = plan(
+                ".",
+                AcceptScope::Whole,
+                "I wanted to follow up on the timeline",
+                "",
+                AcceptOptions {
+                    granularity,
+                    auto_accept_trailing_punctuation: false,
+                    ..AcceptOptions::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(punctuation.chunk, ".");
         }
     }
 

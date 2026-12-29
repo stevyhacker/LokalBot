@@ -598,7 +598,7 @@ const GENERIC_TERMS: &[&str] = &[
 ];
 
 #[rustfmt::skip]
-const EVERYDAY_TERMS: &[&str] = &[
+pub(crate) const EVERYDAY_TERMS: &[&str] = &[
     "don", "doesn", "didn", "won", "isn", "aren", "wasn", "weren", "haven", "hasn", "hadn",
     "wouldn", "couldn", "shouldn", "ain",
     "get", "gets", "got", "getting", "let", "lets", "know", "knows", "knew", "known",

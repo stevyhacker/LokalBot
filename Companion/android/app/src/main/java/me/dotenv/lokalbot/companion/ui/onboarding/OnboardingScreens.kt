@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,6 +68,7 @@ import java.time.ZoneId
 import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.DeviceRecording
 import me.dotenv.lokalbot.companion.data.RecordingState
+import me.dotenv.lokalbot.companion.ui.components.accentButtonColors
 import me.dotenv.lokalbot.companion.ui.rememberFormats
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
@@ -125,7 +125,7 @@ fun WelcomeScreen(
             }
             Spacer(Modifier.height(4.dp))
             if (onRecord != null) {
-                Button(onClick = onRecord, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill)) {
+                Button(onClick = onRecord, modifier = Modifier.fillMaxWidth(), colors = accentButtonColors()) {
                     Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
                     Text(stringResource(R.string.welcome_record))
                 }
@@ -133,7 +133,7 @@ fun WelcomeScreen(
                     Text(stringResource(R.string.welcome_pair))
                 }
             } else {
-                Button(onClick = onPair, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill)) {
+                Button(onClick = onPair, modifier = Modifier.fillMaxWidth(), colors = accentButtonColors()) {
                     Text(stringResource(R.string.welcome_pair))
                 }
             }
@@ -274,7 +274,7 @@ fun PairingScreen(viewModel: PairingViewModel, initialLink: String?, onDone: () 
                     Button(
                         onClick = viewModel::confirm,
                         enabled = deviceName.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill),
+                        colors = accentButtonColors(),
                     ) {
                         Text(stringResource(R.string.pair_button))
                     }
@@ -295,7 +295,7 @@ fun PairingScreen(viewModel: PairingViewModel, initialLink: String?, onDone: () 
                         color = palette.attentionText,
                         modifier = Modifier.fillMaxWidth().groupedSurface(tint = palette.attention).padding(12.dp),
                     )
-                    Button(onClick = viewModel::restart, colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill)) {
+                    Button(onClick = viewModel::restart, colors = accentButtonColors()) {
                         Text(stringResource(R.string.pair_try_again))
                     }
                 }
@@ -334,7 +334,7 @@ private fun ScanStep(problem: LinkProblem?, onSubmit: (String) -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(24.dp)) {
                     Icon(Icons.Outlined.CameraAlt, null, tint = palette.accentText, modifier = Modifier.size(32.dp))
                     Text(stringResource(R.string.pair_camera_explain), style = LokalBotType.secondary, textAlign = TextAlign.Center, color = LokalBotTheme.supportingText)
-                    Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill)) {
+                    Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, colors = accentButtonColors()) {
                         Text(stringResource(R.string.pair_allow_camera))
                     }
                 }

@@ -4,7 +4,7 @@ struct CompanionSettingsSections: View {
     @EnvironmentObject private var app: AppState
 
     var body: some View {
-        Section("Phones & tablets") {
+        Section {
             Toggle(isOn: $app.settings.companionSharingEnabled) {
                 SettingsLabel("Share with my phones and tablets",
                               help: "Your iPhone, iPad, or Android device keeps an encrypted copy of what you choose below and reaches this Mac over your local network or Tailscale only. Nothing listens while this is off.")
@@ -153,7 +153,7 @@ private struct CompanionDevicesSection: View {
                 CompanionPairingPanel(offer: offer, cancel: host.cancelPairing)
             } else {
                 LabeledContent {
-                    Button("Add a Device…", action: host.beginPairing)
+                    Button("Add a device…", action: host.beginPairing)
                         .disabled(!host.isListening)
                         .accessibilityIdentifier("settings.companionAddDevice")
                 } label: {
@@ -178,7 +178,7 @@ private struct CompanionDevicesSection: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { device in
-            Button("Remove Device", role: .destructive) { host.removeDevice(device) }
+            Button("Remove device", role: .destructive) { host.removeDevice(device) }
         } message: { _ in
             Text("It can no longer connect, and if it is connected now it erases its copy.")
         }

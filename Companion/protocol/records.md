@@ -44,8 +44,9 @@ The host computes `version`, `seq` and `sortKey`; the Mac app publishes only
 `kind`, `key` and `body`, and a publish whose body is byte-identical (after
 canonical JSON serialisation with sorted keys) to the stored one is a no-op.
 A client upserts by `(kind, key)` and keeps the higher `version`. Its cursor
-moves to the highest `seq` seen only after a batch with `done: true`, so an
-interrupted catch-up repeats safely.
+moves to the batch's `lastSeq` only after a batch with `done: true`. An
+interrupted catch-up continues from its `resume` value, or repeats safely
+without one (see "Resuming a catch-up" in [protocol.md](protocol.md)).
 
 ## manifest (key `library`)
 
@@ -189,7 +190,7 @@ fall back to app names when window titles are off) and Day Digests (`kind`:
 records and overnight Dream memory. Digest entries can contain the same
 screen-derived wording as the shared Day Digest.
 
-## Ops (phone → Mac)
+## Ops (phone or tablet → computer)
 
 ```json
 { "type": "action.setStatus", "opId": "<uuid>", "meetingId": "…",
@@ -197,12 +198,25 @@ screen-derived wording as the shared Day Digest.
   "status": "done", "at": "2026-10-31T07:12:00.000Z" }
 ```
 
-The only op in version 1. The Mac applies it through its existing action
-state store; when reprocessing has changed the action id it matches on
+The computer applies this through its existing action
+state store. When reprocessing has changed the action id it matches on
 `actionText`, and otherwise reports `unmatched`. The phone shows the new
 status at once, marked as waiting for the Mac, until the rebuilt meeting
 record arrives. When the Mac reports `unmatched` or `rejected`, the phone puts
 the old status back and says the change wasn't made (ffi.md, `syncNote`).
+
+```json
+{ "type": "meeting.rename", "opId": "<uuid>", "meetingId": "…",
+  "title": "Design review", "at": "2026-10-31T07:12:00.000Z" }
+```
+
+The computer accepts a rename only for a completed meeting it still shares
+with the device. It trims the title, collapses whitespace to single spaces
+and rejects empty titles and remaining control characters. The title takes
+precedence over automatic and calendar titles. The meeting ID stays the same.
+The computer republishes the meeting so other devices get the new title.
+Older hosts reject unknown ops. On rejection the device restores the latest
+title it received from the computer.
 
 ## Ask
 

@@ -1,5 +1,4 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
@@ -14,6 +13,7 @@ use super::model::{self, Badge, Row};
 use super::{PROVENANCE, PeoplePage};
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::Pressable as _;
 use crate::ui::side_column::label_chip;
 use crate::ui::{self, Ico, profile};
 
@@ -47,9 +47,9 @@ impl PeoplePage {
                 ));
             }
         }
-        let overlay: Option<SharedString> = if !self.loaded {
+        let overlay: Option<SharedString> = if !self.profiles.read(cx).is_loaded() {
             Some(lokalbot_i18n::tr("Loading…").into())
-        } else if self.people.is_empty() {
+        } else if self.snapshot.people.is_empty() {
             Some(
                 lokalbot_i18n::tr(
                     "People appear after meetings with calendar attendees, named speakers, or named action owners.",
@@ -108,13 +108,12 @@ impl PeoplePage {
                     .px(px(10.))
                     .pt(px(10.))
                     .pb(px(8.))
-                    .child(div().flex_1().min_w_0().child(
-                        Input::new(&self.search).cleanable(true).prefix(ui::icon(
-                            Ico::Search,
-                            px(14.),
-                            lb.text_secondary,
-                        )),
-                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(ui::search_field(&self.search, cx)),
+                    )
                     .child(
                         Popover::new("people-provenance")
                             .trigger(
@@ -153,7 +152,12 @@ impl PeoplePage {
         let id = row.id.clone();
         let tint = profile::name_tint(&row.name, cx);
         let page = cx.entity();
-        let person = self.people.iter().find(|p| p.id == row.id).cloned();
+        let person = self
+            .snapshot
+            .people
+            .iter()
+            .find(|p| p.id == row.id)
+            .cloned();
         let merges = person
             .as_ref()
             .map(|p| self.curation.merges_into(p))
@@ -169,8 +173,8 @@ impl PeoplePage {
             .gap(px(10.))
             .items_center()
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .pressable()
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
             .child(ui::avatar(model::initials(&row.name), tint, px(28.)))
             .child(

@@ -9,7 +9,7 @@ use clap::Parser;
 use lokalbot_infer_core::{MemoryPlatform, ModelLoadSpec, RuntimeMode};
 use lokalbot_infer_ggml::{
     ComputeKind, GgmlBackend, HardwareProfile, InMemoryGgmlExecutor, LibLlamaExecutor,
-    LibLlamaLibrary, build_launch_plan,
+    LibLlamaLibrary, PINNED_LLAMA_BUILD, build_launch_plan_with_draft,
 };
 use lokalbot_infer_proto::Role;
 use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
@@ -38,7 +38,11 @@ struct Args {
     #[arg(long)]
     libllama: Option<PathBuf>,
     #[arg(long)]
+    llama_build: Option<String>,
+    #[arg(long)]
     model: Option<PathBuf>,
+    #[arg(long)]
+    draft_model: Option<PathBuf>,
     #[arg(long, default_value = "default")]
     model_id: String,
     #[arg(long, default_value = "think")]
@@ -289,16 +293,24 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     )?);
     let preload_role = parse_role(&args.role);
     if let Some(model_path) = &args.model {
-        let plan = build_launch_plan(preload_role, &args.model_id, &hardware, false);
+        let plan = build_launch_plan_with_draft(
+            preload_role,
+            &args.model_id,
+            &hardware,
+            false,
+            args.draft_model.as_deref(),
+        );
         engine.preload_model(&ModelLoadSpec {
             model_id: args.model_id.clone(),
             model_path: model_path.clone(),
             projector_path: None,
+            draft_model_path: args.draft_model.clone(),
             role: preload_role,
             context_tokens: args.context_tokens,
             kv_quant: plan.kv_quant,
             spec_mode: plan.spec_mode,
             cpu_moe: plan.cpu_moe,
+            cpu_only: plan.cpu_only,
             moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
         })?;
     }
@@ -352,6 +364,17 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     Ok(())
 }
 
+fn validate_expected_llama_build(expected: Option<&str>) -> Result<()> {
+    if let Some(build) = expected
+        && build != PINNED_LLAMA_BUILD
+    {
+        return Err(anyhow!(
+            "incompatible llama.cpp build {build:?} requested by launcher; lokalbot-inferd requires {PINNED_LLAMA_BUILD:?}"
+        ));
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     env_logger::init();
     if RuntimeMode::from_env().is_legacy() {
@@ -359,6 +382,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let args = Args::parse();
+    validate_expected_llama_build(args.llama_build.as_deref())?;
     let ram_mib = args
         .ram_mib
         .filter(|&v| v > 0)
@@ -420,6 +444,24 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(parsed.token_file, Some(PathBuf::from("/tmp/inferd.token")));
+        assert_eq!(parsed.draft_model, None);
+
+        let with_draft = Args::try_parse_from([
+            "lokalbot-inferd",
+            "--socket",
+            "/tmp/inferd.sock",
+            "--marker",
+            "/tmp/inferd.pid.json",
+            "--model",
+            "/models/glimmer.gguf",
+            "--draft-model",
+            "/models/dflash-glimmer.gguf",
+        ])
+        .unwrap();
+        assert_eq!(
+            with_draft.draft_model,
+            Some(PathBuf::from("/models/dflash-glimmer.gguf"))
+        );
 
         let rejected = Args::try_parse_from([
             "lokalbot-inferd",
@@ -431,6 +473,20 @@ mod tests {
             "secret-on-argv",
         ]);
         assert!(rejected.is_err());
+
+        let with_build = Args::try_parse_from([
+            "lokalbot-inferd",
+            "--socket",
+            "/tmp/inferd.sock",
+            "--marker",
+            "/tmp/inferd.pid.json",
+            "--llama-build",
+            PINNED_LLAMA_BUILD,
+        ])
+        .unwrap();
+        assert!(validate_expected_llama_build(with_build.llama_build.as_deref()).is_ok());
+        assert!(validate_expected_llama_build(None).is_ok());
+        assert!(validate_expected_llama_build(Some("b13368")).is_err());
     }
 
     #[test]

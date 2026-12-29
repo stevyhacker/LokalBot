@@ -125,9 +125,9 @@ struct SpeakerIdentityReview: View {
                 Text(identityDescription)
                     .font(.scaled(.subheadline).weight(.semibold))
                 HStack {
-                    if let time = assignment?.anchors.first?.start { Button("Play Speech") { onPlay(time) } }
-                    Button("This Is Me") { onAction(.confirmUser, name, profileID) }
-                    Button("Someone Else") { onAction(.confirmOther, name, profileID) }
+                    if let time = assignment?.anchors.first?.start { Button("Play speech") { onPlay(time) } }
+                    Button("This is me") { onAction(.confirmUser, name, profileID) }
+                    Button("Someone else") { onAction(.confirmOther, name, profileID) }
                 }
             } else {
                 Text("This audio mixes voices, so it can't be confirmed as one person. You can still name it.")
@@ -146,7 +146,7 @@ struct SpeakerIdentityReview: View {
                 Button("Resume automatic identification") { onAction(.resume, nil, nil) }
             }
             if let candidates = state?.suggestions[speaker], !candidates.isEmpty, assignment?.origin.isProtected != true {
-                Text("Suggested Names").font(.scaled(.headline))
+                Text("Suggested names").font(.scaled(.headline))
                 ForEach(candidates) { candidate in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {

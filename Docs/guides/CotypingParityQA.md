@@ -34,7 +34,7 @@ LokalBot defaults:
   same bug.
 - When macOS's own inline predictions are on ("Show inline predictive
   text", global default `NSAutomaticInlinePredictionEnabled`, unset means
-  on), Settings → Writing → Autocomplete says two suggestions may compete and
+  on), Settings → Autocomplete says two suggestions may compete and
   opens Keyboard settings, as Cotypist does.
 - `LokalBot --event-taps` lists the keyboard and mouse hooks on the Mac by
   app. LokalBot holds at most three (autocomplete's key listener, its Tab tap

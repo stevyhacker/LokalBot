@@ -12,7 +12,7 @@ struct SearchNotesCommand: AsyncParsableCommand {
             Use it to find what another agent or an earlier session already
             learned. A note is an agent's record, not a verified fact. Works
             without launching the app. Needs agent-notes access: LokalBot →
-            Settings → External Agents, with Agent notes ticked. JSON by
+            Settings → AI agents, with Agent notes ticked. JSON by
             default.
             """
     )

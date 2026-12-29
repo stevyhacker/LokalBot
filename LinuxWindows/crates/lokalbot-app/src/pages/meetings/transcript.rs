@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -405,10 +406,7 @@ impl MeetingsPage {
             + px(layout::TIME_COLUMN + layout::COLUMN_GAP + 2. * layout::LINE_INSET);
 
         let speaker = row.begins_turn.then(|| {
-            let needs_name = doc
-                .speakers
-                .iter()
-                .any(|s| s.key == row.speaker && s.needs_name);
+            let needs_name = doc.unnamed().any(|s| s.key == row.speaker);
             let key = row.speaker.clone();
             let name = row.name.clone();
             let marked_name = self.find_marked(
@@ -432,7 +430,7 @@ impl MeetingsPage {
                         .id(("segment-speaker", row_ix))
                         .min_w_0()
                         .truncate()
-                        .cursor_pointer()
+                        .pressable()
                         .text_size(ty::SECONDARY)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(lb.text)
@@ -472,7 +470,7 @@ impl MeetingsPage {
             .gap(px(3.))
             .items_center()
             .h(px(22.))
-            .cursor_pointer()
+            .pressable()
             .text_size(ty::SECONDARY)
             .text_color(if is_current {
                 lb.accent_text

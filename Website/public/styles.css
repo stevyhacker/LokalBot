@@ -1553,13 +1553,13 @@ html.js .reveal.in { opacity: 1; transform: none; }
   .home .home-faq { padding-top: 0; }
   .home .faq__list { padding: 4px 16px; }
   .home .qa summary { font-size: 1rem; }
-  .home .nav { gap: 10px; padding: 0 12px; }
-  .home .nav .brand { gap: 8px; }
-  .home .nav .brand__mark { width: 26px; height: 26px; }
-  .home .nav .brand__name { font-size: 0.94rem; }
-  .home .nav__actions { margin-left: auto; gap: 6px; }
-  .home .nav__actions .icon-link { width: 34px; height: 34px; font-size: 1.1rem; }
-  .home .nav .btn { padding: 10px 14px; font-size: 0.85rem; }
+  :is(.home, body:has(> .guide-page)) .nav { gap: 10px; padding: 0 12px; }
+  :is(.home, body:has(> .guide-page)) .nav .brand { gap: 8px; }
+  :is(.home, body:has(> .guide-page)) .nav .brand__mark { width: 26px; height: 26px; }
+  :is(.home, body:has(> .guide-page)) .nav .brand__name { font-size: 0.94rem; }
+  :is(.home, body:has(> .guide-page)) .nav__actions { margin-left: auto; gap: 6px; }
+  :is(.home, body:has(> .guide-page)) .nav__actions .icon-link { width: 34px; height: 34px; font-size: 1.1rem; }
+  :is(.home, body:has(> .guide-page)) .nav .btn { padding: 10px 14px; font-size: 0.85rem; }
   .home-badge { margin-bottom: 18px; }
   .home-agents__demo .code { padding: 16px; font-size: 0.78rem; }
   .home-models { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1574,11 +1574,11 @@ html.js .reveal.in { opacity: 1; transform: none; }
 }
 /* small phones: keep the menu, GitHub icon, and "Send to my Mac" inside the nav */
 @media (max-width: 360px) {
-  .home .nav { gap: 8px; padding: 0 10px; }
-  .home .nav .btn { padding: 9px 11px; font-size: 0.8rem; }
+  :is(.home, body:has(> .guide-page)) .nav { gap: 8px; padding: 0 10px; }
+  :is(.home, body:has(> .guide-page)) .nav .btn { padding: 9px 11px; font-size: 0.8rem; }
 }
 @media (max-width: 340px) {
-  .home .nav .brand__name { display: none; }
+  :is(.home, body:has(> .guide-page)) .nav .brand__name { display: none; }
 }
 
 /* =========================================================================

@@ -9,6 +9,7 @@ struct ModelStackOverviewView: View {
     @ObservedObject private var checks: ModelCheckController
     @ObservedObject private var setup: ModelSetupController
     @ObservedObject private var speech: ModelSpeechDownloadController
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @State private var resolvedReasoning: ResolvedReasoningSupport?
     @State private var modelFilesOnDisk = 0
     @State private var legacyTextRoles: [String] = []
@@ -99,6 +100,11 @@ struct ModelStackOverviewView: View {
         .controlSize(.regular)
         .onAppear { speech.refresh() }
         .task(id: roles.revision) { modelFilesOnDisk = countModelFiles() }
+        .task(id: app.settings.summarizerBackend == .claudePlan) {
+            if app.settings.summarizerBackend == .claudePlan {
+                await claudeModels.refreshIfNeeded()
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("models.overview")
     }
@@ -136,15 +142,7 @@ struct ModelStackOverviewView: View {
                 },
                 font: .systemFont(ofSize: NSFont.systemFontSize))
                 .fixedSize()
-                .padding(.leading, 4)
-                .background(Color(nsColor: .controlBackgroundColor),
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.14))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
+                .pullDownChrome()
                 .disabled(setup.pending != nil)
         }
         .padding(.vertical, 12)
@@ -224,7 +222,7 @@ struct ModelStackOverviewView: View {
                     .accessibilityIdentifier("models.stack.status.\(row.role.rawValue)")
             }
             if row.place == .notSetUp {
-                Button("Review Connection…") { reviewConnection(row.role) }
+                Button("Review connection…") { reviewConnection(row.role) }
                     .font(.scaled(.callout)).buttonStyle(.workspaceLink)
             }
         }
@@ -446,7 +444,7 @@ struct ModelStackOverviewView: View {
     private var checksRow: some View {
         advancedRow("Check the models",
                     detail: localized("Each model on this Mac is checked once after it downloads. An online model is checked only when you ask, because the check sends it a short sample.")) {
-            Button("Check Setup…") { present(.checks) }
+            Button("Check setup…") { present(.checks) }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("models.testAll")
         }
@@ -511,7 +509,7 @@ struct ModelStorageRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Model Storage").font(.scaled(.body).weight(.medium))
+                Text("Model storage").font(.scaled(.body).weight(.medium))
                 Text("Text models: \(roles.snapshot.storageSummary)").font(.scaled(.callout)).settingsSecondary()
                 Text(memorySummary).font(.scaled(.callout)).settingsSecondary()
             }
@@ -612,12 +610,12 @@ struct DefaultModelUpgradeBanner: View {
     }
 
     private var primaryButtonTitle: String {
-        localized(offer.totalDownloadBytes > 0 ? "Upgrade & Download" : "Switch defaults")
+        localized(offer.totalDownloadBytes > 0 ? "Upgrade & download" : "Switch defaults")
     }
 
     var body: some View {
         let prefix = onToday ? "today.defaultModelUpgrade" : "models.defaultUpgrade"
-        let content = MeetingStatusBanner(tone: .info, symbol: "sparkles") {
+        let content = MeetingStatusBanner(tone: .info, symbol: "arrow.up.circle") {
             VStack(alignment: .leading, spacing: 4) {
                 Text(LocalizedStringKey("New default models available"))
                     .font(.scaled(.body).weight(.semibold))

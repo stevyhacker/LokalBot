@@ -352,23 +352,22 @@ struct TimelineContentView: View {
             Button {
                 showingCalendar = true
             } label: {
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
+                HStack(spacing: 5) {
+                    if let relative = relativeDay {
+                        (Text(relative) + Text(verbatim: " · ") + dayTitle)
+                            .font(LBTokens.Typography.columnTitle)
+                            .lineLimit(1)
+                    } else {
                         dayTitle
                             .font(LBTokens.Typography.columnTitle)
                             .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.scaled(.caption2).weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
                     }
-                    if let relative = relativeDay {
-                        Text(relative)
-                            .font(AppFont.scaled(.callout))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Image(systemName: "chevron.down")
+                        .font(.scaled(.caption2).weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
+                .foregroundStyle(.primary)
             }
             .popover(isPresented: $showingCalendar, arrowEdge: .bottom) {
                 DatePicker("Day", selection: daySelection, in: ...Date(), displayedComponents: .date)
@@ -403,7 +402,7 @@ struct TimelineContentView: View {
             .disabled(isToday)
             .accessibilityIdentifier("timeline.nextDay")
             Button { app.openAsk(dayScope: model.day) } label: {
-                Label("Ask about this day", systemImage: "magnifyingglass")
+                Label("Ask about this day", systemImage: "sparkle.magnifyingglass")
             }
             .labelStyle(.titleAndIcon)
             .accessibilityIdentifier("capture.askDay")

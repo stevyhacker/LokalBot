@@ -2,6 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
@@ -127,6 +129,7 @@ impl AskPage {
                             };
                             let line = at.and_then(|seconds| {
                                 let transcript = library.transcript(&meeting).ok().flatten()?;
+                                let roster = transcript.speaker_roster();
                                 let lines: Vec<PassageLine> = transcript
                                     .segments
                                     .iter()
@@ -134,7 +137,7 @@ impl AskPage {
                                         start: segment.start,
                                         end: segment.end,
                                         speaker: super::search::speaker_label(
-                                            &transcript.speaker_name(&segment.speaker),
+                                            &transcript.speaker_name_in(&roster, &segment.speaker),
                                         ),
                                         text: segment.text.clone(),
                                     })
@@ -356,7 +359,7 @@ impl AskPage {
                             this.child(
                                 Button::new("ask-passage-play")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .icon(Icon::new(if playing { Ico::Pause } else { Ico::Play }))
                                     .label(if playing {
                                         lokalbot_i18n::tr("Pause").to_string()
@@ -512,7 +515,7 @@ impl AskPage {
         div()
             .id("ask-passage-open")
             .flex_none()
-            .cursor_pointer()
+            .pressable()
             .text_size(ty::SECONDARY)
             .text_color(lb.accent_text)
             .hover(|style| style.underline())
@@ -579,7 +582,7 @@ fn quote_block(text: String, lb: &crate::theme::Palette) -> Div {
 fn reveal_button(path: String) -> Button {
     Button::new("ask-passage-reveal")
         .outline()
-        .small()
+        .control_height()
         .label(lokalbot_i18n::tr("Show in folder"))
         .on_click(move |_, _, _| {
             if let Err(err) =

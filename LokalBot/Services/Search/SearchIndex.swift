@@ -92,17 +92,19 @@ final class SearchIndex {
             return
         }
 
-        var documents = [Document(text: "\(meeting.title) \(meeting.appName)",
+        let title = (try? storage.savedMeeting(for: meeting))?.title ?? meeting.title
+        var documents = [Document(text: "\(title) \(meeting.appName)",
                                   kind: .title, start: 0, speaker: "")]
 
         if let data = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),
            let transcript = try? JSONDecoder().decode(Transcript.self, from: data) {
+            let roster = transcript.speakerRoster
             for segment in transcript.segments {
                 documents.append(Document(
                     text: segment.text,
                     kind: .segment,
                     start: segment.start,
-                    speaker: transcript.displaySpeaker(for: segment.speaker)))
+                    speaker: transcript.displaySpeaker(for: segment.speaker, roster: roster)))
             }
         }
         if let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"),
@@ -193,6 +195,16 @@ final class SearchIndex {
 
     func noteRestoration(_ meetingID: UUID) {
         locallyDeletedMeetingIDs.remove(meetingID)
+    }
+
+    func isDeleted(meetingID: UUID) -> Bool {
+        if locallyDeletedMeetingIDs.contains(meetingID) {
+            return true
+        }
+        guard let database else { return false }
+        return database.hasRow(
+            "SELECT 1 FROM deleted_meetings WHERE meeting_id = ?1",
+            bind: [meetingID.uuidString])
     }
 
     static func clearStaleTombstones(liveMeetingIDs: Set<UUID>, databaseURL: URL) -> Set<UUID> {
@@ -319,17 +331,49 @@ final class SearchIndex {
         }.filter { !locallyDeletedMeetingIDs.contains($0.meetingID) }
     }
 
+    static let storedMeetingIDsSQL = """
+        SELECT meeting_id FROM (
+            SELECT DISTINCT stored.c1 AS meeting_id
+            FROM docs CROSS JOIN docs_content AS stored ON stored.id = docs.rowid
+            WHERE docs MATCH ?1
+        ) AS matched
+        WHERE NOT EXISTS (
+            SELECT 1 FROM deleted_meetings AS deleted
+            WHERE deleted.meeting_id = matched.meeting_id
+        )
+        """
+
+    static let fullRowMeetingIDsSQL = """
+        SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1
+          AND NOT EXISTS (
+              SELECT 1 FROM deleted_meetings AS deleted
+              WHERE deleted.meeting_id = docs.meeting_id
+          )
+        """
+
+    static func matchingMeetingIDsSQL(for match: String, in database: SQLiteDatabase) -> String {
+        let plan: [String] = database.query(
+            "EXPLAIN QUERY PLAN \(storedMeetingIDsSQL)", bind: [match]) { statement in
+            sqlite3_column_text(statement, 3).map { String(cString: $0) }
+        }
+        let readsByRowID = plan.contains { $0.hasPrefix("SEARCH stored USING INTEGER PRIMARY KEY") }
+        return readsByRowID ? storedMeetingIDsSQL : fullRowMeetingIDsSQL
+    }
+
+    static func substringMeetingIDsSQL(conditions: [String]) -> String {
+        """
+        SELECT DISTINCT meeting_id
+        FROM (SELECT c0 AS text, c1 AS meeting_id FROM docs_content) AS docs
+        WHERE \(conditions.joined(separator: " AND "))
+        """
+    }
+
     func matchingMeetingIDs(_ query: String) -> Set<UUID> {
         if CJKSearch.containsCJK(query) { return substringMeetingIDs(query, cjkRowsOnly: false) }
         guard let match = Self.ftsQuery(from: query, matchAll: true, dropStopWords: false),
               let database else { return [] }
-        let ids: [UUID] = database.query("""
-            SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1
-              AND NOT EXISTS (
-                  SELECT 1 FROM deleted_meetings AS deleted
-                  WHERE deleted.meeting_id = docs.meeting_id
-              )
-            """, bind: [match]) { statement in
+        let ids: [UUID] = database.query(Self.matchingMeetingIDsSQL(for: match, in: database),
+                                         bind: [match]) { statement in
             sqlite3_column_text(statement, 0).flatMap { UUID(uuidString: String(cString: $0)) }
         }
         let found = Set(ids).subtracting(locallyDeletedMeetingIDs)
@@ -423,9 +467,8 @@ final class SearchIndex {
         var values: [Any] = []
         let conditions = Self.substringConditions(terms: terms, matchAll: true,
                                                   cjkRowsOnly: cjkRowsOnly, values: &values)
-        let ids: [UUID] = database.query("""
-            SELECT DISTINCT meeting_id FROM docs WHERE \(conditions.joined(separator: " AND "))
-            """, bind: values) { statement in
+        let ids: [UUID] = database.query(Self.substringMeetingIDsSQL(conditions: conditions),
+                                         bind: values) { statement in
             sqlite3_column_text(statement, 0).flatMap { UUID(uuidString: String(cString: $0)) }
         }
         return Set(ids).subtracting(locallyDeletedMeetingIDs)

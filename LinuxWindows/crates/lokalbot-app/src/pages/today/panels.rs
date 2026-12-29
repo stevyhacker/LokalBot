@@ -13,6 +13,7 @@ use super::{TodayModel, TodayPage, status_text};
 use crate::i18n::h_flex;
 use crate::state::{AppEvent, Section, SettingsCategory};
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::Pressable as _;
 use crate::ui::section_panel::{SectionPanel, footer_text, panel_label, panel_link};
 use crate::ui::{self, action_row};
 
@@ -236,7 +237,7 @@ impl TodayPage {
             let header = div()
                 .id(toggle_id)
                 .w_full()
-                .cursor_pointer()
+                .pressable()
                 .hover(move |s| s.bg(hover))
                 .child(
                     h_flex()
@@ -367,7 +368,7 @@ impl TodayPage {
                 div()
                     .id(id)
                     .w_full()
-                    .cursor_pointer()
+                    .pressable()
                     .hover(move |s| s.bg(hover))
                     .child(content)
                     .on_click(move |_, _, cx| action_row::open_meeting(&data, meeting, None, cx))
@@ -553,12 +554,12 @@ impl TodayPage {
         match line {
             DigestLine::Writing => panel
                 .footer(gpui_kit::component::spinner::Spinner::new().small())
-                .footer(footer_text(lokalbot_i18n::tr("Writing Digest…"))),
+                .footer(footer_text(lokalbot_i18n::tr("Writing digest…"))),
             DigestLine::Missing => panel
                 .footer(footer_text(lokalbot_i18n::tr(
                     "Your digest brings together this day's meetings and captured activity.",
                 )))
-                .footer(write(lokalbot_i18n::tr("Write Digest"), cx)),
+                .footer(write(lokalbot_i18n::tr("Write digest"), cx)),
             DigestLine::Current(Some(at)) => panel.footer(footer_text(written(at))),
             DigestLine::Current(None) => panel,
             DigestLine::Stale(at) => {

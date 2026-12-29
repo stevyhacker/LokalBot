@@ -49,6 +49,7 @@ pub struct FieldSnapshot {
     pub field_frame: Option<Rect>,
     pub single_line: bool,
     pub is_integrated_terminal: bool,
+    pub is_code_buffer: bool,
     pub url: Option<String>,
     pub visible_text: Option<String>,
     pub style: Option<FieldStyle>,
@@ -64,6 +65,75 @@ pub struct InsertTarget {
     pub(crate) input_method: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SelectionSnapshot {
+    pub focus_key: String,
+    pub app_name: String,
+    pub app_id: String,
+    pub pid: u32,
+    pub window_title: String,
+    pub url: Option<String>,
+    pub selected_text: String,
+    pub before: String,
+    pub after: String,
+    pub selection_rect: Rect,
+    pub field_frame: Option<Rect>,
+    pub caret_exact: bool,
+    pub is_integrated_terminal: bool,
+    pub is_code_buffer: bool,
+    pub style: Option<FieldStyle>,
+    pub target: InsertTarget,
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) fn refresh_site_check(
+    policy: &ReadPolicy,
+    app_name: &str,
+    app_id: &str,
+    cached_window_title: &mut String,
+    cached_url: &mut Option<String>,
+    fresh_window_title: String,
+    fresh_url: Option<String>,
+) -> Option<&'static str> {
+    *cached_window_title = fresh_window_title;
+    *cached_url = fresh_url;
+    site_refusal(
+        policy,
+        app_name,
+        app_id,
+        cached_window_title,
+        cached_url.as_deref(),
+    )
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) fn site_refusal(
+    policy: &ReadPolicy,
+    app_name: &str,
+    app_id: &str,
+    window_title: &str,
+    url: Option<&str>,
+) -> Option<&'static str> {
+    if crate::privacy::is_private_window(window_title) {
+        return Some(policy::reasons::EXCLUDED_SITE);
+    }
+    let host = url.and_then(policy::host_from_url);
+    if policy::is_host_disabled(host.as_deref(), &policy.excluded_domains)
+        || crate::privacy::is_excluded_url(url, &policy.capture_excluded_domains)
+    {
+        return Some(policy::reasons::EXCLUDED_SITE);
+    }
+    let has_site_rules = policy.excluded_domains.iter().any(|d| !d.trim().is_empty())
+        || policy
+            .capture_excluded_domains
+            .iter()
+            .any(|d| !d.trim().is_empty());
+    if has_site_rules && crate::privacy::is_browser(app_name, app_id) && host.is_none() {
+        return Some(policy::reasons::UNVERIFIABLE_SITE);
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FocusSnapshot {
     pub app_name: String,
@@ -71,6 +141,7 @@ pub struct FocusSnapshot {
     pub capability: Capability,
     pub field: Option<FieldSnapshot>,
     pub focus_key: Option<String>,
+    pub selection: Option<SelectionSnapshot>,
 }
 
 impl FocusSnapshot {
@@ -81,6 +152,7 @@ impl FocusSnapshot {
             capability: Capability::Unsupported(policy::reasons::NO_FIELD),
             field: None,
             focus_key: None,
+            selection: None,
         }
     }
 
@@ -91,6 +163,23 @@ impl FocusSnapshot {
             capability: Capability::Blocked(reason),
             field: None,
             focus_key: key,
+            selection: None,
+        }
+    }
+
+    fn blocked_selection(
+        app_name: &str,
+        app_id: &str,
+        key: Option<String>,
+        selection: SelectionSnapshot,
+    ) -> Self {
+        Self {
+            app_name: app_name.into(),
+            app_id: app_id.into(),
+            capability: Capability::Blocked(policy::reasons::SELECTION),
+            field: None,
+            focus_key: key,
+            selection: Some(selection),
         }
     }
 
@@ -101,6 +190,7 @@ impl FocusSnapshot {
             capability: Capability::Unsupported(reason),
             field: None,
             focus_key: None,
+            selection: None,
         }
     }
 }
@@ -364,12 +454,14 @@ pub enum InterceptedKey {
     Escape,
     RightArrow,
     Backtick,
+    Digit(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AcceptKeys {
     pub accept: InterceptedKey,
     pub full: Option<InterceptedKey>,
+    pub picker_count: u8,
 }
 
 impl Default for AcceptKeys {
@@ -377,6 +469,7 @@ impl Default for AcceptKeys {
         Self {
             accept: InterceptedKey::Tab,
             full: None,
+            picker_count: 0,
         }
     }
 }
@@ -396,17 +489,29 @@ impl AcceptKeys {
         Self {
             accept,
             full: full.filter(|key| *key != accept),
+            picker_count: 0,
         }
+    }
+
+    pub fn with_picker_count(mut self, count: usize) -> Self {
+        self.picker_count = count.min(5) as u8;
+        self
     }
 
     pub fn taken(&self) -> Vec<InterceptedKey> {
         let mut keys = vec![self.accept, InterceptedKey::Escape];
         keys.extend(self.full);
+        for digit in 1..=self.picker_count.min(5) {
+            keys.push(InterceptedKey::Digit(digit));
+        }
         keys
     }
 
     pub fn takes(&self, key: InterceptedKey) -> bool {
-        key == self.accept || key == InterceptedKey::Escape || self.full == Some(key)
+        if key == self.accept || key == InterceptedKey::Escape || self.full == Some(key) {
+            return true;
+        }
+        matches!(key, InterceptedKey::Digit(d) if d >= 1 && d <= self.picker_count.min(5))
     }
 
     pub fn is_full(&self, key: InterceptedKey) -> Option<bool> {
@@ -416,6 +521,15 @@ impl AcceptKeys {
             Some(true)
         } else {
             None
+        }
+    }
+
+    pub fn picker_index(&self, key: InterceptedKey) -> Option<usize> {
+        match key {
+            InterceptedKey::Digit(d) if d >= 1 && d <= self.picker_count.min(5) => {
+                Some(usize::from(d - 1))
+            }
+            _ => None,
         }
     }
 }
@@ -662,7 +776,7 @@ struct HookDispatchState {
     thread_id: u32,
     installed: bool,
     keys: AcceptKeys,
-    taken: [bool; 4],
+    taken: [bool; 9],
 }
 
 #[cfg(any(windows, test))]
@@ -678,6 +792,7 @@ fn key_slot(key: InterceptedKey) -> usize {
         InterceptedKey::Escape => 1,
         InterceptedKey::RightArrow => 2,
         InterceptedKey::Backtick => 3,
+        InterceptedKey::Digit(d) => 3 + usize::from(d.clamp(1, 5)),
     }
 }
 
@@ -722,7 +837,7 @@ fn dispatch_keyboard_hook_event<T>(
             if state.taken[slot] {
                 if released {
                     state.taken[slot] = false;
-                    let wake = (!active && state.taken == [false; 4]).then_some(state.thread_id);
+                    let wake = (!active && state.taken == [false; 9]).then_some(state.thread_id);
                     FirstPass::Done(HookDispatchOutcome {
                         take: true,
                         wake_thread: wake,
@@ -894,7 +1009,7 @@ mod tests {
                 thread_id: 77,
                 installed: true,
                 keys: AcceptKeys::default(),
-                taken: [false; 4],
+                taken: [false; 9],
             });
         });
 
@@ -942,5 +1057,122 @@ mod tests {
         CELL.with(|cell| {
             *cell.borrow_mut() = None;
         });
+    }
+
+    #[test]
+    fn site_refusal_blocks_private_windows_excluded_domains_and_unverifiable_browsers() {
+        let policy = ReadPolicy {
+            enabled: true,
+            excluded_domains: vec!["bank.example.com".into()],
+            capture_excluded_domains: vec!["vault.example.org".into()],
+            ..ReadPolicy::default()
+        };
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Inbox - Incognito",
+                Some("https://mail.example.com"),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Banking",
+                Some("https://app.bank.example.com/transfer"),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Vault",
+                Some("https://vault.example.org/items"),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(
+            site_refusal(&policy, "Google Chrome", "google-chrome", "Tab", None),
+            Some(policy::reasons::UNVERIFIABLE_SITE)
+        );
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Docs",
+                Some("https://docs.example.com/a"),
+            ),
+            None
+        );
+        assert_eq!(
+            site_refusal(&policy, "Notes", "notes", "Scratchpad", None),
+            None
+        );
+    }
+
+    #[test]
+    fn refresh_site_check_replaces_stale_cached_browser_url_and_title() {
+        let policy = ReadPolicy {
+            enabled: true,
+            excluded_domains: vec!["bank.example.com".into()],
+            ..ReadPolicy::default()
+        };
+        let mut cached_title = "Docs".to_string();
+        let mut cached_url = Some("https://docs.example.com/page".to_string());
+        assert_eq!(
+            refresh_site_check(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                &mut cached_title,
+                &mut cached_url,
+                "Online Banking".to_string(),
+                Some("https://app.bank.example.com/transfer".to_string()),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(cached_title, "Online Banking");
+        assert_eq!(
+            cached_url.as_deref(),
+            Some("https://app.bank.example.com/transfer")
+        );
+
+        let mut cached_title = "Docs".to_string();
+        let mut cached_url = Some("https://docs.example.com/page".to_string());
+        assert_eq!(
+            refresh_site_check(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                &mut cached_title,
+                &mut cached_url,
+                "New Tab - Incognito".to_string(),
+                Some("https://docs.example.com/page".to_string()),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+
+        let mut cached_title = "Docs".to_string();
+        let mut cached_url = Some("https://docs.example.com/page".to_string());
+        assert_eq!(
+            refresh_site_check(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                &mut cached_title,
+                &mut cached_url,
+                "Unknown Tab".to_string(),
+                None,
+            ),
+            Some(policy::reasons::UNVERIFIABLE_SITE)
+        );
+        assert_eq!(cached_url, None);
     }
 }

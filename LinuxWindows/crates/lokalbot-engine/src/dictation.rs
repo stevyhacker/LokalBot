@@ -5,21 +5,22 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use chrono::Utc;
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use lokalbot_ai::dictation::{
-    ComposeProviders as _, DictationError, permissions_match, prepare_checked, requests_context,
+    ComposeProviders as _, DictationError, permissions_match, prepare_checked,
 };
 use lokalbot_ai::dictation_preview::{self as preview, InsertionVerdict};
+use lokalbot_ai::dictation_screen_vocabulary;
 use lokalbot_audio::MicCapture;
 use lokalbot_core::Settings;
 use lokalbot_core::dictation_history::{self, DictationHistory, Outcome};
 use lokalbot_core::settings::{DictationIntent, DictationOutputMode};
 use lokalbot_platform::autocomplete::focused;
 use lokalbot_platform::focus::{self, DeliveryCheck, DeliveryTarget, FocusRead};
-use lokalbot_platform::insert::paste_checked;
+use lokalbot_platform::insert::paste_authorized;
 use lokalbot_platform::{FrontApp, Frontmost, PasteOutcome};
 
 use crate::dictation_context::{self as context, CapturedScreen, ContextTarget, LiveProviders};
@@ -43,6 +44,7 @@ pub struct Dictation {
     media_cleanup: Mutex<Option<std::thread::JoinHandle<()>>>,
     recent: Arc<Recent>,
     session: Arc<AtomicU64>,
+    active_cancel: Arc<Mutex<Arc<AtomicBool>>>,
     notice: Arc<Mutex<Option<String>>>,
     commands: Sender<Command>,
 }
@@ -334,9 +336,18 @@ impl Dictation {
             media_cleanup: Mutex::new(None),
             recent,
             session: Arc::new(AtomicU64::new(0)),
+            active_cancel: Arc::new(Mutex::new(Arc::new(AtomicBool::new(false)))),
             notice: Arc::new(Mutex::new(None)),
             commands,
         }
+    }
+
+    fn next_cancel(&self) -> Arc<AtomicBool> {
+        let mut slot = self.active_cancel.lock();
+        slot.store(true, Ordering::SeqCst);
+        let next = Arc::new(AtomicBool::new(false));
+        *slot = next.clone();
+        next
     }
 
     pub fn handle(&self, command: DictationCommand) {
@@ -542,6 +553,7 @@ impl Dictation {
 
     fn cancel(&self) {
         self.session.fetch_add(1, Ordering::SeqCst);
+        self.active_cancel.lock().store(true, Ordering::SeqCst);
         let previous = std::mem::replace(&mut *self.state.lock(), State::Idle);
         match previous {
             State::Listening(listening) => {
@@ -625,6 +637,7 @@ impl Dictation {
         self.shared
             .emit(EngineEvent::Dictation(DictationUpdate::Transcribing));
         let session = self.session.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = self.next_cancel();
         let runner = self.runner();
         std::thread::spawn(move || {
             let pressed = press
@@ -646,6 +659,7 @@ impl Dictation {
                     rehearsal,
                 },
                 session,
+                cancel,
             );
         });
     }
@@ -680,8 +694,9 @@ impl Dictation {
         self.shared
             .emit(EngineEvent::Dictation(DictationUpdate::Transcribing));
         let session = self.session.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = self.next_cancel();
         let runner = self.runner();
-        std::thread::spawn(move || runner.run(*job, session));
+        std::thread::spawn(move || runner.run(*job, session, cancel));
     }
 
     fn runner(&self) -> Runner {
@@ -735,7 +750,7 @@ impl Runner {
         self.sessions.load(Ordering::SeqCst) == session
     }
 
-    fn run(self, job: Job, session: u64) {
+    fn run(self, job: Job, session: u64, cancel: Arc<AtomicBool>) {
         let working = StillWorking(self.shared.clone());
         if let Err(err) = self.prepare_model(&job.settings, session) {
             if !self.is_current(session) {
@@ -757,10 +772,14 @@ impl Runner {
         }
         self.shared
             .emit(EngineEvent::Dictation(DictationUpdate::Transcribing));
-        let result = process(&self.shared, &job, &self.recent, &|| {
+        let result = process(&self.shared, &job, &self.recent, &cancel, &|| {
             self.is_current(session)
         });
         drop(working);
+        self.finish_run(session, result);
+    }
+
+    fn finish_run(&self, session: u64, result: Result<(DictationUpdate, Option<ReadBack>)>) {
         if !self.is_current(session) {
             return;
         }
@@ -770,9 +789,12 @@ impl Runner {
                 if matches!(
                     err.downcast_ref::<DictationError>(),
                     Some(DictationError::Cancelled)
+                ) || matches!(
+                    err.downcast_ref::<lokalbot_speech::SpeechError>(),
+                    Some(lokalbot_speech::SpeechError::Cancelled)
                 ) =>
             {
-                return;
+                (DictationUpdate::Cancelled, None)
             }
             Err(err) => (
                 DictationUpdate::Failed {
@@ -784,7 +806,7 @@ impl Runner {
         *self.state.lock() = State::Idle;
         self.shared.emit(EngineEvent::Dictation(update));
         if let Some(read_back) = read_back {
-            read_back.run(&self, session);
+            read_back.run(self, session);
         }
     }
 
@@ -848,6 +870,9 @@ fn run_preview(
     stop: &AtomicBool,
     preview_state: &Mutex<LivePreview>,
 ) {
+    if lokalbot_speech::models::is_remote(&shared.settings().transcription_model) {
+        return;
+    }
     let stopped = || stop.load(Ordering::Relaxed) || sessions.load(Ordering::SeqCst) != session;
     let wait = |duration: Duration| {
         let until = Instant::now() + duration;
@@ -865,6 +890,12 @@ fn run_preview(
     let mut previewed = 0.0_f64;
     loop {
         let settings = shared.settings();
+        if lokalbot_speech::models::is_remote(&settings.transcription_model) {
+            if let Some(text) = &mut preview_state.lock().text {
+                text.clear();
+            }
+            return;
+        }
         if !settings.dictation_show_overlay || !settings.dictation_live_preview {
             if let Some(text) = &mut preview_state.lock().text {
                 text.clear();
@@ -913,7 +944,12 @@ fn run_preview(
         let heard = shared
             .speech
             .with(shared, &settings.transcription_model, |t| {
-                t.transcribe_dictation_with_prompt(&samples, language.as_deref(), Some(&prompt))
+                t.transcribe_dictation_with_prompt_cancellable(
+                    &samples,
+                    language.as_deref(),
+                    Some(&prompt),
+                    stop,
+                )
             });
         if stopped() {
             return;
@@ -955,10 +991,13 @@ fn run_preview(
     }
 }
 
+const ASR_SCREEN_WAIT: Duration = Duration::from_millis(150);
+
 fn process(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     job: &Job,
     recent: &Recent,
+    cancel: &AtomicBool,
     is_current: &dyn Fn() -> bool,
 ) -> Result<(DictationUpdate, Option<ReadBack>)> {
     let settings = &job.settings;
@@ -966,56 +1005,6 @@ fn process(
         Some(Frontmost::App(front)) => StartedIn::of(front),
         _ => StartedIn::default(),
     };
-    let language =
-        Some(settings.transcription_language.clone()).filter(|l| l != "auto" && !l.is_empty());
-    let prompt = shared.speech.dictation_prompt(shared, settings);
-    let mut asr_name = String::new();
-    let spoken = match shared
-        .speech
-        .with(shared, &settings.transcription_model, |t| {
-            asr_name = t.display_name().to_string();
-            t.transcribe_dictation_with_prompt(&job.samples, language.as_deref(), Some(&prompt))
-        }) {
-        Ok(text) => text,
-        Err(server_err) if lokalbot_speech::models::is_remote(&settings.transcription_model) => {
-            let paths = shared.library.paths();
-            let lang = settings.transcription_language.as_str();
-            let fallback = lokalbot_speech::models::transcription_models()
-                .iter()
-                .find(|model| {
-                    (lang.is_empty() || lang == "auto" || model.supports_language(lang))
-                        && lokalbot_speech::models::is_installed(paths, model)
-                })
-                .map(|model| model.id);
-            let Some(local_id) = fallback else {
-                return Err(server_err);
-            };
-            log::warn!(
-                "dictation remote transcription failed; falling back to local model={local_id}: {server_err:#}"
-            );
-            shared
-                .speech
-                .with(shared, local_id, |t| {
-                    asr_name = t.display_name().to_string();
-                    t.transcribe_dictation_with_prompt(
-                        &job.samples,
-                        language.as_deref(),
-                        Some(&prompt),
-                    )
-                })
-                .map_err(|local_err| {
-                    log::warn!("dictation local fallback failed model={local_id}: {local_err:#}");
-                    server_err
-                })?
-        }
-        Err(err) => return Err(err),
-    };
-    if !is_current() {
-        return Err(DictationError::Cancelled.into());
-    }
-    if spoken.trim().is_empty() {
-        return Err(anyhow!("No speech detected."));
-    }
     let binding = if job.sensitive {
         Binding::Issue(DeliveryCheck::SecureField)
     } else {
@@ -1024,11 +1013,130 @@ fn process(
     let sensitive_target =
         binding == Binding::Issue(DeliveryCheck::SecureField) || started_in.password_manager;
     let compose = settings.dictation_intent == DictationIntent::Compose;
-    if !compose || !requests_context(&spoken) {
+    let target = context_target(&job.pressed);
+    let language =
+        Some(settings.transcription_language.clone()).filter(|l| l != "auto" && !l.is_empty());
+    let base_prompt = shared.speech.dictation_prompt(shared, settings);
+    let mut prompt = base_prompt.clone();
+    let context_current = || !compose || permissions_match(settings, &shared.settings());
+    let mut preloaded_screen: Option<Option<CapturedScreen>> = None;
+    if compose
+        && settings.dictation_use_screen_context
+        && !sensitive_target
+        && !lokalbot_speech::models::is_remote(&settings.transcription_model)
+        && let Some(rx) = job.screen.as_ref()
+    {
+        match rx.recv_timeout(ASR_SCREEN_WAIT) {
+            Ok(captured) => {
+                if let Some(screen) = captured.as_ref().filter(|s| s.context.draft_excluded) {
+                    let current = shared.settings();
+                    if permissions_match(settings, &current)
+                        && target
+                            .as_ref()
+                            .is_some_and(|t| screen.is_current(t, &current))
+                        && context_current()
+                        && is_current()
+                    {
+                        let terms = dictation_screen_vocabulary::asr_terms(&screen.context);
+                        prompt =
+                            dictation_screen_vocabulary::merge_into_asr_prompt(&prompt, &terms);
+                    }
+                }
+                preloaded_screen = Some(captured);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => preloaded_screen = Some(None),
+        }
+    }
+    let mut asr_name = String::new();
+    let mut transcribe = |model: &str| {
+        shared.speech.with(shared, model, |t| {
+            asr_name = t.display_name().to_string();
+            t.transcribe_dictation_with_prompt_outcome_cancellable(
+                &job.samples,
+                language.as_deref(),
+                Some(&prompt),
+                cancel,
+            )
+        })
+    };
+    let transcription = match transcribe(&settings.transcription_model) {
+        Ok(outcome) => outcome,
+        Err(server_err)
+            if lokalbot_speech::models::is_remote(&settings.transcription_model)
+                && !cancel.load(Ordering::Relaxed)
+                && is_current() =>
+        {
+            let paths = shared.library.paths();
+            let fallback = lokalbot_speech::models::transcription_models()
+                .iter()
+                .find(|model| {
+                    language
+                        .as_deref()
+                        .is_none_or(|lang| model.supports_language(lang))
+                        && lokalbot_speech::models::is_installed(paths, model)
+                });
+            let Some(model) = fallback else {
+                return Err(server_err);
+            };
+            log::warn!(
+                "remote dictation failed, using installed model {}",
+                model.id
+            );
+            transcribe(model.id).map_err(|_| server_err)?
+        }
+        Err(err) => return Err(err),
+    };
+    let seeded = prompt != base_prompt && transcription.used_prompt;
+    let spoken = transcription.text;
+    if !is_current() {
+        return Err(DictationError::Cancelled.into());
+    }
+    if spoken.trim().is_empty() {
+        return Err(anyhow!("No speech detected."));
+    }
+    if !compose {
         job.cancel_screen.store(true, Ordering::Relaxed);
     }
+    let recover = || -> Result<()> {
+        if !is_current() {
+            return Err(DictationError::Cancelled.into());
+        }
+        if sensitive_target {
+            return Ok(());
+        }
+        if seeded {
+            let clean = shared
+                .speech
+                .with(shared, &settings.transcription_model, |t| {
+                    t.transcribe_dictation_with_prompt_cancellable(
+                        &job.samples,
+                        language.as_deref(),
+                        Some(&base_prompt),
+                        cancel,
+                    )
+                })?;
+            if !is_current() {
+                return Err(DictationError::Cancelled.into());
+            }
+            if clean.trim().is_empty() {
+                return Ok(());
+            }
+            shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
+                text: clean.clone(),
+            }));
+            recent.keep(shared, &clean, Outcome::NotInserted, &started_in);
+        } else {
+            recent.keep(shared, &spoken, Outcome::NotInserted, &started_in);
+        }
+        Ok(())
+    };
+    if seeded && !context_current() {
+        recover()?;
+        return Err(DictationError::ContextChanged.into());
+    }
     if compose {
-        if !sensitive_target {
+        if !sensitive_target && !seeded {
             shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
                 text: spoken.clone(),
             }));
@@ -1037,8 +1145,11 @@ fn process(
     }
     let mut providers = LiveProviders::new(
         shared,
-        context_target(&job.pressed),
+        target,
         job.screen.clone(),
+        preloaded_screen,
+        job.cancel_screen.clone(),
+        seeded,
         is_current,
     );
     let prepared = prepare_checked(&spoken, settings, &mut providers).and_then(|checked| {
@@ -1062,17 +1173,21 @@ fn process(
             return Err(err);
         }
         Err(err) => {
-            if !is_current() {
-                return Err(DictationError::Cancelled.into());
-            }
-            if let Some(outcome) = outcome_after_failure(&binding) {
-                recent.keep(shared, &spoken, outcome, &started_in);
-            }
+            recover()?;
             return Err(anyhow!(
                 "{}: {err:#}",
                 lokalbot_i18n::tr("Could not compose dictation")
             ));
         }
+    };
+    let requires_screen =
+        prepared.used_screen_context || (prepared.was_writing_request && providers.has_screen());
+    let source_valid = std::cell::Cell::new(true);
+    let source_current = || {
+        if requires_screen && source_valid.get() {
+            source_valid.set(providers.screen_current(&shared.settings()));
+        }
+        source_valid.get()
     };
     let text = prepared.text;
     if !is_current() {
@@ -1083,28 +1198,41 @@ fn process(
     } else {
         settings.dictation_output_mode
     };
-    let delivered = deliver(&text, mode, &binding, is_current);
+    let access = DeliveryAccess {
+        session: is_current,
+        context: &context_current,
+        source: &source_current,
+    };
+    let delivered = deliver(&text, mode, &binding, access);
     if matches!(&delivered, Ok(Delivered::Cancelled)) {
-        return Err(DictationError::Cancelled.into());
+        recover()?;
+        return Err(DictationError::ContextChanged.into());
     }
-    if let Some(outcome) = outcome_for_delivery(&binding, &delivered) {
+    let retain = access.can_publish();
+    if !retain && matches!(delivered, Ok(Delivered::Shown)) {
+        recover()?;
+        return Err(DictationError::ContextChanged.into());
+    }
+    if retain && let Some(outcome) = outcome_for_delivery(&binding, &delivered) {
         recent.keep(shared, &text, outcome, &started_in);
     }
     let delivered = delivered?;
     let inserted = delivered == Delivered::Inserted;
-    if inserted {
-        keep_for_learning(shared, &spoken, &job.pressed);
-    }
-    let read_back = inserted
-        .then(|| ReadBack::of(&binding, &job.pressed, &text, shared))
-        .flatten();
-    let suppress_text = should_suppress_ui_text(&binding, &delivered, started_in.password_manager);
+    let read_back = if inserted && retain {
+        let screen = requires_screen.then(|| Arc::new(settings.clone()));
+        keep_for_learning(shared, &spoken, &job.pressed, screen.clone());
+        ReadBack::of(&binding, &job.pressed, &text, shared, screen)
+    } else {
+        None
+    };
+    let suppress_text =
+        !retain || should_suppress_ui_text(&binding, &delivered, started_in.password_manager);
     let notice = match delivered {
         Delivered::Inserted | Delivered::Shown | Delivered::Cancelled => None,
         Delivered::Copied(notice) => Some(notice),
         Delivered::Withheld(check) => Some(lokalbot_i18n::tr(clipboard_message(check)).to_string()),
     };
-    let context = prepared.context_use.map(|used| {
+    let context = prepared.context_use.filter(|_| retain).map(|used| {
         used.summary(
             |key| lokalbot_i18n::tr(key).to_string(),
             |key, value| lokalbot_i18n::format(key, &[("0", value.to_string())]),
@@ -1140,19 +1268,39 @@ enum Delivered {
     Cancelled,
 }
 
+#[derive(Clone, Copy)]
+struct DeliveryAccess<'a> {
+    session: &'a dyn Fn() -> bool,
+    context: &'a dyn Fn() -> bool,
+    source: &'a dyn Fn() -> bool,
+}
+
+impl DeliveryAccess<'_> {
+    fn current(self) -> bool {
+        (self.session)() && (self.context)()
+    }
+
+    fn can_publish(self) -> bool {
+        if !self.current() || !(self.source)() {
+            return false;
+        }
+        self.current()
+    }
+}
+
 fn deliver(
     text: &str,
     mode: DictationOutputMode,
     binding: &Binding,
-    is_current: &dyn Fn() -> bool,
+    access: DeliveryAccess<'_>,
 ) -> Result<Delivered> {
     deliver_with(
         text,
         mode,
         binding,
-        is_current,
+        access,
         &|| focus::read_focus(focus::DELIVERY_DEADLINE),
-        &|text, still_valid| paste_checked(text, still_valid),
+        &|text, still_valid| paste_authorized(text, still_valid, &|| access.can_publish()),
         &lokalbot_platform::copy_to_clipboard,
     )
 }
@@ -1163,23 +1311,32 @@ fn deliver_with(
     text: &str,
     mode: DictationOutputMode,
     binding: &Binding,
-    is_current: &dyn Fn() -> bool,
+    access: DeliveryAccess<'_>,
     read: &dyn Fn() -> FocusRead,
     paste: PasteFn<'_>,
     copy: &dyn Fn(&str) -> Result<()>,
 ) -> Result<Delivered> {
-    if !is_current() {
+    if !access.current() {
         return Ok(Delivered::Cancelled);
     }
     let copied = lokalbot_i18n::tr("Copied to the clipboard").to_string();
     match mode {
         DictationOutputMode::ShowInApp => Ok(Delivered::Shown),
         DictationOutputMode::Clipboard => {
+            if !access.can_publish() {
+                return Ok(Delivered::Cancelled);
+            }
             copy(text)?;
             Ok(Delivered::Copied(copied))
         }
         DictationOutputMode::Paste => {
             let withhold = |check| {
+                if !access.can_publish() {
+                    if check == DeliveryCheck::SecureField {
+                        return Err(SecureClipboardFailure.into());
+                    }
+                    return Ok(Delivered::Cancelled);
+                }
                 copy(text).map_err(|err| {
                     if check == DeliveryCheck::SecureField {
                         err.context(SecureClipboardFailure)
@@ -1190,7 +1347,10 @@ fn deliver_with(
                 Ok(Delivered::Withheld(check))
             };
             let check = binding.check(read);
-            if !is_current() {
+            if !access.current() {
+                if check == DeliveryCheck::SecureField {
+                    return Err(SecureClipboardFailure.into());
+                }
                 return Ok(Delivered::Cancelled);
             }
             if check != DeliveryCheck::Deliverable {
@@ -1198,13 +1358,24 @@ fn deliver_with(
             }
             let mut queued = DeliveryCheck::Deliverable;
             let outcome = paste(text, &mut || {
-                if !is_current() {
+                if !access.current() {
                     return false;
                 }
                 queued = binding.check(read);
-                queued == DeliveryCheck::Deliverable && is_current()
+                queued == DeliveryCheck::Deliverable && access.current()
             });
-            if !is_current() {
+            let committed = matches!(
+                outcome,
+                Ok(PasteOutcome::Pasted | PasteOutcome::LeftOnClipboard)
+            );
+            if !(access.session)()
+                || (!committed && !(access.context)())
+                || (matches!(outcome, Ok(PasteOutcome::Skipped))
+                    && queued == DeliveryCheck::Deliverable)
+            {
+                if queued == DeliveryCheck::SecureField {
+                    return Err(SecureClipboardFailure.into());
+                }
                 return Ok(Delivered::Cancelled);
             }
             if queued == DeliveryCheck::SecureField {
@@ -1215,6 +1386,9 @@ fn deliver_with(
                 Ok(PasteOutcome::LeftOnClipboard) => Ok(Delivered::Copied(copied)),
                 Ok(PasteOutcome::Skipped) => withhold(queued),
                 Err(err) => {
+                    if !access.can_publish() {
+                        return Ok(Delivered::Cancelled);
+                    }
                     copy(text)?;
                     Ok(Delivered::Copied(format!("{copied} ({err})")))
                 }
@@ -1223,24 +1397,41 @@ fn deliver_with(
     }
 }
 
+fn permits_deferred_read(front: &FrontApp, screen: Option<&Settings>, current: &Settings) -> bool {
+    !context::is_excluded(front, current)
+        && screen.is_none_or(|frozen| {
+            current.dictation_use_screen_context && permissions_match(frozen, current)
+        })
+}
+
 struct ReadBack {
     text: String,
     pid: u32,
     identity: String,
+    front: FrontApp,
+    screen: Option<Arc<Settings>>,
 }
 
 impl ReadBack {
-    fn of(binding: &Binding, pressed: &PressedFocus, text: &str, shared: &Shared) -> Option<Self> {
+    fn of(
+        binding: &Binding,
+        pressed: &PressedFocus,
+        text: &str,
+        shared: &Shared,
+        screen: Option<Arc<Settings>>,
+    ) -> Option<Self> {
         let Binding::Target(target) = binding else {
             return None;
         };
         let FocusRead::Snapshot(snapshot) = &pressed.read else {
             return None;
         };
-        if context::is_excluded(&snapshot.front, &shared.settings()) {
+        if !permits_deferred_read(&snapshot.front, screen.as_deref(), &shared.settings()) {
             return None;
         }
         Some(Self {
+            front: snapshot.front.clone(),
+            screen,
             text: text.to_string(),
             pid: target.pid?,
             identity: target.identity.clone().filter(|key| !key.is_empty())?,
@@ -1256,7 +1447,16 @@ impl ReadBack {
                 return;
             }
             let (pid, identity) = (self.pid, self.identity.clone());
+            let shared = runner.shared.clone();
+            let screen = self.screen.clone();
+            let front = self.front.clone();
+            let sessions = runner.sessions.clone();
             let before = focus::with_deadline(READ_BACK_DEADLINE, move || {
+                if sessions.load(Ordering::SeqCst) != session
+                    || !permits_deferred_read(&front, screen.as_deref(), &shared.settings())
+                {
+                    return None;
+                }
                 focused::text_before_caret(pid, &identity)
             })
             .flatten();
@@ -1265,7 +1465,10 @@ impl ReadBack {
                 InsertionVerdict::Missing => {}
             }
         }
-        if runner.is_current(session) {
+        let current = runner.shared.settings();
+        if runner.is_current(session)
+            && permits_deferred_read(&self.front, self.screen.as_deref(), &current)
+        {
             log::info!("dictation paste was not found in the target field");
             *runner.notice.lock() = Some(self.text);
             runner
@@ -1277,7 +1480,12 @@ impl ReadBack {
     }
 }
 
-fn keep_for_learning(shared: &Shared, spoken: &str, pressed: &PressedFocus) {
+fn keep_for_learning(
+    shared: &Arc<Shared>,
+    spoken: &str,
+    pressed: &PressedFocus,
+    screen: Option<Arc<Settings>>,
+) {
     let settings = shared.settings();
     if !settings.learns_from_dictation() {
         return;
@@ -1288,19 +1496,30 @@ fn keep_for_learning(shared: &Shared, spoken: &str, pressed: &PressedFocus) {
     if front.is_self() {
         return;
     }
-    let library = shared.library.clone();
+    let shared = shared.clone();
     let spoken = spoken.to_string();
     let read = pressed.read.clone();
     std::thread::spawn(move || {
+        let settings = shared.settings();
+        if !settings.learns_from_dictation()
+            || !permits_deferred_read(&front, screen.as_deref(), &settings)
+        {
+            return;
+        }
         let Some((target, surface)) =
             crate::dictation_context::ContextTarget::of_learning(&read, front)
         else {
             return;
         };
-        if !crate::dictation_context::learning_permits(&target, &surface, &settings) {
+        let settings = shared.settings();
+        if !settings.learns_from_dictation()
+            || !permits_deferred_read(&target.front, screen.as_deref(), &settings)
+            || !context::learning_permits(&target, &surface, &settings)
+        {
             return;
         }
-        if let Err(err) = library
+        if let Err(err) = shared
+            .library
             .dictation_log()
             .append(&spoken, &target.front.app_name)
         {
@@ -1454,7 +1673,9 @@ mod tests {
         let session = dictation.session.load(Ordering::SeqCst);
         dictation.session.fetch_add(1, Ordering::SeqCst);
 
-        dictation.runner().run(job, session);
+        dictation
+            .runner()
+            .run(job, session, Arc::new(AtomicBool::new(false)));
 
         assert!(!shared.dictation_working.load(Ordering::Relaxed));
     }
@@ -1728,7 +1949,12 @@ mod tests {
                 self.copied.borrow_mut().push(text.to_string());
                 Ok(())
             };
-            deliver_with("text", mode, binding, &is_current, &read, &paste, &copy)
+            let access = DeliveryAccess {
+                session: &is_current,
+                context: &|| true,
+                source: &|| true,
+            };
+            deliver_with("text", mode, binding, access, &read, &paste, &copy)
         }
     }
 
@@ -1738,6 +1964,98 @@ mod tests {
 
     fn still(identity: Option<&str>) -> FocusRead {
         FocusRead::Snapshot(snapshot(identity))
+    }
+
+    #[test]
+    fn revocation_during_the_queued_focus_read_blocks_paste_and_copy() {
+        let allowed = Cell::new(true);
+        let queued = Cell::new(false);
+        let result = deliver_with(
+            "private",
+            DictationOutputMode::Paste,
+            &at_field("a"),
+            DeliveryAccess {
+                session: &|| true,
+                context: &|| allowed.get(),
+                source: &|| true,
+            },
+            &|| {
+                if queued.replace(true) {
+                    allowed.set(false);
+                }
+                still(Some("a"))
+            },
+            &|_, valid| {
+                assert!(!valid());
+                Ok(PasteOutcome::Skipped)
+            },
+            &|_| panic!("revoked text copied"),
+        );
+        assert!(!allowed.get());
+        assert_eq!(result.unwrap(), Delivered::Cancelled);
+    }
+
+    #[test]
+    fn a_changed_source_blocks_both_direct_copy_and_paste_error_fallback() {
+        for mode in [DictationOutputMode::Clipboard, DictationOutputMode::Paste] {
+            let result = deliver_with(
+                "private",
+                mode,
+                &at_field("a"),
+                DeliveryAccess {
+                    session: &|| true,
+                    context: &|| true,
+                    source: &|| false,
+                },
+                &|| still(Some("a")),
+                &|_, _| Err(anyhow!("paste unavailable")),
+                &|_| panic!("stale text copied"),
+            );
+            assert_eq!(result.unwrap(), Delivered::Cancelled);
+        }
+    }
+
+    #[test]
+    fn deferred_reads_require_the_frozen_grant_and_current_exclusions() {
+        let front = snapshot(Some("a")).front;
+        let frozen = Settings {
+            dictation_intent: DictationIntent::Compose,
+            dictation_use_screen_context: true,
+            ..Settings::default()
+        };
+        let mut current = frozen.clone();
+        assert!(permits_deferred_read(&front, Some(&frozen), &current));
+        current.dictation_use_screen_context = false;
+        assert!(!permits_deferred_read(&front, Some(&frozen), &current));
+        assert!(permits_deferred_read(&front, None, &current));
+        current = frozen.clone();
+        current.excluded_screen_domains = "example.com".into();
+        assert!(!permits_deferred_read(&front, Some(&frozen), &current));
+        current.excluded_apps = "Editor".into();
+        assert!(!permits_deferred_read(&front, None, &current));
+    }
+
+    #[test]
+    fn revocation_after_the_paste_does_not_invite_a_retry() {
+        let allowed = Cell::new(true);
+        let result = deliver_with(
+            "private",
+            DictationOutputMode::Paste,
+            &at_field("a"),
+            DeliveryAccess {
+                session: &|| true,
+                context: &|| allowed.get(),
+                source: &|| true,
+            },
+            &|| still(Some("a")),
+            &|_, valid| {
+                assert!(valid());
+                allowed.set(false);
+                Ok(PasteOutcome::Pasted)
+            },
+            &|_| panic!("duplicate delivery"),
+        );
+        assert_eq!(result.unwrap(), Delivered::Inserted);
     }
 
     #[test]
@@ -1808,7 +2126,11 @@ mod tests {
                 "sensitive",
                 DictationOutputMode::Paste,
                 &binding,
-                &|| true,
+                DeliveryAccess {
+                    session: &|| true,
+                    context: &|| true,
+                    source: &|| true,
+                },
                 &|| {
                     let mut field = snapshot(Some("a"));
                     field.secure = !first.replace(false);
@@ -2059,5 +2381,69 @@ mod tests {
         front.app_id = "keepassxc".into();
         front.app_name = "KeePassXC".into();
         assert!(StartedIn::of(&front).password_manager);
+    }
+
+    #[test]
+    fn live_preview_returns_immediately_for_remote_transcription() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let settings = Settings {
+            transcription_model: lokalbot_core::remote_transcription::MODEL_ID.into(),
+            dictation_live_preview: true,
+            dictation_show_overlay: true,
+            ..Default::default()
+        };
+        let shared = Shared::for_tests(library, settings, |_| {});
+        let state = Mutex::new(State::Idle);
+        let sessions = AtomicU64::new(1);
+        let stop = AtomicBool::new(false);
+        let preview = Mutex::new(LivePreview {
+            text: Some(String::new()),
+            sensitive: false,
+        });
+        let started = Instant::now();
+        run_preview(&state, &shared, &sessions, 1, &stop, &preview);
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn remote_cancellation_while_session_is_current_resets_state_to_idle_and_emits_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let shared = Shared::for_tests(library, Settings::default(), move |event| {
+            sink.lock().push(event);
+        });
+        let models = Models::new(shared.clone());
+        let state = Arc::new(Mutex::new(State::Working));
+        let sessions = Arc::new(AtomicU64::new(7));
+        let runner = Runner {
+            shared,
+            models,
+            state: state.clone(),
+            sessions: sessions.clone(),
+            recent: Arc::new(Recent {
+                path: dir.path().join("recent.bin"),
+                history: Mutex::new(DictationHistory::default()),
+                files: Mutex::new(()),
+            }),
+            notice: Arc::new(Mutex::new(None)),
+        };
+
+        runner.finish_run(6, Err(lokalbot_speech::SpeechError::Cancelled.into()));
+        assert!(matches!(*state.lock(), State::Working));
+        assert!(events.lock().is_empty());
+
+        runner.finish_run(7, Err(lokalbot_speech::SpeechError::Cancelled.into()));
+        assert!(matches!(*state.lock(), State::Idle));
+        assert!(
+            events
+                .lock()
+                .iter()
+                .any(|e| matches!(e, EngineEvent::Dictation(DictationUpdate::Cancelled)))
+        );
     }
 }

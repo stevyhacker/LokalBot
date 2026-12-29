@@ -15,9 +15,17 @@ The model answers by calling tools (search, list and read meetings, action items
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/ask_agent.rs` (`uses_tool_loop`), `LinuxWindows/crates/lokalbot-ai/src/ask.rs`, `LokalBot/Services/Chat/ChatAgent.swift` (`ChatPrompt.toolCallSchema`).
 
+### The prompt recommends only the tools the question may use
+
+The prompt lists the tools left after the chosen sources, and its advice, example call and citation rules come from the same list. Fixed advice told the model to prefer `search_meetings` on a question where Meetings was off, which cost a step on a refused call. Without any tool the prompt says so instead of showing an empty list.
+
+The prompt also says that the first reply to a question about the user's work is a tool call. Without that line the built-in model often answered "I did not find any messages" without looking: with only screen and activity offered it called the right tool 9 of 21 times, and 21 of 21 with the line (qwen3.5-4b-lokalbot-v4, December 2026).
+
+Where: `LokalBot/Services/Chat/ChatAgent.swift` (`ChatPrompt.toolGuidance`), `LinuxWindows/crates/lokalbot-ai/src/ask_agent.rs` (`tool_guidance`).
+
 ### A day or meeting focus is where an answer starts, not a limit
 
-A question asked from a day or a meeting names it as the place to start, and the prompt must not read as a limit: the tools still reach the whole library. "Ask About Today" on a tablet once held the question to that day, and the answer said the library had only one meeting.
+A question asked from a day or a meeting names it as the place to start, and the prompt must not read as a limit: the tools still reach the whole library. "Ask about today" on a tablet once held the question to that day, and the answer said the library had only one meeting.
 
 Where: `LokalBot/Services/Chat/ChatAgent.swift` (`ChatPrompt.questionFocus`), `LinuxWindows/crates/lokalbot-ai/src/ask.rs` (`QuestionFocus`).
 
@@ -172,6 +180,16 @@ Where: `LinuxWindows/crates/lokalbot-cli/src/search/prefilter.rs`.
 The Meetings list filter shows every meeting with a row matching the query. Ranked search fetched 2,000 rows and kept the first 40 meetings, so a common word hid older ones.
 
 Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDs`).
+
+### The Meetings filter takes meeting IDs from FTS5's stored rows
+
+Reading a column of `docs` makes FTS5 load the full text for each match. On the Mac this runs on the main thread. The filter joins matching rowids to `docs_content`, where FTS5 keeps those rows, and reads the meeting ID from `c1`. The Chinese, Japanese and Korean substring scan reads that table directly too. These queries depend on the column order in `CREATE VIRTUAL TABLE docs`.
+
+The slightly faster `search_document_rows` mapping is a separate copy. A library opened by a version older than 0.2.0 after an upgrade can have missing or stale mappings, which would cause the filter to miss meetings.
+
+`CROSS JOIN` puts the FTS matches first. If the planner still believes that `docs_content` has one row, it can scan that entire table for each match. The filter checks `EXPLAIN QUERY PLAN` before each lookup and uses the original `docs` query unless SQLite reports an integer primary key lookup on the stored row. This also handles unrecognized plan output. A correlated subquery avoided repeated scans in testing but gave up about half the measured speedup.
+
+Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDsSQL`, `SearchIndex.substringMeetingIDsSQL`), `LinuxWindows/crates/lokalbot-core/src/search.rs` (`matching_meeting_ids_sql`), `LokalBotTests/Services/Search/MeetingContentLookupTests.swift`.
 
 ### Index writes recheck deletion and freshness inside their write transaction
 

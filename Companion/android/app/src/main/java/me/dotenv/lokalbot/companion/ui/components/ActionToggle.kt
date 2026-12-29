@@ -26,6 +26,8 @@ import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.model.ActionStatus
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 
+val ActionToggleSize = 48.dp
+
 @Composable
 fun ActionToggle(status: ActionStatus, onToggle: (ActionStatus) -> Unit, modifier: Modifier = Modifier) {
     val palette = LokalBotTheme.palette
@@ -40,12 +42,12 @@ fun ActionToggle(status: ActionStatus, onToggle: (ActionStatus) -> Unit, modifie
     )
     Box(
         modifier
-            .size(40.dp)
+            .size(ActionToggleSize)
             .clip(CircleShape)
             .toggleable(
                 value = done,
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 20.dp),
+                indication = ripple(bounded = false, radius = 22.dp),
                 role = Role.Checkbox,
                 onValueChange = { onToggle(if (status == ActionStatus.Open) ActionStatus.Done else ActionStatus.Open) },
             )

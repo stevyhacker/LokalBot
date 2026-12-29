@@ -50,7 +50,7 @@ impl UkrainianSupport {
             return Self::ServerDependent;
         }
         match models::find(model_id).and_then(|model| model.family()) {
-            Some(Family::Whisper) => Self::LanguageToken,
+            Some(Family::Whisper | Family::TinyAsr) => Self::LanguageToken,
             Some(Family::NemoTransducer)
                 if models::find(model_id).is_some_and(|m| m.supports_language("uk")) =>
             {
@@ -81,10 +81,20 @@ impl UkrainianSupport {
 }
 
 pub fn is_language_selectable(model_id: &str, code: &str) -> bool {
+    if model_id == "peel-listen-1" {
+        return matches!(code, "auto" | "en");
+    }
     code != "uk" || UkrainianSupport::for_model(model_id).is_available()
 }
 
 pub fn language_selection_message(model_id: &str, code: &str) -> Option<&'static str> {
+    if model_id == "peel-listen-1" {
+        return match code {
+            "en" => None,
+            "auto" => Some("Peel Listen 1 always transcribes in English."),
+            _ => Some("Peel Listen 1 transcribes English only. Choose English or switch models."),
+        };
+    }
     let support = UkrainianSupport::for_model(model_id);
     if code == "uk" || support == UkrainianSupport::Unsupported {
         support.explanation()
@@ -107,10 +117,14 @@ pub fn validate_language(
     display_name: &str,
     code: Option<&str>,
 ) -> Result<(), UnsupportedTranscriptionLanguage> {
-    let is_ukrainian = code.is_some_and(|code| code.trim().eq_ignore_ascii_case("uk"));
-    if is_ukrainian && !UkrainianSupport::for_model(model_id).is_available() {
+    let code = code.unwrap_or_default().trim().to_ascii_lowercase();
+    if !code.is_empty() && !is_language_selectable(model_id, &code) {
+        let language = TRANSCRIPTION_LANGUAGES
+            .iter()
+            .find(|(known, _)| *known == code)
+            .map_or(code.as_str(), |(_, name)| *name);
         return Err(UnsupportedTranscriptionLanguage {
-            language: "Ukrainian".to_string(),
+            language: language.to_string(),
             model: display_name.to_string(),
         });
     }
@@ -122,9 +136,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn peel_accepts_only_english_or_automatic() {
+        let id = "peel-listen-1";
+        for (code, _) in TRANSCRIPTION_LANGUAGES {
+            let allowed = matches!(code, "auto" | "en");
+            assert_eq!(is_language_selectable(id, code), allowed);
+            assert_eq!(
+                validate_language(id, "Peel Listen 1", Some(code)).is_ok(),
+                allowed
+            );
+        }
+        assert!(validate_language(id, "Peel Listen 1", None).is_ok());
+        assert!(validate_language(id, "Peel Listen 1", Some(" EN ")).is_ok());
+        assert_eq!(
+            validate_language(id, "Peel Listen 1", Some("sr"))
+                .unwrap_err()
+                .language,
+            "Serbian"
+        );
+    }
+
+    #[test]
     fn ukrainian_follows_the_model() {
         assert_eq!(
             UkrainianSupport::for_model("whisper-large-v3-turbo"),
+            UkrainianSupport::LanguageToken
+        );
+        assert_eq!(
+            UkrainianSupport::for_model("tinyasr"),
             UkrainianSupport::LanguageToken
         );
         assert_eq!(
@@ -136,6 +175,7 @@ mod tests {
             UkrainianSupport::ServerDependent
         );
         for model in [
+            "qwen3-asr-1.7b-lokalbot-v5",
             "qwen3-asr-1.7b-lokalbot-v3",
             "qwen3-asr-0.6b-lokalbot-v1",
             "qwen3-asr-1.7b",
@@ -153,6 +193,8 @@ mod tests {
 
     #[test]
     fn the_picker_disables_and_explains() {
+        assert!(!is_language_selectable("qwen3-asr-1.7b-lokalbot-v5", "uk"));
+        assert!(is_language_selectable("qwen3-asr-1.7b-lokalbot-v5", "sr"));
         assert!(!is_language_selectable("qwen3-asr-1.7b-lokalbot-v3", "uk"));
         assert!(is_language_selectable("qwen3-asr-1.7b-lokalbot-v3", "sr"));
         assert!(!is_language_selectable("qwen3-asr-1.7b", "uk"));
@@ -165,6 +207,8 @@ mod tests {
             language_selection_message("whisper-large-v3-turbo", "uk"),
             None
         );
+        assert!(is_language_selectable("tinyasr", "uk"));
+        assert_eq!(language_selection_message("tinyasr", "uk"), None);
         assert_eq!(language_selection_message("parakeet-v3", "de"), None);
         assert!(language_selection_message("parakeet-v3", "uk").is_some());
         assert!(language_selection_message("sense-voice", "en").is_some());
@@ -181,6 +225,7 @@ mod tests {
         assert!(validate_language("qwen3-asr-0.6b", "Qwen3-ASR 0.6B", Some("de")).is_ok());
         assert!(validate_language("qwen3-asr-0.6b", "Qwen3-ASR 0.6B", None).is_ok());
         assert!(validate_language("whisper-large-v3-turbo", "Whisper", Some("uk")).is_ok());
+        assert!(validate_language("tinyasr", "TinyASR", Some("uk")).is_ok());
         assert!(validate_language(REMOTE_MODEL_ID, "Server", Some("uk")).is_ok());
     }
 

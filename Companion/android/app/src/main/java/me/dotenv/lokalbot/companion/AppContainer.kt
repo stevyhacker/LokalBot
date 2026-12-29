@@ -26,6 +26,7 @@ import me.dotenv.lokalbot.companion.data.DeviceRecording
 import me.dotenv.lokalbot.companion.data.FixtureRepository
 import me.dotenv.lokalbot.companion.data.RecordingState
 import me.dotenv.lokalbot.companion.data.RustRepository
+import me.dotenv.lokalbot.companion.data.ShareFiles
 import me.dotenv.lokalbot.companion.data.UnpairedRecordingsStore
 import me.dotenv.lokalbot.companion.data.UploadOutcome
 import me.dotenv.lokalbot.companion.pairing.PairingLink
@@ -123,7 +124,10 @@ class AppContainer(private val app: Application) {
 
     init {
         scope.launch {
-            withContext(Dispatchers.IO) { unpairedRecordings.recoverRecordings() }
+            withContext(Dispatchers.IO) {
+                ShareFiles.entries.forEach { it.active(app) }
+                unpairedRecordings.recoverRecordings()
+            }
             val mode = preferences.mode.first()
             _repository.value = when (mode) {
                 LibraryMode.Sample -> loadSample()
@@ -196,6 +200,7 @@ class AppContainer(private val app: Application) {
                 val cutShort = recorder.isActive
                 if (cutShort) recorder.abort()
                 close(_repository.value)
+                ShareFiles.entries.forEach { it.clear(app) }
                 val library = paired(client)
                 library.migrateLocalRecordings()
                 _repository.value = library
@@ -221,6 +226,7 @@ class AppContainer(private val app: Application) {
         if (wasPaired) recorder.abort()
         _repository.value = null
         withContext(Dispatchers.IO) {
+            ShareFiles.entries.forEach { it.clear(app) }
             if (current is RustRepository) {
                 runCatching { current.unpairAndClose() }
                 unpairedRecordings.clearAll()
@@ -281,14 +287,7 @@ class AppContainer(private val app: Application) {
         if (client.pairedMac() == null) {
             val held = unsentRecordings(client)
             client.close()
-            _revokedRecordings.value = held.orEmpty()
-            eraseAfterRevocation(
-                hasHeldRecordings = held == null || held.isNotEmpty(),
-                keyVault = keyVault,
-                preferences = preferences,
-                databaseFile = databaseFile,
-                recordingsDir = recordingsDir,
-            )
+            clearRevokedLibrary(held)
             return@withContext null
         }
         val library = paired(client)
@@ -323,14 +322,7 @@ class AppContainer(private val app: Application) {
         withContext(Dispatchers.IO) {
             val held = library.unsentRecordings()
             library.close()
-            _revokedRecordings.value = held.orEmpty()
-            eraseAfterRevocation(
-                hasHeldRecordings = held == null || held.isNotEmpty(),
-                keyVault = keyVault,
-                preferences = preferences,
-                databaseFile = databaseFile,
-                recordingsDir = recordingsDir,
-            )
+            clearRevokedLibrary(held)
         }
         SyncWorker.cancel(app)
         UploadWorker.cancel(app)
@@ -345,6 +337,13 @@ class AppContainer(private val app: Application) {
         } else {
             emptyList()
         }
+        clearRevokedLibrary(held)
+        SyncWorker.cancel(app)
+        UploadWorker.cancel(app)
+    }
+
+    private suspend fun clearRevokedLibrary(held: List<DeviceRecording>?) {
+        ShareFiles.entries.forEach { it.clear(app) }
         _revokedRecordings.value = held.orEmpty()
         eraseAfterRevocation(
             hasHeldRecordings = held == null || held.isNotEmpty(),
@@ -353,8 +352,6 @@ class AppContainer(private val app: Application) {
             databaseFile = databaseFile,
             recordingsDir = recordingsDir,
         )
-        SyncWorker.cancel(app)
-        UploadWorker.cancel(app)
     }
 
     private fun unsentRecordings(client: SyncClient): List<DeviceRecording>? {

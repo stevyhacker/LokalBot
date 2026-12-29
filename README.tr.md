@@ -61,7 +61,7 @@ npx lokalbot
 
 <sub>⭐ LokalBot işinize yarıyorsa depoya yıldız verin. Tek bir geliştirici tarafından yapılmıştır ve yıldızlar başkalarının onu bulma yoludur.</sub>
 
-[English](README.md) · [简体中文](README.zh-CN.md) · **Türkçe**
+[English](README.md) · [简体中文](README.zh-CN.md) · **Türkçe** · [Deutsch](README.de.md) · [日本語](README.ja.md)
 
 [Ajanlar ve CLI](#geliştiriciler-ve-ajanlar-için) · [Özellikler](#özellikler) · [Windows ve Linux](#windows-and-linux) · [iOS ve Android](#on-your-phone) · [Karşılaştırma](#nasıl-karşılaştırılır) · [Performans](#performans) · [Kıyaslamalar](https://www.lokalbot.com/benchmarks) · [Donanım hesaplayıcı](https://www.lokalbot.com/hardware) · [Maliyet hesaplayıcı](https://www.lokalbot.com/calculator) · [Agent Wrapped](https://www.lokalbot.com/wrapped) · [Gizlilik](#gizlilik) · [Başlarken](#başlarken) · [Modeller](#yerel-yapay-zeka-sizin-seçiminiz) · [Tartışmalar](https://github.com/stevyhacker/lokalbot/discussions) · [Web Sitesi](https://www.lokalbot.com/)
 
@@ -110,11 +110,11 @@ lokalbot-cli mcp
 <details>
 <summary><strong>Erişimi açma, CLI kurulumu ve her aracın döndürdükleri</strong></summary>
 
-Mac'te **Settings → External Agents** altında **Allow external agents to read your LokalBot data** seçeneğini açın ve ajanların neleri okuyabileceğini işaretleyin: Meetings, Screen memory, What I shared about myself, Files veya Agent notes. Windows ve Linux'ta her birinin **Settings → AI agents** altındaki External agents bölümünde kendi anahtarı vardır: meeting library, files, agent notes, screen memory ve What I shared about myself. Ardından CLI'yı Mac'te **Settings → External Agents → Agent CLI** üzerinden veya Windows ve Linux'ta **Settings → AI agents → Agent CLI** üzerinden kurun.
+Mac'te **Settings → AI agents** altında **Allow external agents to read your LokalBot data** seçeneğini açın ve ajanların neleri okuyabileceğini işaretleyin: Meetings, Screen memory, What I shared about myself, Files veya Agent notes. Windows ve Linux'ta her birinin kendi anahtarı vardır: meeting library, files, agent notes ve screen memory **Settings → AI agents** altında, What I shared about myself ise **Settings → About you** altındadır. Ardından CLI'yı **Settings → AI agents → Agent CLI** üzerinden kurun.
 
 PATH kurulumu olmadan Mac'te `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli` kullanın. Windows ve Linux'ta **Settings → AI agents → Agent CLI** da kurulumu yapar; nereye kurulduğunu ve PATH'e nasıl ekleneceğini görmek için [Coding agents](LinuxWindows/README.md#coding-agents) bölümüne bakın. Komutlar ve MCP araçları her platformda aynıdır.
 
-Ekran belleği MCP araçları bugün, son yedi gün veya saklanan tüm geçmiş kapsamında ayrı izin gerektirir. Şifresi çözülmüş ekran görüntülerini değil, metin ve meta verileri döndürürler. `search_files`, Files altında seçtiğiniz klasörleri sözcüklere göre arar ve dosya yollarını, alıntıları ve eşleşen pasajları döndürür; Files erişimi gerektirir ve dosyalarınızı asla değiştirmez. `search_agent_notes`, Claude Code ve Codex'in kendi sonraki oturumları için kaydettiği notları arar; bunu kullanmak için **Read coding agent notes** (**Settings → Screen & Activity** Mac'te, **Settings → Day Memory** Windows ve Linux'ta) seçeneğini açın ve harici ajanlar için Agent notes izni verin, böylece bir ajan diğerinin yazdığını bulabilir.
+Ekran belleği MCP araçları bugün, son yedi gün veya saklanan tüm geçmiş kapsamında ayrı izin gerektirir. Şifresi çözülmüş ekran görüntülerini değil, metin ve meta verileri döndürürler. `search_files`, Files altında seçtiğiniz klasörleri sözcüklere göre arar ve dosya yollarını, alıntıları ve eşleşen pasajları döndürür; Files erişimi gerektirir ve dosyalarınızı asla değiştirmez. `search_agent_notes`, Claude Code ve Codex'in kendi sonraki oturumları için kaydettiği notları arar; bunu kullanmak için **Read coding agent notes** (**Settings → Screen & activity**) seçeneğini açın ve harici ajanlar için Agent notes izni verin, böylece bir ajan diğerinin yazdığını bulabilir.
 
 </details>
 
@@ -303,7 +303,7 @@ Farklı işler farklı modeller kullanır. Mac varsayılanları dört açık ağ
 
 | Rol | Varsayılan model | Biçim | Yaklaşık model dosyaları |
 | --- | --- | --- | ---: |
-| Döküm | [Qwen3-ASR 1.7B (LokalBot v3)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2,52 GB |
+| Döküm | [Qwen3-ASR 1.7B (LokalBot v5)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2,52 GB |
 | Özetler ve sohbet | [Qwen3.5 4B (LokalBot v4)](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF) | `Q4_K_M` | 2,74 GB |
 | Otomatik tamamlama | [Gemma 4 E2B (LokalBot v4)](https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF) | `i1-Q5_K_M` | 3,02 GB |
 | Anlamsal arama | EmbeddingGemma 2 | `Q8_0` | 0,31 GB |

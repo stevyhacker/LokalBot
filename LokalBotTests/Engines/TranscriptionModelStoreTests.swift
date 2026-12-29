@@ -67,6 +67,33 @@ final class TranscriptionModelStoreTests: XCTestCase {
         XCTAssertTrue(TranscriptionModelStore.isDownloaded(.graniteSpeech5, environment: environment))
     }
 
+    func testPeelRequiresAllFourFilesAndDeletesOnlyItsOwnFolder() throws {
+        let (root, environment) = try makeEnvironment()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = OnnxTranscriptionEngine.Model.peelListen1
+        let parent = environment.appSupport.appendingPathComponent("sherpa-models")
+        let directory = parent.appendingPathComponent(model.folderName)
+        let other = parent.appendingPathComponent(OnnxTranscriptionEngine.Model.senseVoice.folderName)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        for file in model.pinnedFiles {
+            XCTAssertThrowsError(try OnnxTranscriptionEngine.markInstalled(in: directory, model: model))
+            let url = directory.appendingPathComponent(file.name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("test".utf8).write(to: url)
+        }
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.peelListen1, environment: environment))
+        try OnnxTranscriptionEngine.markInstalled(in: directory, model: model)
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.peelListen1, environment: environment))
+        let joiner = directory.appendingPathComponent("71mb/joiner.int8.onnx")
+        try Data("oops".utf8).write(to: joiner)
+        XCTAssertFalse(OnnxTranscriptionEngine.isModelInstalled(in: directory, model: model))
+        try FileManager.default.removeItem(at: joiner)
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.peelListen1, environment: environment))
+        try TranscriptionModelStore.delete(.peelListen1, environment: environment)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+    }
+
     func testDownloadedChoicesReadDiskCaches() throws {
         let (root, environment) = try makeEnvironment()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -130,7 +157,8 @@ final class TranscriptionModelStoreTests: XCTestCase {
     }
 
     func testQwenTiersAreTheirGGUFPairsAndDeletionAlsoRemovesTheOldMLXWeights() throws {
-        for (choice, weights) in [(TranscriptionModelChoice.qwenASR17BLokalBotV3, QwenLlamaASR.accuracyLokalBotV3),
+        for (choice, weights) in [(TranscriptionModelChoice.qwenASR17BLokalBotV5, QwenLlamaASR.accuracyLokalBotV5),
+                                  (.qwenASR17BLokalBotV3, QwenLlamaASR.accuracyLokalBotV3),
                                   (.qwenASR17B, QwenLlamaASR.accuracy),
                                   (.qwenASR06BLokalBotV1, QwenLlamaASR.compactLokalBotV1),
                                   (.qwenASR06B, QwenLlamaASR.compact)] {
@@ -342,9 +370,23 @@ final class TranscriptionModelStoreTests: XCTestCase {
 
     private func writeFluidAudioCohere2Nano(in environment: TranscriptionModelStore.Environment) throws {
         let directory = environment.fluidAudioRoot.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
+        for fileName in ModelNames.CohereTranscribe.requiredModelsNanoWithWordTimestamps {
+            try writeEmptyFile(directory.appendingPathComponent(fileName))
+        }
+    }
+
+    func testLegacyCohere2NanoV3CacheRequiresUpgradeBeforeReportingDownloaded() throws {
+        let (root, environment) = try makeEnvironment()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let directory = environment.fluidAudioRoot.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
         for fileName in ModelNames.CohereTranscribe.requiredModels {
             try writeEmptyFile(directory.appendingPathComponent(fileName))
         }
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
+
+        try writeFluidAudioCohere2Nano(in: environment)
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
     }
 
     func testCohere2NanoDownloadDetectionAndDeletionStayIsolatedFromLegacyCohere() throws {

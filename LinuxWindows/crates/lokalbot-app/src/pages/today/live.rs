@@ -154,7 +154,7 @@ impl TodayPage {
             .child(
                 Button::new("today-live-stop")
                     .secondary()
-                    .tooltip(lokalbot_i18n::tr("Stop Recording"))
+                    .tooltip(lokalbot_i18n::tr("Stop recording"))
                     .child(
                         h_flex()
                             .gap(px(6.))

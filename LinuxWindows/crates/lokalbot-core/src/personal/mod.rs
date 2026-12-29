@@ -249,12 +249,12 @@ impl Claim {
 
     pub fn keep_label(&self) -> &'static str {
         match &self.origin {
-            Origin::Learned { .. } => lokalbot_i18n::tr("Keep Even If the Meeting Is Deleted"),
+            Origin::Learned { .. } => lokalbot_i18n::tr("Keep even if the meeting is deleted"),
             Origin::Typed {
                 source: TypedSource::Ask { .. },
                 ..
-            } => lokalbot_i18n::tr("Keep Even If the Conversation Is Deleted"),
-            _ => lokalbot_i18n::tr("Keep Even If the Source Is Deleted"),
+            } => lokalbot_i18n::tr("Keep even if the conversation is deleted"),
+            _ => lokalbot_i18n::tr("Keep even if the source is deleted"),
         }
     }
 

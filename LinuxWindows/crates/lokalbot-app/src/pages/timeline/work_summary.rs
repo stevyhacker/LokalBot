@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -51,7 +52,7 @@ pub(super) fn work_summary_panel(summary: &WorkSummary, cx: &App) -> Option<AnyE
     if digest.tasks.is_empty() && !has_blockers && !has_follow_ups {
         return None;
     }
-    let mut panel = SectionPanel::new("timeline-work-summary", lokalbot_i18n::tr("Work Summary"))
+    let mut panel = SectionPanel::new("timeline-work-summary", lokalbot_i18n::tr("Work summary"))
         .icon(Ico::List);
     if !digest.tasks.is_empty() {
         panel = panel.count(digest.tasks.len());
@@ -208,13 +209,9 @@ fn bullet_list(items: &[String], cx: &App) -> AnyElement {
     v_flex()
         .gap(px(4.))
         .children(items.iter().map(|item| {
-            h_flex()
-                .gap(px(8.))
-                .items_start()
+            ui::bulleted(item.clone(), px(20.), cx)
                 .text_size(ty::BODY)
                 .text_color(lb.text)
-                .child(div().flex_none().text_color(lb.text_tertiary).child("•"))
-                .child(div().flex_1().min_w_0().child(item.clone()))
         }))
         .into_any_element()
 }
@@ -366,7 +363,7 @@ fn done_section(
                 .when(closes_panel && !open, |this| {
                     this.rounded_b(metric::GROUP_RADIUS - px(1.))
                 })
-                .cursor_pointer()
+                .pressable()
                 .child(
                     div()
                         .w(px(TASK_TEXT_INSET - 8.))
@@ -479,7 +476,7 @@ fn brief_row(
         .when_some(tag, |this, tag| this.child(task_tag(tag, cx)))
         .child(div().flex_1())
         .when(has_details, |this| {
-            this.cursor_pointer()
+            this.pressable()
                 .child(
                     div()
                         .flex_none()
@@ -687,7 +684,7 @@ fn task_row(summary: &WorkSummary, task: &DigestTask, ix: usize, cx: &App) -> An
                             .id(("task-more", ix))
                             .text_size(ty::SECONDARY)
                             .text_color(lb.accent_text)
-                            .cursor_pointer()
+                            .pressable()
                             .hover(|s| s.underline())
                             .child(if expanded {
                                 lokalbot_i18n::tr("Show less")

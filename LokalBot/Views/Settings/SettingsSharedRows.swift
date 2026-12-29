@@ -24,6 +24,26 @@ enum SettingsSheet: Identifiable {
     }
 }
 
+extension View {
+    func settingsPageWidth() -> some View {
+        modifier(SettingsPageWidth())
+    }
+}
+
+private struct SettingsPageWidth: ViewModifier {
+    @State private var width: CGFloat = 0
+
+    private var margin: CGFloat {
+        max(LBTokens.Metric.settingsMargin, (width - LBTokens.Metric.settingsMaxWidth) / 2)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.horizontal, margin, for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
 struct SettingsInfoButton: View {
     let text: String
     @State private var shown = false

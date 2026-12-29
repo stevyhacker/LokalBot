@@ -128,7 +128,7 @@ impl MeetingsPage {
                     .font_weight(FontWeight::BOLD)
                     .text_color(lb.text)
                     .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                        "Meeting Notes",
+                        "Meeting notes",
                     ))),
             )
             .child(
@@ -205,7 +205,7 @@ impl MeetingsPage {
                 .child(
                     ui::controls::bordered(
                         "live-start-preview",
-                        lokalbot_i18n::tr("Start Live Transcript Preview"),
+                        lokalbot_i18n::tr("Start live transcript preview"),
                     )
                     .on_click(send(LivePreviewCommand::Start {
                         from_beginning: false,
@@ -214,24 +214,24 @@ impl MeetingsPage {
                 .child(
                     ui::controls::bordered(
                         "live-preview-beginning",
-                        lokalbot_i18n::tr("From Beginning"),
+                        lokalbot_i18n::tr("From beginning"),
                     )
                     .on_click(send(LivePreviewCommand::Start {
                         from_beginning: true,
                     })),
                 ),
             LivePreviewState::Running => h_flex().child(
-                ui::controls::bordered("live-pause-preview", lokalbot_i18n::tr("Pause Preview"))
+                ui::controls::bordered("live-pause-preview", lokalbot_i18n::tr("Pause preview"))
                     .on_click(send(LivePreviewCommand::Pause)),
             ),
             LivePreviewState::Paused => h_flex().child(
-                ui::controls::bordered("live-resume-preview", lokalbot_i18n::tr("Resume Preview"))
+                ui::controls::bordered("live-resume-preview", lokalbot_i18n::tr("Resume preview"))
                     .on_click(send(LivePreviewCommand::Start {
                         from_beginning: false,
                     })),
             ),
             LivePreviewState::Failed(_) => h_flex().child(
-                ui::controls::bordered("live-retry-preview", lokalbot_i18n::tr("Retry Preview"))
+                ui::controls::bordered("live-retry-preview", lokalbot_i18n::tr("Retry preview"))
                     .on_click(send(LivePreviewCommand::Start {
                         from_beginning: false,
                     })),
@@ -352,7 +352,7 @@ impl MeetingsPage {
                 .when(!near_bottom && !self.live_follow, |this| {
                     this.child(
                         div().absolute().bottom(px(8.)).right(px(8.)).child(
-                            ui::controls::bordered("live-follow", lokalbot_i18n::tr("Follow Live"))
+                            ui::controls::bordered("live-follow", lokalbot_i18n::tr("Follow live"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.live_follow = true;
                                     this.live_scroll.scroll_to_bottom();
@@ -375,7 +375,7 @@ impl MeetingsPage {
                     .font_weight(FontWeight::BOLD)
                     .text_color(lb.text)
                     .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                        "Live Transcript",
+                        "Live transcript",
                     ))),
             )
             .child(controls)

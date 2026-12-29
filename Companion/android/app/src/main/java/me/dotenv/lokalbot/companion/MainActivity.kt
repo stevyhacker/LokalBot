@@ -16,6 +16,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,8 @@ import me.dotenv.lokalbot.companion.ui.CompanionRoot
 import me.dotenv.lokalbot.companion.ui.LockScreen
 import me.dotenv.lokalbot.companion.ui.RootActions
 import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
+import me.dotenv.lokalbot.companion.ui.components.DocumentExport
+import me.dotenv.lokalbot.companion.ui.components.LocalDocumentExport
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 
 class MainActivity : FragmentActivity() {
@@ -70,6 +73,7 @@ class MainActivity : FragmentActivity() {
             }
         }
 
+        val exportDocument = DocumentExport.register(this)
         setContent {
             LokalBotTheme {
                 if (!lockKnown) {
@@ -77,19 +81,21 @@ class MainActivity : FragmentActivity() {
                 } else if (appLockEnabled && locked) {
                     LockScreen(onUnlock = { authenticate { locked = false } })
                 } else {
-                    CompanionRoot(
-                        container,
-                        RootActions(
-                            appLockEnabled = appLockEnabled,
-                            appLockAvailable = appLockAvailable,
-                            onAppLockChange = { enable ->
-                                authenticate { setAppLock(enable) }
-                            },
-                            pairingLink = pairingLink,
-                            onPairingLinkConsumed = { pairingLink = null },
-                            versionName = versionName,
-                        ),
-                    )
+                    CompositionLocalProvider(LocalDocumentExport provides exportDocument) {
+                        CompanionRoot(
+                            container,
+                            RootActions(
+                                appLockEnabled = appLockEnabled,
+                                appLockAvailable = appLockAvailable,
+                                onAppLockChange = { enable ->
+                                    authenticate { setAppLock(enable) }
+                                },
+                                pairingLink = pairingLink,
+                                onPairingLinkConsumed = { pairingLink = null },
+                                versionName = versionName,
+                            ),
+                        )
+                    }
                 }
             }
         }

@@ -6,6 +6,7 @@ mod resume;
 use std::time::Duration;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{TitleBar, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, UiFont as _, ty};
+use crate::ui::home_focus::HomeFocus;
 use crate::ui::{self, Ico};
 
 const WIDTH: f32 = 650.;
@@ -195,6 +197,7 @@ pub struct Onboarding {
     download: download::Session,
     checking: bool,
     saves: bool,
+    home_focus: HomeFocus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -237,6 +240,7 @@ impl Onboarding {
             download,
             checking: false,
             saves: true,
+            home_focus: HomeFocus::new(window, cx),
             _subscriptions: subscriptions,
         };
         this.start_checks(cx);
@@ -411,7 +415,7 @@ impl Onboarding {
                         "onboarding-step-{}",
                         step.index() + 1
                     )))
-                    .cursor_pointer()
+                    .pressable()
                     .rounded(px(6.))
                     .px(px(4.))
                     .py(px(2.))
@@ -514,6 +518,7 @@ impl Render for Onboarding {
             .text_align(crate::i18n::interface_alignment())
             .bg(lb.window)
             .text_color(lb.text)
+            .child(self.home_focus.anchor())
             .child(
                 TitleBar::new()
                     .bg(lb.title_bar)

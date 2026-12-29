@@ -95,6 +95,13 @@ impl ModelPatch {
                 if lokalbot_speech::models::requires_llama_runtime(&target.transcription_model) {
                     ids.push(RUNTIME_ID.to_string());
                 }
+                if target.transcription_model == lokalbot_speech::models::TINYASR_MODEL
+                    && let Some(pack) = lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                        &target.transcription_language,
+                    )
+                {
+                    ids.push(lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id));
+                }
             }
             ids.extend(lokalbot_speech::models::supporting_ids(
                 target.multi_speaker_diarization,
@@ -140,7 +147,7 @@ impl ModelPatch {
                         && !plan.is_approved(&target)
                     {
                         return Some(lokalbot_i18n::format(
-                            "Allow {0} under Manage Connections first.",
+                            "Allow {0} under Manage connections first.",
                             &[("0", lokalbot_i18n::tr(plan.title()).to_string())],
                         ));
                     }
@@ -153,6 +160,11 @@ impl ModelPatch {
 
     pub fn preparation_context_matches(&self, latest: &Settings, original: &Settings) -> bool {
         if original.custom_built_in_models != latest.custom_built_in_models {
+            return false;
+        }
+        if self.transcription.as_deref() == Some(lokalbot_speech::models::TINYASR_MODEL)
+            && original.transcription_language != latest.transcription_language
+        {
             return false;
         }
         if self.backend.is_some() {
@@ -379,7 +391,7 @@ impl SettingsPage {
                 .child(
                     button(
                         "settings-model-switch-cancel",
-                        lokalbot_i18n::tr("Cancel Switch"),
+                        lokalbot_i18n::tr("Cancel switch"),
                     )
                     .tooltip(lokalbot_i18n::tr(
                         "Keep the current selection. Shared downloads continue.",
@@ -537,11 +549,11 @@ mod tests {
         assert!(!needs.contains(&RUNTIME_ID.to_string()));
         assert!(needs.contains(&lokalbot_speech::models::VAD_MODEL.to_string()));
         let qwen_llama = ModelPatch {
-            transcription: Some("qwen3-asr-1.7b-lokalbot-v3".into()),
+            transcription: Some("qwen3-asr-1.7b-lokalbot-v5".into()),
             ..Default::default()
         };
         let needs = qwen_llama.needs(&settings);
-        assert_eq!(needs[0], "qwen3-asr-1.7b-lokalbot-v3");
+        assert_eq!(needs[0], "qwen3-asr-1.7b-lokalbot-v5");
         assert!(needs.contains(&RUNTIME_ID.to_string()));
         assert!(needs.contains(&lokalbot_speech::models::VAD_MODEL.to_string()));
         let remote = ModelPatch {

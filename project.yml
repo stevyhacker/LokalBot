@@ -25,7 +25,7 @@ settings:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
-    exactVersion: 0.18.7   # Cohere Transcribe 2 / 2 Nano memory leak, ANE pow and IOSurface KV fixes; TDT v3 custom vocabulary, offline diarizer fixes
+    exactVersion: 0.18.8   # Cohere Transcribe 2 / 2 Nano cross-attention KV cache, INT8 Nano decoder, native CoreML word timestamps, ANE pow fixes
   WhisperKit:
     url: https://github.com/argmaxinc/WhisperKit
     exactVersion: 1.1.1   # crash and model-download cancellation fixes
@@ -56,6 +56,8 @@ packages:
     path: Vendor/lokalbot-sync
   LokalBotInferFFI:
     path: Vendor/lokalbot-infer
+  LokalBotTinyAsrFFI:
+    path: Vendor/lokalbot-tinyasr
   # Reads Codex's compressed session logs (`*.jsonl.zst`) for the timeline.
   # macOS ships no zstd decoder: the system libarchive hands zstd to an
   # external `zstd` program.
@@ -156,6 +158,8 @@ targetTemplates:
         product: LokalBotSync
       - package: LokalBotInferFFI
         product: LokalBotInferFFI
+      - package: LokalBotTinyAsrFFI
+        product: LokalBotTinyAsrFFI
       - package: zstd
         product: libzstd
       # Embed the self-contained CLI into Contents/Helpers/ and code-sign it
@@ -183,6 +187,9 @@ targetTemplates:
       - name: Build lokalbot-infer
         script: "\"$PROJECT_DIR/Scripts/build/build-infer-xcframework.sh\""
         basedOnDependencyAnalysis: false
+      - name: Build lokalbot-tinyasr
+        script: "\"$PROJECT_DIR/Scripts/build/build-tinyasr-xcframework.sh\""
+        basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: Sign bundled native runtimes
         script: "\"$PROJECT_DIR/Scripts/build/sign-bundled-native-code.sh\""
@@ -201,8 +208,8 @@ targetTemplates:
         CFBundleDisplayName: LokalBot
         CFBundleDevelopmentRegion: en
         CFBundleIconFile: AppIcon
-        CFBundleShortVersionString: "0.16.1"
-        CFBundleVersion: "77"
+        CFBundleShortVersionString: "0.17.1"
+        CFBundleVersion: "81"
         NSMicrophoneUsageDescription: >-
           LokalBot records your side of meetings from the microphone.
           Audio stays on this Mac unless you approve a transcription server;

@@ -248,6 +248,11 @@ enum PersonalLearning {
         Nobody else's words are included. Reply with JSON only.
         """
 
+    static func nextYear(after dayKey: String?, now: Date = Date(), calendar: Calendar = .current) -> Int {
+        let reviewed = dayKey.flatMap { $0.split(separator: "-").first }.flatMap { Int($0) }
+        return (reviewed ?? calendar.component(.year, from: now)) + 1
+    }
+
     static func prompt(utterances: [Utterance], known: [PersonalClaim]) -> String {
         var lines: [String] = []
         lines.append("""
@@ -272,7 +277,7 @@ enum PersonalLearning {
             line's own words: shorten it rather than rephrase it, and never translate it (a Serbian line stays \
             Serbian, an English line stays English). Drop filler \
             ("honestly", "so", "haha"). Turn a relative time into the year it means ("next year" becomes \
-            "in 2027"); never invent a day or month.
+            "in \(nextYear(after: utterances.first?.dayKey))"); never invent a day or month.
             - Consider every line on its own, typed and dictated lines included.
             - Return {"items": []} when nothing qualifies. That is the usual answer.
 
@@ -297,11 +302,13 @@ enum PersonalLearning {
     static var schema: [String: Any] {
         [
             "type": "object",
+            "additionalProperties": false,
             "properties": [
                 "items": [
                     "type": "array",
                     "items": [
                         "type": "object",
+                        "additionalProperties": false,
                         "properties": [
                             "line": ["type": "string"],
                             "kind": ["type": "string", "enum": ["fact", "goal", "preference"]],
@@ -331,8 +338,8 @@ enum PersonalLearning {
     }
 
     static func proposals(from output: String, utterances: [Utterance]) -> [Proposal] {
-        guard let start = output.firstIndex(of: "{"), let end = output.lastIndex(of: "}"),
-              let reply = try? JSONDecoder().decode(Reply.self, from: Data(output[start...end].utf8)) else {
+        guard let json = ChatPrompt.extractJSONObject(strippingReasoning(output)),
+              let reply = try? JSONDecoder().decode(Reply.self, from: Data(json.utf8)) else {
             return []
         }
         var byHandle: [String: Utterance] = [:]

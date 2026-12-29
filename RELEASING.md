@@ -21,6 +21,7 @@ The release tooling lives in
 | `Scripts/release/sign-android-bundle.sh` | sign the Android App Bundle (`.aab`) with the Play upload key, then check its certificate |
 | `Scripts/release/publish_google_play.py` | upload the signed `.aab`, R8 mapping and release notes to Google Play |
 | `Scripts/release/publish_app_store.py` | upload the signed iPhone and iPad app to App Store Connect and submit it for review |
+| `Scripts/release/publish_microsoft_store.py` | verify the signed Windows installer and submit its versioned URL to the Microsoft Store |
 | `LinuxWindows/scripts/release-feeds.sh` | sign the Linux/Windows archives and write their update feeds |
 | `LinuxWindows/scripts/linux-repos.sh` | add the `.deb` and `.rpm` to the signed apt and dnf repositories ([Linux package repositories](Docs/releasing/linux-package-repos.md)) |
 | `LinuxWindows/scripts/third-party-licenses.sh` | regenerate the Linux/Windows crate license list ([Third-party licenses](Docs/releasing/linux-and-windows.md#third-party-licenses)) |
@@ -61,6 +62,7 @@ These have their own pages under [`Docs/releasing/`](Docs/releasing/):
 - [One-time setup](Docs/releasing/one-time-setup.md): the GitHub repository, the Sparkle key pair, the Developer ID certificate and notarization credentials.
 - [Linux and Windows](Docs/releasing/linux-and-windows.md): the port's signed archives and update feeds, third-party licenses, AUR, Scoop and winget.
 - [Windows code signing](Docs/releasing/windows-signing.md): SignPath Foundation Authenticode signing for Windows binaries and the Inno Setup installer.
+- [Microsoft Store](Docs/releasing/microsoft-store.md) covers the first Win32 EXE listing, credentials and automated package updates.
 - [Linux package repositories](Docs/releasing/linux-package-repos.md): the signed apt and dnf repositories at pkg.lokalbot.com and their key.
 - [Android](Docs/releasing/android.md): the signed APK and Google Play.
 - [iPhone and iPad](Docs/releasing/ios.md): the App Store upload and review submission.
@@ -197,20 +199,21 @@ notes, which GitHub doesn't show on the release page:
 `<!-- no explainer: only small additions to existing pages -->`. The preflight
 can't tell which bullets are major, so check each one while writing the notes.
 
-Build (including its Tests job), Nightly and Release use Xcode **26.4.1** (build
-**17E202**) on `macos-26` runners; MLX 0.32.3 and later need its Swift 6.3 toolchain,
-and the `macos-15` image has no Xcode newer than 26.3. 0.8.0 used Xcode 26.3 build
-**17C529**. The required UI Tests gate builds its products on `macos-26` with 26.4.1
-and runs them on `macos-15` with Xcode 26.3, the app's oldest supported macOS
-(`Scripts/ci/test-products.py` accepts that toolchain difference for UI products
-only); **UI Tests (macOS 26)** builds and runs the same suite with 26.4.1,
-weekly and on demand (`gh workflow run ui-tests-macos26.yml --ref BRANCH`), and is
-not a merge or release gate until its known macOS 26 failures are fixed. Update
+Build (including its Tests job), Nightly, Release and the required UI Tests gate
+use Xcode **26.4.1** (build **17E202**) on `macos-26` runners; MLX 0.32.3 and
+later need its Swift 6.3 toolchain, and the `macos-15` image has no Xcode newer
+than 26.3. 0.8.0 used Xcode 26.3 build **17C529**. **UI Tests (macOS 15)** builds
+its products on `macos-26` with 26.4.1 and runs them on `macos-15` with Xcode
+26.3 on demand (`gh workflow run ui-tests-macos15.yml --ref BRANCH`, or add
+`-f include_visual=true` for the 78-capture visual matrix;
+`Scripts/ci/test-products.py` accepts that toolchain difference for UI products
+only), and is not a merge or release gate. Update
 explicit versions and runners together after hosted validation. The Build gate compiles the production app and its unit-test
-target. The UI workflow builds its separate host once, then runs its phases on two
-macOS runners in parallel: the critical group, functional-1 and Reduce Motion on
-one, and functional-2, the visual matrix and the background flows on the other,
-covering all 78 captures. A shared inventory and aggregate result verification prevent missing
+target. The UI workflow builds its separate host once and balances the tests
+across four macOS runners. The first also runs the critical group and Reduce
+Motion. The second runs the background flows. Weekly runs and dispatches with
+`include_visual` split the 78 captures by window size across runners 2–4.
+A shared inventory and aggregate result verification prevent missing
 or duplicate tests. Filtered manual UI
 dispatches remain focused checks and do not constitute the full release gate.
 Test products are shared only within the same workflow run and exact SHA,
@@ -219,7 +222,9 @@ stale products fail instead of rebuilding silently. When a Build or UI Tests job
 fails or never gets a runner ("The job was not acquired by Runner"), use **Re-run
 failed jobs**: the jobs that passed keep their results, and the re-run ones
 reuse the build from the earlier attempt of the same run. **Re-run all jobs**
-rebuilds everything. UI Tests runs on pull requests that are
+rebuilds everything. When GitHub is short of Mac runners, the maintainer's Mac can take the
+Build and Companion iOS jobs in a VM ([Mac CI in a VM](Scripts/ci/mac-vm/README.md)).
+Release jobs never run there. UI Tests runs on pull requests that are
 ready for review, weekly on `master`, and for a release candidate that its
 merged pull request's run doesn't cover, when `Scripts/release/prepare-release.sh`
 dispatches it with the candidate's SHA; it no longer runs on every `master`
@@ -257,8 +262,8 @@ refuses a commit that changes only `DOCS_ONLY` paths, because Build and CI helpe
 never run on one.
 
 Build and unit execution are separate jobs in `build.yml`, sharing one compile.
-The UI aggregate checks smoke, Reduce Motion, both functional shards, the
-background shard, all three visual sizes and every capture. Filtered or legacy-comparison runs cannot replace
+The UI aggregate checks smoke, Reduce Motion, all four functional shards and
+the background shard. Visual runs also check all three sizes and every capture. Filtered or legacy-comparison runs cannot replace
 the complete UI gate. All UI execution remains on hosted runners.
 
 On a tag push, Release requires the candidate to be the current `master` tip, or
@@ -490,6 +495,10 @@ Optional: `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` and
 let stable releases sign the iPhone and iPad app, upload it and submit it for
 review once the `APP_STORE_PUBLISH` repository variable is `true`
 ([iPhone and iPad](Docs/releasing/ios.md)).
+
+Stable Windows releases submit the signed EXE to the [Microsoft Store](Docs/releasing/microsoft-store.md)
+when both `MS_STORE_PUBLISH=true` and `SIGNPATH_ENABLED=true`. Configure the
+five `MS_STORE_*` secrets after the first manual Partner Center submission.
 
 Set the certificate and credential secrets without pasting them into source or
 shell history. `gh secret set NAME` prompts for the value securely:

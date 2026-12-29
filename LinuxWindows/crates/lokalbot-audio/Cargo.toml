@@ -15,6 +15,7 @@ crossbeam-channel.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 cpal = "0.18.2"
+earshot = "2.0.0"
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 # Decodes the AAC (.m4a) tracks a macOS library keeps, FLAC, and the audio
 # and video files people import (MP3, WAV, AIFF, CAF, Ogg Vorbis, MKV, ALAC).

@@ -31,6 +31,19 @@ extension CotypingCoordinator {
         }
         let live = CotypingAXHelper.resolveAcceptanceSnapshot(
             cachedField: focusTracker.focus.field)
+        if case .synonym = current.kind {
+            guard !inputSourceMonitor.isComposingIMEActive,
+                  !current.fullText.isEmpty,
+                  inserter.insert(current.fullText) else {
+                clearSuggestion()
+                state = .idle
+                return false
+            }
+            acceptedWordCount += 1
+            clearSuggestion()
+            state = .idle
+            return true
+        }
         guard CotypingAcceptanceSnapshotPolicy.canAccept(
             markedTextState: live.markedTextState,
             composingInputModeActive: inputSourceMonitor.isComposingIMEActive,
@@ -195,6 +208,69 @@ extension CotypingCoordinator {
             field: field, acceptedText: text,
             learningEnabled: settings.cotypingUseLocalLearning && activeMemoryContext.selection.items.isEmpty
                 && activeVisibleContext == nil)
+    }
+
+    func pickPickerItemFromTap(at index: Int) -> Bool {
+        guard isRunning, !discardRevokedMemoryContext(),
+              CotypingAcceptanceOwnershipPolicy.shouldOwnAcceptKey(
+                  overlayIsVisible: overlay.isVisible,
+                  hasSession: session != nil),
+              let current = session,
+              index >= 0, index < current.pickerItems.count else { return false }
+        let live = CotypingAXHelper.resolveAcceptanceSnapshot(cachedField: focusTracker.focus.field)
+        if case .synonym = current.kind {
+            guard !inputSourceMonitor.isComposingIMEActive else {
+                clearSuggestion()
+                state = .idle
+                return false
+            }
+            guard let plan = CotypingReplacementAcceptancePlanner.planPickerItem(
+                at: index, for: current, liveField: live.field),
+                  inserter.insert(plan.replacementText) else {
+                clearSuggestion()
+                state = .idle
+                return false
+            }
+            acceptedWordCount += 1
+            clearSuggestion()
+            state = .idle
+            return true
+        }
+        guard CotypingAcceptanceSnapshotPolicy.canAccept(
+            markedTextState: live.markedTextState,
+            composingInputModeActive: inputSourceMonitor.isComposingIMEActive,
+            hasLiveContent: live.hasLiveContent,
+            selectionLength: live.field?.selectionLength),
+              let plan = CotypingReplacementAcceptancePlanner.planPickerItem(
+                  at: index, for: current, liveField: live.field),
+              inserter.replace(deletingCharacters: plan.deletingCharacters, with: plan.replacementText) else {
+            clearSuggestion()
+            state = .idle
+            return false
+        }
+        clearSuggestion()
+        state = .idle
+        return true
+    }
+
+    func presentPicker(_ newSession: CotypingSession, items: [CotypingPickerItem]) {
+        pendingInsertionConsumedCount = nil
+        session = newSession
+        let field = displayField(newSession.field)
+        overlay.showPicker(
+            items: items,
+            caretRect: field.caretRect,
+            inputFrameRect: field.inputFrameRect,
+            style: field.fieldStyle,
+            caretIsExact: field.caretIsExact,
+            isRightToLeft: CotypingTextDirectionDetector.isRightToLeft(field.precedingText))
+        guard overlay.isVisible else {
+            clearSuggestion()
+            state = .idle
+            return
+        }
+        markReady(items[0].insertion)
+        noteSuggestionShown(newSession)
     }
 
     func present(

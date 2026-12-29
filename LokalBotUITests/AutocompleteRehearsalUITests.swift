@@ -38,9 +38,15 @@ final class AutocompleteRehearsalUITests: XCTestCase {
         editor.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(wait(editor, holds: Self.draft + " up"))
         editor.typeText("`")
-        XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening),
-                      "the full-accept key must insert the rest, not a backtick")
+        XCTAssertTrue(wait(editor, holds: Self.draft + String(Self.opening.dropLast())),
+                      "the full-accept key must insert the rest without trailing punctuation, not a backtick")
+        XCTAssertTrue(waitForGhost("."))
+        editor.typeText("`")
+        XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening))
         XCTAssertTrue(waitForGhost(Self.following))
+        app.buttons["Insert suggestion"].click()
+        XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening + String(Self.following.dropLast())))
+        XCTAssertTrue(waitForGhost("."))
         app.buttons["Insert suggestion"].click()
         XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening + Self.following))
     }
@@ -54,6 +60,14 @@ final class AutocompleteRehearsalUITests: XCTestCase {
         editor.typeText("x")
         XCTAssertTrue(waitForGhost(Self.following), "text that departs from the suggestion needs a new one")
         XCTAssertEqual(editor.value as? String, Self.draft + " upx")
+    }
+
+    func testTabImmediatelyAfterTypingAcceptsTheNextWord() throws {
+        let editor = try openRehearsal()
+        editor.typeText(" up")
+        editor.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(wait(editor, holds: Self.draft + " up on"))
+        XCTAssertTrue(waitForGhost(" the migration timeline we scoped yesterday."))
     }
 
     func testMovingTheCaretLeavesTheSuggestionBehind() throws {

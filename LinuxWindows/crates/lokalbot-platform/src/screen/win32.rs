@@ -223,6 +223,7 @@ fn copy_pixels(area: WindowRect, target: Option<HWND>) -> anyhow::Result<Capture
             width: area.width,
             height: area.height,
             rgba: pixels,
+            rect: Some(area),
         })
     }
 }

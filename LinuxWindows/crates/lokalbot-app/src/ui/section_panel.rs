@@ -65,7 +65,7 @@ pub fn panel_band(text: impl Into<SharedString>, follows_rows: bool, cx: &App) -
                 .min_h(metric::PANEL_BAND_HEIGHT)
                 .px(metric::PANEL_INSET)
                 .items_center()
-                .bg(lb.group_fill)
+                .bg(lb.footer_fill)
                 .child(
                     div()
                         .min_w_0()
@@ -314,7 +314,7 @@ impl RenderOnce for SectionPanel {
                             .flex_none()
                             .flex()
                             .justify_center()
-                            .child(icon(name, px(15.), lb.accent_text)),
+                            .child(icon(name, px(15.), lb.supporting)),
                     )
                 })
                 .child(title)
@@ -363,7 +363,7 @@ impl RenderOnce for SectionPanel {
                         .gap(px(8.))
                         .items_center()
                         .rounded_b(metric::GROUP_RADIUS - px(1.))
-                        .bg(lb.group_fill)
+                        .bg(lb.footer_fill)
                         .text_size(ty::SECONDARY)
                         .text_color(lb.supporting)
                         .children(self.footer),

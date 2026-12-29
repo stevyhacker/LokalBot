@@ -29,6 +29,7 @@ use crate::pages::ask::{open_screen_moment, stop_answer_speech};
 use crate::palette;
 use crate::state::{AppData, AppEvent, AskRequest, MeetingTab, Section};
 use crate::theme::{LbThemeExt as _, UiFont as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::screen_thumbnail::ScreenThumbnails;
 use crate::ui::{self, Ico};
 use crate::windows::screen_image::ScreenImage;
@@ -987,7 +988,7 @@ impl QuickRecall {
             .child(
                 Button::new("quick-recall-continue")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Continue in main window"))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.continue_in_main_window(window, cx)),

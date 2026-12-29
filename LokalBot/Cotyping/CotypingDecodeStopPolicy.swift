@@ -4,18 +4,38 @@ nonisolated enum CotypingDecodeStopPolicy {
     enum StopReason: String, Equatable {
         case sentenceBoundary = "sentence_boundary"
         case scaffoldingMarker = "scaffolding_marker"
+        case currentWordComplete = "current_word_complete"
     }
 
     static func verdict(
         accumulated: String,
         tokensGenerated: Int,
-        minimumTokens: Int = 2
+        minimumTokens: Int = 2,
+        currentWordOnly: Bool = false
     ) -> StopReason? {
         if containsScaffoldingStopMarker(accumulated) {
             return .scaffoldingMarker
         }
+        if currentWordOnly, hasCompletedCurrentWord(accumulated) {
+            return .currentWordComplete
+        }
         guard tokensGenerated >= minimumTokens else { return nil }
         return CotypingSentenceBoundary.endsSentence(accumulated) ? .sentenceBoundary : nil
+    }
+
+    private static func hasCompletedCurrentWord(_ text: String) -> Bool {
+        var sawWordChar = false
+        for character in text {
+            if character.isWhitespace || character.isNewline {
+                return true
+            }
+            if character.isLetter || character.isNumber || character == "'" || character == "\u{2019}" || character == "-" {
+                sawWordChar = true
+            } else if sawWordChar {
+                return true
+            }
+        }
+        return false
     }
 
     private static func containsScaffoldingStopMarker(_ text: String) -> Bool {

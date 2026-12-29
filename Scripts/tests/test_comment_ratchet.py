@@ -48,6 +48,29 @@ class FindingTests(unittest.TestCase):
         src = 'const r = /https?:\\/\\//;\nconst t = `${"//"}`;\nconst u = "//x"; // note\n'
         self.assertEqual(texts(src, 'js'), ['// note'])
 
+    def test_skipping_plain_code_preserves_significant_js_characters(self):
+        src = """
+        const ratio = count / size; // division
+        const pattern =    /[/*]/; // regex
+        const other = "x" / 2; /* after string */
+        """
+        self.assertEqual(texts(src, 'js'), ['// division', '// regex', '/* after string */'])
+
+    def test_regex_inside_a_js_template_sees_preceding_assignment(self):
+        src = 'let x = "x"; x = `${/[/*]/.source}`; // kept'
+        self.assertEqual(texts(src, 'js'), ['// kept'])
+
+    def test_token_starts_after_plain_code(self):
+        cases = [
+            ('swift', 'let text = ##" " // hidden "## // kept', '// kept'),
+            ('rust', 'let text = br#" " // hidden "#; // kept', '// kept'),
+            ('kotlin', 'val text = """ " // hidden """ /* kept */', '/* kept */'),
+            ('shell', r'echo \" # kept', '# kept'),
+        ]
+        for lang, src, expected in cases:
+            with self.subTest(lang=lang):
+                self.assertEqual(texts(src, lang), [expected])
+
     def test_shell_hash_rules(self):
         src = (
             '#!/bin/bash\n'

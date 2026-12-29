@@ -5,7 +5,7 @@ use parking_lot::Mutex;
 
 use crate::activity::ActivitySource;
 use crate::autocomplete::focused::{self, FieldRead};
-use crate::screen::WindowCapture;
+use crate::screen::{WindowCapture, WindowRect};
 
 pub const START_DEADLINE: Duration = Duration::from_millis(120);
 pub const DELIVERY_DEADLINE: Duration = Duration::from_millis(600);
@@ -64,6 +64,7 @@ pub struct FocusSnapshot {
     pub identity: Option<String>,
     pub secure: bool,
     pub selection: Option<TextSelection>,
+    pub field_rect: Option<WindowRect>,
     pub terminal: bool,
     pub accessible: bool,
 }
@@ -268,6 +269,16 @@ fn snapshot_now() -> FocusRead {
             if field.editable && !field.secure && !field.key.is_empty() {
                 snapshot.identity = Some(field.key);
                 snapshot.selection = field.selection.and_then(TextSelection::from_offsets);
+                snapshot.field_rect =
+                    field
+                        .rect
+                        .filter(|r| r.width > 0.0 && r.height > 0.0)
+                        .map(|r| WindowRect {
+                            x: r.x.round() as i32,
+                            y: r.y.round() as i32,
+                            width: r.width.round().max(1.0) as u32,
+                            height: r.height.round().max(1.0) as u32,
+                        });
             }
         }
     }

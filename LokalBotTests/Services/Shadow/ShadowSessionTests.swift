@@ -9,7 +9,11 @@ final class ShadowSessionTests: XCTestCase {
         var supportsVision: Bool
         var replies: [Result<String, Error>]
         private(set) var recordedImages: [[ImageAttachment]] = []
+        private(set) var recordedSystems: [String] = []
         private(set) var recordedPrompts: [String] = []
+        private(set) var recordedRawPrompts: [String] = []
+        private(set) var recordedSchemas: [[String: Any]] = []
+        private(set) var recordedPrefixes: [LocalPromptPrefix?] = []
 
         init(supportsVision: Bool, replies: [Result<String, Error>]) {
             self.supportsVision = supportsVision
@@ -23,6 +27,9 @@ final class ShadowSessionTests: XCTestCase {
         func generate(system: String, prompt: String, context: [String],
                       options: TextGenerationOptions) async throws -> String {
             recordedImages.append(options.images)
+            recordedSystems.append(system)
+            recordedRawPrompts.append(prompt)
+            recordedPrefixes.append(options.localPrefix)
             recordedPrompts.append((context + [prompt]).joined(separator: "\n\n"))
             guard !replies.isEmpty else { throw TextEngineError.badResponse("no scripted reply") }
             return try replies.removeFirst().get()
@@ -31,7 +38,8 @@ final class ShadowSessionTests: XCTestCase {
         func generate(system: String, prompt: String, context: [String],
                       schema: [String: Any],
                       options: TextGenerationOptions) async throws -> String {
-            try await generate(system: system, prompt: prompt, context: context, options: options)
+            recordedSchemas.append(schema)
+            return try await generate(system: system, prompt: prompt, context: context, options: options)
         }
     }
 
@@ -188,6 +196,18 @@ final class ShadowSessionTests: XCTestCase {
         XCTAssertEqual(response.sources[0].meetingID, meetingID)
         XCTAssertEqual(response.handoff?.title, "Update pricing copy")
         XCTAssertEqual(response.handoff?.suggestedTarget, .agentMode)
+
+        XCTAssertEqual(engine.recordedSystems.count, ShadowSession.maximumMemoryToolCalls + 1)
+        XCTAssertTrue(engine.recordedSystems.allSatisfy { $0 == engine.recordedSystems[0] })
+        XCTAssertEqual(engine.recordedRawPrompts.last, "No more memory tool calls are available; call respond now.")
+        let finalVariants = try XCTUnwrap(
+            ((engine.recordedSchemas.last?["properties"] as? [String: Any])?["call"] as? [String: Any])?["anyOf"] as? [[String: Any]])
+        XCTAssertEqual(finalVariants.count, 1)
+        let prefixes = try engine.recordedPrefixes.map { try XCTUnwrap($0) }
+        XCTAssertTrue(prefixes.allSatisfy { $0.id == prefixes[0].id })
+        for (previous, current) in zip(prefixes, prefixes.dropFirst()) {
+            XCTAssertGreaterThan(current.userBytes, previous.userBytes)
+        }
     }
 
     func testShadowMemoryToolsRespectsPerSourceGrantsAndFiltersPersonalContext() async {

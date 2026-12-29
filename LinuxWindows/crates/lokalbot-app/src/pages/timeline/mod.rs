@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState, Date, Matcher};
@@ -39,7 +40,7 @@ use uuid::Uuid;
 use self::context::MeetingPreview;
 use self::day_list::{DayList, ListSelection, Row, RowKind};
 use crate::pages::Page;
-use crate::state::{AppData, AppEvent};
+use crate::state::{AppData, AppEvent, Section};
 use crate::theme::{LbThemeExt as _, metric, ty};
 use crate::ui::action_row;
 use crate::ui::section_panel::panel_column;
@@ -85,6 +86,8 @@ pub struct TimelinePage {
     day: NaiveDate,
     model: Option<Rc<DayModel>>,
     load_generation: u64,
+    load_removals: u64,
+    model_removals: u64,
     loaded_key: Option<(u64, NaiveDate)>,
     selection: Option<Selection>,
     selection_trail: Vec<Selection>,
@@ -167,6 +170,8 @@ impl TimelinePage {
             day: today,
             model: None,
             load_generation: 0,
+            load_removals: 0,
+            model_removals: 0,
             loaded_key: None,
             selection: None,
             selection_trail: Vec::new(),
@@ -182,7 +187,7 @@ impl TimelinePage {
             calendar_open: false,
             bounds: Rc::new(Cell::new(None)),
             strip_width: Rc::new(Cell::new(0.)),
-            rail_focus: cx.focus_handle(),
+            rail_focus: cx.focus_handle().tab_stop(true),
             rail_scroll: ScrollHandle::new(),
             rail_reveal: None,
             moment_image: None,
@@ -210,14 +215,38 @@ impl TimelinePage {
                 self.select(Some(Selection::Moment(moment)), cx);
             }
         }
+        self.drop_removed(cx);
         let data = self.data.read(cx);
-        if !data.meetings_loaded {
+        if !data.meetings_loaded || data.section != Section::Timeline {
             return;
         }
         let key = (data.revision, self.day);
         if self.loaded_key != Some(key) {
             self.loaded_key = Some(key);
             self.reload(cx);
+        }
+    }
+
+    fn drop_removed(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.read(cx);
+        let removals = lokalbot_core::evidence::removals(data.library.paths().root());
+        let showing = data.section == Section::Timeline;
+        if self.load_removals != removals {
+            self.load_removals = removals;
+            self.load_generation += 1;
+            self.loaded_key = None;
+        }
+        if self.model_removals != removals {
+            self.model_removals = removals;
+            self.model = None;
+            self.meeting_preview = None;
+            self.release_thumbnails();
+            self.release_moment_image();
+            if !showing {
+                for image in std::mem::take(&mut self.released_images) {
+                    cx.drop_image(image, None);
+                }
+            }
         }
     }
 
@@ -247,6 +276,8 @@ impl TimelinePage {
         let day = self.day;
         self.load_generation += 1;
         let generation = self.load_generation;
+        let removals = lokalbot_core::evidence::removals(library.paths().root());
+        self.load_removals = removals;
         cx.spawn(async move |this, cx| {
             let model = cx
                 .background_spawn(async move {
@@ -300,6 +331,7 @@ impl TimelinePage {
             let _ = this.update(cx, |this, cx| {
                 if this.load_generation == generation {
                     this.model = Some(Rc::new(model));
+                    this.model_removals = removals;
                     this.refresh_meeting_preview(cx);
                     cx.notify();
                 }
@@ -398,11 +430,11 @@ impl TimelinePage {
         let Some(Selection::Meeting(id)) = self.selection.clone() else {
             return;
         };
-        let Some(meeting) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.meetings.iter().find(|m| m.id == id).cloned())
-        else {
+        let Some(model) = &self.model else {
+            return;
+        };
+        let Some(meeting) = model.meetings.iter().find(|m| m.id == id).cloned() else {
+            self.select(None, cx);
             return;
         };
         let library = self.data.read(cx).library.clone();
@@ -411,7 +443,12 @@ impl TimelinePage {
                 .background_spawn(async move { MeetingPreview::load(&library, meeting) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.selection == Some(Selection::Meeting(preview.meeting.id)) {
+                let id = preview.meeting.id;
+                let is_kept = this
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.meetings.iter().any(|m| m.id == id));
+                if is_kept && this.selection == Some(Selection::Meeting(id)) {
                     this.meeting_preview = Some(preview);
                     cx.notify();
                 }
@@ -488,6 +525,7 @@ impl TimelinePage {
 
     fn mutate_project_curation(
         &mut self,
+        chosen: Option<Uuid>,
         mutate: impl FnOnce(&mut ProjectCuration) -> bool + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -495,7 +533,15 @@ impl TimelinePage {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { library.update_project_curation(mutate) })
+                .background_spawn(async move {
+                    let mut is_tracked = true;
+                    let changed = library.update_project_curation(|curation| {
+                        is_tracked = chosen.is_none_or(|id| curation.tracked_by_id(id).is_some());
+                        is_tracked && mutate(curation)
+                    })?;
+                    crate::pages::projects::still_tracked(is_tracked)?;
+                    anyhow::Ok(changed)
+                })
                 .await;
             match result {
                 Ok(true) => {
@@ -531,6 +577,7 @@ impl TimelinePage {
             .format("%Y-%m-%d")
             .to_string();
         self.mutate_project_curation(
+            project_id,
             move |curation| curation.assign_work(&day_key, start, end, project_id),
             cx,
         );
@@ -546,6 +593,7 @@ impl TimelinePage {
             .format("%Y-%m-%d")
             .to_string();
         self.mutate_project_curation(
+            None,
             move |curation| curation.clear_work_assignment(&day_key, start, end),
             cx,
         );
@@ -560,6 +608,7 @@ impl TimelinePage {
         cx: &mut Context<Self>,
     ) {
         self.mutate_project_curation(
+            Some(project_id),
             move |curation| curation.add_rule(kind, &value, app.as_deref(), project_id),
             cx,
         );
@@ -580,6 +629,7 @@ impl TimelinePage {
             .format("%Y-%m-%d")
             .to_string();
         self.mutate_project_curation(
+            None,
             move |curation| {
                 let mut changed = false;
                 let project_id = if let Some(existing) = curation.tracked_named(&cleaned) {
@@ -727,7 +777,6 @@ impl TimelinePage {
         Button::new("timeline-day-menu")
             .ghost()
             .icon(Icon::new(Ico::Ellipsis))
-            .dropdown_caret(true)
             .tooltip(lokalbot_i18n::tr("Digest and day memory"))
             .dropdown_menu(move |menu, _, _| {
                 let write = data.clone();
@@ -830,7 +879,7 @@ impl TimelinePage {
                     .id("timeline-back-to-digest")
                     .gap(px(4.))
                     .items_center()
-                    .cursor_pointer()
+                    .pressable()
                     .text_size(ty::BODY)
                     .text_color(lb.accent_text)
                     .hover(|s| s.underline())
@@ -1036,7 +1085,7 @@ impl Page for TimelinePage {
                             "timeline-capture",
                             Ico::Camera,
                             lokalbot_i18n::tr(
-                                "Capture Screen Now: captures the next window you switch to",
+                                "Capture screen now: captures the next window you switch to",
                             ),
                         )
                         .on_click(move |_, _, cx| {
@@ -1102,5 +1151,251 @@ impl Render for TimelinePage {
             }
         };
         div().relative().size_full().child(measure).child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestLibrary;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn a_hidden_timeline_loads_when_it_shows(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.record_activity("one", cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert_eq!(page.load_generation, 0);
+        });
+
+        test.show(Section::Timeline, cx);
+        let blocks = |page: &TimelinePage| page.model.as_ref().map(|m| m.activity.blocks.len());
+        page.read_with(cx, |page, _| assert_eq!(blocks(page), Some(1)));
+
+        test.show(Section::Today, cx);
+        test.record_activity("two", cx);
+        page.read_with(cx, |page, _| assert_eq!(blocks(page), Some(1)));
+
+        let day = Local::now().date_naive() - Days::new(1);
+        test.data
+            .update(cx, |data, cx| data.open_timeline(day, None, cx));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.day, day);
+            assert_eq!(blocks(page), Some(0));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_moment_deleted_while_hidden_is_gone_from_the_first_frame(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let moment = test.add_screen_moment();
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.show(Section::Timeline, cx);
+        let moments = |page: &TimelinePage| page.model.as_ref().map(|m| m.moments.len());
+        page.read_with(cx, |page, _| assert_eq!(moments(page), Some(1)));
+
+        test.show(Section::Today, cx);
+        test.data
+            .update(cx, |data, cx| data.delete_screen_moment(moment, cx));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| assert!(page.model.is_none()));
+
+        test.data
+            .update(cx, |data, cx| data.navigate(Section::Timeline, cx));
+        page.read_with(cx, |page, _| assert!(page.model.is_none()));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| assert_eq!(moments(page), Some(0)));
+    }
+
+    #[gpui_kit::test]
+    fn choosing_a_project_that_is_gone_says_so(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let (kept, gone) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        test.library
+            .update_project_curation(|curation| {
+                for (id, name) in [(kept, "Atlas"), (gone, "Borealis")] {
+                    curation.tracked.push(TrackedProject {
+                        id,
+                        name: name.into(),
+                        other_names: Vec::new(),
+                        created_at: lokalbot_core::time::now_seconds(),
+                    });
+                }
+                true
+            })
+            .unwrap();
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.show(Section::Timeline, cx);
+        test.library
+            .update_project_curation(|curation| curation.stop_tracking(gone))
+            .unwrap();
+        let saved = || test.library.project_curation().unwrap();
+        let before = saved();
+        let end = lokalbot_core::time::now_seconds();
+        let start = end - chrono::Duration::minutes(5);
+        let assign = |id: Uuid, cx: &mut TestAppContext| {
+            page.update(cx, |page, cx| page.assign_session(start, end, Some(id), cx));
+            cx.run_until_parked();
+            test.data.update(cx, |data, _| data.toast.take())
+        };
+        let add_rule = |id: Uuid, cx: &mut TestAppContext| {
+            page.update(cx, |page, cx| {
+                page.add_project_rule(MatchRuleKind::WindowTitle, "board".into(), None, id, cx)
+            });
+            cx.run_until_parked();
+            test.data.update(cx, |data, _| data.toast.take())
+        };
+
+        for toast in [assign(gone, cx), add_rule(gone, cx)] {
+            let toast = toast.expect("an error");
+            assert!(toast.is_error);
+            assert!(toast.message.contains("no longer tracked"));
+        }
+        assert_eq!(saved(), before);
+
+        for _ in 0..2 {
+            assert!(assign(kept, cx).is_none());
+            assert!(add_rule(kept, cx).is_none());
+            let current = saved();
+            assert_eq!(current.assignments.len(), 1);
+            assert_eq!(current.assignments[0].project_id, Some(kept));
+            assert_eq!(current.rules.len(), 1);
+            assert_eq!(current.rules[0].project_id, kept);
+        }
+        page.update(cx, |page, cx| {
+            page.clear_session_assignment(start, end, cx);
+            page.clear_session_assignment(start, end, cx);
+        });
+        cx.run_until_parked();
+        assert!(test.data.read_with(cx, |data, _| data.toast.is_none()));
+        assert!(saved().assignments.is_empty());
+    }
+
+    fn page_with_a_selected_meeting(
+        cx: &mut TestAppContext,
+    ) -> (TestLibrary, Meeting, Entity<TimelinePage>) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let meeting = test.library.list_meetings().unwrap().remove(0);
+        let day = lokalbot_core::time::local_day(meeting.started_at);
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.data
+            .update(cx, |data, cx| data.open_timeline(day, None, cx));
+        cx.run_until_parked();
+        page.update(cx, |page, cx| {
+            page.select(Some(Selection::Meeting(meeting.id)), cx)
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| assert!(page.meeting_preview.is_some()));
+        (test, meeting, page)
+    }
+
+    fn load_a_thumbnail(test: &TestLibrary, page: &Entity<TimelinePage>, cx: &mut TestAppContext) {
+        test.add_screen_moment();
+        let hour = chrono::Duration::hours(1);
+        let mut moment = test
+            .library
+            .screen_moments(Utc::now() - hour, Utc::now() + hour)
+            .unwrap()
+            .remove(0);
+        moment.path = "gone.png".into();
+        page.update(cx, |page, cx| {
+            page.thumbnail(&moment, cx);
+            assert_eq!(page.thumbnails.borrow().len(), 1);
+        });
+    }
+
+    fn delete(test: &TestLibrary, meeting: &Meeting, cx: &mut TestAppContext) {
+        test.library.delete_meeting(meeting).unwrap();
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+    }
+
+    #[gpui_kit::test]
+    fn an_open_timeline_drops_a_deleted_meeting_at_once(cx: &mut TestAppContext) {
+        let (test, meeting, page) = page_with_a_selected_meeting(cx);
+        load_a_thumbnail(&test, &page, cx);
+        cx.run_until_parked();
+
+        delete(&test, &meeting, cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert!(page.meeting_preview.is_none());
+            assert!(page.thumbnails.borrow().is_empty());
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert!(page.model.as_ref().unwrap().meetings.is_empty());
+            assert!(page.meeting_preview.is_none());
+            assert!(page.selection.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_open_timeline_drops_a_deleted_capture_at_once(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let moment = test.add_screen_moment();
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.show(Section::Timeline, cx);
+        page.update(cx, |page, cx| {
+            page.select(Some(Selection::Moment(moment)), cx);
+            page.moment_image = Some(moment::MomentImage {
+                id: moment,
+                image: Some(crate::windows::screen_image::ScreenImage::Unavailable("")),
+            });
+        });
+
+        test.library.delete_screen_moments(&[moment]).unwrap();
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert!(page.moment_image.is_none());
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert!(page.model.as_ref().unwrap().moments.is_empty());
+            assert!(page.moment_image.is_none());
+        });
+    }
+
+    #[gpui_kit::test(iterations = 10)]
+    fn a_preview_or_thumbnail_that_loads_after_a_deletion_is_not_kept(cx: &mut TestAppContext) {
+        for section in [Section::Timeline, Section::Today] {
+            let (test, meeting, page) = page_with_a_selected_meeting(cx);
+            page.update(cx, |page, cx| page.refresh_meeting_preview(cx));
+            load_a_thumbnail(&test, &page, cx);
+            test.data.update(cx, |data, cx| data.navigate(section, cx));
+            delete(&test, &meeting, cx);
+            cx.run_until_parked();
+            page.read_with(cx, |page, _| {
+                assert!(page.meeting_preview.is_none());
+                assert!(page.thumbnails.borrow().is_empty());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_hidden_timeline_drops_a_deleted_meeting(cx: &mut TestAppContext) {
+        let (test, meeting, page) = page_with_a_selected_meeting(cx);
+        test.show(Section::Today, cx);
+        delete(&test, &meeting, cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert!(page.meeting_preview.is_none());
+        });
+        test.show(Section::Timeline, cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_some());
+            assert!(page.meeting_preview.is_none());
+            assert!(page.selection.is_none());
+        });
     }
 }

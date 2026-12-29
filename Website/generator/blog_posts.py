@@ -557,7 +557,7 @@ POSTS = [
         </ul>
 
         <h2>What it means for LokalBot</h2>
-        <p>These results don't change LokalBot's defaults. What they confirm is that a memory writer has to be judged on what it leaves out as much as on what it finds. The suggestions Personal Context learns appear under <strong>To review</strong> in Settings → Personal Context, where you keep or dismiss them.</p>
+        <p>These results don't change LokalBot's defaults. What they confirm is that a memory writer has to be judged on what it leaves out as much as on what it finds. The suggestions Personal Context learns appear under <strong>To review</strong> in Settings → About you, where you keep or dismiss them.</p>
 
         <h2>Data</h2>
         <p>Everything needed to check or rerun the comparison is in the repository: the <a href="https://github.com/stevyhacker/lokalbot/tree/master/Benchmarks/think/MemoryRetention/2026-10-23" target="_blank" rel="noopener">benchmark folder</a> with the cases, prompts, and scorer, the <a href="https://github.com/stevyhacker/lokalbot/blob/master/Benchmarks/think/MemoryRetention/2026-10-23/memt-nano/REPORT.md" target="_blank" rel="noopener">MemT report</a> with every failed case, and the raw responses. Other model results are on the <a href="/benchmarks">benchmarks page</a>.</p>
@@ -705,7 +705,7 @@ o.bind(<span class="c-str">"SUPER + ALT + A"</span>, <span class="c-str">"Ask Lo
         <p>A head-to-head with Cotabby used identical inputs and the same Gemma 4 E2B weights over 782 next-word checkpoints. LokalBot predicted the exact next word 32.7% of the time (256 of 782) and Cotabby 30.7% (240 of 782), a difference of 2.0 points with a 95% interval of 0.0 to 4.0. In other words, the two are comparable on accuracy; the work now is on the experience around the suggestions.</p>
 
         <h2>Try it</h2>
-        <p>Turn on Autocomplete in <strong>Settings → Writing</strong>. It needs the Accessibility and Input Monitoring permissions and a one-time model download. Tab accepts a word. Password fields and apps you exclude are never read.</p>
+        <p>Turn on Autocomplete in <strong>Settings → Autocomplete</strong>. It needs the Accessibility and Input Monitoring permissions and a one-time model download. Tab accepts a word. Password fields and apps you exclude are never read.</p>
         """,
     },
     {
@@ -746,7 +746,7 @@ o.bind(<span class="c-str">"SUPER + ALT + A"</span>, <span class="c-str">"Ask Lo
         <h2>Install and enable meeting access</h2>
         <ol>
           <li>Use an Apple silicon Mac running macOS 15 or later. <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">Install or update LokalBot</a>. Quick Recall and Recent Meetings require version 0.6.2 or later; Ask LokalBot and Draft Reply require a release newer than 0.10.10 and the LokalBot app running. The extension update was tested with LokalBot 0.14.0.</li>
-          <li>In LokalBot, open <strong>Settings → External Agents</strong>, turn on <strong>Allow external agents to read your LokalBot data</strong>, and tick <strong>Meetings</strong>. Older releases put this under Settings → Privacy → External agents and may call the switch “Allow external agents to read your meeting library”.</li>
+          <li>In LokalBot, open <strong>Settings → AI agents</strong> and turn on <strong>Allow external agents to read your LokalBot data</strong> with <strong>Meetings</strong> ticked. On Windows and Linux, the switch there is <strong>Allow external agents to read your meeting library</strong>.</li>
           <li>Install <a href="https://www.raycast.com/stevan_bogosavljevic/lokalbot" target="_blank" rel="noopener">LokalBot from the Raycast Store</a>, or search for LokalBot using Raycast's Store command. Search for any of the four command names in Raycast. If you only see the two original commands, check for the extension update.</li>
           <li>Capture a meeting with LokalBot if your library is empty. Keep LokalBot running when using Ask LokalBot or Draft Reply. The first answer or draft after launch can take up to a minute while the local model loads.</li>
         </ol>

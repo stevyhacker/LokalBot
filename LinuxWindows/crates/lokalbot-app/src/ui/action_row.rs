@@ -1,6 +1,8 @@
+mod due;
 mod list;
 mod thread;
 
+pub(crate) use due::{DueLabel, DueTone, due_text, is_explicit_date, weekday_date};
 pub(crate) use list::{ListRowStyle, OnRowAction, OnRowClick, OnStatus, hand_off_items, list_row};
 
 pub(crate) use thread::{
@@ -8,7 +10,7 @@ pub(crate) use thread::{
 };
 
 use crate::i18n::h_flex;
-use chrono::NaiveDate;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tooltip::Tooltip;
@@ -19,7 +21,7 @@ use gpui_kit::{
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, px, white,
 };
-use lokalbot_core::{ActionStatus, ActionThread};
+use lokalbot_core::ActionStatus;
 
 use super::{Ico, icon};
 use crate::theme::{LbThemeExt as _, metric, ty};
@@ -49,7 +51,7 @@ pub fn status_toggle(
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
+        .pressable()
         .when(done, |this| {
             this.bg(lb.accent_fill)
                 .child(icon(Ico::Check, px(12.), white()))
@@ -72,108 +74,6 @@ pub fn status_toggle(
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-pub fn evidence_pill(
-    id: impl Into<ElementId>,
-    seconds: f64,
-    excerpt: Option<SharedString>,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Stateful<Div> {
-    let lb = cx.lb();
-    let hover = lb.accent_wash;
-    let stamp = lokalbot_core::time::stamp(seconds);
-    let tooltip: SharedString = excerpt
-        .filter(|e| !e.trim().is_empty())
-        .map(|e| SharedString::from(format!("“{}”", e.trim())))
-        .unwrap_or_else(|| {
-            lokalbot_i18n::format(
-                "Jump to evidence at {stamp}",
-                &[("stamp", stamp.to_string())],
-            )
-            .into()
-        });
-    h_flex()
-        .id(id)
-        .flex_none()
-        .gap(px(5.))
-        .items_center()
-        .px(px(4.))
-        .py(px(1.))
-        .rounded(px(5.))
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .text_size(ty::SECONDARY)
-        .text_color(lb.accent_text)
-        .child(icon(Ico::MessageSquareQuote, px(14.), lb.accent_text))
-        .child(stamp)
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .on_click(move |_, window, cx| on_click(window, cx))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DueTone {
-    Overdue,
-    Soon,
-    Calm,
-}
-
-impl DueTone {
-    pub fn of(due: Option<NaiveDate>, open: bool, today: NaiveDate) -> DueTone {
-        let Some(due) = due.filter(|_| open) else {
-            return DueTone::Calm;
-        };
-        let soon = today
-            .checked_add_days(chrono::Days::new(
-                lokalbot_core::actions::DUE_SOON_WINDOW_DAYS,
-            ))
-            .unwrap_or(today);
-        if due < today {
-            DueTone::Overdue
-        } else if due <= soon {
-            DueTone::Soon
-        } else {
-            DueTone::Calm
-        }
-    }
-
-    pub fn of_thread(thread: &ActionThread, today: NaiveDate) -> DueTone {
-        Self::of(
-            thread.resolved_due_date,
-            thread.status() == ActionStatus::Open,
-            today,
-        )
-    }
-
-    pub fn color(self, cx: &App) -> gpui_kit::Hsla {
-        let lb = cx.lb();
-        match self {
-            DueTone::Overdue => lb.overdue_text,
-            DueTone::Soon => lb.due_soon_text,
-            DueTone::Calm => lb.text_secondary,
-        }
-    }
-}
-
-pub fn due_text(
-    id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
-    tone: DueTone,
-    cx: &App,
-) -> Stateful<Div> {
-    let text: SharedString = text.into();
-    let tooltip: Option<SharedString> = (tone == DueTone::Overdue)
-        .then(|| format!("{}. {text}", lokalbot_i18n::tr("Overdue")).into());
-    div()
-        .id(id)
-        .flex_none()
-        .text_size(ty::SECONDARY)
-        .text_color(tone.color(cx))
-        .child(text)
-        .when_some(tooltip, |this, tooltip| {
-            this.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        })
-}
-
 pub fn short_stamp(seconds: f64) -> String {
     let total = if seconds.is_finite() {
         seconds.max(0.0) as u64
@@ -192,33 +92,52 @@ pub fn short_stamp(seconds: f64) -> String {
     }
 }
 
-pub fn play_time(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    Opens,
+    Plays,
+}
+
+pub fn evidence_time(
     id: impl Into<ElementId>,
     seconds: f64,
     excerpt: Option<SharedString>,
+    evidence: Evidence,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Stateful<Div> {
     let lb = cx.lb();
     let hover = lb.accent_wash;
     let stamp = short_stamp(seconds);
+    let (glyph, size, fallback) = match evidence {
+        Evidence::Plays => (
+            Ico::Play,
+            px(10.),
+            lokalbot_i18n::mac("Play from %@", &[&stamp]),
+        ),
+        Evidence::Opens => (
+            Ico::MessageSquareQuote,
+            px(13.),
+            lokalbot_i18n::format("Jump to evidence at {stamp}", &[("stamp", stamp.clone())]),
+        ),
+    };
     let tooltip: SharedString = excerpt
         .filter(|e| !e.trim().is_empty())
         .map(|e| SharedString::from(format!("“{}”", e.trim())))
-        .unwrap_or_else(|| lokalbot_i18n::mac("Play from %@", &[&stamp]).into());
+        .unwrap_or_else(|| fallback.into());
     h_flex()
         .id(id)
         .flex_none()
+        .h(px(20.))
         .gap(px(4.))
         .items_center()
         .px(px(4.))
-        .py(px(1.))
         .rounded(px(5.))
-        .cursor_pointer()
+        .pressable()
         .hover(move |style| style.bg(hover))
         .text_size(ty::SECONDARY)
         .text_color(lb.accent_text)
-        .child(icon(Ico::Play, px(9.), lb.accent_text))
+        .child(icon(glyph, size, lb.accent_text))
         .child(stamp)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .on_click(move |_, window, cx| on_click(window, cx))
@@ -239,7 +158,8 @@ pub fn meta_link(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Stateful<Div> {
-    let color = cx.lb().accent_text;
+    let color = cx.lb().supporting;
+    let hover = cx.lb().accent_text;
     h_flex()
         .id(id)
         .min_w_0()
@@ -247,8 +167,8 @@ pub fn meta_link(
         .items_center()
         .text_size(ty::SECONDARY)
         .text_color(color)
-        .cursor_pointer()
-        .hover(|style| style.underline())
+        .pressable()
+        .hover(move |style| style.underline().text_color(hover))
         .when_some(leading, |this, name| this.child(icon(name, px(13.), color)))
         .child(div().min_w_0().truncate().child(text.into()))
         .on_click(move |_, window, cx| on_click(window, cx))
@@ -271,7 +191,7 @@ pub fn action_row(
     text: impl Into<SharedString>,
     done: bool,
     meta: Vec<AnyElement>,
-    extra: Option<AnyElement>,
+    evidence: Option<AnyElement>,
     menu: impl IntoElement,
     cx: &App,
 ) -> Div {
@@ -280,7 +200,7 @@ pub fn action_row(
         div().child(text.into()).into_any_element(),
         done,
         meta,
-        extra,
+        evidence,
         menu,
         cx,
     )
@@ -291,7 +211,7 @@ pub fn action_row_with(
     text: AnyElement,
     done: bool,
     meta: Vec<AnyElement>,
-    extra: Option<AnyElement>,
+    evidence: Option<AnyElement>,
     menu: impl IntoElement,
     cx: &App,
 ) -> Div {
@@ -324,9 +244,9 @@ pub fn action_row_with(
                             .items_center()
                             .children(meta),
                     )
-                })
-                .children(extra),
+                }),
         )
+        .children(evidence)
         .child(div().flex_none().mt(px(-2.)).child(menu))
 }
 
@@ -334,6 +254,7 @@ pub fn action_row_with(
 mod tests {
     use super::*;
     use crate::test_support::{reference, thread};
+    use chrono::NaiveDate;
 
     fn day(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 10, d).unwrap()
@@ -352,12 +273,12 @@ mod tests {
 
     #[test]
     fn a_thread_is_late_while_any_meeting_still_has_it_open() {
-        let today = day(20);
+        let tone = |thread| DueLabel::of_thread(thread, day(20)).map(|label| label.tone);
         let open = thread(vec![
             reference("a", ActionStatus::Done, true, Some(day(10)), 12),
             reference("a", ActionStatus::Open, true, Some(day(10)), 11),
         ]);
-        assert_eq!(DueTone::of_thread(&open, today), DueTone::Overdue);
+        assert_eq!(tone(&open), Some(DueTone::Overdue));
         let deferred = thread(vec![reference(
             "b",
             ActionStatus::Deferred,
@@ -365,7 +286,7 @@ mod tests {
             Some(day(10)),
             11,
         )]);
-        assert_eq!(DueTone::of_thread(&deferred, today), DueTone::Calm);
+        assert_eq!(tone(&deferred), Some(DueTone::Calm));
     }
 
     #[test]

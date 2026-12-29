@@ -29,6 +29,7 @@ Measured for a setting that is off by default and uses models the app already ha
 
 | Role | Measured | Compared with | Result | Report |
 | --- | --- | --- | --- | --- |
+| Transcription, ultra-light CPU (opt-in on desktop) | TinyASR v10 (`en-ru-uk`, `bg-sr-hr-bs-sl-mk`, `fr-de`, `en-es-it-pt`, `31-35 MiB` per pack, Ryzen 7 9700X CPU) | Qwen3-ASR-1.7B-LokalBot-v5 (default), Qwen3-ASR-1.7B-v3 / v4, Cohere 2 / 2 Nano, OmniASR-7B, Whisper-large-v3, Parakeet v3 | `8.39%` vs `15.72%` pooled WER across six South Slavic FLEURS splits (`4,997` clips), `9.62%` on Montenegrin (`bs`), `6.59%` on Ukrainian (`750` clips), `127.7x` realtime on 4 CPU threads in `160 MiB` peak RSS, native word timestamps, and `0/74` silence hallucinations. Trails default `Qwen3-ASR-1.7B-LokalBot-v5` on AMI-400 (`14.38%` IHM, `37.39%` SDM) and trails `Qwen3-ASR-1.7B-v3` (`3.15%`) and `Cohere 2 Nano` (`2.58%`) on long English dictation (`7.54%`), with no mid-meeting code-switching. | [2026-12-27](transcribe/TinyASR/2026-12-27/REPORT.md) |
 | Live transcript, turn by turn (opt-in) | The Transcribe model on this Mac, each track cut at pauses | The preview's 4 to 12 second windows; Muse Voice Transcribe 1.0 (fast live text) | On the sample call as two tracks, an M4 Max showed a turn's text a median 0.5 to 0.7 s after its last word and 0.9 s at worst with Parakeet, Granite fast and Qwen3-ASR 1.7B, and 1.3 to 1.4 s with Whisper, against 1.7 to 3.2 s and 3.8 to 5.0 s at worst for windows. Word errors fell too (Qwen English 2.9% vs 8.5%, Whisper Serbian 15.6% vs 24.2%), at no more CPU time. Muse measured 0.74 s on AMI. A streaming recognizer the app links showed words 0.34 s behind the speaker at 4.7% English word error but 43.9% on the Serbian recording. One scripted call per language with synthetic voices. | [Report](transcribe/LiveTurns/results/2026-11-10/REPORT.md) |
 
 ## Not adopted
@@ -52,7 +53,7 @@ These alternatives were measured against what the app uses and did not replace i
 
 ## Contribute Hardware Benchmarks (M1 / M2 / M3 / Windows / Linux)
 
-Nearly every number above ran on one Apple M4 Max (48 GB). Verified measurements on 8 GB / 16 GB / 24 GB Apple Silicon Macs (M1, M2, M3, M4 base) and Windows or Linux desktops (Vulkan, CUDA, or CPU) are the highest-value community contribution right now. Accepted hardware rows feed the [Local Desktop AI Leaderboard](https://www.lokalbot.com/benchmarks) and calibrate the [Local AI Hardware & RAM Calculator](https://www.lokalbot.com/hardware). Check open [GitHub Issues](https://github.com/stevyhacker/LokalBot/issues) for active hardware benchmark bounties (`$50` per verified M1 / M2 / M3 / Windows / Linux hardware profile when listed).
+Nearly every number above ran on one Apple M4 Max (48 GB). Verified measurements on 8 GB / 16 GB / 24 GB Apple Silicon Macs (M1, M2, M3, M4 base) and Windows or Linux desktops (Vulkan, CUDA, or CPU) are the highest-value community contribution right now. Accepted hardware rows feed the [Local Desktop AI Leaderboard](https://www.lokalbot.com/benchmarks) and calibrate the [Local AI Hardware & RAM Calculator](https://www.lokalbot.com/hardware).
 
 ### Target hardware profiles
 
@@ -112,4 +113,4 @@ llama-bench \
    - Exact model filename and SHA-256 (`shasum -a 256` or `Get-FileHash`)
    - Exact `llama.cpp` build / LokalBot commit SHA and backend (`Metal`, `Vulkan`, `CUDA`, or `CPU`)
    - Whether the machine was on AC power and ambient/thermal notes if relevant
-3. Open a pull request against `master` using [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) and link the matching hardware bounty issue if applicable. Do not edit existing M4 Max baseline numbers; add your machine as a separate report file so every row remains reproducible.
+3. Open a pull request against `master` using [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) and link the related hardware benchmark issue if applicable. Do not edit existing M4 Max baseline numbers; add your machine as a separate report file so every row remains reproducible.

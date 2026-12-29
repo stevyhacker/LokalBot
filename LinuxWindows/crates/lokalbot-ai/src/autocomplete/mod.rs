@@ -1,4 +1,5 @@
 pub mod accept;
+pub mod booster;
 pub mod client;
 pub mod clipboard;
 pub mod confidence;
@@ -13,8 +14,10 @@ pub mod prompt;
 pub mod seam;
 pub mod server;
 pub mod session;
+pub mod smart_quotes;
 pub mod stop;
 pub mod surface;
+pub mod synonyms;
 mod text;
 pub mod typo;
 pub mod window;
@@ -23,8 +26,8 @@ pub mod window_text;
 pub use accept::{AcceptOptions, AcceptScope, AcceptancePlan};
 pub use client::{Cancelled, Completer, Completion, Timings};
 pub use normalize::{Normalized, Suppression};
-pub use prompt::{Extras, Field, Personalization, Request, build_request};
-pub use session::{Reconciled, Session, SuggestionKind, inline_after};
+pub use prompt::{Extras, Field, Personalization, Request, Sampling, build_request};
+pub use session::{PickerItem, Reconciled, Session, SuggestionKind, inline_after};
 
 pub fn accept_chunk(suggestion: &str, options: AcceptOptions) -> String {
     match options.granularity {
@@ -67,6 +70,17 @@ pub fn plan_acceptance(
                 insertion: plan.replacement,
                 forward_delete: 0,
                 backward_delete: plan.deleting_characters,
+            })
+        }
+        SuggestionKind::Synonym { .. } => {
+            if suggestion.is_empty() {
+                return None;
+            }
+            Some(AcceptancePlan {
+                chunk: suggestion.to_string(),
+                insertion: suggestion.to_string(),
+                forward_delete: 0,
+                backward_delete: 0,
             })
         }
     }

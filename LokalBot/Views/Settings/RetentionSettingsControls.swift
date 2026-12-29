@@ -36,7 +36,7 @@ struct RetentionSettingsControls: View {
             Text("Unedited generated journals and dependent Dream memory retract when their source is removed. Edited or legacy journals, saved Ask/Agent conversations, and exported or routine files have separate lifetimes. Delete conversations in Ask or clear saved Agent history; remove edited journals and exported files from their folders.")
                 .workspaceTextRole(.trust)
             if let error { Text(error).workspaceTextRole(.warning) }
-            if let completion { Text(completion).workspaceTextRole(.supporting) }
+            if let completion { Text(LocalizedStringKey(completion)).workspaceTextRole(.supporting) }
         }
     }
 
@@ -51,9 +51,14 @@ struct RetentionSettingsControls: View {
 
     private func loadReview(days: Int, forever: Bool) {
         do {
-            review = try app.activityStore.retentionReview(days: days, keepTextForever: forever)
+            let proposal = try app.activityStore.retentionReview(days: days, keepTextForever: forever)
             error = nil
             completion = nil
+            if proposal.isEmpty {
+                apply(proposal)
+            } else {
+                review = proposal
+            }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -61,7 +66,8 @@ struct RetentionSettingsControls: View {
         do {
             let failures = try app.applyRetentionReview(proposal)
             review = nil
-            completion = failures.isEmpty ? "Retention updated. Reviewed cleanup completed." : nil
+            let done = proposal.isEmpty ? "Nothing needed to be deleted." : "Retention updated. Reviewed cleanup completed."
+            completion = failures.isEmpty ? done : nil
             error = failures.isEmpty ? nil : "Retention updated; \(failures.count) moments could not be fully cleaned up.\n" + failures.joined(separator: "\n")
         } catch RetentionReviewError.scopeChanged {
             loadReview(days: proposal.days, forever: proposal.keepTextForever)
@@ -79,18 +85,20 @@ private struct RetentionReviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Review retention change").font(AppFont.scaled(.largeTitle).bold())
-            Text("Keep images and activity titles for \(review.days) days. " + (review.keepTextForever ? "Keep unsaved screen text and metadata indefinitely." : "Delete unsaved screen text, metadata, and search vectors on the same schedule."))
+            Text("Keep images and activity titles for \(review.days) days.") + Text(verbatim: " ")
+                + (review.keepTextForever
+                    ? Text("Keep unsaved screen text and metadata indefinitely.")
+                    : Text("Delete unsaved screen text, metadata, and search vectors on the same schedule."))
             Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 8) {
-                GridRow { Text("Images to remove"); Text("\(review.pixelCount)") }
-                GridRow { Text("Text records to remove"); Text("\(review.textCount)") }
-                GridRow { Text("Search vectors to remove"); Text("\(review.vectorCount)") }
-                GridRow { Text("Screen metadata records to clear"); Text("\(review.metadataCount)") }
-                GridRow { Text("Activity titles to clear"); Text("\(review.activityTitles.count)") }
-                if !review.codingAgentBursts.isEmpty {
-                    GridRow { Text("Coding agent records to remove"); Text("\(review.codingAgentBursts.count)") }
+                ForEach(review.rows, id: \.title) { row in
+                    GridRow { Text(LocalizedStringKey(row.title)); Text(row.count, format: .number) }
                 }
-                GridRow { Text("Saved moments preserved"); Text("\(review.savedCount)") }
-                GridRow { Text("Image space recovered"); Text(ByteCountFormatter.string(fromByteCount: review.bytes, countStyle: .file)) }
+                if review.bytes > 0 {
+                    GridRow {
+                        Text("Image space recovered")
+                        Text(ByteCountFormatter.string(fromByteCount: review.bytes, countStyle: .file))
+                    }
+                }
             }
             if let first = review.oldest, let last = review.newest {
                 Text("Affected captures: \(first.formatted()) – \(last.formatted())")

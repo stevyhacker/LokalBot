@@ -33,9 +33,9 @@ The one way the terminal can ask for access is a short-lived request file in the
 
 Where: `LokalBot/CLISupport/AgentSetup.swift` (`AgentSetup`), `LinuxWindows/crates/lokalbot-core/src/control/setup.rs`, `LinuxWindows/crates/lokalbot-app/src/control/setup.rs` (`grant_read_access`).
 
-### The External Agents read switch mirrors the markers, so nothing widens on upgrade
+### The AI agents read switch mirrors the markers, so nothing widens on upgrade
 
-Settings → External Agents has one switch for reading LokalBot data with a box per kind; each kind keeps its own marker in `control/`, and the switch only writes and removes those markers. Turning it off removes them all and remembers the boxes and the screen history range for next time. The switch is on exactly while some kind is granted, so grants made before it existed (a toggle per kind) or by an agent setup request show as they are and nothing widens on upgrade. Changing LokalBot's settings stays a separate grant.
+Settings → AI agents has one switch for reading LokalBot data with a box per kind; each kind keeps its own marker in `control/`, and the switch only writes and removes those markers. Turning it off removes them all and remembers the boxes and the screen history range for next time. The switch is on exactly while some kind is granted, so grants made before it existed (a toggle per kind) or by an agent setup request show as they are and nothing widens on upgrade. Changing LokalBot's settings stays a separate grant.
 
 Where: `LokalBot/Services/AgentAccess/AgentReadAccess.swift` (`AgentReadAccess`).
 
@@ -53,7 +53,7 @@ Where: `LokalBot/CLISupport/ScreenMemoryAccessGate.swift` (`ScreenMemoryAccessGa
 
 ### Files access publishes the chosen folders in `control/files-access.json`
 
-While the Files grant is on and Files is on with a folder, the app keeps `control/files-access.json` listing the chosen folders, so `lokalbot-cli` and its MCP server can search the Files index with the app closed and without reading the app's settings. Anything else removes that list. The grant is set from Settings → External Agents on the Mac, and from Settings → AI agents or Settings → Files on Windows and Linux.
+While the Files grant is on and Files is on with a folder, the app keeps `control/files-access.json` listing the chosen folders, so `lokalbot-cli` and its MCP server can search the Files index with the app closed and without reading the app's settings. Anything else removes that list. The grant is set from Settings → AI agents on the Mac, and from Settings → AI agents or Settings → Files on Windows and Linux.
 
 Where: `LokalBot/Services/FileSearch/FilesAccessManager.swift` (`FilesAccessManager`), `LinuxWindows/crates/lokalbot-core/src/files/access.rs`.
 
@@ -82,6 +82,12 @@ Where: `LokalBot/CLISupport/PeopleReport.swift` (`PeopleReport`), `LinuxWindows/
 The screen tools return OCR text, window titles and activity metadata from `lokalbotv3.sqlite`, opened read-only for every request, and never pixels or screenshot file paths. The access profile is enforced again on returned rows even though the SQLite reader already applies the bound, so the authorization boundary holds for alternate readers and future refactors.
 
 Where: `LinuxWindows/crates/lokalbot-cli/src/screen.rs`, `LokalBot/CLISupport/FileLibraryToolProvider.swift` (`FileLibraryToolProvider.searchScreen`).
+
+### A long timeline day comes in pages cut at one moment for both lists
+
+`get_timeline` used to cut activity blocks and screenshots at the item limit separately and told agents to continue from the last item of either list, so following one list skipped whatever the other had not returned yet. A busy day also came back as several hundred thousand characters, more than many agents can hold. A page now covers one stretch of time in both lists, within `max_characters` (40,000 unless asked otherwise, as in `get_meeting`), and `next_after` is where the next page starts. The cut falls on a whole second, because `after` has no fraction, and a block that spans it is split so durations add up across pages. A page always moves forward, so a second holding more than a page is returned whole, past the limit and the budget. The Mac saves an activity block only when it ends, so the one in progress is missing from today's pages; the tool description says so. Whether a screenshot has text is looked up once per page, not by scanning the text index for every row, because a day now takes several calls. The JSON is compact, which holds about a quarter more of the day in the same budget.
+
+Where: `LokalBot/CLISupport/ScreenMemoryReader.swift` (`ScreenMemoryTimeline.firstPage`), `LinuxWindows/crates/lokalbot-cli/src/screen.rs` (`Timeline::first_page`).
 
 ### Work-memory items need the grant of every source behind them
 

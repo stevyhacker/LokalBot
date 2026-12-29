@@ -1,4 +1,3 @@
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::{
@@ -9,6 +8,7 @@ use gpui_kit::{
 use super::{Section, SettingsPage};
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::settings_row;
 
 const DETAILS_UNIX: &str = "LokalBot reads the session files in ~/.claude/projects, ~/.codex/sessions, and ~/.gemini/antigravity*/brain, plus T3 Code's session database in ~/.t3/userdata/statev2.sqlite (read-only), never the agents' credentials or settings. It keeps your requests, the agent's final report, changed file names, and actions such as commits, pull requests, pushes, and test runs. Tool output, command output, file contents, and reasoning are skipped, and detected credentials are redacted. Work in progress is added after ten quiet minutes. Saved sessions follow screen-text retention, and turning this off keeps them until you delete them. The agents' own files are never changed.";
@@ -35,7 +35,7 @@ fn confirm_deletion(data: Entity<AppData>, window: &mut Window, cx: &mut App) {
                 "LokalBot stops reading coding agent sessions and deletes what it saved. Claude Code, Codex, Antigravity, and T3 Code keep their own session files.",
             ))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Delete and Stop Reading"))
+            .ok_text(lokalbot_i18n::tr("Delete and stop reading"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
@@ -57,7 +57,7 @@ fn confirm_notes(data: Entity<AppData>, window: &mut Window, cx: &mut App) {
                 "LokalBot reads the notes Claude Code and Codex saved for themselves, for every project they worked in, and keeps a searchable copy in its library. Nothing leaves this PC. Turning this off deletes the copy.",
             ))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Turn On"))
+            .ok_text(lokalbot_i18n::tr("Turn on"))
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
                 data.update(cx, |data, cx| {
@@ -201,7 +201,7 @@ impl SettingsPage {
                     Some(lokalbot_i18n::tr("Stops reading and deletes what LokalBot saved. Generated journals that used it are withdrawn.").into()),
                     Button::new("settings-delete-agent-sessions")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Delete saved agent sessions…"))
                         .on_click(move |_, window, cx| {
                             confirm_deletion(delete_data.clone(), window, cx)

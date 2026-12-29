@@ -467,6 +467,7 @@ mod tests {
             width: 96,
             height: 64,
             rgba: rgb.repeat(96 * 64),
+            rect: None,
         }
     }
 

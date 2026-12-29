@@ -83,6 +83,24 @@ class ReleaseNotesAndGradleTests(unittest.TestCase):
         self.assertIn("0.13.4", formatted)
         self.assertLessEqual(len(formatted), 500)
 
+    def test_format_release_notes_filters_apple_mobile_references(self):
+        md = (
+            "## Improvements\n\n"
+            "- **Share meetings (Mac, Windows, Linux, Android, iPhone and iPad).** Share synced meetings.\n"
+            "- **Background sync (iPhone and iPad).** Sync on Apple devices.\n"
+            "- **Audio polish (iOS).** Faster startup.\n\n"
+            "## Fixes\n\n"
+            "- **Crash on iPadOS.** Fixed layout crash.\n\n"
+            "Get the companion app from the [App Store](https://apps.apple.com) or [Google Play](https://play.google.com).\n"
+        )
+        formatted = play.format_release_notes(md, "0.16.3")
+        self.assertEqual(
+            formatted,
+            "Improvements\n• Share meetings (Mac, Windows, Linux and Android). Share synced meetings.",
+        )
+        for forbidden in ("iOS", "iPhone", "iPad", "iPadOS", "App Store"):
+            self.assertNotIn(forbidden, formatted)
+
     def test_read_gradle_version_reads_companion_app(self):
         pkg, code, name = play.read_gradle_version(ROOT / "Companion/android/app/build.gradle.kts")
         self.assertEqual(pkg, "me.dotenv.lokalbot.companion")

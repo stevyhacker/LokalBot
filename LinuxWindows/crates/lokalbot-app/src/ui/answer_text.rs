@@ -474,13 +474,20 @@ pub fn render_linked(
                 .text_size(style.size)
                 .line_height(style.line_height)
                 .text_color(style.color)
-                .child(
-                    div()
+                .child(match marker {
+                    Some(marker) => div()
                         .flex_none()
                         .min_w(px(16.))
                         .text_color(lb.text_secondary)
-                        .child(marker.clone().unwrap_or_else(|| "•".into())),
-                )
+                        .child(marker.clone()),
+                    None => div()
+                        .flex_none()
+                        .h(style.line_height)
+                        .w(px(10.))
+                        .flex()
+                        .items_center()
+                        .child(super::status_dot(lb.text_secondary, px(4.))),
+                })
                 .child(div().flex_1().min_w_0().child(styled(
                     block_id,
                     inline,

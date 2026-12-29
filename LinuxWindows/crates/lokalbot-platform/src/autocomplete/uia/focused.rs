@@ -130,6 +130,20 @@ unsafe fn describe(element: &IUIAutomationElement, pid: u32) -> Field {
         {
             field.selection = selection_offsets(&pattern, &range);
         }
+        if field.editable {
+            field.rect = element
+                .CurrentBoundingRectangle()
+                .ok()
+                .map(|r| {
+                    Rect::new(
+                        r.left as f32,
+                        r.top as f32,
+                        (r.right - r.left) as f32,
+                        (r.bottom - r.top) as f32,
+                    )
+                })
+                .filter(|r| r.width > 0.0 && r.height > 0.0);
+        }
         field
     }
 }

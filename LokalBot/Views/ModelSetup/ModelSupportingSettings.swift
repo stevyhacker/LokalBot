@@ -136,6 +136,11 @@ struct ModelTranscriptionOptionsSheet: View {
             guard language != app.settings.transcriptionLanguage else { return }
             if app.settings.transcriptionModel == .appleSpeech {
                 setup.apply(.init(transcription: .appleSpeech, language: language), title: "Apple Speech")
+            } else if app.settings.transcriptionModel == .tinyASR,
+                      !TinyASREngine.isDownloaded(language: language.code) {
+                setup.apply(
+                    .init(transcription: .tinyASR, language: language),
+                    title: TranscriptionModelChoice.tinyASR.displayName)
             } else {
                 app.settings.transcriptionLanguage = language
             }
@@ -153,7 +158,8 @@ struct ModelTranscriptionOptionsSheet: View {
                             .selectionDisabled(!app.settings.transcriptionModel.isLanguageSelectable(language))
                     }
                 }
-                .disabled(app.settings.transcriptionModel == .appleSpeech && setup.pending != nil)
+                .disabled((app.settings.transcriptionModel == .appleSpeech
+                           || app.settings.transcriptionModel == .tinyASR) && setup.pending != nil)
                 .accessibilityIdentifier("settings.transcriptionLanguage")
                 .settingTarget("settings.transcriptionLanguage", selected: app.focusedSettingID)
                 if let message = app.settings.transcriptionModel.languageSelectionMessage(for: app.settings.transcriptionLanguage) {
@@ -161,7 +167,8 @@ struct ModelTranscriptionOptionsSheet: View {
                         .font(.scaled(.callout)).foregroundStyle(.secondary)
                         .accessibilityIdentifier("models.transcription.languageSupport")
                 }
-                if app.settings.transcriptionModel == .appleSpeech {
+                if app.settings.transcriptionModel == .appleSpeech
+                    || app.settings.transcriptionModel == .tinyASR {
                     ModelSetupFeedback(controller: setup, roles: app.modelRoles)
                 }
                 VStack(alignment: .leading, spacing: 7) {
@@ -174,7 +181,7 @@ struct ModelTranscriptionOptionsSheet: View {
                             Text("Add \(wisprPlan?.terms.count ?? 0) words from Wispr Flow?"),
                             isPresented: Binding(get: { wisprPlan != nil }, set: { if !$0 { wisprPlan = nil } })
                         ) {
-                            Button("Add Words") {
+                            Button("Add words") {
                                 if let plan = wisprPlan {
                                     app.settings.transcriptionPrompt = WisprVocabularyImport.vocabulary(
                                         app.settings.transcriptionPrompt, adding: plan.terms)

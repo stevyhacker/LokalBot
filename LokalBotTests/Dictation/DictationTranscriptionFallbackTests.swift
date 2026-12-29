@@ -81,8 +81,47 @@ final class DictationTranscriptionFallbackTests: XCTestCase {
 
         XCTAssertNil(choice(settings(), onDisk: [.parakeetV2, .gigaamRussian, .senseVoice]))
         XCTAssertEqual(choice(settings(language: .en), onDisk: [.parakeetV2, .gigaamRussian]), .parakeetV2)
+        XCTAssertEqual(choice(settings(language: .en), onDisk: [.peelListen1]), .peelListen1)
+        XCTAssertNil(choice(settings(), onDisk: [.peelListen1]))
+        XCTAssertNil(choice(settings(language: .de), onDisk: [.peelListen1]))
         XCTAssertEqual(choice(settings(language: .uk), onDisk: [.qwenASR17B, .whisperLarge]), .whisperLarge)
+        XCTAssertEqual(choice(settings(language: .uk), onDisk: [.qwenASR17B, .tinyASR]), .tinyASR)
+        XCTAssertEqual(choice(settings(), onDisk: [.tinyASR]), .tinyASR)
         XCTAssertNil(choice(settings(language: .uk), onDisk: [.qwenASR17B]))
+    }
+
+    func testTinyASRFallbackRequiresTheSelectedLanguagePack() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tinyasr-fallback-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let environment = TranscriptionModelStore.Environment(
+            appSupport: root.appendingPathComponent("app-support", isDirectory: true),
+            fluidAudioRoot: root.appendingPathComponent("fluidaudio", isDirectory: true),
+            fluidAudioModelsRoot: root.appendingPathComponent("fluidaudio-models", isDirectory: true),
+            whisperKitDownloadRoot: root.appendingPathComponent("whisperkit", isDirectory: true),
+            whisperKitRepoRoot: root.appendingPathComponent("whisperkit-repo", isDirectory: true),
+            legacyWhisperKitRepoRoot: nil)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        try TinyASREngine.markInstalledForTesting(
+            files: TinyASRCatalog.requiredFiles(for: nil),
+            in: environment.appSupport)
+
+        XCTAssertEqual(
+            DictationTranscriptionFallback.localChoice(for: settings(language: .en), environment: environment),
+            .tinyASR)
+        XCTAssertEqual(
+            DictationTranscriptionFallback.localChoice(for: settings(language: .uk), environment: environment),
+            .tinyASR)
+        XCTAssertNil(
+            DictationTranscriptionFallback.localChoice(for: settings(language: .language(.sr)), environment: environment))
+
+        let southSlavic = try XCTUnwrap(TinyASRCatalog.pack(id: "bg-sr-hr-bs-sl-mk"))
+        try TinyASREngine.markInstalledForTesting(files: [southSlavic.file], in: environment.appSupport)
+
+        XCTAssertEqual(
+            DictationTranscriptionFallback.localChoice(for: settings(language: .language(.sr)), environment: environment),
+            .tinyASR)
     }
 
     private func settings(

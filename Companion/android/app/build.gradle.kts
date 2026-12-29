@@ -39,8 +39,8 @@ android {
         applicationId = "me.dotenv.lokalbot.companion"
         minSdk = 29
         targetSdk = 36
-        versionCode = 77
-        versionName = "0.16.1"
+        versionCode = 81
+        versionName = "0.17.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
@@ -80,6 +80,12 @@ android {
         checkDependencies = true
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
         disable += "OldTargetApi"
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 
     packaging {

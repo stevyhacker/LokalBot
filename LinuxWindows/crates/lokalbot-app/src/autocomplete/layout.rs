@@ -109,6 +109,7 @@ pub fn place(
                 offset: line.offset,
                 x: line.x - bounds.x,
                 y: (line.y - extra_y) - bounds.y,
+                highlight: None,
             })
             .collect();
         Some(Placement {
@@ -161,13 +162,15 @@ pub fn place(
             let widest = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
             let width = widest.ceil() + PILL_PADDING.0 * 2.0;
             let height = line_height * lines.len() as f32 + PILL_PADDING.1 * 2.0;
-            let frame = geometry::pill_frame(
+            let rtl = lokalbot_ai::autocomplete::is_right_to_left(&field.before);
+            let frame = geometry::pill_frame_rtl(
                 pill_caret,
                 field.caret_exact,
                 field_l,
                 width,
                 height,
                 screen_l,
+                rtl,
             )?
             .integral();
             let mut offset = 0;
@@ -180,6 +183,7 @@ pub fn place(
                         offset,
                         x: PILL_PADDING.0,
                         y: PILL_PADDING.1 + line_height * index as f32,
+                        highlight: None,
                     };
                     offset += line.chars().count() + 1;
                     ghost
@@ -214,6 +218,121 @@ pub fn place(
             placement.frame.height * scale,
         ),
         ..placement
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn place_picker(
+    items: &[lokalbot_ai::autocomplete::PickerItem],
+    field: &FieldSnapshot,
+    caret: Rect,
+    screen: Option<Rect>,
+    scale: f32,
+    appearance: &Appearance,
+    cx: &App,
+) -> Option<Placement> {
+    if items.is_empty() || !caret.is_finite() {
+        return None;
+    }
+    let scale = scale.max(0.5);
+    let logical = |r: Rect| Rect::new(r.x / scale, r.y / scale, r.width / scale, r.height / scale);
+    let caret_l = logical(caret);
+    let field_l = field.field_frame.map(logical);
+    let screen_l = screen.map(logical);
+    let style = field.style.as_ref();
+    let reported = style
+        .and_then(|s| s.font_points)
+        .map(geometry::points_to_px);
+    let size = geometry::ghost_font_px(reported, caret_l.height, field.caret_exact)
+        .clamp(PILL_FONT_PX.0, PILL_FONT_PX.1);
+    let pill_caret = if field.caret_exact {
+        geometry::inline_caret_box(caret_l, size)
+    } else {
+        caret_l
+    };
+    let family = appearance.ui_font.clone();
+    let measure = measurer(cx, &family, size);
+    let line_height = (size * 1.35).ceil();
+    let mut rows: Vec<(String, Option<(usize, usize)>)> = Vec::new();
+    for (index, item) in items.iter().take(5).enumerate() {
+        let prefix = format!("{}  ", index + 1);
+        let prefix_chars = prefix.chars().count();
+        if let Some(detail) = item.detail.as_deref().filter(|d| !d.is_empty()) {
+            let lead = format!("{prefix}{}  ", item.label);
+            let lead_chars = lead.chars().count();
+            let text = format!("{lead}{detail}");
+            let highlight = item.highlight_start.map(|start| {
+                let base = lead_chars + usize::from(detail.starts_with(':'));
+                (base + start, base + start + item.highlight_len)
+            });
+            rows.push((text, highlight));
+        } else {
+            let text = format!("{prefix}{}", item.label);
+            let total_chars = text.chars().count();
+            let highlight = item
+                .highlight_start
+                .map(|start| {
+                    (
+                        prefix_chars + start,
+                        prefix_chars + start + item.highlight_len,
+                    )
+                })
+                .or_else(|| (index == 0).then_some((prefix_chars, total_chars)));
+            rows.push((text, highlight));
+        }
+    }
+    let budget = geometry::pill_text_width(screen_l);
+    let widest = rows
+        .iter()
+        .map(|(text, _)| measure(text))
+        .fold(0.0, f32::max)
+        .min(budget);
+    let width = widest.ceil() + PILL_PADDING.0 * 2.0;
+    let height = line_height * rows.len() as f32 + PILL_PADDING.1 * 2.0;
+    let rtl = lokalbot_ai::autocomplete::is_right_to_left(&field.before);
+    let frame = geometry::pill_frame_rtl(
+        pill_caret,
+        field.caret_exact,
+        field_l,
+        width,
+        height,
+        screen_l,
+        rtl,
+    )?
+    .integral();
+    let ghost_lines = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, (text, highlight))| GhostLine {
+            text,
+            offset: 0,
+            x: PILL_PADDING.0,
+            y: PILL_PADDING.1 + line_height * index as f32,
+            highlight,
+        })
+        .collect();
+    Some(Placement {
+        frame: Rect::new(
+            frame.x * scale,
+            frame.y * scale,
+            frame.width * scale,
+            frame.height * scale,
+        ),
+        content: GhostContent {
+            lines: ghost_lines,
+            font_family: family,
+            font_size: size,
+            line_height,
+            color: appearance.pill_text,
+            emphasis_color: appearance.pill_emphasis,
+            emphasis_chars: 0,
+            chrome: Some(Chrome {
+                background: appearance.pill_background,
+                border: appearance.pill_border,
+            }),
+        },
+        shown: items[0].insertion.clone(),
+        mode: RenderMode::Pill,
     })
 }
 

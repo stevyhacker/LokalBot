@@ -266,24 +266,26 @@ final class OrphanedLlamaServerReclaimTests: XCTestCase {
     ) throws -> pid_t {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let executable = directory.appendingPathComponent(executableName)
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/nc"), to: executable)
-        guard try run("/usr/bin/codesign", ["--force", "--sign", "-", executable.path]).status == 0 else {
-            throw XCTSkip("Could not sign the stand-in helper.")
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(
+            forResource: "loopback-listener", withExtension: "c", subdirectory: "Fixtures"))
+        let compiler = try run("/usr/bin/xcrun", ["--sdk", "macosx", "clang", source.path, "-o", executable.path])
+        guard compiler.status == 0 else {
+            throw HelperFailure(description: "Could not build the stand-in helper: \(compiler.output)")
         }
         let pid: pid_t
         if reparented {
             let shell = try run("/bin/sh", [
-                "-c", "\"$0\" -l 127.0.0.1 \"$1\" </dev/null >/dev/null 2>&1 & echo $!",
+                "-c", "\"$0\" \"$1\" </dev/null >/dev/null 2>&1 & echo $!",
                 executable.path, String(port),
             ])
-            guard let started = pid_t(shell.output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                throw XCTSkip("Could not start the stand-in helper.")
+            guard shell.status == 0, let started = pid_t(shell.output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw HelperFailure(description: "Could not start the stand-in helper: \(shell.output)")
             }
             pid = started
         } else {
             let process = Process()
             process.executableURL = executable
-            process.arguments = ["-l", "127.0.0.1", String(port)]
+            process.arguments = [String(port)]
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
@@ -341,7 +343,7 @@ final class OrphanedLlamaServerReclaimTests: XCTestCase {
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        process.standardError = pipe
         try process.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()

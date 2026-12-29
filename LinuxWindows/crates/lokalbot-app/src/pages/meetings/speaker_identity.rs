@@ -9,6 +9,7 @@ use lokalbot_core::voice::{Choice, DecisionAction, NameMatch};
 use super::dialogs::NameSpeakerSheet;
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 
 fn explanation(found: &NameMatch) -> String {
     lokalbot_i18n::format(
@@ -43,7 +44,7 @@ impl NameSpeakerSheet {
         let page = self.page.clone();
         Button::new(id)
             .outline()
-            .small()
+            .control_height()
             .label(lokalbot_i18n::tr(label))
             .on_click(cx.listener(move |_, _, _, cx| {
                 let _ = page.update(cx, |page, cx| page.play_excerpt(seconds, seconds + 12., cx));
@@ -90,7 +91,7 @@ impl NameSpeakerSheet {
                     .when_some(start, |row, start| {
                         row.child(self.play_button(
                             ("speaker-play-speech", 0),
-                            "Play Speech",
+                            "Play speech",
                             start,
                             cx,
                         ))
@@ -98,8 +99,8 @@ impl NameSpeakerSheet {
                     .child(
                         Button::new("speaker-this-is-me")
                             .outline()
-                            .small()
-                            .label(lokalbot_i18n::tr("This Is Me"))
+                            .control_height()
+                            .label(lokalbot_i18n::tr("This is me"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let name = this.typed_name(cx);
@@ -110,8 +111,8 @@ impl NameSpeakerSheet {
                     .child(
                         Button::new("speaker-someone-else")
                             .outline()
-                            .small()
-                            .label(lokalbot_i18n::tr("Someone Else"))
+                            .control_height()
+                            .label(lokalbot_i18n::tr("Someone else"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let name = this.typed_name(cx);
@@ -152,7 +153,7 @@ impl NameSpeakerSheet {
                             .child(
                                 Button::new("speaker-undo")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Undo"))
                                     .disabled(self.busy)
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -182,7 +183,7 @@ impl NameSpeakerSheet {
                         h_flex().child(
                             Button::new("speaker-resume")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(if lokalbot_engine::voice::NAME_SPEAKERS_AUTOMATICALLY {
                                     lokalbot_i18n::tr("Resume automatic identification")
                                 } else {
@@ -203,7 +204,7 @@ impl NameSpeakerSheet {
             .and_then(|state| state.suggestions.get(&speaker).cloned())
             .unwrap_or_default();
         if !candidates.is_empty() && !protected {
-            out = out.child(Self::heading("Suggested Names", cx));
+            out = out.child(Self::heading("Suggested names", cx));
             for (ix, candidate) in candidates.into_iter().enumerate() {
                 let name = candidate.name.clone();
                 let profile = candidate.profile_id;

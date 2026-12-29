@@ -12,7 +12,20 @@ enum CotypingPrefixWindow {
     }
 
     static func isNumbersOnly(_ text: String) -> Bool {
-        text.contains(where: \.isNumber) && !text.contains(where: \.isLetter)
+        guard text.contains(where: \.isNumber), !text.contains(where: \.isLetter) else {
+            return false
+        }
+        return !isSectionNumberHeading(text)
+    }
+
+    static func isSectionNumberHeading(_ text: String) -> Bool {
+        guard let last = text.last, last == " " || last == "\t" else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.contains(".") else { return false }
+        let core = trimmed.hasSuffix(".") ? Substring(trimmed.dropLast()) : Substring(trimmed)
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.count <= 4 else { return false }
+        return parts.allSatisfy { !$0.isEmpty && $0.count <= 3 && $0.allSatisfy(\.isNumber) }
     }
 
     static func truncatedPrefix(

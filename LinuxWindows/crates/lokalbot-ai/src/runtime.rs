@@ -20,7 +20,7 @@ use crate::process;
 mod cuda;
 pub mod inferd;
 
-pub const LLAMA_BUILD: &str = "b13368";
+pub const LLAMA_BUILD: &str = "b13604";
 pub const MAIN_MAX_CONCURRENT_REQUESTS: usize = 2;
 const KV_CACHE_TYPE: &str = "q8_0";
 
@@ -120,16 +120,16 @@ const ASSETS: &[RuntimeAsset] = &[
     RuntimeAsset {
         backend: LlamaBackend::Vulkan,
         tag: "win-vulkan-x64",
-        name: "llama-b13368-bin-win-vulkan-x64.zip",
-        size: 30_696_248,
-        sha256: "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07",
+        name: "llama-b13604-bin-win-vulkan-x64.zip",
+        size: 31_132_407,
+        sha256: "9abf9b95fa803fb9f8a716b9460283511e4ac590310b72685f8b80932af94e27",
     },
     RuntimeAsset {
         backend: LlamaBackend::Cpu,
         tag: "win-cpu-x64",
-        name: "llama-b13368-bin-win-cpu-x64.zip",
-        size: 27_446_602,
-        sha256: "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f",
+        name: "llama-b13604-bin-win-cpu-x64.zip",
+        size: 27_749_871,
+        sha256: "93bcd6979ef190fe4b42358e9bb2fdd2f46a9472ca67c5bf060ec00e883bd51c",
     },
 ];
 
@@ -140,16 +140,16 @@ const ASSETS: &[RuntimeAsset] = &[
     RuntimeAsset {
         backend: LlamaBackend::Vulkan,
         tag: "ubuntu-vulkan-x64",
-        name: "llama-b13368-bin-ubuntu-vulkan-x64.tar.gz",
-        size: 29_003_767,
-        sha256: "cf3808175fe69d93f2b5283a9585638603cb61a7b4e6bb7e03fc2f8994ebddd5",
+        name: "llama-b13604-bin-ubuntu-vulkan-x64.tar.gz",
+        size: 29_464_858,
+        sha256: "ca16e37f13ef9aa99fc2bfc5cddf6ff9fc69f0168c45d0fbb97624de1733b205",
     },
     RuntimeAsset {
         backend: LlamaBackend::Cpu,
         tag: "ubuntu-x64",
-        name: "llama-b13368-bin-ubuntu-x64.tar.gz",
-        size: 24_501_903,
-        sha256: "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83",
+        name: "llama-b13604-bin-ubuntu-x64.tar.gz",
+        size: 24_796_188,
+        sha256: "67a0d80fd05b0deaaf26825eeae23508dc96aef8083047dd6e8029b0a859fd49",
     },
 ];
 
@@ -364,11 +364,48 @@ impl Role {
         args
     }
 
+    #[cfg(test)]
     fn model_spec_args(self, flags: &[String], model_id: &str) -> Vec<String> {
-        if self != Role::Main || moe_profile(model_id).is_none() {
+        self.model_spec_args_with_draft(flags, model_id, None)
+    }
+
+    fn model_spec_args_with_draft(
+        self,
+        flags: &[String],
+        model_id: &str,
+        draft_model_path: Option<&Path>,
+    ) -> Vec<String> {
+        if self != Role::Main {
             return Vec::new();
         }
-        if flags.iter().any(|f| f == "--spec-type") {
+        let has = |flag: &str| flags.iter().any(|f| f == flag);
+        if let Some(draft_path) = draft_model_path {
+            if has("--model-draft") && has("--spec-type") {
+                let kind = catalog::draft_spec_kind(model_id, Some(draft_path))
+                    .unwrap_or(catalog::DraftSpecKind::DFlash2);
+                let mut args = vec![
+                    "--model-draft".into(),
+                    draft_path.to_string_lossy().into_owned(),
+                    "--spec-type".into(),
+                    kind.spec_type().into(),
+                ];
+                if has("--spec-draft-n-max") {
+                    args.extend([
+                        "--spec-draft-n-max".into(),
+                        kind.default_n_max().to_string(),
+                    ]);
+                }
+                if has("-ngld") {
+                    args.extend(["-ngld".into(), "999".into()]);
+                }
+                return args;
+            }
+            return Vec::new();
+        }
+        if moe_profile(model_id).is_none() {
+            return Vec::new();
+        }
+        if has("--spec-type") {
             return vec!["--spec-type".into(), "ngram-mod".into()];
         }
         Vec::new()
@@ -385,11 +422,19 @@ impl Role {
             return Vec::new();
         }
         let has = |flag: &str| flags.iter().any(|f| f == flag);
-        let placement = MoePlacement::for_discrete_gpu(model_id, total_vram_mib);
-        if !has("--cpu-moe") || (placement.cache_mib().is_some() && !has("--moe-cache-mib")) {
-            return Vec::new();
+        match MoePlacement::for_discrete_gpu(model_id, total_vram_mib) {
+            Some(MoePlacement::CpuOnly) => vec!["-ngl".into(), "0".into()],
+            Some(MoePlacement::CpuMoe { cache_mib }) if has("--cpu-moe") => {
+                let mut args = vec!["--cpu-moe".into()];
+                if let Some(mib) = cache_mib
+                    && has("--moe-cache-mib")
+                {
+                    args.extend(["--moe-cache-mib".into(), mib.to_string()]);
+                }
+                args
+            }
+            _ => Vec::new(),
         }
-        placement.llama_args()
     }
 }
 
@@ -420,7 +465,7 @@ struct InstallRecord {
     cuda_unverified: bool,
 }
 
-const PROBE_VERSION: u32 = 5;
+const PROBE_VERSION: u32 = 6;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -431,7 +476,7 @@ struct BackendChoice {
     device: Option<String>,
 }
 
-const CONDITIONAL_FLAGS: [&str; 14] = [
+const CONDITIONAL_FLAGS: [&str; 17] = [
     "--reasoning",
     "--cache-ram",
     "--no-ui",
@@ -444,6 +489,9 @@ const CONDITIONAL_FLAGS: [&str; 14] = [
     "--cache-type-k",
     "--cache-type-v",
     "--spec-type",
+    "--model-draft",
+    "--spec-draft-n-max",
+    "-ngld",
     "--cpu-moe",
     "--moe-cache-mib",
 ];
@@ -1543,9 +1591,10 @@ fn llama_server_args(
         port.to_string(),
         "-c".into(),
         context.to_string(),
-        "-ngl".into(),
-        "99".into(),
     ];
+    if !extra_args.iter().any(|arg| arg == "-ngl") {
+        args.extend(["-ngl".into(), "99".into()]);
+    }
     if flags.iter().any(|f| f == "--jinja") || flags.is_empty() {
         args.push("--jinja".into());
     }
@@ -1687,6 +1736,7 @@ struct Running {
     tail: Arc<Mutex<OutputTail>>,
     backend: LlamaBackend,
     unified: bool,
+    tool_calling: bool,
 }
 
 enum Phase {
@@ -1721,6 +1771,10 @@ struct ServerState {
 #[error("lokalbot-inferd failed to start")]
 struct UnifiedStartupFailure;
 
+#[derive(Debug, thiserror::Error)]
+#[error("llama-server failed to start with optional draft {}", .0.display())]
+struct OptionalDraftStartupFailure(PathBuf);
+
 struct UnifiedFailure {
     backend: LlamaBackend,
     model_path: PathBuf,
@@ -1750,6 +1804,9 @@ struct ServerInner {
     installer: Arc<Installer>,
     state: Mutex<ServerState>,
     failed_unified: Mutex<Option<UnifiedFailure>>,
+    disabled_optional_drafts: Mutex<std::collections::HashSet<PathBuf>>,
+    #[cfg(test)]
+    draft_override: Mutex<Option<(PathBuf, bool)>>,
     changed: Condvar,
 }
 
@@ -1899,15 +1956,19 @@ impl LlamaServer {
         };
         let (id, path, projector) = desired.ok_or(AiError::NoModel)?;
         self.inner
-            .lease_path(&id, &path, projector.as_deref(), false)
+            .lease_path(&id, &path, projector.as_deref(), false, false)
     }
 
     pub fn lease_model(&self, entry: &ModelEntry) -> Result<Lease> {
-        self.lease_entry(entry, false)
+        self.lease_entry(entry, false, false)
     }
 
     pub fn lease_model_for_task(&self, entry: &ModelEntry) -> Result<Lease> {
-        self.lease_entry(entry, true)
+        self.lease_entry(entry, true, true)
+    }
+
+    pub fn lease_model_for_agent(&self, entry: &ModelEntry) -> Result<Lease> {
+        self.lease_entry(entry, false, true)
     }
 
     pub fn lease_files(
@@ -1922,17 +1983,23 @@ impl LlamaServer {
             projector_path.map(Path::to_path_buf),
         ));
         self.inner
-            .lease_path(model_id, model_path, projector_path, false)
+            .lease_path(model_id, model_path, projector_path, false, false)
     }
 
-    fn lease_entry(&self, entry: &ModelEntry, held_open: bool) -> Result<Lease> {
+    fn lease_entry(
+        &self,
+        entry: &ModelEntry,
+        held_open: bool,
+        require_tool_calling: bool,
+    ) -> Result<Lease> {
         let paths = &self.inner.installer.paths;
         if !catalog::verify_downloaded(paths, entry)? {
             return Err(AiError::ModelMissing(entry.display_name.into()).into());
         }
         let path = catalog::model_path(paths, entry);
         self.inner.state.lock().desired = Some((entry.id.to_string(), path.clone(), None));
-        self.inner.lease_path(entry.id, &path, None, held_open)
+        self.inner
+            .lease_path(entry.id, &path, None, held_open, require_tool_calling)
     }
 
     pub fn stop(&self) {
@@ -1961,8 +2028,10 @@ impl LlamaServer {
                 Phase::Running(running) if running.model_id == model_id || projector_match
             );
             if !running_matches {
+                self.inner.disabled_optional_drafts.lock().clear();
                 return;
             }
+            self.inner.disabled_optional_drafts.lock().clear();
             std::mem::replace(&mut state.phase, Phase::Stopped)
         };
         if let Phase::Running(running) = phase {
@@ -2040,7 +2109,10 @@ impl ServerInner {
             .then(|| UnifiedFailure::new(running.backend, &running.model_path));
     }
 
-    fn runtime_matches(&self, running: &Running) -> bool {
+    fn runtime_matches(&self, running: &Running, require_tool_calling: bool) -> bool {
+        if require_tool_calling {
+            return !running.unified;
+        }
         let prefer_unified =
             self.expects_unified_for_backend(running.backend, running.projector_path.as_deref());
         running.unified == prefer_unified
@@ -2071,6 +2143,7 @@ impl ServerInner {
         model_path: &Path,
         projector_path: Option<&Path>,
         held_open: bool,
+        require_tool_calling: bool,
     ) -> Result<Lease> {
         self.lease_with_runtime(
             model_id,
@@ -2078,6 +2151,7 @@ impl ServerInner {
             projector_path,
             held_open,
             self.role.downloads_runtime(),
+            require_tool_calling,
         )
     }
 
@@ -2088,6 +2162,7 @@ impl ServerInner {
         projector_path: Option<&Path>,
         held_open: bool,
         allow_download: bool,
+        require_tool_calling: bool,
     ) -> Result<Lease> {
         enum Next {
             Lease,
@@ -2104,9 +2179,10 @@ impl ServerInner {
                 Phase::Running(running)
                     if running.model_path == model_path
                         && running.projector_path.as_deref() == projector_path
+                        && !(require_tool_calling && running.unified)
                         && (task_open
                             || (self.installer.accepts_backend(running.backend)
-                                && self.runtime_matches(running))) =>
+                                && self.runtime_matches(running, require_tool_calling))) =>
                 {
                     let alive = match running.child.as_mut() {
                         Some(child) => matches!(child.try_wait(), Ok(None)),
@@ -2124,9 +2200,12 @@ impl ServerInner {
                     state.leases += 1;
                     state.held_open += usize::from(held_open);
                     state.idle_since = None;
-                    let Phase::Running(running) = &state.phase else {
+                    let Phase::Running(running) = &mut state.phase else {
                         unreachable!()
                     };
+                    if require_tool_calling {
+                        running.tool_calling = true;
+                    }
                     return Ok(Lease {
                         server: self.clone(),
                         port: self.port,
@@ -2162,7 +2241,13 @@ impl ServerInner {
                     if let Phase::Running(running) = previous {
                         self.stop_running(*running);
                     }
-                    let started = self.start(model_id, model_path, projector_path, allow_download);
+                    let started = self.start(
+                        model_id,
+                        model_path,
+                        projector_path,
+                        allow_download,
+                        require_tool_calling,
+                    );
                     state = self.state.lock();
                     let result = match started {
                         Ok(running) => {
@@ -2201,6 +2286,7 @@ impl ServerInner {
         model_path: &Path,
         projector_path: Option<&Path>,
         allow_download: bool,
+        require_tool_calling: bool,
     ) -> Result<Running> {
         let installer = &self.installer;
         let never = AtomicBool::new(false);
@@ -2214,6 +2300,7 @@ impl ServerInner {
             backend,
             &record,
             &binary,
+            require_tool_calling,
         ) {
             Ok(running) => Ok(running),
             Err(err)
@@ -2241,6 +2328,7 @@ impl ServerInner {
                     LlamaBackend::Cpu,
                     &cpu_record,
                     &cpu_binary,
+                    require_tool_calling,
                 )?;
                 installer.fall_back_to_cpu();
                 Ok(running)
@@ -2254,6 +2342,29 @@ impl ServerInner {
         }
     }
 
+    fn resolve_draft(&self, model_path: &Path, model_id: &str) -> Option<(PathBuf, bool)> {
+        if self.role != Role::Main {
+            return None;
+        }
+        #[cfg(test)]
+        let resolved = self.draft_override.lock().clone().or_else(|| {
+            let path = catalog::draft_model_path(model_path, model_id)?;
+            let optional = catalog::is_optional_draft(model_path, model_id, &path);
+            Some((path, optional))
+        });
+        #[cfg(not(test))]
+        let resolved = catalog::draft_model_path(model_path, model_id).map(|path| {
+            let optional = catalog::is_optional_draft(model_path, model_id, &path);
+            (path, optional)
+        });
+        let (path, optional) = resolved?;
+        if optional && self.disabled_optional_drafts.lock().contains(&path) {
+            return None;
+        }
+        Some((path, optional))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn launch(
         &self,
         model_id: &str,
@@ -2262,6 +2373,7 @@ impl ServerInner {
         backend: LlamaBackend,
         record: &InstallRecord,
         binary: &Path,
+        require_tool_calling: bool,
     ) -> Result<Running> {
         let attempt = |prefer_unified| {
             self.launch_once(
@@ -2272,9 +2384,11 @@ impl ServerInner {
                 record,
                 binary,
                 prefer_unified,
+                require_tool_calling,
             )
         };
-        let prefer_unified = self.prefer_unified_on_launch(backend, model_path, Instant::now());
+        let prefer_unified = !require_tool_calling
+            && self.prefer_unified_on_launch(backend, model_path, Instant::now());
         let mut result = attempt(prefer_unified);
         if let Err(error) = &result
             && error.is::<UnifiedStartupFailure>()
@@ -2286,7 +2400,32 @@ impl ServerInner {
             *self.failed_unified.lock() = Some(UnifiedFailure::new(backend, model_path));
             result = attempt(false);
         }
-        if result.is_err() {
+        if let Err(error) = &result
+            && let Some(failed_draft) = error.downcast_ref::<OptionalDraftStartupFailure>()
+        {
+            log::warn!(
+                "llama-server {} startup failed with optional draft {}, retrying without draft",
+                self.role.label(),
+                failed_draft.0.display()
+            );
+            self.disabled_optional_drafts
+                .lock()
+                .insert(failed_draft.0.clone());
+            let retry_unified = !require_tool_calling
+                && self.prefer_unified_on_launch(backend, model_path, Instant::now());
+            result = attempt(retry_unified);
+            if let Err(retry_error) = &result
+                && retry_error.is::<UnifiedStartupFailure>()
+            {
+                log::warn!(
+                    "lokalbot-inferd {} startup failed, retrying with local llama-server",
+                    self.role.label()
+                );
+                *self.failed_unified.lock() = Some(UnifiedFailure::new(backend, model_path));
+                result = attempt(false);
+            }
+        }
+        if !require_tool_calling && result.is_err() {
             self.failed_unified.lock().take();
         }
         result
@@ -2302,10 +2441,20 @@ impl ServerInner {
         record: &InstallRecord,
         binary: &Path,
         prefer_unified: bool,
+        require_tool_calling: bool,
     ) -> Result<Running> {
         let paths = &self.installer.paths;
+        let resolved_draft = self.resolve_draft(model_path, model_id);
+        let draft_path = resolved_draft.as_ref().map(|(path, _)| path.clone());
+        let optional_draft = resolved_draft.and_then(|(path, optional)| optional.then_some(path));
         let mut extra_args = self.role.extra_args(&record.flags, backend);
-        extra_args.extend(self.role.model_spec_args(&record.flags, model_id));
+        extra_args.extend(self.role.model_spec_args_with_draft(
+            &record.flags,
+            model_id,
+            draft_path.as_deref(),
+        ));
+        let extra_draft_attached = extra_args.iter().any(|arg| arg == "--model-draft");
+        let attached_optional_draft = optional_draft.filter(|_| extra_draft_attached);
         let default_projector = (self.role == Role::MediaEmbedder)
             .then(|| catalog::model_path(paths, catalog::projector_entry()));
         if let Some(projector) = projector_path.or(default_projector.as_deref()) {
@@ -2314,8 +2463,11 @@ impl ServerInner {
             return Err(AiError::ModelMissing(format!("{model_id} audio encoder")).into());
         }
         let context = self.role.context_tokens_for(backend);
+        let draft_supported_by_inferd = catalog::draft_spec_kind(model_id, draft_path.as_deref())
+            .is_none_or(catalog::DraftSpecKind::supports_unified_inferd);
         let inferd_binary = if prefer_unified
             && projector_path.is_none()
+            && draft_supported_by_inferd
             && inferd::cli_role_name(self.role).is_some()
             && inferd::unified_enabled_with_setting(self.installer.unified_setting_enabled())
             && binary
@@ -2341,6 +2493,7 @@ impl ServerInner {
                     &marker.extra_args,
                     backend,
                     expected_unified,
+                    require_tool_calling,
                 )?
             {
                 return Ok(running);
@@ -2378,6 +2531,7 @@ impl ServerInner {
             &extra_args,
             backend,
             expected_unified,
+            require_tool_calling,
         )? {
             return Ok(running);
         }
@@ -2400,12 +2554,13 @@ impl ServerInner {
             })?;
         let _token_file_guard = TokenFileGuard(token_file.clone());
         let unified_plan = inferd_binary.as_deref().and_then(|inferd_bin| {
-            inferd::build_role_launch_plan(
+            inferd::build_role_launch_plan_with_draft(
                 self.role,
                 paths,
                 binary,
                 model_id,
                 model_path,
+                draft_path.as_deref(),
                 self.port,
                 context,
                 &token_file,
@@ -2449,6 +2604,8 @@ impl ServerInner {
             let error = anyhow::Error::from(AiError::ServerStart(message));
             if launched_unified {
                 error.context(UnifiedStartupFailure)
+            } else if let Some(draft) = &attached_optional_draft {
+                error.context(OptionalDraftStartupFailure(draft.clone()))
             } else {
                 error
             }
@@ -2588,6 +2745,7 @@ impl ServerInner {
                     tail,
                     backend,
                     unified: launched_unified,
+                    tool_calling: require_tool_calling,
                 });
             }
         }
@@ -2611,6 +2769,7 @@ impl ServerInner {
         extra_args: &[String],
         backend: LlamaBackend,
         unified: bool,
+        tool_calling: bool,
     ) -> Result<Option<Running>> {
         let paths = &self.installer.paths;
         let Some(mut marker) = read_marker(paths, self.port) else {
@@ -2664,6 +2823,7 @@ impl ServerInner {
                 tail,
                 backend,
                 unified,
+                tool_calling,
             }));
         }
         if owner_alive {
@@ -2726,7 +2886,7 @@ impl ServerInner {
                         let timed_out = state
                             .idle_since
                             .is_some_and(|since| since.elapsed() >= self.role.idle_timeout());
-                        let mode_changed = !self.runtime_matches(running)
+                        let mode_changed = !self.runtime_matches(running, running.tool_calling)
                             || !self.installer.accepts_backend(running.backend);
                         timed_out || mode_changed
                     }
@@ -2871,6 +3031,9 @@ impl RuntimeManager {
                     desired: None,
                 }),
                 failed_unified: Mutex::new(None),
+                disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+                #[cfg(test)]
+                draft_override: Mutex::new(None),
                 changed: Condvar::new(),
             }),
         };
@@ -3183,6 +3346,11 @@ impl RuntimeManager {
         self.server(Role::Main).lease_model_for_task(model)
     }
 
+    pub fn main_server_for_agent(&self, model: &ModelEntry) -> Result<Lease> {
+        self.start_reaper();
+        self.server(Role::Main).lease_model_for_agent(model)
+    }
+
     pub fn embedder_server(&self) -> Result<Lease> {
         self.lease(Role::Embedder, catalog::embedding_entry())
     }
@@ -3213,6 +3381,7 @@ impl RuntimeManager {
             model_id,
             model_path,
             Some(projector_path),
+            false,
             false,
             false,
         )
@@ -3276,6 +3445,7 @@ impl RuntimeManager {
             Some(&catalog::model_path(self.paths(), projector)),
             false,
             false,
+            false,
         )
     }
 
@@ -3288,6 +3458,7 @@ impl RuntimeManager {
             model.id,
             &catalog::model_path(self.paths(), model),
             None,
+            false,
             false,
             false,
         )
@@ -3439,9 +3610,65 @@ mod tests {
             Role::Main.model_spec_args(&all, "qwen4-35b-a3b"),
             ["--spec-type", "ngram-mod"]
         );
+        assert_eq!(
+            Role::Main.model_spec_args_with_draft(
+                &all,
+                "muse-glimmer-1.5-30b",
+                Some(Path::new("/m/dflash-glimmer.gguf"))
+            ),
+            [
+                "--model-draft",
+                "/m/dflash-glimmer.gguf",
+                "--spec-type",
+                "draft-dflash2",
+                "--spec-draft-n-max",
+                "15",
+                "-ngld",
+                "999"
+            ]
+        );
+        assert_eq!(
+            Role::Main.model_spec_args_with_draft(
+                &all,
+                "qwen3.5-4b-lokalbot-v4",
+                Some(Path::new("/m/mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"))
+            ),
+            [
+                "--model-draft",
+                "/m/mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+                "--spec-type",
+                "draft-mtp",
+                "--spec-draft-n-max",
+                "3",
+                "-ngld",
+                "999"
+            ]
+        );
+        assert_eq!(
+            Role::Main.model_spec_args_with_draft(
+                &all,
+                "custom-model",
+                Some(Path::new("/m/mtp-custom.gguf"))
+            ),
+            [
+                "--model-draft",
+                "/m/mtp-custom.gguf",
+                "--spec-type",
+                "draft-mtp",
+                "--spec-draft-n-max",
+                "3",
+                "-ngld",
+                "999"
+            ]
+        );
         assert!(
             Role::Main
                 .model_spec_args(&all, "qwen3.5-4b-lokalbot-v4")
+                .is_empty()
+        );
+        assert!(
+            Role::Main
+                .model_spec_args(&all, "qwen3.5-2b-lokalbot-v4")
                 .is_empty()
         );
         assert!(
@@ -3521,18 +3748,19 @@ mod tests {
             let args = |flags: &[String], vram| {
                 Role::Main.moe_cache_args(flags, backend, "qwen4-35b-a3b", vram)
             };
-            for vram in [4_096, 8_176, 8_192] {
+            assert_eq!(args(&both, Some(4_096)), ["-ngl", "0"]);
+            for vram in [6_144, 8_176, 8_192] {
                 assert_eq!(args(&both, Some(vram)), ["--cpu-moe"]);
                 assert_eq!(args(&both[..1], Some(vram)), ["--cpu-moe"]);
                 assert!(args(&both[1..], Some(vram)).is_empty());
             }
-            assert!(args(&both, None).is_empty());
-            assert!(args(&both, Some(0)).is_empty());
+            assert_eq!(args(&both, None), ["--cpu-moe"]);
+            assert_eq!(args(&both, Some(0)), ["--cpu-moe"]);
             assert_eq!(
                 args(&both, Some(8_193)),
                 ["--cpu-moe", "--moe-cache-mib", "2560"]
             );
-            assert!(args(&both[..1], Some(16_384)).is_empty());
+            assert_eq!(args(&both[..1], Some(16_384)), ["--cpu-moe"]);
             for model in ["inkling-2-mini", "qwen3.6-35b-a3b"] {
                 assert_eq!(
                     Role::Main.moe_cache_args(&both, backend, model, Some(8_176)),
@@ -3567,7 +3795,7 @@ mod tests {
             assert!(
                 asset
                     .url()
-                    .starts_with("https://github.com/ggml-org/llama.cpp/releases/download/b13368/")
+                    .starts_with("https://github.com/ggml-org/llama.cpp/releases/download/b13604/")
             );
             assert!(asset.name.contains(asset.tag));
         }
@@ -3890,7 +4118,7 @@ mod tests {
     #[test]
     fn folder_and_archive_names_give_their_build() {
         for (name, build) in [
-            ("b13368-ubuntu-x64", Some("b13368")),
+            ("b13604-ubuntu-x64", Some("b13604")),
             ("b11669-win-cuda-13.4-x64", Some("b11669")),
             ("llama-b11669-bin-ubuntu-x64.tar.gz", Some("b11669")),
             ("llama-b11669-bin-ubuntu-x64.tar.gz.part", Some("b11669")),
@@ -4274,6 +4502,9 @@ mod tests {
                 desired: None,
             }),
             failed_unified: Mutex::new(None),
+            disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(test)]
+            draft_override: Mutex::new(None),
             changed: Condvar::new(),
         };
         let binary = dir.path().join(SERVER_BINARY);
@@ -4299,6 +4530,7 @@ mod tests {
             LlamaBackend::Cpu,
             &record,
             &binary,
+            false,
         ) else {
             panic!("a server without libgomp started");
         };
@@ -4328,6 +4560,7 @@ mod tests {
                     tail: Default::default(),
                     backend: LlamaBackend::Cpu,
                     unified: false,
+                    tool_calling: false,
                 })),
                 leases: 0,
                 held_open: 0,
@@ -4335,6 +4568,9 @@ mod tests {
                 desired: None,
             }),
             failed_unified: Mutex::new(None),
+            disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(test)]
+            draft_override: Mutex::new(None),
             changed: Condvar::new(),
         })
     }
@@ -4350,10 +4586,10 @@ mod tests {
         let other_path = catalog::model_path(manager.paths(), other);
 
         let task = server
-            .lease_path(loaded.id, &loaded_path, None, true)
+            .lease_path(loaded.id, &loaded_path, None, true, false)
             .unwrap();
         let asked = Instant::now();
-        let Err(refused) = server.lease_path(other.id, &other_path, None, false) else {
+        let Err(refused) = server.lease_path(other.id, &other_path, None, false, false) else {
             panic!("the model changed under an open task");
         };
         assert!(
@@ -4369,7 +4605,7 @@ mod tests {
         );
         drop(
             server
-                .lease_path(loaded.id, &loaded_path, None, false)
+                .lease_path(loaded.id, &loaded_path, None, false, false)
                 .unwrap(),
         );
         assert_eq!(server.state.lock().held_open, 1);
@@ -4430,6 +4666,7 @@ mod tests {
                     None,
                     false,
                     false,
+                    false,
                 );
                 assert!(result.is_err());
                 assert!(!manager.shared.installer.root().exists());
@@ -4454,6 +4691,7 @@ mod tests {
                     Path::new("missing.gguf"),
                     None,
                     role.downloads_runtime(),
+                    false,
                 )
                 .err()
                 .unwrap();
@@ -4564,6 +4802,9 @@ mod tests {
                 desired: None,
             }),
             failed_unified: Mutex::new(None),
+            disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(test)]
+            draft_override: Mutex::new(None),
             changed: Condvar::new(),
         };
         let binary = std::env::current_exe().unwrap();
@@ -4630,6 +4871,7 @@ mod tests {
             LlamaBackend::Cuda,
             &record,
             &binary,
+            false,
         );
         stop.store(true, Ordering::Relaxed);
         thread.join().unwrap();
@@ -4670,6 +4912,7 @@ mod tests {
                 4096,
                 &[],
                 LlamaBackend::Cpu,
+                false,
                 false,
             )
             .unwrap();
@@ -4856,6 +5099,9 @@ mod tests {
                 desired: None,
             }),
             failed_unified: Mutex::new(None),
+            disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(test)]
+            draft_override: Mutex::new(None),
             changed: Condvar::new(),
         };
         let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -4875,6 +5121,7 @@ mod tests {
                         LlamaBackend::Cpu,
                         &record,
                         &binary,
+                        false,
                     )
                     .is_err()
             );
@@ -4942,6 +5189,7 @@ mod tests {
                 &[],
                 LlamaBackend::Cpu,
                 false,
+                false,
             )
             .unwrap();
         assert!(reclaimed.is_none());
@@ -4965,7 +5213,7 @@ mod tests {
         );
         let qwen_err = manager
             .qwen_asr_server(
-                "qwen3-asr-1.7b-lokalbot-v3",
+                "qwen3-asr-1.7b-lokalbot-v5",
                 &dir.path().join("missing-decoder.gguf"),
                 &dir.path().join("missing-projector.gguf"),
             )
@@ -5471,10 +5719,14 @@ mod tests {
                 desired: None,
             }),
             failed_unified: Mutex::new(None),
+            disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(test)]
+            draft_override: Mutex::new(None),
             changed: Condvar::new(),
         };
         assert!(test_server.expects_unified_for_backend(backend, None));
-        let Err(error) = test_server.launch("lfm2.5", model, None, backend, &record, &binary)
+        let Err(error) =
+            test_server.launch("lfm2.5", model, None, backend, &record, &binary, false)
         else {
             panic!("the fallback fixture must fail to execute")
         };
@@ -5493,17 +5745,18 @@ mod tests {
             tail: Default::default(),
             backend,
             unified: true,
+            tool_calling: false,
         };
         server.note_unexpected_stop(&running);
         running.unified = false;
-        assert!(server.runtime_matches(&running));
+        assert!(server.runtime_matches(&running, false));
         assert!(server.using_fallback(backend, model));
         assert!(!server.using_fallback(LlamaBackend::Vulkan, model));
         assert!(!server.using_fallback(backend, Path::new("other.gguf")));
         assert!(!test_server.using_fallback(backend, model));
         server.note_unexpected_stop(&running);
         assert!(!server.using_fallback(backend, model));
-        assert!(!server.runtime_matches(&running));
+        assert!(!server.runtime_matches(&running, false));
 
         running.unified = true;
         server.note_unexpected_stop(&running);
@@ -5547,6 +5800,7 @@ mod tests {
                 tail: Default::default(),
                 backend: LlamaBackend::Cpu,
                 unified,
+                tool_calling: false,
             }));
         };
 
@@ -5612,17 +5866,17 @@ mod tests {
         let other_path = catalog::model_path(manager.paths(), other);
 
         let task = server
-            .lease_path(loaded.id, &loaded_path, None, true)
+            .lease_path(loaded.id, &loaded_path, None, true, false)
             .unwrap();
         manager.set_unified_inference_enabled(true);
         assert!(server.expects_unified_for_backend(LlamaBackend::Cpu, None));
 
         let shared = server
-            .lease_path(loaded.id, &loaded_path, None, false)
+            .lease_path(loaded.id, &loaded_path, None, false, false)
             .expect("same-model request should reuse Agent-held server");
         drop(shared);
 
-        let Err(refused) = server.lease_path(other.id, &other_path, None, false) else {
+        let Err(refused) = server.lease_path(other.id, &other_path, None, false, false) else {
             panic!("different model must still be refused while Agent holds Main");
         };
         assert!(refused.to_string().contains(loaded.display_name));
@@ -5630,5 +5884,248 @@ mod tests {
         drop(task);
         server.reap_if_idle();
         assert!(matches!(server.state.lock().phase, Phase::Stopped));
+    }
+
+    #[test]
+    fn moe_cache_guards_small_gpus_and_uses_aligned_full_offload_threshold() {
+        let moe_cache_mib = |model, total| match MoePlacement::for_discrete_gpu(model, Some(total))
+        {
+            Some(MoePlacement::CpuMoe { cache_mib }) => cache_mib,
+            _ => None,
+        };
+        assert_eq!(moe_cache_mib("qwen4-35b-a3b", 4_096), None);
+        assert_eq!(moe_cache_mib("qwen4-35b-a3b", 6_144), None);
+        assert_eq!(moe_cache_mib("qwen4-35b-a3b", 6_399), None);
+        assert_eq!(moe_cache_mib("qwen4-35b-a3b", 6_400), None);
+        assert_eq!(moe_cache_mib("qwen4-35b-a3b", 23_279), Some(17_408));
+        assert_eq!(moe_cache_mib("qwen4-35b-a3b", 23_280), None);
+        assert_eq!(moe_cache_mib("qwen3.6-35b-a3b", 4_096), None);
+        assert_eq!(moe_cache_mib("qwen3.6-35b-a3b", 5_887), None);
+        assert_eq!(moe_cache_mib("qwen3.6-35b-a3b", 5_888), Some(1_024));
+    }
+
+    #[test]
+    fn tool_calling_lease_bypasses_unified_inferd_without_triggering_cooldown() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        let cpu_folder = fixture_record(&manager.shared.installer, LlamaBackend::Cpu, None);
+        let lib_name = if cfg!(target_os = "macos") {
+            "libllama.dylib"
+        } else if cfg!(windows) {
+            "llama.dll"
+        } else {
+            "libllama.so"
+        };
+        std::fs::write(cpu_folder.join(lib_name), b"").unwrap();
+        let inferd_dir = manager.paths().runtimes_dir().join("lokalbot-inferd");
+        std::fs::create_dir_all(&inferd_dir).unwrap();
+        let inferd_name = if cfg!(windows) {
+            "lokalbot-inferd.exe"
+        } else {
+            "lokalbot-inferd"
+        };
+        std::fs::write(inferd_dir.join(inferd_name), b"invalid").unwrap();
+
+        let model = catalog::entry("qwen3.5-4b").unwrap();
+        let model_path = catalog::model_path(manager.paths(), model);
+        let (record, binary) = manager.shared.installer.record(LlamaBackend::Cpu).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let server = Arc::new(ServerInner {
+            role: Role::Main,
+            port,
+            token: new_token(),
+            installer: manager.shared.installer.clone(),
+            state: Mutex::new(ServerState {
+                phase: Phase::Running(Box::new(Running {
+                    pid: std::process::id(),
+                    child: None,
+                    borrowed: true,
+                    model_path: model_path.clone(),
+                    projector_path: None,
+                    model_id: model.id.to_string(),
+                    binary: PathBuf::new(),
+                    token: "t".into(),
+                    tail: Default::default(),
+                    backend: LlamaBackend::Cpu,
+                    unified: true,
+                    tool_calling: false,
+                })),
+                leases: 0,
+                held_open: 0,
+                idle_since: None,
+                desired: None,
+            }),
+            failed_unified: Mutex::new(None),
+            disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(test)]
+            draft_override: Mutex::new(None),
+            changed: Condvar::new(),
+        });
+        assert!(server.expects_unified_for_backend(LlamaBackend::Cpu, None));
+
+        {
+            let state = server.state.lock();
+            let Phase::Running(running) = &state.phase else {
+                unreachable!()
+            };
+            assert!(server.runtime_matches(running, false));
+            assert!(!server.runtime_matches(running, true));
+        }
+
+        let Err(error) = server.launch(
+            model.id,
+            &model_path,
+            None,
+            LlamaBackend::Cpu,
+            &record,
+            &binary,
+            true,
+        ) else {
+            panic!("fixture llama-server must fail to start")
+        };
+        assert!(error.to_string().contains(SERVER_BINARY), "{error:#}");
+        assert!(
+            !server.using_fallback(LlamaBackend::Cpu, &model_path),
+            "tool-calling llama-server launch must not set the 1-hour unified cooldown"
+        );
+        assert!(server.prefer_unified_on_launch(LlamaBackend::Cpu, &model_path, Instant::now()));
+
+        {
+            let mut state = server.state.lock();
+            if let Phase::Running(running) = &mut state.phase {
+                running.unified = false;
+                running.tool_calling = true;
+            }
+        }
+        let lease = server
+            .lease_path(model.id, &model_path, None, false, true)
+            .expect("tool-calling lease should reuse running llama-server even when unified is on");
+        assert!(!lease.unified);
+        assert!(!lease.held_open);
+        assert_eq!(server.state.lock().held_open, 0);
+        drop(lease);
+
+        server.reap_if_idle();
+        assert!(
+            matches!(server.state.lock().phase, Phase::Running(_)),
+            "warm tool-calling llama-server stays alive across Agent turns until idle timeout"
+        );
+    }
+
+    #[test]
+    fn disabled_optional_draft_is_omitted_from_subsequent_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        let server = manager.server(Role::Main);
+        let model_path = dir.path().join("model.gguf");
+        let draft_path = dir.path().join("mtp-optional.gguf");
+
+        *server.inner.draft_override.lock() = Some((draft_path.clone(), true));
+        assert_eq!(
+            server.inner.resolve_draft(&model_path, "qwen3.5-4b"),
+            Some((draft_path.clone(), true))
+        );
+        server
+            .inner
+            .disabled_optional_drafts
+            .lock()
+            .insert(draft_path.clone());
+        assert_eq!(server.inner.resolve_draft(&model_path, "qwen3.5-4b"), None);
+
+        *server.inner.draft_override.lock() = Some((draft_path.clone(), false));
+        assert_eq!(
+            server.inner.resolve_draft(&model_path, "qwen3.5-4b"),
+            Some((draft_path, false))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn optional_draft_startup_failure_retries_without_draft_and_remembers() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        manager.set_unified_inference_enabled(false);
+        let log = dir.path().join("starts.log");
+        let binary = dir.path().join(SERVER_BINARY);
+        let script = format!(
+            "#!/usr/bin/env python3\nimport http.server, os, signal, sys\nsignal.signal(signal.SIGTERM, lambda *_: os._exit(0))\nargs = sys.argv[1:]\nif '--port' not in args:\n    sys.exit(0)\nhas_draft = '--model-draft' in args\nwith open({:?}, 'a', encoding='utf-8') as out:\n    out.write(('with-draft' if has_draft else 'without-draft') + '\\n')\nif has_draft:\n    sys.stderr.write('failed to load optional draft\\n')\n    sys.exit(1)\nport = int(args[args.index('--port') + 1])\nkey_file = args[args.index('--api-key-file') + 1]\nwith open(key_file, 'r', encoding='utf-8') as fh:\n    token = fh.read().strip()\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def log_message(self, *a):\n        pass\n    def do_GET(self):\n        if self.headers.get('Authorization') != f'Bearer {{token}}':\n            self.send_response(401)\n            self.end_headers()\n            return\n        body = b'{{\"status\":\"ok\"}}'\n        self.send_response(200)\n        self.send_header('Content-Type', 'application/json')\n        self.send_header('Content-Length', str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\nclass Server(http.server.ThreadingHTTPServer):\n    allow_reuse_address = True\nServer(('127.0.0.1', port), Handler).serve_forever()\n",
+            log.display().to_string()
+        );
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_runnable(&binary);
+
+        let record = InstallRecord {
+            build: LLAMA_BUILD.into(),
+            asset: "test".into(),
+            sha256: String::new(),
+            backend: LlamaBackend::Cpu,
+            server: SERVER_BINARY.into(),
+            version: String::new(),
+            flags: vec![
+                "--model-draft".into(),
+                "--spec-type".into(),
+                "--spec-draft-n-max".into(),
+                "-ngld".into(),
+            ],
+            probe: PROBE_VERSION,
+            cuda_libraries: None,
+            cuda_unverified: false,
+        };
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let model_path = dir.path().join("model.gguf");
+        let draft_path = dir.path().join("mtp-fake.gguf");
+        std::fs::write(&model_path, b"GGUFxxxx").unwrap();
+        std::fs::write(&draft_path, b"GGUFdrft").unwrap();
+
+        let server = ServerInner {
+            role: Role::Main,
+            port,
+            token: new_token(),
+            installer: manager.shared.installer.clone(),
+            state: Mutex::new(ServerState {
+                phase: Phase::Stopped,
+                leases: 0,
+                held_open: 0,
+                idle_since: None,
+                desired: None,
+            }),
+            failed_unified: Mutex::new(None),
+            disabled_optional_drafts: Mutex::new(std::collections::HashSet::new()),
+            draft_override: Mutex::new(Some((draft_path.clone(), true))),
+            changed: Condvar::new(),
+        };
+
+        let running = server
+            .launch(
+                "qwen3.5-4b",
+                &model_path,
+                None,
+                LlamaBackend::Cpu,
+                &record,
+                &binary,
+                false,
+            )
+            .expect("optional draft failure must fall back to base llama-server");
+        assert!(server.disabled_optional_drafts.lock().contains(&draft_path));
+        assert_eq!(server.resolve_draft(&model_path, "qwen3.5-4b"), None);
+        server.stop_running(running);
+
+        let starts: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(starts, vec!["with-draft", "without-draft"]);
     }
 }

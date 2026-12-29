@@ -29,7 +29,7 @@ Where: `LokalBot/Agent/AgentRuntime.swift` (`AgentRuntimeLayout.isInstalled`).
 
 ### Repair stops every agent first
 
-"Set Up Agent Mode" and "Repair Agent Mode" share one path, and repair stops every agent before touching the runtime because a running Bun keeps its files open on Windows.
+"Set up Agent Mode" and "Repair Agent Mode" share one path, and repair stops every agent before touching the runtime because a running Bun keeps its files open on Windows.
 
 Where: `LinuxWindows/crates/lokalbot-app/src/pages/agent/model.rs` (`AgentModel::install`).
 
@@ -147,7 +147,7 @@ Where: `LokalBot/Agent/AgentContextResolver.swift`, `LinuxWindows/crates/lokalbo
 
 ### Agent read access is granted per kind of data
 
-The Personal context grant is separate from meeting and screen access, and agents also need each item marked Share with Agents. A feature page's own box grants that kind alone: ticking Files on the Files page never lets agents read meetings too.
+The Personal context grant is separate from meeting and screen access, and agents also need each item marked Share with agents. A feature page's own box grants that kind alone: ticking Files on the Files page never lets agents read meetings too.
 
 Where: `LinuxWindows/crates/lokalbot-app/src/pages/settings/personal_context.rs` (`SettingsPage.personal_access_row`), `LokalBotTests/Services/AgentAccess/AgentReadAccessTests.swift` (`AgentReadAccess.setGranted`).
 
@@ -338,6 +338,12 @@ Where: `LinuxWindows/crates/lokalbot-app/src/pages/agent/words.rs` (`command_lab
 The results panel beside the conversation shows the files the task changed, its steps, the sources it was given and a preview of the chosen one, and opening a preview never runs a tool.
 
 Where: `LokalBot/Views/Agent/AgentResultsPanel.swift`, `LinuxWindows/crates/lokalbot-app/src/pages/agent/results.rs`.
+
+### The Mac counts a turn's changed files once
+
+Counting the files a turn changed parses every write's arguments and resolves every path on disk, and the task list asks for each task's status on every keystroke and streamed word. The count is therefore kept until the conversation's items or the working folder change. A path that starts or stops being a symlink after the turn ended doesn't change the count until then. Hiding untouched tasks from the list never counts files, because a task with any item isn't untouched. The Windows and Linux app builds its list once per render, so it keeps no count.
+
+Where: `LokalBot/Agent/AgentSessionController.swift` (`changedFileCount`, `isUntouched`), `LokalBotTests/Agent/AgentSessionControllerTests.swift` (`testChangedFilesAreCountedOncePerFinishedTurn`).
 
 ## Handing work to installed coding agents
 

@@ -24,13 +24,15 @@ A release-identity build run from Xcode build products (any path under `DerivedD
 
 App Sandbox is intentionally disabled because Core Audio process taps do not work in the sandbox. Distribution uses Developer ID signing and notarization. When the user requests reinstallation of the installed app, use `Scripts/build/reinstall-preserve-permissions.sh` to validate signing identity and update it in place.
 
-Sharing with phones and tablets links the Rust crate `lokalbot-sync` (`LinuxWindows/crates/lokalbot-sync`) as the local Swift package `Vendor/lokalbot-sync` (product `LokalBotSync`). Xcode resolves packages before any build phase runs, so build it before `xcodegen generate` and the first `xcodebuild`:
+The macOS app links three Rust crates as local Swift packages under `Vendor/`: `lokalbot-sync` (`Vendor/lokalbot-sync`, product `LokalBotSync`), `lokalbot-infer-ffi` (`Vendor/lokalbot-infer`, product `LokalBotInferFFI`), and `lokalbot-tinyasr-ffi` (`Vendor/lokalbot-tinyasr`, product `LokalBotTinyASRFFI`). Xcode resolves packages before any build phase runs, so build them before `xcodegen generate` and the first `xcodebuild`:
 
 ```bash
 Scripts/build/build-sync-xcframework.sh
+Scripts/build/build-infer-xcframework.sh
+Scripts/build/build-tinyasr-xcframework.sh
 ```
 
-It needs `rustup` and `cargo` (https://rustup.rs); it installs the toolchain `LinuxWindows/rust-toolchain.toml` pins and the Apple targets it builds (arm64 macOS, iOS, and iOS Simulator), and does nothing while the crate, `Cargo.lock`, and the script are unchanged. The app target also runs it as a pre-build phase, so a crate change is picked up by the next build. Every workflow that builds the Mac app runs it first through `.github/actions/lokalbot-sync`.
+They need `rustup` and `cargo` (https://rustup.rs); each script installs the toolchain `LinuxWindows/rust-toolchain.toml` pins and its Apple targets, and does nothing while its crate inputs, `Cargo.lock`, and script are unchanged. The app target also runs them as pre-build phases, so crate changes are picked up by the next build. Every workflow that builds the Mac app runs them first through `.github/actions/lokalbot-sync`, `.github/actions/lokalbot-infer`, and `.github/actions/lokalbot-tinyasr`.
 
 The first build uses `Scripts/build/fetch-llama.sh` and `Scripts/build/fetch-sherpa.sh` to vendor native runtimes. Read their pins and the Swift package versions from the checked-in configuration rather than copying version numbers from prose. Preserve pins unless the requested work needs an update.
 

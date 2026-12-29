@@ -10,15 +10,15 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .today: "Today"
-        case .actions: "Actions"
-        case .meetings: "Meetings"
-        case .timeline: "Timeline"
-        case .people: "People"
-        case .projects: "Projects"
-        case .ask: "Ask"
-        case .settings: "Settings"
-        case .more: "More"
+        case .today: String(localized: "Today")
+        case .actions: String(localized: "Actions")
+        case .meetings: String(localized: "Meetings")
+        case .timeline: String(localized: "Timeline")
+        case .people: String(localized: "People")
+        case .projects: String(localized: "Projects")
+        case .ask: String(localized: "Ask")
+        case .settings: String(localized: "Settings")
+        case .more: String(localized: "More")
         }
     }
 

@@ -138,6 +138,8 @@ data class Meeting(
     val openQuestions: List<Outcome> = emptyList(),
     val hasTranscript: Boolean = false,
     val mergedInto: String? = null,
+    val titlePending: Boolean = false,
+    val titleSyncFailed: Boolean = false,
 )
 
 @Serializable

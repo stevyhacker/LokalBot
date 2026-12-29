@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
+import LokalBotSync
 
 struct MeetingLibraryDetailView: View {
     @EnvironmentObject var app: AppState
@@ -112,6 +113,9 @@ struct MeetingLibraryDetailView: View {
                 ProgressView("Loading meeting…")
                     .accessibilityIdentifier("meeting.selection.loading")
             }
+        } else if app.settlingMeetings.contains(where: { app.selectedMeetingIDs.contains($0.id) }) {
+            ProgressView("Loading meeting…")
+                .accessibilityIdentifier("meeting.selection.loading")
         } else if !app.libraryReady {
             ProgressView("Loading your meeting library...")
         } else {
@@ -165,7 +169,18 @@ private struct MeetingWorkspaceDetail: View {
     @State private var speakerNameHints: [String] = []
     @State private var calendarSpeakerCandidates: [CalendarParticipantIdentity] = []
     @State private var exportError: String?
+    @State private var shareRequest: ShareRequest?
+    @State private var copyFeedback = false
+    @State private var copyTask: Task<Void, Never>?
+
+    private struct ShareRequest: Identifiable {
+        let id = UUID()
+        let input: MeetingShare
+        let format: ShareFormat
+    }
+
     @State private var editingBoundaries = false
+    @State private var renamingMeeting = false
     @State private var audioSelection: Meeting.ContentRange?
     @State private var isExtractingSelection = false
     @State private var undoMergeConfirmation = false
@@ -231,7 +246,7 @@ private struct MeetingWorkspaceDetail: View {
                 VStack(alignment: .leading, spacing: 14) {
                     MeetingDetailHeader(
                         meeting: meeting,
-                        speakers: derived.speakers,
+                        speakers: derived.speakers.header,
                         searchQuery: visibleSearchQuery,
                         activeMatch: activeSearchMatch,
                         canNameSpeakers: !savingSpeakerIdentity,
@@ -377,6 +392,7 @@ private struct MeetingWorkspaceDetail: View {
                 identityState: speakerIdentityState,
                 notice: speakerIdentityNotice,
                 busy: savingSpeakerIdentity,
+                canPlay: draft.sample.map(canPlaySpeakerSample) == true,
                 onPlay: { player.playExcerpt(from: $0.start, to: min($0.end, $0.start + 12)) },
                 onPlayEvidence: { player.playExcerpt(from: $0, to: $0 + 12) },
                 onAction: { action, name, profileID in
@@ -407,6 +423,7 @@ private struct MeetingWorkspaceDetail: View {
                 onCancel: { speakerRenameDraft = nil })
         }
         .onDisappear {
+            copyTask?.cancel()
             reviewLoadTask?.cancel()
             correctionReloadTask?.cancel()
             app.meetingPlaybackPositions[meeting.id] = player.currentTime
@@ -430,7 +447,7 @@ private struct MeetingWorkspaceDetail: View {
                 Button {
                     app.openAsk(query: "Help me understand this meeting", meetingIDs: [meeting.id])
                 } label: {
-                    Label("Ask about this meeting", systemImage: "magnifyingglass")
+                    Label("Ask about this meeting", systemImage: "sparkle.magnifyingglass")
                         .labelStyle(AskMeetingLabelStyle(compact: compactToolbar))
                 }
                 .help("Ask about this meeting")
@@ -450,6 +467,23 @@ private struct MeetingWorkspaceDetail: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Meeting workspace")
         .accessibilityIdentifier("meeting.detail.workspace")
+        .sheet(item: $shareRequest) { request in
+            MeetingShareSheet(source: request.input, format: request.format, includeAttribution: app.settings.includeRecapAttribution)
+        }
+        .overlay(alignment: .bottom) {
+            if copyFeedback {
+                Label("Copied", systemImage: "checkmark")
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 16)
+                    .allowsHitTesting(false)
+                    .task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if !Task.isCancelled { copyFeedback = false }
+                    }
+            }
+        }
+        .sheet(isPresented: $renamingMeeting) { MeetingRenameSheet(meeting: meeting) }
         .sheet(isPresented: $editingBoundaries) {
             MeetingBoundaryEditor(meeting: meeting) { try app.setMeetingBoundaries($0, for: meeting) }
         }
@@ -510,20 +544,26 @@ private struct MeetingWorkspaceDetail: View {
     }
 
     private var shareMenuItems: [WorkspaceMenu.Item] {
-        let hasRecap = summary?.isEmpty == false || projection != nil
+        let hasSummary = summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let hasTranscript = transcript?.segments.isEmpty == false
+        let hasRecap = hasSummary || shownProjection.map {
+            !$0.outcomes.decisionRecords.isEmpty || !$0.outcomes.openQuestions.isEmpty || $0.actionReferences.contains { $0.status != .done }
+        } == true
+        let hasDefaultDocument = hasRecap || shownProjection?.outcomes.actionItems.isEmpty == false
+        let hasDocument = hasDefaultDocument || hasTranscript || notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         return [
-            .init(title: "Copy recap for Slack / Email", enabled: hasRecap, action: copyRecap),
+            .init(title: "Review…", identifier: "meeting.share.review", enabled: hasDocument, action: { reviewShare(.recap) }),
+            .init(title: "Copy recap for Slack / Email", enabled: hasRecap, action: { copyShare(.recap) }),
+            .init(title: "Copy summary", enabled: hasSummary, action: { copyShare(.summary) }),
+            .init(title: "Copy transcript", enabled: hasTranscript, action: { copyShare(.transcript) }),
+            .separator,
+            .init(title: "Copy as Markdown", enabled: hasDefaultDocument, action: { copyShare(.markdown) }),
+            .init(title: "Export as Markdown…", enabled: hasDocument, action: { reviewShare(.markdown) }),
+            .init(title: "Export as HTML…", enabled: hasDocument, action: { reviewShare(.html) }),
             .init(title: MeetingRecapExporter.attributionToggleLabel,
                   identifier: "toolbar.recapAttribution",
                   selected: app.settings.includeRecapAttribution,
                   action: { app.settings.includeRecapAttribution.toggle() }),
-            .init(title: "Export as HTML…", action: exportHTML),
-            .separator,
-            .init(title: "Copy as Markdown", action: { MeetingMarkdownActions.copy(meeting) }),
-            .init(title: "Export as Markdown…", action: { exportError = MeetingMarkdownActions.export(meeting) }),
-            .separator,
-            .init(title: "Copy summary", enabled: summary?.isEmpty == false, action: copySummary),
-            .init(title: "Copy transcript", enabled: transcript?.segments.isEmpty == false, action: copyTranscript),
             .separator,
             .init(title: isExportingAudio ? "Exporting audio…" : "Export audio…",
                   enabled: !isExportingAudio && player.isLoaded, action: exportAudio),
@@ -531,13 +571,14 @@ private struct MeetingWorkspaceDetail: View {
                   enabled: !isExportingSpeech && summary?.isEmpty == false, action: exportSpokenSummary),
             .separator,
             .init(title: "Copy meeting path", identifier: "toolbar.copyMeetingPath",
-                  action: { MeetingMarkdownActions.copyText(folder.path(percentEncoded: false)) }),
+                  action: { copyText(folder.path(percentEncoded: false)) }),
         ]
     }
 
     private var meetingActionMenuItems: [WorkspaceMenu.Item] {
         let hasNotes = summary?.isEmpty == false || transcript?.segments.isEmpty == false
         var items: [WorkspaceMenu.Item] = [
+            .init(title: "Rename…", identifier: "toolbar.renameMeeting", action: { renamingMeeting = true }),
             .init(title: "Draft follow-up…", identifier: "toolbar.followUp",
                   enabled: projection != nil && partialNotes == nil, action: { app.draftFollowUp(for: meeting) }),
             .init(title: "Hand off my actions to Agent", identifier: "toolbar.handOffActions",
@@ -559,7 +600,7 @@ private struct MeetingWorkspaceDetail: View {
             .init(title: "Edit start and end…", identifier: "toolbar.meetingBoundaries", enabled: transcript != nil,
                   action: { editingBoundaries = true }),
             .init(title: "Reprocess", identifier: "toolbar.reprocess", children: [
-                .init(title: "Transcribe & Summarize", identifier: "toolbar.transcribeAndSummarize",
+                .init(title: "Transcribe & summarize", identifier: "toolbar.transcribeAndSummarize",
                       action: { app.reprocess(meeting, transcribe: true, summarize: true) }),
                 .init(title: "Transcribe only", identifier: "toolbar.transcribeOnly",
                       action: { app.reprocess(meeting, transcribe: true, summarize: false) }),
@@ -597,18 +638,15 @@ private struct MeetingWorkspaceDetail: View {
                 onExtractSelection: extractSelection,
                 onRestoreFullRecording: restoreFullRecording)
         } else {
-            HStack(spacing: 12) {
-                Image(systemName: "play.circle.fill").font(.system(size: 28))
+            HStack(spacing: 8) {
+                Image(systemName: documentLoading ? "waveform" : "speaker.slash")
+                    .accessibilityHidden(true)
                 Text(documentLoading ? "Loading recording…" : "No recording available")
-                    .font(AppFont.scaled(.callout))
                 Spacer(minLength: 0)
             }
+            .font(AppFont.scaled(.callout))
             .foregroundStyle(.secondary)
-            .frame(height: 30)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .todayCardSurface()
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .accessibilityIdentifier("meeting.audioPlaceholder")
         }
     }
@@ -782,9 +820,11 @@ private struct MeetingWorkspaceDetail: View {
     @ViewBuilder private var summaryTabContent: some View {
         if hasSummaryContent {
             if let summary = presentedSummary, let recap = SummaryPresentation.recap(summary) {
-                SectionPanelLead {
+                SectionPanel(title: Text("Recap"), systemImage: "doc.text", identifier: "meeting.recap") {
                     MeetingRecapView(text: recap)
                         .frame(maxWidth: proseWidth, alignment: .leading)
+                        .padding(.horizontal, SectionPanelMetric.inset)
+                        .padding(.vertical, 14)
                 }
             }
             decisionsSection
@@ -948,7 +988,7 @@ private struct MeetingWorkspaceDetail: View {
                     showsOwner: showsOwner,
                     ownerOptions: MeetingDetailPresentation.ownerOptions(
                         owner: reference.owner, isForUser: reference.isForUser,
-                        speakers: derived.speakers, storedNames: derived.storedNames, invited: invited),
+                        speakers: derived.speakers.owners, storedNames: derived.storedNames, invited: invited),
                     canNameSpeakers: !derived.unnamed.isEmpty,
                     searchQuery: visibleSearchQuery,
                     activeMatch: activeSearchMatch,
@@ -1200,11 +1240,10 @@ private struct MeetingWorkspaceDetail: View {
                             } ?? MeetingActionOwnerMenu.missingOwnerText,
                             at: .action(id: id, field: .owner))
                     }
-                    if let due = reference.due {
-                        append(
-                            ActionDuePresentation.label(due, spokenAt: reference.dueReferenceDate),
-                            at: .action(id: id, field: .due))
-                    }
+                    append(
+                        ActionListWording.dueLabel(for: reference, locale: app.settings.appLanguage.locale,
+                                                   localize: app.settings.appLanguage.catalog)?.text,
+                        at: .action(id: id, field: .due))
                     if let citation = reference.action.citations.first {
                         append(
                             Transcript.shortStamp(citation.start),
@@ -1408,31 +1447,40 @@ private struct MeetingWorkspaceDetail: View {
         }
     }
 
-    private func copyRecap() {
-        let text = MeetingRecapExporter.slackOrEmailRecap(
-            meeting: meeting,
-            summary: summary,
-            projection: projection,
-            includeAttribution: app.settings.includeRecapAttribution)
-        MeetingMarkdownActions.copyText(text)
+    private func shareInput(includeNotes: Bool = false, includeTranscript: Bool = false) -> MeetingShare {
+        MeetingRecapExporter.input(
+            meeting: meeting, summary: summary, projection: shownProjection,
+            notes: includeNotes ? notes : nil, transcript: includeTranscript ? transcript : nil,
+            presentation: speakerPresentation)
     }
 
-    private func exportHTML() {
-        exportError = MeetingMarkdownActions.exportHTML(
-            meeting,
-            summary: summary,
-            projection: projection,
-            transcript: transcript)
+    private func reviewShare(_ format: ShareFormat) {
+        copyTask?.cancel()
+        shareRequest = ShareRequest(input: shareInput(includeNotes: true, includeTranscript: true), format: format)
     }
 
-    private func copySummary() {
-        guard let summary, !summary.isEmpty else { return }
-        MeetingMarkdownActions.copyText(summary)
+    private func copyShare(_ format: ShareFormat) {
+        let selection = MeetingShareSelection(format: format, includeAttribution: app.settings.includeRecapAttribution)
+        copyTask?.cancel()
+        let input = shareInput(includeTranscript: format == .transcript)
+        copyTask = Task {
+            let content = await Task.detached(priority: .userInitiated) { selection.render(input) }.value
+            guard !Task.isCancelled else { return }
+            copyTask = nil
+            if content.text.isEmpty {
+                reviewShare(.markdown)
+            } else {
+                copyText(content.text)
+            }
+        }
     }
 
-    private func copyTranscript() {
-        guard let transcript, !transcript.segments.isEmpty else { return }
-        MeetingMarkdownActions.copyText(transcript.markdown)
+    private func copyText(_ text: String) {
+        copyTask?.cancel()
+        copyTask = nil
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        copyFeedback = NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func beginRenameSpeaker(_ speaker: String) {
@@ -1462,6 +1510,10 @@ private struct MeetingWorkspaceDetail: View {
         return MeetingSpeakerIdentityService.recognizedSpeakers(in: speakerIdentityState, transcript: transcript)
     }
 
+    private func canPlaySpeakerSample(_ sample: Transcript.Segment) -> Bool {
+        player.excerptRange(from: sample.start, to: min(sample.end, sample.start + 12)) != nil
+    }
+
     private var namingSheet: some View {
         let actions = shownProjection?.actionReferences.map(\.effectiveAction) ?? []
         let recognized = Dictionary(recognizedSpeakers.map { ($0.label, $0.match.name) },
@@ -1469,9 +1521,9 @@ private struct MeetingWorkspaceDetail: View {
         let recognizedBefore = Set((speakerIdentityState?.assignments ?? [])
             .filter { $0.origin == .profileAutomatic && $0.name != nil }.map(\.label))
         let lists = MeetingSpeakerNaming.lists(
-            speakers: derived.speakers,
+            speakers: derived.speakers.header,
             reviewItems: MeetingSpeakerReviewItem.prioritized(reviewSpeakers, actions: actions),
-            speechSeconds: derived.speechSeconds,
+            speechSeconds: derived.speakers.speechSeconds,
             recognized: recognized,
             recognizedSpeakers: recognizedBefore)
         return MeetingSpeakerNamingSheet(
@@ -1479,7 +1531,7 @@ private struct MeetingWorkspaceDetail: View {
             known: lists.known,
             suggestions: MeetingSpeakerSuggestion.choices(calendar: calendarSpeakerCandidates, hints: speakerNameHints),
             assignedCalendarIdentityIDs: assignedCalendarIdentityIDs,
-            canPlay: player.isLoaded,
+            canPlay: canPlaySpeakerSample,
             busy: savingSpeakerIdentity,
             notice: speakerIdentityNotice,
             onPlay: { player.playExcerpt(from: $0.start, to: min($0.end, $0.start + 12)) },
@@ -1892,9 +1944,8 @@ private final class MeetingPaneWidths {
 }
 
 private struct MeetingTranscriptDerived {
-    var speakers: [MeetingDetailPresentation.Speaker] = []
+    var speakers = MeetingDetailPresentation.SpeakerLists()
     var unnamed: Set<String> = []
-    var speechSeconds: [String: TimeInterval] = [:]
     var storedNames: [String: String] = [:]
     var playhead = MeetingDetailPresentation.PlayheadIndex()
     var turnStarts: Set<Int> = []
@@ -1903,9 +1954,8 @@ private struct MeetingTranscriptDerived {
 
     init(transcript: Transcript?, display: Transcript.DisplayIndex, presentation: MeetingSpeakerPresentation) {
         speakers = MeetingDetailPresentation.speakers(in: transcript, presentation: presentation)
-        unnamed = Set(speakers.filter(\.needsName).map(\.id))
-        speechSeconds = MeetingDetailPresentation.speechSeconds(in: transcript)
-        storedNames = MeetingDetailPresentation.storedSpeakerNames(in: transcript, speakers: speakers)
+        unnamed = Set(speakers.header.filter(\.needsName).map(\.id))
+        storedNames = MeetingDetailPresentation.storedSpeakerNames(in: transcript, speakers: speakers.owners)
         playhead = .init(display: display)
         turnStarts = Set(display.segments.filter(\.beginsSpeakerTurn).map(\.id))
     }
@@ -2032,6 +2082,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
     let identityState: MeetingSpeakerIdentityState?
     let notice: String?
     let busy: Bool
+    let canPlay: Bool
     let onPlay: (Transcript.Segment) -> Void
     let onPlayEvidence: (Double) -> Void
     let onAction: (SpeakerAliasDecision.Action, String?, UUID?) -> Void
@@ -2055,6 +2106,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
         identityState: MeetingSpeakerIdentityState?,
         notice: String?,
         busy: Bool,
+        canPlay: Bool,
         onPlay: @escaping (Transcript.Segment) -> Void,
         onPlayEvidence: @escaping (Double) -> Void,
         onAction: @escaping (SpeakerAliasDecision.Action, String?, UUID?) -> Void,
@@ -2070,6 +2122,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
         self.identityState = identityState
         self.notice = notice
         self.busy = busy
+        self.canPlay = canPlay
         self.onPlay = onPlay
         self.onPlayEvidence = onPlayEvidence
         self.onAction = onAction
@@ -2084,7 +2137,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Name Speaker").font(.scaled(.title3).bold())
+            Text("Name speaker").font(.scaled(.title3).bold())
             if let sample = draft.sample {
                 HStack(alignment: .top, spacing: 12) {
                     Button { onPlay(sample) } label: {
@@ -2092,14 +2145,15 @@ private struct WorkspaceSpeakerRenameSheet: View {
                     }
                     .primaryActionButton()
                     .buttonBorderShape(.circle)
-                    .help("Play Voice")
-                    .accessibilityLabel("Play Voice")
+                    .disabled(!canPlay)
+                    .help("Play voice")
+                    .accessibilityLabel("Play voice")
                     .accessibilityIdentifier("speaker.rename.playVoice")
                     VStack(alignment: .leading, spacing: 6) {
                         Text("“\(sample.text)”").font(.scaled(.body))
                             .fixedSize(horizontal: false, vertical: true)
                             .lineLimit(5)
-                        Text(Transcript.stamp(sample.start))
+                        Text(Transcript.shortStamp(sample.start))
                             .font(LBTokens.Typography.timestamp).foregroundStyle(.secondary)
                     }
                 }
@@ -2122,7 +2176,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if !suggestions.isEmpty {
-                        Text("Suggested Names")
+                        Text("Suggested names")
                             .font(.scaled(.headline))
                         Text("Listen, choose a name, then save. These sources suggest names; attendance does not identify a voice.")
                             .workspaceTextRole(.supporting)
@@ -2161,7 +2215,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
-                Button("Leave Unidentified", action: onReset)
+                Button("Leave unidentified", action: onReset)
                     .help("Clear the saved name and return to \(SpeakerDisplayName.label(draft.defaultName))")
                     .accessibilityIdentifier("speaker.rename.leaveUnidentified")
                 Spacer()
@@ -2290,96 +2344,6 @@ private struct WorkspaceSpeakerRenameSheet: View {
                 .padding(.vertical, 2)
                 .background(.quaternary, in: Capsule())
         }
-    }
-}
-
-@MainActor
-private enum MeetingMarkdownActions {
-    static func copy(_ meeting: Meeting) {
-        copyText(SessionFormatter.getMarkdown(meeting, options: .all))
-    }
-
-    static func copyText(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    static func export(_ meeting: Meeting) -> String? {
-        let panel = NSSavePanel()
-        panel.title = "Export Meeting as Markdown"
-        panel.nameFieldStringValue = "\(StorageManager.slugify(meeting.displayTitle)).md"
-        panel.canCreateDirectories = true
-        if let markdown = UTType(filenameExtension: "md") {
-            panel.allowedContentTypes = [markdown]
-        }
-        guard panel.runModal() == .OK, let destination = panel.url else { return nil }
-        do {
-            try SessionFormatter.getMarkdown(meeting, options: .all)
-                .write(to: destination, atomically: true, encoding: .utf8)
-            return nil
-        } catch {
-            return "Meeting export failed: \(error.localizedDescription)"
-        }
-    }
-
-    static func exportHTML(
-        _ meeting: Meeting,
-        summary: String?,
-        projection: MeetingOutcomeProjection?,
-        transcript: Transcript?
-    ) -> String? {
-        let panel = NSSavePanel()
-        panel.title = "Export Meeting Recap as HTML"
-        panel.nameFieldStringValue = "\(StorageManager.slugify(meeting.displayTitle)).html"
-        panel.canCreateDirectories = true
-        panel.allowedContentTypes = [.html]
-        guard panel.runModal() == .OK, let destination = panel.url else { return nil }
-        do {
-            let html = MeetingRecapExporter.staticHTML(
-                meeting: meeting,
-                summary: summary,
-                projection: projection,
-                transcript: transcript)
-            try html.write(to: destination, atomically: true, encoding: .utf8)
-            return nil
-        } catch {
-            return "Meeting export failed: \(error.localizedDescription)"
-        }
-    }
-}
-
-struct EvidencePill: View {
-    let citation: OutcomeSourceCitation
-    var searchQuery = ""
-    var activeMatchIndex: Int?
-    var searchLocation: MeetingPageSearchMatch.Location?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label {
-                if let searchLocation {
-                    SearchHighlightedText(
-                        Transcript.stamp(citation.start),
-                        query: searchQuery,
-                        activeMatchIndex: activeMatchIndex)
-                    .id(searchLocation)
-                } else {
-                    Text(Transcript.stamp(citation.start))
-                }
-            } icon: {
-                Image(systemName: "quote.bubble")
-                    .foregroundStyle(.tint)
-            }
-                .font(AppFont.scaled(.callout).monospacedDigit())
-                .foregroundStyle(Brand.teal)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(citation.excerpt)
-        .accessibilityLabel("Jump to evidence at \(Transcript.stamp(citation.start))")
     }
 }
 

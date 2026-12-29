@@ -315,9 +315,13 @@ private struct ShadowCardRootView: View {
             Button { coordinator.cancel() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            .accessibilityLabel("Close")
+            .help("Close")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -335,9 +339,13 @@ private struct ShadowCardRootView: View {
             Button { coordinator.cancel() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            .accessibilityLabel("Close")
+            .help("Close")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -354,9 +362,13 @@ private struct ShadowCardRootView: View {
                 Button { coordinator.dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .accessibilityLabel("Close")
+                .help("Close")
             }
             Text(verbatim: message)
                 .font(.system(size: 12))
@@ -424,9 +436,12 @@ private struct ShadowCardRootView: View {
                 Button { coordinator.dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .accessibilityLabel("Close")
                 .help("Close")
             }
 

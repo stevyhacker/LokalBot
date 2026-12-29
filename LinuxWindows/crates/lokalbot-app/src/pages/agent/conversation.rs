@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
@@ -490,7 +492,7 @@ impl AgentPage {
                     h_flex().absolute().bottom(px(12.)).right(px(16.)).child(
                         Button::new("agent-jump-latest")
                             .outline()
-                            .small()
+                            .control_height()
                             .icon(Icon::new(Ico::ArrowDown))
                             .label(lokalbot_i18n::tr("Jump to latest"))
                             .bg(lb.elevated)
@@ -551,7 +553,7 @@ impl AgentPage {
                                     this.child(
                                         Button::new("agent-open-models")
                                             .outline()
-                                            .small()
+                                            .control_height()
                                             .label(lokalbot_i18n::tr("Open Models"))
                                             .on_click(move |_, _, cx| {
                                                 data.update(cx, |data, cx| {
@@ -564,7 +566,7 @@ impl AgentPage {
                             .child(
                                 Button::new("agent-restart")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Reconnect"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.with_tasks(cx, |tasks| {
@@ -576,7 +578,7 @@ impl AgentPage {
                                 this.child(
                                     Button::new("agent-review-retry")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(lokalbot_i18n::tr("Review & retry"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.with_session(cx, |s| s.review_retry());
@@ -870,7 +872,6 @@ impl AgentPage {
                             .min_w(px(160.))
                             .gap(px(10.))
                             .items_center()
-                            .cursor_pointer()
                             .child(ui::icon(Ico::FileText, px(22.), lb.accent_text))
                             .child(
                                 v_flex()
@@ -894,9 +895,10 @@ impl AgentPage {
                                     ),
                             )
                             .when_some(preview, |this, preview| {
-                                this.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.show_preview(preview.clone(), cx)
-                                }))
+                                this.pressable()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.show_preview(preview.clone(), cx)
+                                    }))
                             }),
                     )
                     .child(
@@ -905,7 +907,7 @@ impl AgentPage {
                             .child(
                                 Button::new(("agent-changed-open", index as u64))
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Open"))
                                     .disabled(!exists)
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -922,7 +924,7 @@ impl AgentPage {
                             .child(
                                 Button::new(("agent-changed-reveal", index as u64))
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Show in folder"))
                                     .disabled(!exists)
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -980,7 +982,7 @@ impl AgentPage {
             .w_full()
             .gap(px(7.))
             .items_center()
-            .cursor_pointer()
+            .pressable()
             .text_size(ty::SECONDARY)
             .text_color(lb.text_secondary)
             .child(ui::icon(

@@ -375,7 +375,7 @@ private struct AskContent: View {
         return WorkspaceMenu(title: summary.title, label: localized("Sources"), identifier: "ask.sources",
                              items: sourceMenuItems(summary), font: .systemFont(ofSize: 13))
             .fixedSize()
-            .modifier(AskMenuChrome(highlighted: summary.isNarrowed || summary.hasFilters))
+            .pullDownChrome(highlighted: summary.isNarrowed || summary.hasFilters)
             .help("Choose sources and result filters")
     }
 
@@ -445,7 +445,7 @@ private struct AskContent: View {
         WorkspaceMenu(title: timeScopeLabel, label: localized("Date"), identifier: "ask.timeScope",
                       items: timeMenuItems, font: .systemFont(ofSize: 13))
             .fixedSize()
-            .modifier(AskMenuChrome(highlighted: app.askDateScope != nil))
+            .pullDownChrome(highlighted: app.askDateScope != nil)
             .popover(isPresented: $choosingDate, arrowEdge: .bottom) { datePopover }
             .help("One date scope for meeting, activity, and screen search and answers")
     }
@@ -853,32 +853,13 @@ private struct AskContent: View {
     }
 }
 
-private struct AskMenuChrome: ViewModifier {
-    @Environment(\.colorSchemeContrast) private var contrast
-    let highlighted: Bool
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        content
-            .padding(.leading, 3)
-            .background(highlighted ? AnyShapeStyle(LBTokens.Palette.accentFill.opacity(0.10))
-                                    : AnyShapeStyle(Color(nsColor: .controlBackgroundColor)), in: shape)
-            .overlay {
-                shape.strokeBorder(highlighted ? LBTokens.Palette.accentFill.opacity(contrast == .increased ? 1 : 0.35)
-                                               : Color.primary.opacity(contrast == .increased ? 0.5 : 0.14))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-    }
-}
-
 private struct AskTrayChrome: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content
-            .background(Color(nsColor: .controlBackgroundColor), in: shape)
+            .background(LBTokens.Palette.panel, in: shape)
             .overlay {
                 shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.14))
                     .allowsHitTesting(false)

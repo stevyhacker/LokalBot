@@ -30,7 +30,7 @@ enum DemoLaunch {
                                      message: "This computer isn't accepting recordings. Turn on \"Accept recordings from my devices\" in its settings.")
             let refused = RecordingItem(id: "demo-failed", title: "Hallway chat", state: .failed,
                                         startedAt: now.addingTimeInterval(-20_000), durationSeconds: 4,
-                                        message: "This recording has no audio your Mac can transcribe.")
+                                        message: "This recording has no audio your computer can transcribe.")
             let sent = RecordingItem(id: "demo-sent", title: "Budget review", state: .uploaded,
                                      startedAt: now.addingTimeInterval(-1_200), durationSeconds: 2_410)
             Task { await store.setRecordings([sent, waiting, held, refused]) }

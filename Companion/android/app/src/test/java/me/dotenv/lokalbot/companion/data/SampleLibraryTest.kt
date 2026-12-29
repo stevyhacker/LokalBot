@@ -30,6 +30,19 @@ class SampleLibraryTest {
     private val repository = TestLibrary.repository()
 
     @Test
+    fun `renaming changes the meeting and its search and action titles`() = runBlocking {
+        val id = TestLibrary.DESIGN_REVIEW
+        val original = repository.meeting(id)!!
+        assertThat(runCatching { repository.renameMeeting(id, " \n") }.isFailure).isTrue()
+        repository.renameMeeting(id, "  Meeting  about\nZircon ")
+        assertThat(repository.meeting(id)).isEqualTo(original.copy(title = "Meeting about Zircon"))
+        assertThat(repository.search("Zircon").first().meetingId).isEqualTo(id)
+        assertThat(repository.actions(ActionFilter(status = null)).first { it.meetingId == id }.meetingTitle)
+            .isEqualTo("Meeting about Zircon")
+        assertThat(repository.revision.value).isEqualTo(1)
+    }
+
+    @Test
     fun `every record in the fixture decodes`() {
         val envelopes = RecordJson.decodeFromString(ListSerializer(RecordEnvelope.serializer()), TestLibrary.json)
         assertThat(envelopes.groupingBy { it.kind }.eachCount()).containsExactly(

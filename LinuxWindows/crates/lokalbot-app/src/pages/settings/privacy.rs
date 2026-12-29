@@ -1,5 +1,6 @@
 use crate::i18n::h_flex;
-use gpui_kit::component::Sizable as _;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{Disableable as _, v_flex};
@@ -277,7 +278,7 @@ impl SettingsPage {
                     .gap(px(16.))
                     .child(settings_row::link_button(
                         "settings-privacy-policy",
-                        lokalbot_i18n::tr("Privacy Policy"),
+                        lokalbot_i18n::tr("Privacy policy"),
                         |_, cx| cx.open_url("https://www.lokalbot.com/privacy"),
                         cx,
                     ))
@@ -350,7 +351,7 @@ impl SettingsPage {
                     Some(lokalbot_i18n::tr("Shortening retention opens this review before anything is deleted.").into()),
                     Button::new("settings-retention-review")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Review expired context…"))
                         .on_click(move |_, window, cx| {
                             review_page.update(cx, |page, cx| {
@@ -660,7 +661,7 @@ impl SettingsPage {
             Some(lokalbot_i18n::tr("Settings changed from the terminal. Undo restores the earlier value while the setting still holds the agent's.").into()),
             Button::new("settings-agent-changes-toggle")
                 .outline()
-                .small()
+                .control_height()
                 .label(if open { lokalbot_i18n::tr("Hide") } else { lokalbot_i18n::tr("Show") })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.agent_changes_open = !this.agent_changes_open;
@@ -708,7 +709,7 @@ impl SettingsPage {
                 .child(
                     Button::new(("settings-agent-change-undo", index))
                         .outline()
-                        .small()
+                        .control_height()
                         .disabled(!can_undo)
                         .label(lokalbot_i18n::tr("Undo"))
                         .on_click(move |_, _, cx| {
@@ -752,7 +753,7 @@ impl SettingsPage {
                     let open = open.clone();
                     Button::new(("settings-permission-fix", index))
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr(title))
                         .on_click(move |_, window, cx| {
                             header::perform(&action, &data, &open, window, cx)
@@ -838,7 +839,7 @@ impl SettingsPage {
                     Some(lokalbot_i18n::tr("None. Every model runs on this PC.").into()),
                     Button::new("settings-privacy-models")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Models…"))
                         .on_click(move |_, window, cx| {
                             models_open(SettingsCategory::Models, None, window, cx)
@@ -878,7 +879,7 @@ impl SettingsPage {
             let revoke = origin.clone();
             let control = Button::new(SharedString::from(format!("privacy-revoke-{origin}")))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Revoke…"))
                 .on_click(move |_, window, cx| {
                     models::confirm_revoke(data.clone(), revoke.clone(), window, cx)
@@ -899,7 +900,7 @@ impl SettingsPage {
             let revoke = origin.clone();
             let control = Button::new(SharedString::from(format!("privacy-revoke-audio-{origin}")))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Revoke…"))
                 .on_click(move |_, window, cx| {
                     models::confirm_revoke_audio(data.clone(), revoke.clone(), window, cx)
@@ -1037,7 +1038,7 @@ fn page_row(
             .id(SharedString::from(format!("{id}-open")))
             .gap(px(12.))
             .items_center()
-            .cursor_pointer()
+            .pressable()
             .child(
                 v_flex()
                     .flex_1()

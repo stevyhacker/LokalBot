@@ -31,7 +31,7 @@ struct ScreenMomentDetailView: View {
                         cornerRadius: Brand.Radius.panel)
                         .background(.black.opacity(0.82),
                                     in: RoundedRectangle(cornerRadius: Brand.Radius.panel))
-                    Button("View Full Size") { showingImage = true }
+                    Button("View full size") { showingImage = true }
                 } else {
                     Label("This moment retained text context without screen pixels.",
                           systemImage: "text.viewfinder")
@@ -58,10 +58,10 @@ struct ScreenMomentDetailView: View {
                     identifier: "timeline.screenDetail.captureDetails") {
                         metadata
                     } label: {
-                        Label("Capture Details", systemImage: "info.circle")
+                        Label("Capture details", systemImage: "info.circle")
                             .font(AppFont.scaled(.headline))
                     }
-                Button("Delete Moment…", role: .destructive) { confirmingDeletion = true }
+                Button("Delete moment…", role: .destructive) { confirmingDeletion = true }
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Delete context moment")
             }
@@ -183,14 +183,14 @@ struct ScreenMomentDetailView: View {
 
     private var capturedTextSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Text Context", systemImage: "text.quote")
+            Label("Text context", systemImage: "text.quote")
                 .font(AppFont.scaled(.headline))
             Text(fullTextExpanded ? capturedText : (SnippetCleaner.withoutTitleEcho(capturedText, title: screenshot.windowTitle) ?? capturedText))
                 .font(AppFont.scaled(.body))
                 .textSelection(.enabled)
                 .lineLimit(fullTextExpanded ? nil : 6)
             if capturedText.count > 280 {
-                Button(fullTextExpanded ? "Show Less" : "Show Full Captured Text") {
+                Button(fullTextExpanded ? "Show less" : "Show full captured text") {
                     fullTextExpanded.toggle()
                 }
                 .buttonStyle(.plain)
@@ -213,27 +213,27 @@ struct ScreenMomentDetailView: View {
 
     @ViewBuilder private var momentActions: some View {
         Button(action: toggleSaved) {
-            Label(screenshot.isBookmarked ? "Saved" : "Save Moment",
+            Label(screenshot.isBookmarked ? "Saved" : "Save moment",
                   systemImage: screenshot.isBookmarked ? "bookmark.fill" : "bookmark")
         }
         .tint(screenshot.isBookmarked ? Brand.amber : nil)
         Button {
             app.openAsk(query: "What was I looking at here?", screenSnapshotIDs: [screenshot.id], submit: false)
         } label: {
-            Label("Ask About This…", systemImage: "sparkles")
+            Label("Ask about this…", systemImage: "sparkle.magnifyingglass")
         }
     }
 
     private var savedNote: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Saved until you unsave or delete it.").workspaceTextRole(.supporting)
-            Text("Saved Moment Note").font(AppFont.scaled(.headline))
+            Text("Saved moment note").font(AppFont.scaled(.headline))
             TextField("Why does this moment matter?", text: $note, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...5)
             HStack {
                 Spacer()
-                Button("Save Note") { saveNote() }
+                Button("Save note") { saveNote() }
                     .disabled(note == storedNote)
             }
         }

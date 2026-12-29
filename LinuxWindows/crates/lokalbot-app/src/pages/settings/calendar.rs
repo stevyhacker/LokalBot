@@ -14,6 +14,7 @@ use super::{Section, SettingsPage};
 use crate::i18n::h_flex;
 use crate::state::AppEvent;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 
 pub struct CalendarState {
@@ -244,7 +245,7 @@ impl SettingsPage {
         let input = self.calendar.link.clone();
         let add = Button::new("settings-calendar-add")
             .outline()
-            .small()
+            .control_height()
             .label(lokalbot_i18n::tr("Add"))
             .on_click(move |_, window, cx| {
                 let raw = input.read(cx).value().trim().to_string();
@@ -355,7 +356,7 @@ impl SettingsPage {
             Some(help.join("\n").into()),
             Button::new("settings-calendar-refresh")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Refresh"))
                 .on_click(move |_, _, cx| {
                     data.update(cx, |data, cx| data.request(AppEvent::RefreshCalendar, cx))

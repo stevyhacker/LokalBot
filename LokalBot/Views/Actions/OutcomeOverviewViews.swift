@@ -150,11 +150,11 @@ struct ActionThreadRow: View {
         .padding(.vertical, 7)
         .padding(.horizontal, 10)
         .background(
-            list.isSelected ? Brand.teal.opacity(0.12) : hovered ? Color.primary.opacity(0.04) : Color.clear,
+            list.isSelected ? LBTokens.Palette.selection : hovered ? Color.primary.opacity(0.04) : Color.clear,
             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             if list.isSelected, contrast == .increased {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Brand.teal)
+                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.5))
             }
         }
         .contentShape(Rectangle())
@@ -166,7 +166,7 @@ struct ActionThreadRow: View {
     }
 
     @ViewBuilder private func listMenuItems(_ list: ActionListRowStyle) -> some View {
-        Button(thread.status == .done ? "Mark open" : "Mark Done") {
+        Button(thread.status == .done ? "Mark open" : "Mark done") {
             list.onStatus(thread.status == .done ? .open : .done)
         }
         Button(thread.status == .deferred ? "Move back to open" : "Defer") {
@@ -214,10 +214,12 @@ struct ActionThreadRow: View {
                      action: { setThreadExcluded(!reference.isThreadExcluded, for: reference) })
     }
 
-    private var handOffMenuItems: [WorkspaceMenu.Item] {
-        ActionAgentAvailability.installed.map { target in
-            .init(title: target.rawValue, action: { app.handOff(thread, to: target) })
-        }
+    static func handOffMenu(for thread: ActionThread, app: AppState) -> [WorkspaceMenu.Item] {
+        [.init(title: app.settings.appLanguage.localized("Agent"),
+               action: { app.openAgent(agentContext(for: thread)) })]
+            + ActionAgentAvailability.installed.map { target in
+                .init(title: target.rawValue, action: { app.handOff(thread, to: target) })
+            }
     }
 
     private var defaultMenu: [WorkspaceMenu.Item] {
@@ -238,13 +240,13 @@ struct ActionThreadRow: View {
             .init(title: String(format: text("Open in %@"), target.rawValue),
                   action: { app.handOff(thread, to: target) })
         }
-        items.append(.init(title: text("Follow Through…"), action: { app.followThrough(thread.latestReference) }))
+        items.append(.init(title: text("Follow through…"), action: { app.followThrough(thread.latestReference) }))
         return items
     }
 
     private func listMenu(_ list: ActionListRowStyle) -> [WorkspaceMenu.Item] {
         var items: [WorkspaceMenu.Item] = [
-            .init(title: text(thread.status == .done ? "Mark open" : "Mark Done"),
+            .init(title: text(thread.status == .done ? "Mark open" : "Mark done"),
                   action: { list.onStatus(thread.status == .done ? .open : .done) }),
             .init(title: text(thread.status == .deferred ? "Move back to open" : "Defer"),
                   action: { list.onStatus(thread.status == .deferred ? .open : .deferred) }),
@@ -264,9 +266,7 @@ struct ActionThreadRow: View {
         }
         items.append(.separator)
         items.append(.init(title: text("Draft next steps…"), action: { app.followThrough(thread.latestReference) }))
-        items.append(.init(title: text("Hand off"), children: [
-            .init(title: text("Agent"), action: { app.openAgent(Self.agentContext(for: thread)) }),
-        ] + handOffMenuItems))
+        items.append(.init(title: text("Hand off"), children: Self.handOffMenu(for: thread, app: app)))
         return items
     }
 
@@ -312,79 +312,69 @@ struct ActionThreadRow: View {
             toggle { set(thread.status == .done ? .open : .done) }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(thread.text)
-                    .font(.scaled(.body))
-                    .strikethrough(thread.status == .done)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                MeetingWrappingRow(spacing: 8, lineSpacing: 4) {
-                    if showsOwner {
-                        Text(thread.owner.map { SpeakerDisplayName.label($0) } ?? "Owner unclear")
-                            .font(AppFont.scaled(.callout))
-                            .foregroundStyle(.secondary)
-                    }
-                    if thread.hasMixedStatus {
-                        Text("Mixed status")
-                            .font(AppFont.scaled(.callout))
-                            .foregroundStyle(.secondary)
-                    } else if showsStaleness && thread.status == .deferred {
-                        Text("Deferred")
-                            .font(AppFont.scaled(.callout))
-                            .foregroundStyle(.secondary)
-                    }
-                    if thread.hasMultipleMeetings {
-                        Button {
-                            showingSources = true
-                        } label: {
-                            Label(
-                                "Mentioned in \(thread.meetingCount) meetings",
-                                systemImage: "link")
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(thread.text)
+                        .font(.scaled(.body))
+                        .strikethrough(thread.status == .done)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !thread.hasMultipleMeetings, let citation = thread.latestReference.action.citations.first {
+                        EvidenceTimeButton(time: citation.start, excerpt: citation.excerpt, plays: playsEvidence) {
+                            app.openMeeting(thread.latestReference.meetingID, seek: citation.start,
+                                            intent: playsEvidence ? .play : .reveal)
                         }
-                        .buttonStyle(.plain)
-                        .font(AppFont.scaled(.callout))
-                        .foregroundStyle(Brand.teal)
-                        .accessibilityIdentifier("outcome.thread.sources.\(thread.id)")
-                        .popover(isPresented: $showingSources) {
-                            ActionThreadSourcesView(
-                                thread: thread,
-                                showingSources: $showingSources)
-                                .environmentObject(app)
+                    }
+                }
+                if showsDetails {
+                    MeetingWrappingRow(spacing: 8, lineSpacing: 4) {
+                        if showsOwner {
+                            Text(thread.owner.map { SpeakerDisplayName.label($0) } ?? "Owner unclear")
+                                .font(AppFont.scaled(.callout))
+                                .foregroundStyle(.secondary)
                         }
-                    } else if !hidesSingleMeetingLink {
-                        Button(thread.latestReference.meetingTitle) {
-                            app.openMeeting(thread.latestReference.meetingID)
+                        if thread.hasMixedStatus {
+                            Text("Mixed status")
+                                .font(AppFont.scaled(.callout))
+                                .foregroundStyle(.secondary)
+                        } else if showsStaleness && thread.status == .deferred {
+                            Text("Deferred")
+                                .font(AppFont.scaled(.callout))
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-                        .font(AppFont.scaled(.callout))
-                        .foregroundStyle(Brand.teal)
-                    }
-                    if let due = thread.due, let spokenAt = thread.dueReferenceDate {
-                        Text(ActionDuePresentation.label(due, spokenAt: spokenAt))
-                            .font(AppFont.scaled(.callout))
-                            .foregroundStyle(dueColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityLabel(thread.isOverdue()
-                                ? "Overdue. " + ActionDuePresentation.label(due, spokenAt: spokenAt)
-                                : ActionDuePresentation.label(due, spokenAt: spokenAt))
-                    }
-                    if thread.dueHistory.count > 1 {
-                        Text("Deadline updated")
-                            .font(AppFont.scaled(.callout))
-                            .foregroundStyle(.secondary)
-                    }
-                    if !thread.hasMultipleMeetings,
-                       let citation = thread.latestReference.action.citations.first {
-                        if playsEvidence {
-                            MeetingPlayTimeButton(time: citation.start, excerpt: citation.excerpt) {
-                                app.openMeeting(
-                                    thread.latestReference.meetingID,
-                                    seek: citation.start, intent: .play)
+                        if thread.hasMultipleMeetings {
+                            Button {
+                                showingSources = true
+                            } label: {
+                                Label(
+                                    "Mentioned in \(thread.meetingCount) meetings",
+                                    systemImage: "link")
                             }
-                        } else {
-                            EvidencePill(citation: citation) {
-                                app.openMeeting(
-                                    thread.latestReference.meetingID,
-                                    seek: citation.start)
+                            .buttonStyle(.quietLink)
+                            .font(AppFont.scaled(.callout))
+                            .accessibilityIdentifier("outcome.thread.sources.\(thread.id)")
+                            .popover(isPresented: $showingSources) {
+                                ActionThreadSourcesView(
+                                    thread: thread,
+                                    showingSources: $showingSources)
+                                    .environmentObject(app)
                             }
+                        } else if !hidesSingleMeetingLink {
+                            Button(thread.latestReference.meetingTitle) {
+                                app.openMeeting(thread.latestReference.meetingID)
+                            }
+                            .buttonStyle(.quietLink)
+                            .font(AppFont.scaled(.callout))
+                        }
+                        if let due {
+                            Text(verbatim: due.text)
+                                .font(AppFont.scaled(.callout))
+                                .foregroundStyle(Self.color(for: due.tone))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .help(ActionDetailsPresentation.dueNote(for: thread, localize: text) ?? "")
+                        }
+                        if thread.dueHistory.count > 1 {
+                            Text("Deadline updated")
+                                .font(AppFont.scaled(.callout))
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -419,9 +409,13 @@ struct ActionThreadRow: View {
         }
     }
 
-    private var dueColor: Color {
-        if thread.isOverdue() { return LBTokens.Palette.recordingText }
-        return thread.isDueSoon() ? LBTokens.Palette.attentionText : .secondary
+    private var due: ActionsListContent.DueLabel? {
+        ActionListWording.dueLabel(for: thread, locale: app.settings.appLanguage.locale, localize: text)
+    }
+
+    private var showsDetails: Bool {
+        showsOwner || thread.hasMixedStatus || (showsStaleness && thread.status == .deferred)
+            || thread.hasMultipleMeetings || !hidesSingleMeetingLink || due != nil || thread.dueHistory.count > 1
     }
 
     private func set(_ status: OutcomeStatus) {
@@ -463,14 +457,14 @@ private struct ActionCompletionHintLine: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            Button("Mark Done", action: onDone).buttonStyle(.workspaceLink)
+            Button("Mark done", action: onDone).buttonStyle(.workspaceLink)
             Button("View", action: onView).buttonStyle(.workspaceLink)
-            Button("Not Yet", action: onDismiss).buttonStyle(.workspaceLink)
+            Button("Not yet", action: onDismiss).buttonStyle(.workspaceLink)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Looks done? \(evidence)")
         .accessibilityIdentifier("outcome.thread.completionHint")
-        .help("A later screen capture shows “\(hint.cue)” with this action's words. Nothing changes until you choose Mark Done.")
+        .help("A later screen capture shows “\(hint.cue)” with this action's words. Nothing changes until you choose Mark done.")
     }
 
     private var evidence: String {
@@ -495,7 +489,7 @@ private struct StillOpenLine: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Button("Mark Done", action: onDone).buttonStyle(.workspaceLink)
+            Button("Mark done", action: onDone).buttonStyle(.workspaceLink)
             Button("Defer", action: onDefer).buttonStyle(.workspaceLink)
         }
         .accessibilityElement(children: .contain)

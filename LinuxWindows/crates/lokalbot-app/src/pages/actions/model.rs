@@ -5,7 +5,7 @@ use lokalbot_core::action_completion::CompletionHint;
 use lokalbot_core::{ActionCorrection, ActionStatus, ActionThread, PersonProfile, ProjectProfile};
 use uuid::Uuid;
 
-use crate::ui::action_row::DueTone;
+use crate::ui::action_row::{DueLabel, DueTone, is_explicit_date, weekday_date};
 use lokalbot_i18n::fill;
 
 pub(super) const MAXIMUM_MEETING_CHOICES: usize = 40;
@@ -332,26 +332,8 @@ impl ThreadLinks {
     }
 }
 
-fn format_day(date: NaiveDate, pattern: &str) -> String {
-    date.format_localized(
-        lokalbot_i18n::date_pattern(pattern),
-        lokalbot_i18n::date_locale(),
-    )
-    .to_string()
-}
-
-pub(super) fn weekday_date(date: NaiveDate) -> String {
-    format_day(date, "%a, %b %-d")
-}
-
 pub(super) fn day(at: DateTime<Utc>, today: NaiveDate) -> String {
     lokalbot_i18n::day_label(lokalbot_core::time::local_day(at), today)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct DueLabel {
-    pub text: String,
-    pub tone: DueTone,
 }
 
 pub(super) fn due_label(
@@ -366,39 +348,10 @@ pub(super) fn due_label(
                 &[&day(completion_date(thread), today)],
             ),
             tone: DueTone::Calm,
+            said: None,
         });
     }
-    let phrase = thread
-        .due
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())?;
-    let Some(date) = thread.resolved_due_date else {
-        return Some(DueLabel {
-            text: fill(lokalbot_i18n::tr("Due “%@”"), &[phrase]),
-            tone: DueTone::Calm,
-        });
-    };
-    let open = thread.status() == ActionStatus::Open;
-    let days_ahead = (date - today).num_days();
-    if days_ahead < 0 && open {
-        return Some(DueLabel {
-            text: fill(lokalbot_i18n::tr("Was due %@"), &[&weekday_date(date)]),
-            tone: DueTone::Overdue,
-        });
-    }
-    let window = lokalbot_core::actions::DUE_SOON_WINDOW_DAYS as i64;
-    let tone = if open && (0..=window).contains(&days_ahead) {
-        DueTone::Soon
-    } else {
-        DueTone::Calm
-    };
-    let text = match days_ahead {
-        0 => lokalbot_i18n::tr("Due today").to_string(),
-        1 => lokalbot_i18n::tr("Due tomorrow").to_string(),
-        _ => fill(lokalbot_i18n::tr("Due %@"), &[&weekday_date(date)]),
-    };
-    Some(DueLabel { text, tone })
+    DueLabel::of_thread(thread, today)
 }
 
 pub(super) fn completion_date(thread: &ActionThread) -> DateTime<Utc> {
@@ -985,11 +938,6 @@ impl Selection {
     }
 }
 
-fn is_explicit_date(phrase: &str) -> bool {
-    let phrase = phrase.trim();
-    phrase.len() == 10 && NaiveDate::parse_from_str(phrase, "%Y-%m-%d").is_ok()
-}
-
 pub(super) fn due_title(thread: &ActionThread) -> String {
     match thread.resolved_due_date {
         Some(date) => weekday_date(date),
@@ -1189,7 +1137,8 @@ mod tests {
             at(day_of(28)),
             Some(DueLabel {
                 text: "Was due Wed, Oct 28".into(),
-                tone: DueTone::Overdue
+                tone: DueTone::Overdue,
+                said: None,
             })
         );
         assert_eq!(at(day_of(30)).unwrap().text, "Due today");

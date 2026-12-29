@@ -17,23 +17,36 @@ struct AgentTaskSidebar: View {
     }
 
     var body: some View {
+        let tasks = filtered
+        let sections = self.sections(of: tasks)
+        let tasksByID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         VStack(spacing: 0) {
             header
             if showArchived {
                 HStack {
                     Label("Archived", systemImage: "archivebox").font(.scaled(.callout))
                     Spacer()
-                    Button("Show Active") { showArchived = false }.buttonStyle(.workspaceLink)
+                    Button("Show active") { showArchived = false }.buttonStyle(.workspaceLink)
                 }.padding(.horizontal, 14).padding(.bottom, 8)
             }
             List(selection: Binding<UUID?>(get: { sessions.selectedID }, set: { if let id = $0 { sessions.select(id) } })) {
+                if sections.isEmpty, query.isEmpty, !showArchived {
+                    Text("Tasks you start appear here.")
+                        .font(.scaled(.callout))
+                        .workspaceSupportingForeground()
+                        .selectionDisabled(true)
+                        .listRowSeparator(.hidden)
+                }
                 ForEach(sections) { section in
-                    Section {
-                        ForEach(section.ids.compactMap { id in filtered.first { $0.id == id } }) { task in
+                    Group {
+                        SectionHeader(text: section.title(locale: language.locale, localize: language.catalog) as String)
+                            .padding(.top, 6)
+                            .selectionDisabled(true)
+                            .listRowSeparator(.hidden)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(section.ids.compactMap { tasksByID[$0] }) { task in
                             row(task, in: section)
                         }
-                    } header: {
-                        Text(verbatim: section.title(locale: language.locale, localize: language.catalog))
                     }
                 }
             }
@@ -41,7 +54,7 @@ struct AgentTaskSidebar: View {
             .tint(Brand.tealFill)
             .accessibilityIdentifier("agent.tasks")
             .overlay {
-                if filtered.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
+                if tasks.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
             }
             Divider()
             footer
@@ -56,29 +69,19 @@ struct AgentTaskSidebar: View {
             Button("Cancel", role: .cancel) { renaming = nil }
         }
         .confirmationDialog("Clear all saved Agent history?", isPresented: $confirmingClear) {
-            Button("Clear History", role: .destructive) { Task { do { try await sessions.clearSavedHistory() } catch { sessions.error = error.localizedDescription } } }
+            Button("Clear history", role: .destructive) { Task { do { try await sessions.clearSavedHistory() } catch { sessions.error = error.localizedDescription } } }
         } message: { Text("This stops every Agent task and permanently removes its local conversation, draft, and task metadata. Your meeting library is not affected.") }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search tasks", text: $query)
-                    .textFieldStyle(.plain).focused($searchFocused)
-                    .accessibilityIdentifier("agent.taskSearch")
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .workspaceControl()
+            ListColumnSearchField(prompt: "Search tasks", text: $query, identifier: "agent.taskSearch",
+                                  focus: $searchFocused)
             Button { sessions.addSession() } label: { Image(systemName: "square.and.pencil").frame(width: 28, height: 28) }
                 .buttonStyle(.borderless).help("New task (⌘N)")
-                .accessibilityLabel("New Agent Task").accessibilityIdentifier("agent.newSession")
+                .accessibilityLabel("New Agent task").accessibilityIdentifier("agent.newSession")
         }
-        .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 10)
+        .padding(WorkspaceMetric.cardPadding)
     }
 
     private var footer: some View {
@@ -86,7 +89,7 @@ struct AgentTaskSidebar: View {
             Button { showArchived.toggle() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "archivebox").frame(width: 16)
-                    Text(showArchived ? "Show Active" : "Archived")
+                    Text(showArchived ? "Show active" : "Archived")
                     Spacer(minLength: 4)
                     if !showArchived && archivedCount > 0 {
                         Text(verbatim: "\(archivedCount)").monospacedDigit()
@@ -118,15 +121,15 @@ struct AgentTaskSidebar: View {
 
     private var filtered: [AgentSessionTabs.Tab] {
         sessions.orderedTasks.filter {
-            $0.record.isArchived == showArchived && (query.isEmpty ||
+            $0.record.isArchived == showArchived && !$0.isUntouched && (query.isEmpty ||
                 "\($0.title) \($0.controller.workspaceDisplayName) \($0.saved?.preview ?? "")"
                     .localizedCaseInsensitiveContains(query))
         }
     }
 
-    private var sections: [AgentTaskListSection] {
+    private func sections(of tasks: [AgentSessionTabs.Tab]) -> [AgentTaskListSection] {
         AgentTaskListSection.make(
-            filtered.map { .init(id: $0.id, modifiedAt: $0.record.modifiedAt, isPinned: $0.record.isPinned) },
+            tasks.map { .init(id: $0.id, modifiedAt: $0.record.modifiedAt, isPinned: $0.record.isPinned) },
             now: Date(), calendar: .current)
     }
 
@@ -153,7 +156,6 @@ struct AgentTaskSidebar: View {
 }
 
 private struct AgentTaskRow: View {
-    @Environment(\.backgroundProminence) private var prominence
     let task: AgentSessionTabs.Tab
     let time: String?
     let language: AppLanguage
@@ -177,10 +179,6 @@ private struct AgentTaskRow: View {
         task.record.title ?? controller.sessionTitle ?? task.saved?.title ?? language.localized("New task")
     }
 
-    private func tint(_ color: Color) -> AnyShapeStyle {
-        prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(color)
-    }
-
     private var toneColor: Color {
         switch status.tone {
         case .attention: LBTokens.Palette.attentionText
@@ -196,7 +194,7 @@ private struct AgentTaskRow: View {
                     ProgressView().controlSize(.small).scaleEffect(0.75)
                 } else {
                     Image(systemName: task.record.isArchived && status.tone == .quiet ? "archivebox" : status.symbol)
-                        .foregroundStyle(tint(status.tone == .attention ? toneColor : .secondary))
+                        .foregroundStyle(.selectableRow(status.tone == .attention ? toneColor : .secondary))
                 }
             }
             .frame(width: 16, height: 16).padding(.top, 1)
@@ -210,7 +208,7 @@ private struct AgentTaskRow: View {
                             .foregroundStyle(.secondary).fixedSize()
                     }
                 }
-                Text(verbatim: line).font(.scaled(.callout)).foregroundStyle(tint(toneColor)).lineLimit(1)
+                Text(verbatim: line).font(.scaled(.callout)).foregroundStyle(.selectableRow(toneColor)).lineLimit(1)
             }
         }
         .padding(.vertical, 4)

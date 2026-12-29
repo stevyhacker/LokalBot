@@ -142,7 +142,7 @@ pub fn format(key: &str, arguments: &[(&str, String)]) -> String {
 
 pub fn picker_label(preference: &str) -> &str {
     if preference == "system" {
-        tr("Follow System")
+        tr("Follow system")
     } else {
         LANGUAGES
             .iter()

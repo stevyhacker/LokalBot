@@ -8,6 +8,8 @@ struct AgentLLMEndpoint: Equatable, Sendable {
     var reasoningDialect: AgentReasoningDialect = .generic
     var api: AgentLLMAPI = .chatCompletions
     var plan: SubscriptionPlan?
+    var openRouterDataCollection: String?
+    var requestOverrides: [String: Double] = [:]
 
     static let defaultContextTokens = MainLLMRuntimePolicy.contextTokens
 }

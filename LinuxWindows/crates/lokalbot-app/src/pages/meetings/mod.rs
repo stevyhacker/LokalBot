@@ -9,6 +9,7 @@ mod page_search;
 mod playback;
 mod presentation;
 pub(crate) mod recap;
+mod share;
 mod speaker_identity;
 mod speaker_suggestions;
 mod spoken;
@@ -34,6 +35,7 @@ use gpui_kit::{
     anchored, canvas, deferred, div, point, px,
 };
 use lokalbot_core::{ActionStatus, Meeting};
+use lokalbot_sync::share::{ShareFormat, render_meeting_share};
 use uuid::Uuid;
 
 use self::model::MeetingDoc;
@@ -102,6 +104,7 @@ pub struct MeetingsPage {
     content_matches: std::collections::HashSet<Uuid>,
     content_generation: u64,
     content_task: Option<Task<()>>,
+    copy_task: Option<Task<()>>,
     list_state: ListState,
     selected: Option<Uuid>,
     selection: Vec<Uuid>,
@@ -263,7 +266,7 @@ impl MeetingsPage {
             recap::load_include_attribution(data.read(cx).library.paths().root());
         let mut this = Self {
             data,
-            list_focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             search,
             query: String::new(),
             entries: Vec::new(),
@@ -271,6 +274,7 @@ impl MeetingsPage {
             content_matches: Default::default(),
             content_generation: 0,
             content_task: None,
+            copy_task: None,
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             selected: None,
             selection: Vec::new(),
@@ -796,12 +800,7 @@ impl MeetingsPage {
                 .processing
                 .get(&doc.meeting.id)
                 .map(detail::stage_label);
-            let notes = self.notes.input.read(cx).value().to_string();
-            let notes = if self.notes.meeting == Some(doc.meeting.id) {
-                notes
-            } else {
-                doc.notes.clone()
-            };
+            let notes = self.share_notes(&doc, cx);
             let processing = self.data.read(cx).is_processing(doc.meeting.id);
             let sources = page_search::sources(&doc, stage, processing, &notes, self.find.open);
             self.find.matches = page_search::matches(&self.find.query, &sources);
@@ -847,7 +846,9 @@ impl MeetingsPage {
     }
 
     fn export_audio(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+        let Some(doc) = selected_document(self.doc.as_ref(), self.selected) else {
+            return;
+        };
         if self.exporting_audio || !doc.has_audio {
             return;
         }
@@ -948,16 +949,47 @@ impl MeetingsPage {
             .update(cx, |data, cx| data.show_message(message, cx));
     }
 
-    fn copy_recap(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
-        let root = self.data.read(cx).library.paths().root().to_path_buf();
-        self.include_recap_attribution = recap::load_include_attribution(&root);
-        let text = recap::slack_or_email_recap(&doc, self.include_recap_attribution);
-        self.copy_text(
-            text,
-            lokalbot_i18n::tr("Recap copied for Slack / Email."),
-            cx,
-        );
+    fn copy_share(&mut self, format: ShareFormat, message: &'static str, cx: &mut Context<Self>) {
+        let Some(doc) = selected_document(self.doc.as_ref(), self.selected) else {
+            return;
+        };
+        let id = doc.meeting.id;
+        let input = recap::input(doc, None, format == ShareFormat::Transcript);
+        let attribution = self.include_recap_attribution;
+        self.copy_task = Some(cx.spawn(async move |this, cx| {
+            let output = cx
+                .background_spawn(async move { render_meeting_share(input, format, attribution) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selected != Some(id) {
+                    return;
+                }
+                if output.text.is_empty() {
+                    this.data.update(cx, |data, cx| {
+                        data.show_message(lokalbot_i18n::tr("No summary yet."), cx)
+                    });
+                } else {
+                    this.copy_text(output.text, message, cx);
+                }
+            });
+        }));
+    }
+
+    fn share_notes(&self, doc: &MeetingDoc, cx: &App) -> String {
+        if self.notes.meeting == Some(doc.meeting.id) {
+            self.notes.input.read(cx).value().to_string()
+        } else {
+            doc.notes.clone()
+        }
+    }
+
+    fn review_share(&mut self, format: ShareFormat, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_task = None;
+        let Some(doc) = selected_document(self.doc.as_ref(), self.selected) else {
+            return;
+        };
+        let notes = self.share_notes(doc, cx);
+        share::ShareSheet::open(self.data.clone(), doc.clone(), notes, format, window, cx);
     }
 
     fn toggle_recap_attribution(&mut self, cx: &mut Context<Self>) {
@@ -965,70 +997,6 @@ impl MeetingsPage {
         let root = self.data.read(cx).library.paths().root().to_path_buf();
         recap::save_include_attribution(&root, self.include_recap_attribution);
         cx.notify();
-    }
-
-    fn export_html(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
-        let html = recap::static_html(&doc);
-        let name = format!(
-            "{}.html",
-            lokalbot_core::ids::slugify(&doc.meeting.display_title())
-        );
-        let directory = directories_home();
-        let receiver = cx.prompt_for_new_path(&directory, Some(&name));
-        let data = self.data.clone();
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(path))) = receiver.await else {
-                return;
-            };
-            let result = cx
-                .background_spawn(async move { std::fs::write(&path, html) })
-                .await;
-            data.update(cx, |data, cx| match result {
-                Ok(()) => {
-                    data.show_message(lokalbot_i18n::tr("Meeting recap exported as HTML."), cx)
-                }
-                Err(err) => data.show_error(
-                    lokalbot_i18n::format(
-                        "Meeting export failed: {err}",
-                        &[("err", format!("{}", err))],
-                    ),
-                    cx,
-                ),
-            });
-        })
-        .detach();
-    }
-
-    fn export_markdown(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
-        let markdown = model::meeting_markdown(&doc);
-        let name = format!(
-            "{}.md",
-            lokalbot_core::ids::slugify(&doc.meeting.display_title())
-        );
-        let directory = directories_home();
-        let receiver = cx.prompt_for_new_path(&directory, Some(&name));
-        let data = self.data.clone();
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(path))) = receiver.await else {
-                return;
-            };
-            let result = cx
-                .background_spawn(async move { std::fs::write(&path, markdown) })
-                .await;
-            data.update(cx, |data, cx| match result {
-                Ok(()) => data.show_message(lokalbot_i18n::tr("Meeting exported as Markdown."), cx),
-                Err(err) => data.show_error(
-                    lokalbot_i18n::format(
-                        "Meeting export failed: {err}",
-                        &[("err", format!("{}", err))],
-                    ),
-                    cx,
-                ),
-            });
-        })
-        .detach();
     }
 
     fn sync_tick(&mut self, live_visible: bool, cx: &mut Context<Self>) {
@@ -1096,20 +1064,15 @@ fn tabs_geometry(page: Bounds<Pixels>, back: Option<Bounds<Pixels>>) -> (Pixels,
     (x, segment)
 }
 
-fn doc_has_journal(doc: &Option<Rc<MeetingDoc>>) -> bool {
-    doc.as_ref().is_some_and(|doc| doc.identity.is_some())
+fn selected_document(
+    doc: Option<&Rc<MeetingDoc>>,
+    selected: Option<Uuid>,
+) -> Option<&Rc<MeetingDoc>> {
+    doc.filter(|doc| Some(doc.meeting.id) == selected)
 }
 
-fn menu_glyph(icon: Ico, chevron: bool, cx: &App) -> impl IntoElement {
-    use crate::theme::LbThemeExt as _;
-    let color = cx.lb().text;
-    h_flex()
-        .gap(px(3.))
-        .items_center()
-        .child(ui::icon(icon, px(16.), color))
-        .when(chevron, |this| {
-            this.child(ui::icon(Ico::ChevronDown, px(11.), color.opacity(0.7)))
-        })
+fn doc_has_journal(doc: &Option<Rc<MeetingDoc>>) -> bool {
+    doc.as_ref().is_some_and(|doc| doc.identity.is_some())
 }
 
 fn directories_home() -> std::path::PathBuf {
@@ -1126,7 +1089,13 @@ impl Page for MeetingsPage {
         {
             return meeting.display_title().into();
         }
-        SharedString::default()
+        lokalbot_i18n::tr("Meetings").into()
+    }
+
+    fn subtitle(&self, cx: &App) -> Option<SharedString> {
+        let count = self.data.read(cx).meetings.len();
+        (count > 0 && !self.is_live_selected(cx))
+            .then(|| lokalbot_i18n::count(count, "meeting").into())
     }
 
     fn title_control(
@@ -1186,7 +1155,7 @@ impl Page for MeetingsPage {
                 ui::controls::bordered_icon(
                     "live-stop",
                     Ico::CircleStop,
-                    lokalbot_i18n::tr("Stop Recording"),
+                    lokalbot_i18n::tr("Stop recording"),
                 )
                 .text_color(red)
                 .on_click(move |_, _, cx| data.update(cx, |data, cx| data.stop_recording(cx)))
@@ -1200,8 +1169,9 @@ impl Page for MeetingsPage {
             .page_bounds
             .get()
             .is_some_and(|b| b.size.width < px(900.));
-        let has_summary = self.doc.as_ref().is_some_and(|d| d.has_summary());
-        let can_follow_up = self.doc.as_ref().is_some_and(|d| {
+        let document = selected_document(self.doc.as_ref(), self.selected);
+        let has_summary = document.is_some_and(|d| d.has_summary());
+        let can_follow_up = document.is_some_and(|d| {
             use crate::state::ProcessingStage as Stage;
             d.outcomes.as_ref().is_some_and(|o| !o.is_empty())
                 && d.partial_progress.is_none()
@@ -1215,12 +1185,14 @@ impl Page for MeetingsPage {
                     )
                 )
         });
-        let has_transcript = self.doc.as_ref().is_some_and(|d| d.has_transcript());
+        let has_transcript = document.is_some_and(|d| d.has_transcript());
         let has_notes = has_summary || has_transcript;
-        let has_recap_content = self
-            .doc
-            .as_ref()
-            .is_some_and(|d| d.has_summary_content() || d.has_transcript());
+        let has_recap_content = document.is_some_and(|d| recap::has_recap(d));
+        let has_default_document =
+            has_recap_content || document.is_some_and(|d| !d.shown_actions().is_empty());
+        let has_document = has_default_document
+            || has_transcript
+            || document.is_some_and(|d| !self.share_notes(d, cx).trim().is_empty());
         let include_attribution = self.include_recap_attribution;
         let handoff_data = self.data.clone();
         let handoff_meeting = self.doc.as_ref().map(|d| d.meeting.clone());
@@ -1232,7 +1204,8 @@ impl Page for MeetingsPage {
             .doc
             .as_ref()
             .is_some_and(|d| d.meeting.is_merged_meeting());
-        let has_audio = self.doc.as_ref().is_some_and(|d| d.has_audio);
+        let has_audio = document.is_some_and(|d| d.has_audio);
+        let has_path = document.is_some();
         let exporting_audio = self.exporting_audio;
         let spoken = self.spoken_menu_items(cx);
         let page = cx.entity().downgrade();
@@ -1259,7 +1232,7 @@ impl Page for MeetingsPage {
             .child(
                 Button::new("meeting-share")
                     .ghost()
-                    .child(menu_glyph(Ico::Share, !compact, cx))
+                    .icon(Icon::new(Ico::Share))
                     .tooltip(lokalbot_i18n::tr("Share"))
                     .dropdown_menu(move |menu, _, _| {
                         let p = share_page.clone();
@@ -1270,14 +1243,70 @@ impl Page for MeetingsPage {
                                 let _ = p.update(cx, f);
                             })
                         };
+                        let review = |title: &'static str, format| {
+                            let p = p.clone();
+                            PopupMenuItem::new(title).disabled(!has_document).on_click(
+                                move |_, window, cx| {
+                                    let _ = p.update(cx, |page, cx| {
+                                        page.review_share(format, window, cx)
+                                    });
+                                },
+                            )
+                        };
                         let menu = menu
+                            .item(review(lokalbot_i18n::tr("Review…"), ShareFormat::Recap))
                             .item(
                                 item(
                                     lokalbot_i18n::tr("Copy recap for Slack / Email"),
-                                    |this, cx| this.copy_recap(cx),
+                                    |this, cx| {
+                                        this.copy_share(
+                                            ShareFormat::Recap,
+                                            lokalbot_i18n::tr("Recap copied for Slack / Email."),
+                                            cx,
+                                        )
+                                    },
                                 )
                                 .disabled(!has_recap_content),
                             )
+                            .item(
+                                item(lokalbot_i18n::tr("Copy summary"), |this, cx| {
+                                    this.copy_share(
+                                        ShareFormat::Summary,
+                                        lokalbot_i18n::tr("Summary copied."),
+                                        cx,
+                                    )
+                                })
+                                .disabled(!has_summary),
+                            )
+                            .item(
+                                item(lokalbot_i18n::tr("Copy transcript"), |this, cx| {
+                                    this.copy_share(
+                                        ShareFormat::Transcript,
+                                        lokalbot_i18n::tr("Transcript copied."),
+                                        cx,
+                                    )
+                                })
+                                .disabled(!has_transcript),
+                            )
+                            .separator()
+                            .item(
+                                item(lokalbot_i18n::tr("Copy as Markdown"), |this, cx| {
+                                    this.copy_share(
+                                        ShareFormat::Markdown,
+                                        lokalbot_i18n::tr("Meeting copied as Markdown."),
+                                        cx,
+                                    )
+                                })
+                                .disabled(!has_default_document),
+                            )
+                            .item(review(
+                                lokalbot_i18n::tr("Export as Markdown…"),
+                                ShareFormat::Markdown,
+                            ))
+                            .item(review(
+                                lokalbot_i18n::tr("Export as HTML…"),
+                                ShareFormat::Html,
+                            ))
                             .item(
                                 PopupMenuItem::new(lokalbot_i18n::tr(
                                     recap::ATTRIBUTION_TOGGLE_LABEL,
@@ -1293,53 +1322,6 @@ impl Page for MeetingsPage {
                                 }),
                             )
                             .separator()
-                            .item(item(lokalbot_i18n::tr("Copy as Markdown"), |this, cx| {
-                                if let Some(doc) = this.doc.clone() {
-                                    this.copy_text(
-                                        model::meeting_markdown(&doc),
-                                        lokalbot_i18n::tr("Meeting copied as Markdown."),
-                                        cx,
-                                    );
-                                }
-                            }))
-                            .item(item(
-                                lokalbot_i18n::tr("Export as Markdown…"),
-                                |this, cx| this.export_markdown(cx),
-                            ))
-                            .item(
-                                item(lokalbot_i18n::tr("Export as HTML…"), |this, cx| {
-                                    this.export_html(cx)
-                                })
-                                .disabled(!has_recap_content),
-                            )
-                            .separator()
-                            .item(
-                                item(lokalbot_i18n::tr("Copy summary"), |this, cx| {
-                                    if let Some(summary) =
-                                        this.doc.as_ref().and_then(|d| d.summary.clone())
-                                    {
-                                        this.copy_text(
-                                            summary,
-                                            lokalbot_i18n::tr("Summary copied."),
-                                            cx,
-                                        );
-                                    }
-                                })
-                                .disabled(!has_summary),
-                            )
-                            .item(
-                                item(lokalbot_i18n::tr("Copy transcript"), |this, cx| {
-                                    if let Some(doc) = this.doc.clone() {
-                                        this.copy_text(
-                                            model::transcript_text(&doc),
-                                            lokalbot_i18n::tr("Transcript copied."),
-                                            cx,
-                                        );
-                                    }
-                                })
-                                .disabled(!has_transcript),
-                            )
-                            .separator()
                             .item(
                                 item(
                                     if exporting_audio {
@@ -1351,26 +1333,28 @@ impl Page for MeetingsPage {
                                 )
                                 .disabled(exporting_audio || !has_audio),
                             );
-                        spoken.add_export(menu, p.clone()).separator().item(item(
-                            lokalbot_i18n::tr("Copy meeting path"),
-                            |this, cx| {
+                        spoken.add_export(menu, p.clone()).separator().item(
+                            item(lokalbot_i18n::tr("Copy meeting path"), |this, cx| {
                                 if let Some(path) =
-                                    this.doc.as_ref().map(|d| d.folder.display().to_string())
+                                    selected_document(this.doc.as_ref(), this.selected)
+                                        .map(|d| d.folder.display().to_string())
                                 {
+                                    this.copy_task = None;
                                     this.copy_text(
                                         path,
                                         lokalbot_i18n::tr("Meeting path copied."),
                                         cx,
                                     );
                                 }
-                            },
-                        ))
+                            })
+                            .disabled(!has_path),
+                        )
                     }),
             )
             .child(
                 Button::new("meeting-more")
                     .ghost()
-                    .child(menu_glyph(Ico::Ellipsis, !compact, cx))
+                    .icon(Icon::new(Ico::Ellipsis))
                     .tooltip(lokalbot_i18n::tr("More meeting actions"))
                     .dropdown_menu(move |menu, window, cx| {
                         let p = more_page.clone();
@@ -1385,13 +1369,19 @@ impl Page for MeetingsPage {
                                 let _ = p.update(cx, |this, cx| f(this, window, cx));
                             })
                         };
-                        let mut menu = menu.item(
-                            item(
-                                lokalbot_i18n::tr("Draft follow-up…"),
-                                |this, window, cx| this.open_follow_up(window, cx),
-                            )
-                            .disabled(!can_follow_up),
-                        );
+                        let mut menu = menu
+                            .item(item(lokalbot_i18n::tr("Rename…"), |this, window, cx| {
+                                if let Some(id) = this.selected {
+                                    dialogs::RenameSheet::open(this.data.clone(), id, window, cx);
+                                }
+                            }))
+                            .item(
+                                item(
+                                    lokalbot_i18n::tr("Draft follow-up…"),
+                                    |this, window, cx| this.open_follow_up(window, cx),
+                                )
+                                .disabled(!can_follow_up),
+                            );
                         let targets = crate::agent_handoff::for_meetings();
                         if !targets.is_empty() {
                             let data = handoff_data.clone();
@@ -1453,7 +1443,7 @@ impl Page for MeetingsPage {
                                             })
                                         };
                                     sub.item(run(
-                                        lokalbot_i18n::tr("Transcribe & Summarize"),
+                                        lokalbot_i18n::tr("Transcribe & summarize"),
                                         true,
                                         true,
                                     ))
@@ -1466,7 +1456,7 @@ impl Page for MeetingsPage {
                                 }
                             })
                             .separator()
-                            .item(item(lokalbot_i18n::tr("Show in Folder"), |this, _, cx| {
+                            .item(item(lokalbot_i18n::tr("Show in folder"), |this, _, cx| {
                                 if let Some(doc) = this.doc.as_ref() {
                                     cx.reveal_path(&doc.folder);
                                 }
@@ -1568,6 +1558,24 @@ mod tests {
 
     fn page(width: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(225.), px(52.)), size(px(width), px(700.)))
+    }
+
+    #[test]
+    fn sharing_waits_for_the_selected_meeting_to_load() {
+        use lokalbot_core::{Library, LibraryPaths};
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(LibraryPaths::new(dir.path())).unwrap();
+        let meeting = library
+            .create_meeting("First", "Zoom", chrono::Utc::now())
+            .unwrap();
+        let first = Some(meeting.id);
+        let second = Some(Uuid::new_v4());
+        let doc = Rc::new(model::load(&library, meeting));
+        assert!(selected_document(Some(&doc), first).is_some());
+        assert!(selected_document(Some(&doc), second).is_none());
+        assert!(selected_document(Some(&doc), None).is_none());
+        assert!(selected_document(None, second).is_none());
     }
 
     #[test]

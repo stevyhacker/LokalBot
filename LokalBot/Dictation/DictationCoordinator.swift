@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import CoreGraphics
 import Foundation
 
 @MainActor
@@ -75,11 +76,12 @@ final class DictationCoordinator: ObservableObject {
     private let onDictatedForLearning: (_ spokenText: String, _ appName: String) -> Void
     private var learningReadTask: Task<Void, Never>?
     private let focusSnapshotExecutor: DictationFocusSnapshotExecutor
+    private let services: DictationCaptureServices
     private let recorder: MicRecorder
     private let inputMonitor = DictationInputMonitor()
     private let overlay: DictationOverlayController
     private let settingsStore: SettingsStore
-    private lazy var inserter = CotypingInserter()
+    private lazy var inserter = services.makeInserter()
     private var tick: AnyCancellable?
     private var prewarmTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
@@ -91,6 +93,7 @@ final class DictationCoordinator: ObservableObject {
     private var screenContextTask: Task<DictationScreenContext?, Never>?
     private var mediaCleanupTask: Task<Void, Never>?
     private var mediaCleanupGeneration = 0
+    private var resumingBundleIDs: Set<String> = []
     private struct PendingTranscriptionRetry {
         var audioURL: URL
         var startedAt: Date
@@ -129,8 +132,10 @@ final class DictationCoordinator: ObservableObject {
             await DictationScreenContextCapture.shared.capture(
                 target: target, policy: policy)
         },
-        historyStore: DictationHistoryStore? = nil
+        historyStore: DictationHistoryStore? = nil,
+        services: DictationCaptureServices = .live
     ) {
+        self.services = services
         self.storageRoot = storageRoot
         self.historyStore = historyStore ?? DictationHistoryStore(root: storageRoot)
         self.settingsStore = settingsStore
@@ -384,6 +389,7 @@ final class DictationCoordinator: ObservableObject {
         if source == "rehearsal" { initialConfig.dictationOutputMode = .showInLokalBot }
         activeConfig = initialConfig
         let outputMode = initialConfig.dictationOutputMode
+        let resumingAtPress = resumingBundleIDs
         let screenTarget = DictationScreenTarget.frontmost()
         let fullFocusCapture = Task { [focusSnapshotExecutor] in
             await focusSnapshotExecutor.capture(
@@ -445,7 +451,7 @@ final class DictationCoordinator: ObservableObject {
                     }
                 }
             }
-            guard await MicRecorder.requestPermission() else {
+            guard await self.services.requestMicrophone() else {
                 guard self.generation == session, !Task.isCancelled else { return }
                 self.onMicPermissionDenied()
                 return
@@ -459,7 +465,7 @@ final class DictationCoordinator: ObservableObject {
                 candidateAudioURL = audioURL
                 let pausedMedia: MediaPlaybackController.PauseSession
                 if self.settingsProvider().dictationPauseMedia {
-                    pausedMedia = await MediaPlaybackController.pauseActiveMediaPlayers(reason: "dictation")
+                    pausedMedia = await self.services.pauseMedia("dictation")
                 } else {
                     pausedMedia = .empty
                 }
@@ -468,7 +474,7 @@ final class DictationCoordinator: ObservableObject {
                     try await Task.sleep(for: .milliseconds(250))
                 }
                 guard self.generation == session, !Task.isCancelled else {
-                    await MediaPlaybackController.resume(pausedMedia, reason: "cancelled dictation start")
+                    await self.services.resumeMedia(pausedMedia, "cancelled dictation start")
                     return
                 }
                 self.recorder.onFirstAudio = { [weak self] in
@@ -478,7 +484,8 @@ final class DictationCoordinator: ObservableObject {
                 let focusCapture = await focusCaptureTask.value
                 try Task.checkCancellation()
                 guard self.generation == session else { throw CancellationError() }
-                self.deliveryTarget = Self.deliveryTarget(for: outputMode, capture: focusCapture)
+                self.deliveryTarget = Self.deliveryTarget(
+                    for: outputMode, capture: focusCapture, resumingAtPress: resumingAtPress)
                 self.deliveryTargetIssue = Self.initialDeliveryTargetIssue(
                     for: focusCapture, outputMode: outputMode)
                 if let screenTarget,
@@ -503,6 +510,7 @@ final class DictationCoordinator: ObservableObject {
                         fullFocusCapture,
                         outputMode: outputMode,
                         pressedProcessID: screenTarget?.processID,
+                        resumingAtPress: resumingAtPress,
                         generation: session)
                 }
                 lokalbotLog("dictation recording started source=\(source)")
@@ -513,8 +521,8 @@ final class DictationCoordinator: ObservableObject {
                 }
             } catch where error is CancellationError || self.generation != session {
                 if let localMediaSession {
-                    await MediaPlaybackController.resume(
-                        localMediaSession, reason: "cancelled dictation start")
+                    await self.services.resumeMedia(
+                        localMediaSession, "cancelled dictation start")
                 } else {
                     await self.resumePausedMedia(reason: "cancelled dictation start")
                 }
@@ -525,8 +533,8 @@ final class DictationCoordinator: ObservableObject {
                 self.activeAudioURL = nil
             } catch {
                 if let localMediaSession {
-                    await MediaPlaybackController.resume(
-                        localMediaSession, reason: "failed dictation start")
+                    await self.services.resumeMedia(
+                        localMediaSession, "failed dictation start")
                 } else {
                     await self.resumePausedMedia(reason: "failed dictation start")
                 }
@@ -568,15 +576,14 @@ final class DictationCoordinator: ObservableObject {
         refreshOverlay()
         generation += 1
         let session = generation
-        let mediaCleanup = mediaSession.map {
-            scheduleMediaResume($0, reason: "dictation capture finished")
+        if let mediaSession {
+            scheduleMediaResume(mediaSession, reason: "dictation capture finished")
         }
         transcribeTask?.cancel()
         pendingAudioHandoff?.discard()
         let handoff = DictationAudioHandoff(audioURL: audioURL)
         pendingAudioHandoff = handoff
         transcribeTask = Task { [weak self] in
-            if let mediaCleanup { await mediaCleanup.value }
             guard !Task.isCancelled, let self, self.generation == session else {
                 handoff.discard()
                 return
@@ -641,7 +648,7 @@ final class DictationCoordinator: ObservableObject {
         }
         let config = activeConfig ?? settingsProvider()
         let choice = config.transcriptionModel
-        let engine = config.transcriptionEngine()
+        let engine = services.transcriptionEngine(config)
         if !choice.isRemote {
             beginModelPreparation()
             do {
@@ -677,31 +684,63 @@ final class DictationCoordinator: ObservableObject {
                 return
             }
         }
+        let contextTask = screenContextTask
+        var usedScreenPrompt = false
+        func screenGrantIsCurrent() -> Bool {
+            screenContextTask == contextTask && DictationGrounding.permissionsMatch(config, settingsProvider())
+        }
+        defer {
+            contextTask?.cancel()
+            if let contextTask, screenContextTask == contextTask {
+                screenContextTask = nil
+            }
+        }
         do {
+            var asrConfig = config
+            if config.dictationIntent == .compose,
+               config.dictationUseScreenContext,
+               deliveryTargetIssue != .secureField,
+               !config.transcriptionModel.isRemote,
+               let captured = await Self.screenContextForASR(contextTask),
+               captured.draftExcluded,
+               await screenSourceIsCurrent(captured, frozen: config),
+               screenGrantIsCurrent() {
+                let terms = DictationScreenVocabulary.asrTerms(from: captured)
+                asrConfig.transcriptionPrompt = DictationScreenVocabulary.mergingIntoASRPrompt(
+                    config.transcriptionPrompt, screenTerms: terms)
+            }
+            var usedVocabularyPrompt = false
             let spoken = try await DictationTranscriptionFallback.transcribe(
-                settings: config,
+                settings: asrConfig,
                 selected: {
                     if choice.isRemote {
                         try await engine.prepare(progress: nil)
                     }
-                    return try await transcribeSerialized(audioURL, config: config, retriesWithoutVocabulary: true)
+                    let outcome = try await transcribeSerialized(
+                        audioURL, config: asrConfig, retriesWithoutVocabulary: true)
+                    usedVocabularyPrompt = outcome.usedVocabularyPrompt
+                    return outcome.transcript
                 },
                 onThisMac: { local in
                     try await prepareStandInModel(local, generation: session)
-                    return try await transcribeSerialized(audioURL, config: local, retriesWithoutVocabulary: true)
+                    let outcome = try await transcribeSerialized(
+                        audioURL, config: local, retriesWithoutVocabulary: true)
+                    usedVocabularyPrompt = outcome.usedVocabularyPrompt
+                    return outcome.transcript
                 })
             let transcript = spoken.transcript
             try Task.checkCancellation()
             guard generation == session else { return }
 
-            let spokenText = Transcript.normalizedText(
-                transcript.segments.map(\.displayText).joined(separator: " "))
+            usedScreenPrompt = usedVocabularyPrompt && asrConfig.transcriptionPrompt != config.transcriptionPrompt
+            guard !usedScreenPrompt || screenGrantIsCurrent() else { throw DictationComposeError.contextChanged }
+            let spokenText = Self.spokenText(transcript)
             guard !spokenText.isEmpty else {
                 completeWithMessage("No speech detected.", notice: .noSpeech)
                 return
             }
 
-            if deliveryTargetIssue != .secureField {
+            if deliveryTargetIssue != .secureField, !usedScreenPrompt {
                 lastTranscript = spokenText
                 if isLivePreviewEnabled {
                     liveTranscript = .init(committed: spokenText, tentative: "")
@@ -715,12 +754,16 @@ final class DictationCoordinator: ObservableObject {
                 if isLivePreviewEnabled { livePreviewStatus = "Composing" }
                 refreshOverlay()
             }
-            let contextTask = screenContextTask
-            screenContextTask = nil
-            if config.dictationIntent == .transcribe || !DictationGrounding.requestsContext(spokenText) { contextTask?.cancel() }
+            if config.dictationIntent == .transcribe { contextTask?.cancel() }
             let prepared = try await DictationTextPreparation.prepare(
                 speech: spokenText, settings: config,
                 screenContext: { await contextTask?.value },
+                optionalScreenContext: {
+                    let context = await Self.screenContextForASR(contextTask)
+                    if context == nil { contextTask?.cancel() }
+                    return context
+                },
+                screenSeededASR: usedScreenPrompt,
                 visibleContext: { [self] in
                     guard let contextTarget else { return nil }
                     return await DictationVisibleContextCapture.shared.capture(
@@ -731,31 +774,66 @@ final class DictationCoordinator: ObservableObject {
                     return await DictationVisibleContextCapture.shared.capture(
                         target: contextTarget, policy: DictationGrounding.visiblePolicy(settingsProvider())) == expected
                 }, validateScreenContext: { [self] context in
-                    guard let contextTarget, let identity = context.identity else { return false }
-                    let current = settingsProvider()
-                    return await DictationScreenContextCapture.shared.contextStillMatches(
-                        contextTarget, identity: identity, policy: .init(
-                            excludedApps: current.excludedAppList, excludedDomains: current.excludedScreenDomainList))
+                    guard screenGrantIsCurrent() else { return false }
+                    let valid = await screenSourceIsCurrent(context, frozen: config)
+                    return valid && screenGrantIsCurrent()
                 }, makeEngine: makeTextEngine)
             guard generation == session else { return }
-            guard prepared.contextIsCurrent() else { throw DictationComposeError.contextChanged }
+            let screenSource = prepared.screenSource
+            let requiresRecording = screenSource.map { $0.draftExcluded || !$0.visibleText.isEmpty } ?? false
+            var sourceValid = true
+            let contextIsCurrent: @MainActor () -> Bool = { [weak self, current = prepared.contextIsCurrent] in
+                guard let self, self.generation == session, sourceValid else { return false }
+                sourceValid = self.screenContextTask == contextTask && current()
+                    && (screenSource == nil || self.contextTarget?.stillOwnsFocus == true)
+                    && (!requiresRecording || CGPreflightScreenCaptureAccess())
+                return sourceValid
+            }
+            let validateSource: @MainActor () async -> Bool = { [weak self] in
+                guard let self, contextIsCurrent() else { return false }
+                if let screenSource, !(await self.screenSourceIsCurrent(screenSource, frozen: config)) {
+                    sourceValid = false
+                }
+                return contextIsCurrent()
+            }
+            guard contextIsCurrent() else { throw DictationComposeError.contextChanged }
             let text = prepared.text
-            lastEngine = prepared.compositionModel.map { "\(transcript.engine) → \($0)" } ?? transcript.engine
-            lastContextUse = prepared.contextUse
             let delivery = await deliver(
                 text,
                 mode: config.dictationOutputMode,
                 settings: config,
                 generation: session,
-                contextIsCurrent: prepared.contextIsCurrent)
-            guard generation == session else { return }
+                contextIsCurrent: contextIsCurrent,
+                validateSource: validateSource)
+            guard generation == session, !Task.isCancelled else { return }
+            let mayRetain = await validateSource()
+            guard generation == session, !Task.isCancelled else { return }
+            if !mayRetain || !contextIsCurrent() {
+                if delivery == .failed || delivery == .cancelled || delivery == .displayed {
+                    throw DictationComposeError.contextChanged
+                }
+                clearTransientDictatedText()
+                complete()
+                return
+            }
+            lastEngine = prepared.compositionModel.map { "\(transcript.engine) → \($0)" } ?? transcript.engine
+            lastContextUse = prepared.contextUse
+            if usedScreenPrompt, deliveryTargetIssue != .secureField {
+                lastTranscript = spokenText
+            }
             let insertedInto = deliveryTarget
             switch delivery {
             case .inserted:
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 if let insertedInto {
-                    checkInsertion(of: text, into: insertedInto, excludedApps: config.excludedAppList)
-                    keepForLearning(spokenText, into: insertedInto)
+                    let fromScreen = screenSource != nil
+                    let mayRead: @MainActor () -> Bool = { [weak self] in
+                        guard let current = self?.settingsProvider() else { return false }
+                        return Self.permitsDeferredRead(frozen: config, current: current, fromScreen: fromScreen)
+                            && (!requiresRecording || CGPreflightScreenCaptureAccess())
+                    }
+                    checkInsertion(of: text, into: insertedInto, excludedApps: config.excludedAppList, mayRead: mayRead)
+                    keepForLearning(spokenText, into: insertedInto, mayRead: mayRead)
                 }
             case .copied, .displayed:
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
@@ -766,14 +844,11 @@ final class DictationCoordinator: ObservableObject {
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError("LokalBot could not confirm that the app accepted the paste, so the text was left on the clipboard.")
             case .failed:
+                guard !Task.isCancelled else { return }
+                _ = services.copyText(text)
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError("Dictation finished, but LokalBot could not insert the text. It was copied to the clipboard.")
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
             case .cancelled:
-                if generation == session, !prepared.contextIsCurrent() {
-                    throw DictationComposeError.contextChanged
-                }
                 return
             }
             complete()
@@ -795,6 +870,23 @@ final class DictationCoordinator: ObservableObject {
             complete()
         } catch {
             guard generation == session else { return }
+            if usedScreenPrompt {
+                clearTransientDictatedText()
+                let recovered = await Self.recoverWithoutScreenTerms(
+                    settings: config, targetIssue: deliveryTargetIssue
+                ) { settings in
+                    let outcome = try await self.transcribeSerialized(
+                        audioURL, config: settings, retriesWithoutVocabulary: true)
+                    return Self.spokenText(outcome.transcript)
+                }
+                guard generation == session, !Task.isCancelled else { return }
+                guard let recovered else {
+                    let message = "Dictation failed and the transcript could not be recovered without screen terms."
+                    completeWithMessage(message, notice: .failed(message))
+                    return
+                }
+                lastTranscript = recovered
+            }
             recordFailedDictationText(lastTranscript, targetIssue: deliveryTargetIssue)
             if case .composing = state {
                 let message = "Could not compose dictation: \(error.localizedDescription)"
@@ -811,6 +903,19 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
+    private static func spokenText(_ transcript: Transcript) -> String {
+        Transcript.normalizedText(transcript.segments.map(\.displayText).joined(separator: " "))
+    }
+
+    static func recoverWithoutScreenTerms(
+        settings: AppSettings, targetIssue: DictationDeliveryCheck?,
+        transcribe: (AppSettings) async throws -> String
+    ) async -> String? {
+        guard !Task.isCancelled, targetIssue != .secureField, !settings.transcriptionModel.isRemote,
+              let text = try? await transcribe(settings), !text.isEmpty else { return nil }
+        return text
+    }
+
     private func prepareStandInModel(_ local: AppSettings, generation session: Int) async throws {
         beginModelPreparation()
         try await local.transcriptionEngine().prepare { [weak self] update in
@@ -824,9 +929,11 @@ final class DictationCoordinator: ObservableObject {
     static func pasteDeliveryResult(
         _ outcome: CotypingInserter.PasteOutcome,
         sessionIsCurrent: Bool,
+        contextIsCurrent: Bool = true,
         typeFallback: () -> Bool
     ) -> DeliveryResult {
         guard sessionIsCurrent else { return .cancelled }
+        guard outcome == .pasted || contextIsCurrent else { return .cancelled }
         switch outcome {
         case .pasted:
             return .inserted
@@ -854,7 +961,8 @@ final class DictationCoordinator: ObservableObject {
         mode: DictationOutputMode,
         settings: AppSettings,
         generation session: Int,
-        contextIsCurrent: () -> Bool = { true }
+        contextIsCurrent: @escaping @MainActor () -> Bool,
+        validateSource: @escaping @MainActor () async -> Bool
     ) async -> DeliveryResult {
         guard !Task.isCancelled, generation == session, contextIsCurrent() else { return .cancelled }
         switch mode {
@@ -862,41 +970,45 @@ final class DictationCoordinator: ObservableObject {
             return .displayed
         case .pasteIntoFocusedApp:
             let check = await deliveryTargetCheck()
-            guard !Task.isCancelled, generation == session, contextIsCurrent() else { return .cancelled }
+            guard !Task.isCancelled, generation == session else { return .cancelled }
+            if check == .secureField { deliveryTargetIssue = .secureField }
+            guard contextIsCurrent() else { return .cancelled }
             guard check == .deliverable else {
-                if check == .secureField { deliveryTargetIssue = .secureField }
-                NSPasteboard.general.clearContents()
-                return NSPasteboard.general.setString(text, forType: .string)
+                guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
+                return services.copyText(text)
                     ? .notDelivered(check) : .failed
             }
             guard !Task.isCancelled, generation == session else { return .cancelled }
             var queuedCheck: DictationDeliveryCheck?
             var pastedText = text
             let outcome = await inserter.insertViaPaste(text, fitToField: { [weak self] text in
-                guard let self, self.generation == session else { return text }
+                guard let self, self.generation == session, contextIsCurrent() else { return text }
                 pastedText = await self.fittedToField(text, settings: settings)
                 return pastedText
-            }) { [weak self] in
-                guard let self, self.generation == session else { return false }
+            }, validateSource: validateSource, canPublish: contextIsCurrent) { [weak self] in
+                guard let self, self.generation == session, contextIsCurrent() else { return false }
                 let check = await self.deliveryTargetCheck()
                 queuedCheck = check
-                return check == .deliverable && self.generation == session
+                return check == .deliverable && self.generation == session && contextIsCurrent()
+            }
+            if outcome == .failed || outcome == .skipped {
+                _ = await validateSource()
             }
             let sessionIsCurrent = !Task.isCancelled && generation == session
-            if outcome == .skipped, sessionIsCurrent, let queuedCheck, queuedCheck != .deliverable {
-                if queuedCheck == .secureField { deliveryTargetIssue = .secureField }
-                NSPasteboard.general.clearContents()
-                return NSPasteboard.general.setString(text, forType: .string)
+            let authorized = sessionIsCurrent && contextIsCurrent()
+            if sessionIsCurrent, queuedCheck == .secureField { deliveryTargetIssue = .secureField }
+            if outcome == .skipped, authorized, let queuedCheck, queuedCheck != .deliverable {
+                return services.copyText(text)
                     ? .notDelivered(queuedCheck) : .failed
             }
             return Self.pasteDeliveryResult(
                 outcome,
                 sessionIsCurrent: sessionIsCurrent,
+                contextIsCurrent: authorized,
                 typeFallback: { inserter.typeInChunks(pastedText) })
         case .copyToClipboard:
-            guard !Task.isCancelled, generation == session else { return .cancelled }
-            NSPasteboard.general.clearContents()
-            return NSPasteboard.general.setString(text, forType: .string) ? .copied : .failed
+            guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
+            return services.copyText(text) ? .copied : .failed
         }
     }
 
@@ -912,8 +1024,15 @@ final class DictationCoordinator: ObservableObject {
         refreshOverlay()
     }
 
+    static func permitsDeferredRead(frozen: AppSettings, current: AppSettings, fromScreen: Bool) -> Bool {
+        guard current.excludedApps == frozen.excludedApps,
+              current.excludedScreenDomains == frozen.excludedScreenDomains else { return false }
+        return !fromScreen || (current.dictationUseScreenContext && DictationGrounding.permissionsMatch(frozen, current))
+    }
+
     private func checkInsertion(
-        of text: String, into target: DictationDeliveryTarget, excludedApps: [String]
+        of text: String, into target: DictationDeliveryTarget, excludedApps: [String],
+        mayRead: @escaping @MainActor () -> Bool
     ) {
         insertionCheckTask?.cancel()
         guard target.focusIdentityKey?.isEmpty == false else { return }
@@ -926,7 +1045,7 @@ final class DictationCoordinator: ObservableObject {
             for delay in DictationInsertionCheck.readDelaysMilliseconds {
                 try? await Task.sleep(for: .milliseconds(delay - waited))
                 waited = delay
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, mayRead() else { return }
                 let before = await Self.readTextBeforeCaret(in: target)
                 switch DictationInsertionCheck.verdict(textBeforeCaret: before, inserted: text) {
                 case .landed, .unknown:
@@ -935,19 +1054,22 @@ final class DictationCoordinator: ObservableObject {
                     continue
                 }
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, mayRead() else { return }
             lokalbotLog("dictation paste was not found in the target field")
             self.showDeliveryNotice(text)
         }
     }
 
-    private func keepForLearning(_ spokenText: String, into target: DictationDeliveryTarget) {
+    private func keepForLearning(
+        _ spokenText: String, into target: DictationDeliveryTarget, mayRead: @escaping @MainActor () -> Bool
+    ) {
         learningReadTask?.cancel()
         guard settingsStore.current.learnsFromDictation, target.focusIdentityKey?.isEmpty == false else { return }
         let appName = NSRunningApplication(processIdentifier: target.processID)?.localizedName ?? ""
         learningReadTask = Task { [weak self] in
+            guard !Task.isCancelled, mayRead() else { return }
             let surface = await Self.readLearningSurface(in: target)
-            guard !Task.isCancelled, let self, let surface else { return }
+            guard !Task.isCancelled, let self, let surface, mayRead() else { return }
             let settings = self.settingsStore.current
             guard settings.learnsFromDictation, DictationLearningPolicy.permits(
                 appName: appName, bundleID: target.bundleID, surface: surface,
@@ -1101,11 +1223,13 @@ final class DictationCoordinator: ObservableObject {
 
     nonisolated private static func deliveryTarget(
         for mode: DictationOutputMode,
-        capture: DictationFocusCaptureResult
+        capture: DictationFocusCaptureResult,
+        resumingAtPress: Set<String>
     ) -> DictationDeliveryTarget? {
         guard mode == .pasteIntoFocusedApp else { return nil }
         guard !capture.timedOut, let snapshot = capture.snapshot else { return nil }
-        return DictationDeliveryTarget.captured(from: snapshot)
+        return DictationDeliveryTarget.captured(
+            from: snapshot, requiresFieldIdentity: snapshot.bundleID.map(resumingAtPress.contains) ?? false)
     }
 
     nonisolated static func deliveryTargetIssue(
@@ -1130,16 +1254,33 @@ final class DictationCoordinator: ObservableObject {
 
     private func deliveryTargetCheck() async -> DictationDeliveryCheck {
         guard let deliveryTarget else { return deliveryTargetIssue ?? .fieldUnreadable }
+        let session = generation
+        let pendingMediaCleanup = mediaCleanupTask
+        let resumingTheTargetApp = deliveryTarget.bundleID.map(resumingBundleIDs.contains) ?? false
         let capture = await focusSnapshotExecutor.capture(
             deadlineMilliseconds: Self.deliveryCheckDeadlineMilliseconds)
+        guard let pendingMediaCleanup,
+              capture.timedOut || (resumingTheTargetApp && deliveryTarget.isAppWithoutField(capture.snapshot))
+        else { return Self.deliveryVerdict(for: capture, target: deliveryTarget) }
+        await pendingMediaCleanup.value
+        guard !Task.isCancelled, generation == session else { return .fieldUnreadable }
+        let recheck = await focusSnapshotExecutor.capture(
+            deadlineMilliseconds: Self.deliveryCheckDeadlineMilliseconds)
+        return Self.deliveryVerdict(for: recheck, target: deliveryTarget)
+    }
+
+    nonisolated private static func deliveryVerdict(
+        for capture: DictationFocusCaptureResult, target: DictationDeliveryTarget
+    ) -> DictationDeliveryCheck {
         guard !capture.timedOut, let snapshot = capture.snapshot else { return .fieldUnreadable }
-        return deliveryTarget.check(snapshot)
+        return target.check(snapshot)
     }
 
     private func bindLateDeliveryTarget(
         _ fullCapture: Task<DictationFocusCaptureResult, Never>,
         outputMode: DictationOutputMode,
         pressedProcessID: pid_t?,
+        resumingAtPress: Set<String>,
         generation session: Int
     ) {
         deliveryTargetRetryTask?.cancel()
@@ -1147,7 +1288,8 @@ final class DictationCoordinator: ObservableObject {
             let capture = await fullCapture.value
             guard let self, !Task.isCancelled, self.generation == session,
                   self.state.isRecording, self.deliveryTarget == nil else { return }
-            let binding = Self.lateDeliveryBinding(capture: capture, pressedProcessID: pressedProcessID)
+            let binding = Self.lateDeliveryBinding(
+                capture: capture, pressedProcessID: pressedProcessID, resumingAtPress: resumingAtPress)
             if outputMode == .pasteIntoFocusedApp {
                 self.deliveryTarget = binding.target
                 self.deliveryTargetIssue = binding.issue
@@ -1163,14 +1305,15 @@ final class DictationCoordinator: ObservableObject {
 
     nonisolated static func lateDeliveryBinding(
         capture: DictationFocusCaptureResult,
-        pressedProcessID: pid_t?
+        pressedProcessID: pid_t?,
+        resumingAtPress: Set<String> = []
     ) -> (target: DictationDeliveryTarget?, issue: DictationDeliveryCheck?) {
         if let snapshot = capture.snapshot, !capture.timedOut,
            let pressedProcessID, snapshot.processID != pressedProcessID {
             return (nil, .focusMoved)
         }
         if pressedProcessID == nil { return (nil, .fieldUnreadable) }
-        let target = deliveryTarget(for: .pasteIntoFocusedApp, capture: capture)
+        let target = deliveryTarget(for: .pasteIntoFocusedApp, capture: capture, resumingAtPress: resumingAtPress)
         return (target, target == nil ? deliveryTargetIssue(for: capture) ?? .fieldUnreadable : nil)
     }
 
@@ -1210,25 +1353,26 @@ final class DictationCoordinator: ObservableObject {
     private func resumePausedMedia(reason: String) async {
         guard let pausedMediaSession else { return }
         self.pausedMediaSession = nil
-        await MediaPlaybackController.resume(pausedMediaSession, reason: reason)
+        await services.resumeMedia(pausedMediaSession, reason)
     }
 
-    @discardableResult
     private func scheduleMediaResume(
         _ session: MediaPlaybackController.PauseSession,
         reason: String
-    ) -> Task<Void, Never> {
+    ) {
+        guard !session.isEmpty else { return }
         mediaCleanupGeneration += 1
         let cleanupGeneration = mediaCleanupGeneration
         let precedingCleanup = mediaCleanupTask
-        let task = Task { [weak self] in
+        resumingBundleIDs.formUnion(session.targets.map(\.controlBundleID))
+        let task = Task { [weak self, services] in
             if let precedingCleanup { await precedingCleanup.value }
-            await MediaPlaybackController.resume(session, reason: reason)
+            await services.resumeMedia(session, reason)
             guard let self, self.mediaCleanupGeneration == cleanupGeneration else { return }
             self.mediaCleanupTask = nil
+            self.resumingBundleIDs = []
         }
         mediaCleanupTask = task
-        return task
     }
 
     private func completeWithMessage(_ message: String, notice: DictationProblemNotice) {
@@ -1276,30 +1420,57 @@ final class DictationCoordinator: ObservableObject {
         refreshOverlay()
     }
 
+    struct TranscriptionOutcome {
+        let transcript: Transcript
+        let usedVocabularyPrompt: Bool
+    }
+
     static func transcribe(
         _ audioURL: URL,
         config: AppSettings,
         retriesWithoutVocabulary: Bool
     ) async throws -> Transcript {
-        guard let duration = AudioFileInspector.duration(at: audioURL),
+        try await transcribeOutcome(
+            audioURL,
+            config: config,
+            retriesWithoutVocabulary: retriesWithoutVocabulary
+        ).transcript
+    }
+
+    static func transcribeOutcome(
+        _ audioURL: URL,
+        config: AppSettings,
+        retriesWithoutVocabulary: Bool,
+        audioDuration: (URL) -> TimeInterval? = { AudioFileInspector.duration(at: $0) },
+        speechSeconds: (URL) async -> TimeInterval? = { await SpeechActivity.shared.speechSeconds(in: $0) },
+        decode: ((URL, String?, String?) async throws -> Transcript)? = nil
+    ) async throws -> TranscriptionOutcome {
+        guard let duration = audioDuration(audioURL),
               duration >= AudioFileInspector.minimumTranscribableDuration else {
             throw DictationError.noAudio
         }
-        let speech = await SpeechActivity.shared.speechSeconds(in: audioURL)
+        let speech = await speechSeconds(audioURL)
         if let speech, speech < 0.5 {
             throw DictationError.noSpeech
         }
-        let engine = config.transcriptionEngine()
+        let runDecode: (URL, String?, String?) async throws -> Transcript = decode ?? { url, language, prompt in
+            try await config.transcriptionEngine().transcribe(audio: url, language: language, prompt: prompt)
+        }
         let language = config.transcriptionLanguage.code
-        let transcript = try await engine.transcribe(
-            audio: audioURL, language: language, prompt: config.transcriptionPrompt)
+        let prompt = config.transcriptionPrompt
+        let transcript = try await runDecode(audioURL, language, prompt)
         guard retriesWithoutVocabulary,
               shouldRetryWithoutVocabulary(
-                transcript: transcript, prompt: config.transcriptionPrompt, speechSeconds: speech)
-        else { return transcript }
+                transcript: transcript, prompt: prompt, speechSeconds: speech)
+        else {
+            return TranscriptionOutcome(
+                transcript: transcript,
+                usedVocabularyPrompt: TranscriptionPrompt.normalized(prompt) != nil)
+        }
         try Task.checkCancellation()
         lokalbotLog("dictation transcript was empty with a vocabulary hint; retrying without it")
-        return try await engine.transcribe(audio: audioURL, language: language, prompt: nil)
+        let retried = try await runDecode(audioURL, language, nil)
+        return TranscriptionOutcome(transcript: retried, usedVocabularyPrompt: false)
     }
 
     static func shouldRetryWithoutVocabulary(
@@ -1313,19 +1484,64 @@ final class DictationCoordinator: ObservableObject {
             transcript.segments.map(\.displayText).joined(separator: " ")).isEmpty
     }
 
+    static let asrScreenContextWait: Duration = .milliseconds(150)
+
+    static func screenContextForASR(
+        _ task: Task<DictationScreenContext?, Never>?,
+        timeout: Duration = asrScreenContextWait
+    ) async -> DictationScreenContext? {
+        guard let task else { return nil }
+        let box = BoundedContextWaitBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<DictationScreenContext?, Never>) in
+                box.install(continuation)
+                let timer = Task {
+                    try? await Task.sleep(for: timeout)
+                    box.resume(with: nil)
+                }
+                box.attachTimer(timer)
+                Task {
+                    let context = await task.value
+                    box.resume(with: context)
+                }
+            }
+        } onCancel: {
+            box.resume(with: nil)
+        }
+    }
+
+    private func screenSourceIsCurrent(
+        _ context: DictationScreenContext,
+        frozen: AppSettings
+    ) async -> Bool {
+        let current = settingsProvider()
+        guard !Task.isCancelled, DictationGrounding.permissionsMatch(frozen, current),
+              (!context.draftExcluded && context.visibleText.isEmpty) || CGPreflightScreenCaptureAccess(),
+              let contextTarget,
+              let identity = context.identity else { return false }
+        let valid = await DictationScreenContextCapture.shared.contextStillMatches(
+            contextTarget,
+            identity: identity,
+            policy: .init(
+                excludedApps: current.excludedAppList,
+                excludedDomains: current.excludedScreenDomainList))
+        return valid && !Task.isCancelled
+            && ((!context.draftExcluded && context.visibleText.isEmpty) || CGPreflightScreenCaptureAccess())
+    }
+
     private func transcribeSerialized(
         _ audioURL: URL,
         config: AppSettings,
         retriesWithoutVocabulary: Bool = false
-    ) async throws -> Transcript {
+    ) async throws -> TranscriptionOutcome {
         let precedingTask = asrHandoffTask
         let result = DictationASRResultBox()
-        let task = Task {
+        let task = Task { [services] in
             if let precedingTask { await precedingTask.value }
             do {
                 try Task.checkCancellation()
-                result.store(.success(try await Self.transcribe(
-                    audioURL, config: config, retriesWithoutVocabulary: retriesWithoutVocabulary)))
+                result.store(.success(try await services.transcribe(
+                    audioURL, config, retriesWithoutVocabulary)))
             } catch {
                 result.store(.failure(error))
             }
@@ -1405,7 +1621,7 @@ final class DictationCoordinator: ObservableObject {
                     refreshOverlay()
 
                     do {
-                        let transcript = try await transcribeSerialized(window.url, config: config)
+                        let transcript = try await transcribeSerialized(window.url, config: config).transcript
                         try Task.checkCancellation()
                         guard generation == session, livePreviewTaskID == taskID else { return }
                         let text = Transcript.normalizedText(
@@ -1588,7 +1804,7 @@ final class DictationCoordinator: ObservableObject {
         prewarmTask?.cancel()
         let config = settingsProvider()
         let choice = config.transcriptionModel
-        let engine = config.transcriptionEngine()
+        let engine = services.transcriptionEngine(config)
         let session = generation
         beginModelPreparation()
         prewarmTask = Task { [weak self, choice, engine, reason, session] in
@@ -1789,17 +2005,65 @@ final class DictationCoordinator: ObservableObject {
     }
 }
 
+private final class BoundedContextWaitBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<DictationScreenContext?, Never>?
+    private var timer: Task<Void, Never>?
+    private var resumed = false
+    private var pendingResult: DictationScreenContext??
+
+    func attachTimer(_ timer: Task<Void, Never>) {
+        let cancelNow: Bool = lock.withLock {
+            if resumed { return true }
+            self.timer = timer
+            return false
+        }
+        if cancelNow { timer.cancel() }
+    }
+
+    func install(_ continuation: CheckedContinuation<DictationScreenContext?, Never>) {
+        let ready: DictationScreenContext?? = lock.withLock {
+            if let pending = pendingResult {
+                resumed = true
+                return pending
+            }
+            self.continuation = continuation
+            return nil
+        }
+        if let ready {
+            continuation.resume(returning: ready)
+        }
+    }
+
+    func resume(with value: DictationScreenContext?) {
+        let (target, timerToCancel): (CheckedContinuation<DictationScreenContext?, Never>?, Task<Void, Never>?) = lock.withLock {
+            guard !resumed else { return (nil, nil) }
+            resumed = true
+            let timerToCancel = timer
+            timer = nil
+            if let continuation {
+                self.continuation = nil
+                return (continuation, timerToCancel)
+            }
+            pendingResult = .some(value)
+            return (nil, timerToCancel)
+        }
+        timerToCancel?.cancel()
+        target?.resume(returning: value)
+    }
+}
+
 private final class DictationASRResultBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var result: Result<Transcript, Error>?
+    private var result: Result<DictationCoordinator.TranscriptionOutcome, Error>?
 
-    func store(_ result: Result<Transcript, Error>) {
+    func store(_ result: Result<DictationCoordinator.TranscriptionOutcome, Error>) {
         lock.lock()
         self.result = result
         lock.unlock()
     }
 
-    func resolve() throws -> Transcript {
+    func resolve() throws -> DictationCoordinator.TranscriptionOutcome {
         lock.lock()
         let result = self.result
         lock.unlock()

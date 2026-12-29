@@ -38,13 +38,33 @@ struct ClaudePlanEngine: TextEngine {
     static let systemPromptFile = "system-prompt.txt"
     static let fallbackSystemPrompt = "You are a helpful assistant."
 
-    var displayName: String { "Claude plan — \(model.isEmpty ? "Claude Code default" : model)" }
-    var checkpointIdentity: String { "\(displayName)|claude-plan|claude-code" }
+    var displayName: String {
+        let label = ClaudeCodeModelCatalog.displayName(for: model)
+            ?? (model.isEmpty ? "Claude Code default" : model)
+        return "Claude plan — \(label)"
+    }
+    var checkpointIdentity: String {
+        "Claude plan — \(model.isEmpty ? "Claude Code default" : model)|claude-plan|claude-code"
+    }
     var accountsForGenerationRequests: Bool { true }
     var structuredOutputEnumLimit: Int? { 500 }
     var supportsVision: Bool { true }
 
     var traits: (support: ReasoningSupport, thinksByDefault: Bool) {
+        if let entry = ClaudeCodeModelCatalog.entry(for: model) {
+            let resolvedTraits = AnthropicModelTraits(model: entry.resolvedModel.replacingOccurrences(of: "[1m]", with: ""))
+            if !entry.effortLevels.isEmpty {
+                let thinksByDefault = entry.supportsThinkingOff.map { !$0 } ?? resolvedTraits.thinksByDefault
+                return (ReasoningSupport(levels: entry.effortLevels, defaultLevel: resolvedTraits.defaultEffort),
+                        thinksByDefault)
+            }
+            if entry.supportsThinkingOff == true {
+                return (.unavailable, false)
+            }
+            if !entry.resolvedModel.isEmpty {
+                return (resolvedTraits.reasoningSupport, resolvedTraits.thinksByDefault)
+            }
+        }
         let name = model.lowercased()
         if name.isEmpty || ["default", "opus", "sonnet", "haiku", "fable", "best", "opusplan"].contains(name)
             || name.hasSuffix("[1m]") && !name.hasPrefix("claude-") {
@@ -60,6 +80,23 @@ struct ClaudePlanEngine: TextEngine {
         if let level = support.requestLevel(reasoningLevel, reasoning: reasoning) { return level }
         guard thinksByDefault, reasoning == .off else { return nil }
         return support.clamp(.off)
+    }
+
+    func reasoningAllowance(for options: TextGenerationOptions?) -> Int {
+        let (_, thinksByDefault) = traits
+        guard thinksByDefault else { return 0 }
+        let reasoning = options?.reasoning ?? .modelDefault
+        if reasoning == .off {
+            if let chosen = effort(for: options), chosen > .off {
+                return max(0, chosen.budgetTokens ?? 0)
+            }
+            return 0
+        }
+        if let chosen = effort(for: options) {
+            return max(0, chosen.budgetTokens ?? 0)
+        }
+        let cap = MainLLMRuntimePolicy.highReasoningBudgetTokens
+        return min(cap, options?.maxTokens.map { max(1, $0) } ?? cap)
     }
 
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
@@ -171,6 +208,7 @@ struct ClaudePlanEngine: TextEngine {
         var inputTokens: Int?
         var outputTokens: Int?
         var cachedTokens: Int?
+        var resolvedModel: String?
     }
 
     static func parseResult(_ json: [String: Any], wantsStructured: Bool) throws -> Reply {
@@ -202,10 +240,13 @@ struct ClaudePlanEngine: TextEngine {
         let uncached = usage?["input_tokens"] as? Int
         let cacheWrite = usage?["cache_creation_input_tokens"] as? Int ?? 0
         let cacheRead = usage?["cache_read_input_tokens"] as? Int
+        let modelUsage = json["modelUsage"] as? [String: Any]
+        let resolvedModel = modelUsage?.count == 1 ? modelUsage?.keys.first : nil
         return Reply(text: text, truncated: truncated,
                      inputTokens: uncached.map { $0 + cacheWrite + (cacheRead ?? 0) },
                      outputTokens: usage?["output_tokens"] as? Int,
-                     cachedTokens: cacheRead)
+                     cachedTokens: cacheRead,
+                     resolvedModel: resolvedModel)
     }
 
     static func jsonText(in text: String) -> String? {
@@ -226,8 +267,9 @@ struct ClaudePlanEngine: TextEngine {
         if apiStatus == 429 || lowered.contains("usage limit") || lowered.contains("limit reached") {
             return ClaudePlanError.usageLimitReached(String(message.prefix(300)))
         }
-        if let apiStatus, apiStatus >= 500 || apiStatus == 408 {
-            return TextEngineError.httpStatus(code: apiStatus, detail: String(message.prefix(600)), retryAfter: nil)
+        if let apiStatus, (400...599).contains(apiStatus) {
+            let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
+            return TextEngineError.httpStatus(code: apiStatus, detail: detail, retryAfter: nil)
         }
         let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
         return TextEngineError.badResponse("Claude Code: \(detail)")
@@ -265,7 +307,8 @@ struct ClaudePlanEngine: TextEngine {
             ? Self.fallbackSystemPrompt : system
         let budget = MeetingGenerationBudget.current
         let reservation = try await budget?.reserve(input: MeetingGenerationBudget.promptTokens,
-                                                    output: options?.maxTokens ?? 4_096)
+                                                    output: (options?.maxTokens ?? 4_096)
+                                                        + reasoningAllowance(for: options))
         let started = ProcessInfo.processInfo.systemUptime
         var metric = GenerationCallTelemetry(stage: MeetingGenerationBudget.stage, outcome: "failed", wallSeconds: 0)
         do {
@@ -284,18 +327,26 @@ struct ClaudePlanEngine: TextEngine {
             }
             let reply = try Self.reply(from: output, streaming: streaming || usesStreamInput,
                                        wantsStructured: schema != nil)
+            if let resolvedModel = reply.resolvedModel, !resolvedModel.isEmpty {
+                ClaudeCodeModelCatalog.recordResolvedModel(requested: model, resolved: resolvedModel)
+            }
             metric.inputTokens = reply.inputTokens
             metric.outputTokens = reply.outputTokens
             metric.cachedTokens = reply.cachedTokens
             metric.outcome = reply.truncated ? "truncated" : "complete"
+            var text = strippingReasoning(reply.text)
             if reply.truncated {
-                if budget != nil { throw TruncatedStructuredResponse(content: strippingReasoning(reply.text)) }
-                throw TextEngineError.outputTruncated
+                if budget != nil { throw TruncatedStructuredResponse(content: text) }
+                let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: text)
+                guard options?.keepsTruncatedReply == true, !visible.isEmpty else {
+                    throw TextEngineError.outputTruncated
+                }
+                text = visible
             }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
             metric.log()
             if let reservation { await budget?.finish(reservation, metric: metric) }
-            return strippingReasoning(reply.text)
+            return text
         } catch {
             if error is CancellationError { metric.outcome = "cancelled" }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
@@ -305,11 +356,24 @@ struct ClaudePlanEngine: TextEngine {
         }
     }
 
+    static func parseInitModel(_ line: String) -> String? {
+        guard let data = line.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["type"] as? String == "system",
+              json["subtype"] as? String == "init",
+              let model = (json["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !model.isEmpty else { return nil }
+        return model
+    }
+
     static func reply(from output: ClaudeCodeProcess.Output, streaming: Bool, wantsStructured: Bool) throws -> Reply {
         var result: [String: Any]?
+        var initModel: String?
         if streaming {
             for line in String(decoding: output.stdout, as: UTF8.self).split(separator: "\n") {
-                if let parsed = parseStreamLine(String(line)).result { result = parsed }
+                let text = String(line)
+                if initModel == nil, let found = parseInitModel(text) { initModel = found }
+                if let parsed = parseStreamLine(text).result { result = parsed }
             }
         } else {
             result = try? JSONSerialization.jsonObject(with: output.stdout) as? [String: Any]
@@ -324,7 +388,9 @@ struct ClaudePlanEngine: TextEngine {
             throw ClaudePlanError.failed(
                 "Claude Code exited without a result (status \(output.status)). Update Claude Code and try again.")
         }
-        return try parseResult(result, wantsStructured: wantsStructured)
+        var reply = try parseResult(result, wantsStructured: wantsStructured)
+        if let initModel { reply.resolvedModel = initModel }
+        return reply
     }
 
     private final class PartialForwarder: @unchecked Sendable {

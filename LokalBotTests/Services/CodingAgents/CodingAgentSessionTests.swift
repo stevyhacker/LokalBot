@@ -20,6 +20,55 @@ final class CodingAgentSessionTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    func testLinesMatchAByteByByteSplit() {
+        func reference(_ data: Data) -> [Data] {
+            var lines: [Data] = []
+            var start = data.startIndex
+            while start < data.endIndex {
+                let end = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
+                if end > start { lines.append(data[start..<end]) }
+                start = data.index(after: end)
+            }
+            return lines
+        }
+        func check(_ data: Data, line: UInt = #line) {
+            var lines: [Data] = []
+            CodingAgentJSONLines(data: data).forEach { lines.append($0.bytes) }
+            let expected = reference(data)
+            XCTAssertEqual(lines, expected, line: line)
+            XCTAssertEqual(lines.map(\.startIndex), expected.map(\.startIndex), line: line)
+        }
+
+        let huge = Data(repeating: 0x61, count: 4 << 20)
+        for data in [
+            Data(), Data("\n".utf8), Data("\n\n\n".utf8), Data("a".utf8), Data("a\n".utf8),
+            Data("\na".utf8), Data("a\r\n\r\nb\r\n".utf8), Data("a\n\nb".utf8),
+            Data([0, 0x0A, 0, 0, 0x0A]), huge, huge + Data([0x0A]), Data([0x0A]) + huge,
+        ] {
+            check(data)
+            check((Data("x\ny".utf8) + data + Data("z\n".utf8)).dropFirst(3).dropLast(2))
+        }
+
+        var generator = SystemRandomNumberGenerator()
+        let alphabet: [UInt8] = [0x0A, 0x0A, 0x0D, 0x00, 0x22, 0x61, 0x8A, 0xFF]
+        for _ in 0..<3_000 {
+            let data = Data((0..<Int.random(in: 0...200, using: &generator)).map { _ in
+                alphabet.randomElement(using: &generator) ?? 0x0A
+            })
+            let lower = Int.random(in: 0...data.count, using: &generator)
+            let upper = Int.random(in: lower...data.count, using: &generator)
+            check(data)
+            check(data[lower..<upper])
+
+            var pieces = DispatchData.empty
+            for piece in [data[..<lower], data[lower..<upper], data[upper...]] {
+                piece.withUnsafeBytes { pieces.append(DispatchData(bytes: $0)) }
+            }
+            check(Data(pieces))
+            if let bridged = pieces as AnyObject as? NSData { check(Data(referencing: bridged)) }
+        }
+    }
+
     func testClaudeReaderKeepsRequestsRepliesEditsAndActionsButNeverToolOutput() throws {
         try writeClaudeSession("S1", lines: claudeWorkday, created: "2026-09-29T08:00:00Z")
 

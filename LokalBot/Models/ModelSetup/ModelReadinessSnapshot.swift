@@ -19,11 +19,16 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
             let appleSpeechAssetInstalled = settings.transcriptionModel == .appleSpeech
                 ? await AppleSpeechAvailability.refreshAssetReadiness(for: settings.transcriptionLanguage) : false
             let qwenUpgradeBytes: [TranscriptionModelChoice: Int64] = [
-                .qwenASR17BLokalBotV3: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR17BLokalBotV3),
+                .qwenASR17BLokalBotV5: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR17BLokalBotV5),
                 .qwenASR06BLokalBotV1: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR06BLokalBotV1),
             ]
-            let hasLegacyAutocomplete = ModelCatalog.entry(id: ModelCatalog.previousQualityCotypingID)
-                .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
+            let hasLegacyAutocomplete = [
+                ModelCatalog.previousQualityCotypingID,
+                ModelCatalog.previousV4QualityCotypingID,
+            ].contains { id in
+                ModelCatalog.entry(id: id)
+                    .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
+            }
             let hasDefaultThink = ModelCatalog.entry(id: ModelCatalog.defaultSummarizationID)
                 .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
             let hasCompactThink = ModelCatalog.entry(id: ModelCatalog.compactFallbackID)
@@ -35,7 +40,8 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
                     graniteConfiguration: settings.graniteSpeechModel,
                     funASRNanoDirectory: settings.funASRNanoModelDirectory,
                     remoteTranscriptionReady: settings.remoteTranscription.isReady,
-                    appleSpeechAssetInstalled: appleSpeechAssetInstalled),
+                    appleSpeechAssetInstalled: appleSpeechAssetInstalled,
+                    tinyASRLanguage: settings.transcriptionLanguage.code),
                 qwenASRUpgradeMissingBytes: qwenUpgradeBytes,
                 hasLegacyAutocompleteModel: hasLegacyAutocomplete,
                 hasDefaultThinkModel: hasDefaultThink,
@@ -109,7 +115,8 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
             funASRNanoDirectory: settings.funASRNanoModelDirectory,
             remoteTranscriptionReady: settings.remoteTranscription.isReady,
             appleSpeechAssetInstalled: settings.transcriptionModel == .appleSpeech
-                && AppleSpeechAvailability.hasPreparedAsset(for: settings.transcriptionLanguage))
+                && AppleSpeechAvailability.hasPreparedAsset(for: settings.transcriptionLanguage),
+            tinyASRLanguage: settings.transcriptionLanguage.code)
     }
 
     @MainActor
@@ -137,7 +144,8 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
     static func processingReadinessChanged(from old: AppSettings,
                                            to new: AppSettings) -> Bool {
         old.transcriptionModel != new.transcriptionModel
-            || (new.transcriptionModel == .appleSpeech && old.transcriptionLanguage != new.transcriptionLanguage)
+            || ((new.transcriptionModel == .appleSpeech || new.transcriptionModel == .tinyASR)
+                && old.transcriptionLanguage != new.transcriptionLanguage)
             || old.graniteSpeechModel != new.graniteSpeechModel
             || old.funASRNanoModelDirectory != new.funASRNanoModelDirectory
             || old.remoteTranscription != new.remoteTranscription

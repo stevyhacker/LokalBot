@@ -155,8 +155,20 @@ private struct WorkspaceLinkButton: View {
         configuration.label
             .foregroundStyle(Brand.teal)
             .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
-            .contentShape(Rectangle())
+            .touchTarget()
     }
+}
+
+struct TouchTargetShape: Shape {
+    var minimum: CGFloat = 44
+
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: -max(0, minimum - rect.width) / 2, dy: -max(0, minimum - rect.height) / 2))
+    }
+}
+
+extension View {
+    public func touchTarget() -> some View { contentShape(TouchTargetShape()) }
 }
 
 extension ButtonStyle where Self == WorkspaceLinkButtonStyle {

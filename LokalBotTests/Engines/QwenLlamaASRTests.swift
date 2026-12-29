@@ -46,8 +46,19 @@ final class QwenLlamaASRTests: XCTestCase {
 
     func testPinnedFilesLiveUnderTheQwenCacheAndPointAtTheRevision() {
         let appSupport = URL(fileURLWithPath: "/tmp/app", isDirectory: true)
-        let v3 = QwenLlamaASR.accuracyLokalBotV3, stock17 = QwenLlamaASR.accuracy
+        let v5 = QwenLlamaASR.accuracyLokalBotV5, v3 = QwenLlamaASR.accuracyLokalBotV3
+        let stock17 = QwenLlamaASR.accuracy
         let v1 = QwenLlamaASR.compactLokalBotV1, stock06 = QwenLlamaASR.compact
+        XCTAssertEqual(v5.url(for: v5.model, appSupport: appSupport).path,
+                       "/tmp/app/qwen3-asr-models/gguf/Qwen3-ASR-1.7B-Q8_0/Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf")
+        XCTAssertEqual(
+            v5.downloadURL(for: v5.model).absoluteString,
+            "https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF/resolve/"
+                + "73b8c5392343f79e59f105742758c9f63ebaf400/Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf")
+        XCTAssertEqual(
+            v5.downloadURL(for: v5.projector).absoluteString,
+            "https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF/resolve/"
+                + "73b8c5392343f79e59f105742758c9f63ebaf400/mmproj-Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf")
         XCTAssertEqual(v3.url(for: v3.model, appSupport: appSupport).path,
                        "/tmp/app/qwen3-asr-models/gguf/Qwen3-ASR-1.7B-Q8_0/Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf")
         XCTAssertEqual(
@@ -83,6 +94,8 @@ final class QwenLlamaASRTests: XCTestCase {
         for file in QwenLlamaASR.allWeights.flatMap(\.files) {
             XCTAssertEqual(file.sha256.count, 64, file.name)
         }
+        XCTAssertEqual(v5.legacyMLXDirectory(appSupport: appSupport).path,
+                       "/tmp/app/qwen3-asr-models/models/aufklarer/Qwen3-ASR-1.7B-MLX-8bit")
         XCTAssertEqual(v3.legacyMLXDirectory(appSupport: appSupport).path,
                        "/tmp/app/qwen3-asr-models/models/aufklarer/Qwen3-ASR-1.7B-MLX-8bit")
         XCTAssertEqual(v1.legacyMLXDirectory(appSupport: appSupport).path,
@@ -176,6 +189,7 @@ final class QwenLlamaASRTests: XCTestCase {
     func testQwenServersHaveTheirOwnPortsAndTranscribeRows() {
         XCTAssertEqual(LlamaServerRole.qwenASR.releasePort, 17_877)
         XCTAssertEqual(LlamaServerRole.qwenASRCompact.releasePort, 17_878)
+        XCTAssertEqual(QwenLlamaASR.accuracyLokalBotV5.role, .qwenASR)
         XCTAssertEqual(QwenLlamaASR.accuracyLokalBotV3.role, .qwenASR)
         XCTAssertEqual(QwenLlamaASR.accuracy.role, .qwenASR)
         XCTAssertEqual(QwenLlamaASR.compactLokalBotV1.role, .qwenASRCompact)

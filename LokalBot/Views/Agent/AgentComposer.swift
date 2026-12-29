@@ -70,7 +70,7 @@ struct AgentComposer: View {
         .alert(item: $pendingMode) { mode in
             Alert(title: Text(mode.confirmationTitle), message: Text(mode.confirmationMessage),
                   primaryButton: .destructive(Text(mode.confirmationAction)) { Task { await controller.setApprovalMode(mode) } },
-                  secondaryButton: .cancel(Text("Keep Current Mode")))
+                  secondaryButton: .cancel(Text("Keep current mode")))
         }
         .onChange(of: sessions.composerFocusRequest) { focused = true }
         .onChange(of: controller.draft) {

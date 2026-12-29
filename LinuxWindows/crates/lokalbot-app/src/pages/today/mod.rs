@@ -14,7 +14,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
@@ -30,6 +30,7 @@ use crate::i18n::h_flex;
 use crate::pages::Page;
 use crate::state::{AppData, AskRequest, SettingsCategory};
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::section_panel::{page_surface, panel_column, panel_surface};
 use crate::ui::{self, Ico, action_row};
 use model::{AttentionSummary, Entry, EntryStatus, PageLayout, columns};
@@ -403,7 +404,7 @@ impl TodayPage {
                                 .child(
                                     Button::new("today-default-model-upgrade-dismiss")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(lokalbot_i18n::tr("Not now"))
                                         .on_click(move |_, _, cx| {
                                             let offer = dismiss_offer.clone();
@@ -428,7 +429,7 @@ impl TodayPage {
                                 .child(
                                     Button::new("today-default-model-upgrade-open")
                                         .primary()
-                                        .small()
+                                        .control_height()
                                         .label(lokalbot_i18n::tr("Open Models"))
                                         .on_click(move |_, _, cx| {
                                             open_data.update(cx, |data, cx| {
@@ -528,14 +529,14 @@ impl Page for TodayPage {
                 .child(
                     Button::new("today-ask")
                         .ghost()
-                        .icon(Icon::new(Ico::TextSearch))
-                        .label(lokalbot_i18n::tr("Ask About Today"))
+                        .icon(Icon::new(Ico::Search))
+                        .label(lokalbot_i18n::tr("Ask about today"))
                         .on_click(cx.listener(|this, _, _, cx| this.ask_today(cx))),
                 )
                 .child(
                     record_button("today-record", cx)
                         .ghost()
-                        .tooltip(lokalbot_i18n::tr("Record Now"))
+                        .tooltip(lokalbot_i18n::tr("Record now"))
                         .disabled(recording)
                         .on_click(move |_, _, cx| {
                             data.update(cx, |data, cx| data.start_recording(cx))

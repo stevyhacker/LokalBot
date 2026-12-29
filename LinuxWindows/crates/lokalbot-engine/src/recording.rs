@@ -24,6 +24,40 @@ const SILENCE_ACTIVITY_WINDOW: Duration = Duration::from_secs(60);
 const SILENCE_MINIMUM_SOUND_SECONDS: f64 = 2.0;
 const SILENCE_LEVEL_THRESHOLD: f32 = 0.015;
 const SILENCE_TICK_SECONDS: f64 = 0.2;
+const SPEECH_REMINDER_QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+pub(crate) fn reminder_applies(id: Uuid, active: Option<Uuid>) -> bool {
+    active == Some(id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpeechReminderAction {
+    None,
+    Notify,
+    Dismiss,
+}
+
+#[derive(Default)]
+struct SpeechReminder {
+    active: bool,
+}
+
+impl SpeechReminder {
+    fn observe(&mut self, quiet: Duration) -> SpeechReminderAction {
+        if quiet < SPEECH_REMINDER_QUIET_LIMIT {
+            if self.active {
+                self.active = false;
+                return SpeechReminderAction::Dismiss;
+            }
+            return SpeechReminderAction::None;
+        }
+        if self.active {
+            return SpeechReminderAction::None;
+        }
+        self.active = true;
+        SpeechReminderAction::Notify
+    }
+}
 
 struct SilenceWatch {
     last_activity: Instant,
@@ -321,6 +355,7 @@ impl Recording {
                 .name("lokalbot-recording-levels".into())
                 .spawn(move || {
                     let mut silence_watch = SilenceWatch::new(Instant::now());
+                    let mut reminder = SpeechReminder::default();
                     let mut silence_stop_sent = false;
                     while !stop.load(Ordering::Relaxed) {
                         let mut should_stop_for_silence = false;
@@ -344,6 +379,23 @@ impl Recording {
                             {
                                 silence_stop_sent = true;
                                 should_stop_for_silence = true;
+                            }
+                            if !silence_stop_sent {
+                                match reminder.observe(active.recorder.time_without_speech()) {
+                                    SpeechReminderAction::Notify => {
+                                        shared.emit(EngineEvent::Recording(
+                                            RecordingUpdate::SpeechReminder(watched_meeting_id),
+                                        ));
+                                    }
+                                    SpeechReminderAction::Dismiss => {
+                                        shared.emit(EngineEvent::Recording(
+                                            RecordingUpdate::SpeechReminderDismissed(
+                                                watched_meeting_id,
+                                            ),
+                                        ));
+                                    }
+                                    SpeechReminderAction::None => {}
+                                }
                             }
                             shared.emit(EngineEvent::Recording(RecordingUpdate::Levels {
                                 mic: levels.mic,
@@ -886,6 +938,56 @@ mod tests {
                 needs_confirmation: false,
             },
         }
+    }
+
+    #[test]
+    fn reminder_stop_cannot_end_a_later_recording() {
+        let id = Uuid::new_v4();
+        assert!(reminder_applies(id, Some(id)));
+        assert!(!reminder_applies(id, Some(Uuid::new_v4())));
+        assert!(!reminder_applies(id, None));
+    }
+
+    #[test]
+    fn reminder_fires_once_per_quiet_stretch_and_rearms_after_sustained_speech() {
+        let mut reminder = SpeechReminder::default();
+        assert_eq!(
+            reminder.observe(Duration::from_secs(299)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(reminder.observe(Duration::ZERO), SpeechReminderAction::None);
+        assert_eq!(
+            reminder.observe(Duration::from_secs(299)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(300)),
+            SpeechReminderAction::Notify
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(301)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            reminder.observe(Duration::ZERO),
+            SpeechReminderAction::Dismiss
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(299)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(300)),
+            SpeechReminderAction::Notify
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(301)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            SpeechReminder::default().observe(Duration::from_secs(301)),
+            SpeechReminderAction::Notify
+        );
     }
 
     #[test]

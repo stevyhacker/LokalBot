@@ -293,6 +293,22 @@ fn main() {
                 open_main_window(data.clone(), cx);
             }
             data.update(cx, |data, cx| data.reload(cx));
+            if data.read(cx).settings.summarizer_backend
+                == lokalbot_core::settings::SummarizerBackend::ClaudePlan
+            {
+                let refresh_data = data.clone();
+                cx.spawn(async move |cx| {
+                    let discovered = cx
+                        .background_spawn(async {
+                            lokalbot_ai::plans::claude::refresh_models(false)
+                        })
+                        .await;
+                    if !discovered.is_empty() {
+                        refresh_data.update(cx, |_, cx| cx.notify());
+                    }
+                })
+                .detach();
+            }
             match options.window.as_deref() {
                 Some("quick-recall") => windows::quick_recall::open(cx),
                 Some("selection-actions") => windows::selection_actions::open(cx),

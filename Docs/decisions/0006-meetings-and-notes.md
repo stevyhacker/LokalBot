@@ -21,6 +21,18 @@ For multi-part transcripts, every incomplete part finishes its extraction phase 
 
 Where: `LokalBot/Services/Notes/MeetingGenerationBudget.swift` (`holdAllowance`, `releaseAllowance`, `reserve`), `LokalBot/Services/Notes/MeetingNotesGenerator.swift` (`MeetingNotesGenerator.generate`, `effectiveConcurrency`, `CheckpointStore`, `runParts`), `LokalBot/Services/Notes/MeetingNotesRecovery.swift` (`extractPart`, `repairPart`), `LokalBot/Engines/TextEngine.swift` (`OpenAICompatibleEngine.maxConcurrentRequests`), `LinuxWindows/crates/lokalbot-ai/src/notes/budget.rs` (`hold_allowance`, `release_allowance`, `reserve_with_grant`), `LinuxWindows/crates/lokalbot-ai/src/notes/mod.rs` (`generate_meeting_notes_with`, `effective_concurrency`, `HeldAllowance`, `run_phase`, `extract_part`, `repair_part`), `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`main_supports_parallel_unified_kv`), `LinuxWindows/crates/lokalbot-ai/src/think.rs` (`ThinkClient::max_concurrent_notes_parts`).
 
+### Typed notes steer the choice of rows and are never evidence
+
+The prompt used to ask the model to "incorporate and prioritize" what the user typed, while every note must cite a transcript row. A typed line nobody said could only be dropped or pinned to an unrelated row. Typed notes now say what matters to the user and how names are spelled; the notes page shows the user's own text separately, so nothing they wrote is lost.
+
+Where: `LokalBot/Models/Meetings/MeetingNotes.swift` (`promptContext`), `LinuxWindows/crates/lokalbot-ai/src/prompts.rs` (`user_notes_context`).
+
+### Free-form notes name their own topics, and study material may ask questions
+
+The prompt listed four fixed sections for every template, which contradicted free-form's "3-6 topic sections". Free-form now lists only TL;DR, Decisions and Open questions, which the app reads by name, plus topics the model names. "Each note reports the speaker's own statement" also ruled out flashcards and practice questions, so study guides and lectures may reword a statement as a question its row answers.
+
+Where: `LokalBot/Services/Notes/PromptTemplates.swift` (`sectionList`, `statementRule`), `LinuxWindows/crates/lokalbot-ai/src/prompts.rs` (`section_list`, `statement_rule`).
+
 ### The transcript travels as context, not inside the instruction
 
 A server with prompt caching (Anthropic) then reuses the transcript across one meeting's requests. Every other server gets it joined in front of the instruction.
@@ -117,11 +129,11 @@ The port stores the owner of the user's own action exactly as macOS writes it, a
 
 Where: `LinuxWindows/crates/lokalbot-app/src/pages/meetings/dialogs.rs` (`OWNER_ME`).
 
-### The outcome schema keeps a fixed object shape
+### The notes schema keeps a fixed object shape
 
-For grammar-constrained backends, `owner` and `due` are required but may be empty rather than optional, and `for_user` and `importance` are required, so strict grammars keep the object shape fixed.
+For grammar-constrained backends, every action field is required, and `quote` and `due` may be empty rather than optional, so strict grammars keep the object shape fixed.
 
-Where: `LokalBot/Services/Actions/OutcomesExtractor.swift` (`OutcomesExtractor.schema`).
+Where: `LokalBot/Services/Notes/MeetingNotesEvidence.swift` (`MeetingNotesEvidence.schema`).
 
 ### Outcome IDs are derived with FNV-1a
 
@@ -145,7 +157,7 @@ Where: `LinuxWindows/crates/lokalbot-core/src/jobs.rs`, `LokalBot/Services/Meeti
 
 ### Queued requests merge transcription by OR but take the summary intent from the user
 
-Transcription is the prerequisite for everything downstream, so it merges by OR whoever asked: "Re-summarize" on a meeting whose transcript is still queued must not cancel that transcription. Summarization is discretionary, and OR-ing it let a queued or parked job silently upgrade an explicit "Transcribe" click into "Transcribe & Summarize", so a user-initiated enqueue states the summary intent and the older job defers to it. Automatic work still merges, so a parked summary survives an automatic re-enqueue. The merge is a pure function, so the rule is testable without a live queue.
+Transcription is the prerequisite for everything downstream, so it merges by OR whoever asked: "Re-summarize" on a meeting whose transcript is still queued must not cancel that transcription. Summarization is discretionary, and OR-ing it let a queued or parked job silently upgrade an explicit "Transcribe" click into "Transcribe & summarize", so a user-initiated enqueue states the summary intent and the older job defers to it. Automatic work still merges, so a parked summary survives an automatic re-enqueue. The merge is a pure function, so the rule is testable without a live queue.
 
 Where: `LokalBot/Services/Meetings/ProcessingPipeline.swift` (`ProcessingPipeline.merged(pending:incoming:origin:)`), `LokalBotTests/Services/Meetings/ProcessingPipelineAutomationGateTests.swift` (`ProcessingPipeline.merged`).
 
@@ -325,11 +337,31 @@ Where: `LokalBot/Services/Calendar/UpcomingMeetingPreparation.swift` (`UpcomingM
 
 ## Follow-ups and note export
 
+### Meeting shares use one local renderer
+
+The desktop and companion apps project a meeting into the same display fields in `lokalbot-sync/src/share.rs`. Swift and Kotlin use the existing UniFFI bindings. Rendering requires no sync session, model, or disk access. Each app supplies the reviewed actions and speaker labels available on that device. Structured decisions, actions and open questions replace their generated sections so an older checklist cannot contradict a correction. The recap omits completed work and the full document keeps it checked. Summary alone preserves the saved wording.
+
+The review opens with personal notes and the transcript excluded. Choosing either section alone or enabling it for a document includes it for that share. A companion requires a transcript record for the same meeting and the meeting's transcript flag. A citation never substitutes for a missing transcript. Desktop quick copies use the same defaults and the existing attribution preference. The review can override that preference for one share. HTML uses the same sections as its Markdown preview, escapes embedded markup, and loads no external resources.
+
+On Windows and Linux, switching meetings can leave the previous document visible while the next one loads. Share commands require the loaded document to match the selection, including when a menu is already open. Saving replaces the chosen file only after writing and syncing the temporary file. A failed write, sync or rename also removes the temporary file.
+
+Android can reclaim the app while a recipient opens a document or while the system picker is visible. The app keeps the reviewed bytes in its private cache outside backups. A non-exported provider serves only the exact, read-only URI for each of the last eight attachments. The picker has a separate pending file. The activity registers the result handler before showing any screen, including App Lock, and saves only the pending file's random identifier. Saving or cancelling removes that file. A missing or expired snapshot reports a failure without opening the destination.
+
+Both kinds of temporary file expire after 15 minutes. Access checks elapsed time and the wall clock, and cleanup runs through WorkManager, on startup and on access. Removing or replacing the paired library clears both caches, including when unsent recordings must stay on the phone.
+
+The Day Digest share control passes only the synced digest Markdown and its date to the same file controls. It has no need for Timeline data or a broader sync scope.
+
 ### Follow-up drafts are explicit, grounded, local and never sent
 
 A follow-up email draft is written only when the user asks, only from the meeting's recap, decisions, corrected actions and open questions, and LokalBot never sends it: the user reviews it, copies it or saves it with the meeting. Only a Think model running on this computer may write it: `FollowUpDraftGenerator.generate` takes any engine, but `FollowUpDraftSheet` refuses unless Think runs on this Mac (`UpcomingMeetingLocalGenerationPolicy`), and the port's `AskWorker.write_follow_up` does the same. The outline stays available either way.
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/follow_up.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/follow_up.rs`, `LinuxWindows/crates/lokalbot-engine/src/ask.rs` (`AskWorker.write_follow_up`), `LokalBot/Services/Notes/FollowUpDraftGenerator.swift` (`FollowUpDraftGenerator`), `LokalBot/Views/Meetings/FollowUpDraftSheet.swift`.
+
+### An unsaved follow-up outline is dated by its meeting
+
+The outline shown before anyone saves a follow-up is rebuilt from the outcomes on every load, so it carries the meeting's start time. A fresh timestamp made two loads of the same files unequal, and the Mac's `OutcomeIndex` then regrouped every action in the library and redrew the app each time a meeting was opened. Saving a draft records the time of the save.
+
+Where: `LokalBot/Models/Meetings/MeetingOutcomeState.swift` (`FollowUpDraft.seeded`), `LokalBotTests/Services/Actions/OutcomeReloadTests.swift`.
 
 ### Exported meeting notes become the person's once they change them
 
@@ -350,6 +382,16 @@ Where: `LinuxWindows/crates/lokalbot-engine/src/exports/meeting_notes.rs` (`expo
 `mic.m4a` and `system.m4a` were recorded together and play from the same offset, each on its own `AVAudioPlayer`, with the OS mixing them at the output device. The two files routinely differ in sample rate (device-native vs the 48 kHz tap) and channel count (mono vs stereo mixdown), and one `AVMutableComposition` with an `AVAudioMix` through `AVPlayer` garbles the mismatched track during real-time playback. Offline export can still use the composition (`MeetingAudioAsset`).
 
 Where: `LokalBot/Services/Meetings/MeetingPlayer.swift` (`MeetingPlayer`), `LokalBot/Services/Meetings/MeetingAudioAsset.swift`.
+
+### Speaker previews stop at the last selected audio frame
+
+A short reply can end between two playhead updates. On macOS, each player node schedules only the selected frames at its track's sample rate. The mixer preserves both gains and applies the playback speed to the combined audio. The timer only updates the playhead during a preview.
+
+On Windows and Linux the time stretcher can read ahead into the next turn. It receives silence past the selected end, and the player trims the last output block to the remaining playback time at the chosen speed.
+
+When a listener switches passages, the Windows and Linux player discards unread samples from the previous block before returning the next sample. On macOS, Action Evidence reads the citation ID from the clip that started. A rejected request leaves the previous clip and its pause button together.
+
+The playback paths are in `LokalBot/Services/Meetings/MeetingPlayer.swift` and `LinuxWindows/crates/lokalbot-audio/src/player.rs`.
 
 ### The audio reloads after a recording ends
 

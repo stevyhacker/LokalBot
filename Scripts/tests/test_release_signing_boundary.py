@@ -24,6 +24,7 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
         archive = step("Archive release payload without Developer ID authority")
         signing = step("Export and seal app with short-lived Developer ID authority")
         self.assertLess(WORKFLOW.index("Build lokalbot-infer"), WORKFLOW.index(signing))
+        self.assertLess(WORKFLOW.index("Build lokalbot-tinyasr"), WORKFLOW.index(signing))
         self.assertLess(WORKFLOW.index("Fetch llama.cpp vendor"), WORKFLOW.index(signing))
         self.assertLess(WORKFLOW.index("Fetch sherpa-onnx vendor"), WORKFLOW.index(signing))
         self.assertLess(WORKFLOW.index("Resolve Swift packages before unlocking signing authority"),
@@ -111,6 +112,7 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
             ".github/workflows/release.yml",
             ".github/workflows/lint.yml",
             ".github/workflows/windows-sign.yml",
+            ".github/workflows/microsoft-store.yml",
             ".github/workflows/mcp-registry.yml",
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
@@ -164,6 +166,7 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
         for rel in (
             ".github/actions/lokalbot-infer/action.yml",
             ".github/actions/lokalbot-sync/action.yml",
+            ".github/actions/lokalbot-tinyasr/action.yml",
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("sh.rustup.rs", text, rel)

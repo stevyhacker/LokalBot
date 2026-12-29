@@ -128,7 +128,7 @@ struct TimelineHighlightsPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Write Digest", action: onWrite)
+            Button("Write digest", action: onWrite)
                 .buttonStyle(.bordered)
                 .fixedSize()
                 .accessibilityIdentifier("timeline.dayDigest.generate")

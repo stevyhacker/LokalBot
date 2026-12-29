@@ -21,6 +21,15 @@ fn parse_pairing_payload(payload: string) -> PairingInfo   // { mac_name, mac_ke
 fn protocol_version() -> u32                     // 1
 ```
 
+## Local meeting export
+
+`render_meeting_share(meeting: MeetingShare, format: ShareFormat, include_attribution: bool) -> MeetingShareContent`
+formats display fields supplied by the caller. It returns the final text, a
+suggested filename for Markdown and HTML, and a Markdown preview for HTML.
+The caller supplies notes or transcript turns only when selected. Empty
+content has no filename and cannot be shared. This function operates entirely
+on its arguments and adds no records or operations to the sync protocol.
+
 ## Host (Mac): `SyncServer`
 
 ```text
@@ -94,6 +103,7 @@ status() -> SyncStatus                  // { paired, last_sync_at?, last_address
 
 // changes from the phone
 set_action_status(meeting_id, action_id, status: string)   // queues an action.setStatus op and applies it to the local copy as pending
+rename_meeting(meeting_id, title: string)
 
 // recordings (see below)
 begin_recording(title: string?) -> RecordingInfo      // the row and where the recorder writes; needs a paired Mac
@@ -113,6 +123,7 @@ ask_cancellable(request_json: string, extra_addresses: [string], listener: AskLi
 queue_question(request_json: string)    // keep for the next time the Mac is reachable; the same requestId replaces it
 queued_questions() -> [string]          // request JSON, oldest first
 ask_history(limit: u32) -> [string]     // [{ request, result }] newest first
+ask_exchanges(request_ids: [string]) -> [string]     // saved exchanges in request order, missing IDs omitted
 
 object CancelToken { new() -> CancelToken; cancel(); is_cancelled() -> bool }
 callback interface AskListener { on_delta(text: string) }
@@ -194,6 +205,13 @@ device again, or when a newer version of the meeting arrives.
 action that has them: `"pending": true` and `"syncNote"`. Neither is part of the
 record the Mac sent (records.md), and `actions` moves them from the action to
 its row.
+
+`rename_meeting` updates the local meeting and its search index immediately.
+For paired devices it queues a `meeting.rename` op. The latest unsent edit
+replaces earlier unsent edits for the same meeting. The local meeting has
+`titlePending` while it waits for the computer and `titleSyncFailed` if the
+computer declines the edit. These flags are local to the device. Renaming
+a sample meeting stays on the device.
 
 Search uses SQLite FTS5 (unicode61, with the same CJK substring fallback as the
 Mac) over meeting titles, summaries, notes, actions, decisions, transcript

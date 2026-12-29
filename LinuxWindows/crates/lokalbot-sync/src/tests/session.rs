@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use super::{DESIGN_REVIEW, Host, Phone, days_after_latest, fast_tuning};
+use super::{DESIGN_REVIEW, Host, Phone, STANDUP, days_after_latest, fast_tuning};
 use crate::messages::{Envelope, Message};
 use crate::wire::{Channel, Inbox, PREFACE_SESSION, RawConn, session_handshake};
 use crate::{AskListener, ClientConfig, OpOutcome, SyncClient, SyncError};
@@ -254,6 +254,126 @@ fn records_an_op_rebuilt_arrive_before_its_result() {
             message: None
         }
     );
+}
+
+#[test]
+fn offline_renames_coalesce_and_roll_back_to_the_latest_host_title_on_rejection() {
+    let host = Host::new();
+    host.delegate.on_op(|_, _| OpOutcome {
+        status: "rejected".into(),
+        message: None,
+    });
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    let meeting = || {
+        serde_json::from_str::<Value>(&phone.client.meeting(DESIGN_REVIEW.into()).unwrap().unwrap())
+            .unwrap()
+    };
+    let mut host_record = meeting();
+    assert!(
+        phone
+            .client
+            .rename_meeting(DESIGN_REVIEW.into(), "  ".into())
+            .is_err()
+    );
+    for title in ["First", "  Meeting   about\nZircon "] {
+        phone
+            .client
+            .rename_meeting(DESIGN_REVIEW.into(), title.into())
+            .unwrap();
+    }
+    assert_eq!(phone.client.status().unwrap().pending_ops, 1);
+    assert_eq!(meeting()["titlePending"], true);
+    assert_eq!(
+        phone.action(DESIGN_REVIEW, DECK)["meetingTitle"],
+        "Meeting about Zircon"
+    );
+    assert_eq!(
+        phone.client.search("Zircon".into(), 5).unwrap()[0].title,
+        "Meeting about Zircon"
+    );
+    host_record["title"] = "New desktop title".into();
+    host.server
+        .publish(
+            "meeting".into(),
+            DESIGN_REVIEW.into(),
+            host_record.to_string(),
+        )
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    assert_eq!(meeting()["title"], "New desktop title");
+    assert_eq!(meeting()["titleSyncFailed"], true);
+    assert!(phone.client.search("Zircon".into(), 5).unwrap().is_empty());
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+    let ops = host.delegate.ops.lock();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0]["type"], "meeting.rename");
+    assert_eq!(ops[0]["title"], "Meeting about Zircon");
+}
+
+#[test]
+fn a_newer_title_published_before_confirmation_wins_over_the_local_edit() {
+    let host = Host::new();
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    let mut latest: Value =
+        serde_json::from_str(&phone.client.meeting(DESIGN_REVIEW.into()).unwrap().unwrap())
+            .unwrap();
+    latest["title"] = "Later desktop edit".into();
+    host.delegate.on_op(move |server, _| {
+        server
+            .publish("meeting".into(), DESIGN_REVIEW.into(), latest.to_string())
+            .unwrap();
+        OpOutcome {
+            status: "applied".into(),
+            message: None,
+        }
+    });
+    phone
+        .client
+        .rename_meeting(DESIGN_REVIEW.into(), "Zircon".into())
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    assert_eq!(
+        phone.action(DESIGN_REVIEW, DECK)["meetingTitle"],
+        "Later desktop edit"
+    );
+    assert!(phone.client.search("Zircon".into(), 5).unwrap().is_empty());
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+}
+
+#[test]
+fn withdrawn_meetings_cannot_be_renamed_and_sample_renames_stay_local() {
+    let host = Host::new();
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    phone
+        .client
+        .rename_meeting(DESIGN_REVIEW.into(), "Unshared".into())
+        .unwrap();
+    host.server
+        .remove("meeting".into(), DESIGN_REVIEW.into())
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    assert!(host.delegate.ops.lock().is_empty());
+    assert!(
+        phone
+            .client
+            .meeting(DESIGN_REVIEW.into())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+    let sample = Phone::sample();
+    sample
+        .client
+        .rename_meeting(DESIGN_REVIEW.into(), "Zircon".into())
+        .unwrap();
+    assert_eq!(
+        sample.client.search("Zircon".into(), 5).unwrap()[0].title,
+        "Zircon"
+    );
+    assert_eq!(sample.client.status().unwrap().pending_ops, 0);
 }
 
 #[test]
@@ -863,6 +983,42 @@ fn kept_answers_are_per_device_and_expire() {
 }
 
 #[test]
+fn revoking_ask_or_clearing_answers_prevents_cached_replay() {
+    let host = Host::new();
+    let asked = Arc::new(AtomicUsize::new(0));
+    host.delegate.on_ask(answer_slowly(&asked, Duration::ZERO));
+    let phone = Phone::paired(&host);
+    let ask = || {
+        phone
+            .client
+            .ask(question("q1"), vec![], Box::new(Collector(Arc::default())))
+    };
+    ask().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    host.delegate
+        .accepts_questions
+        .store(false, Ordering::SeqCst);
+    let refused = ask();
+    assert!(
+        matches!(refused, Err(SyncError::Protocol(ref msg)) if msg.contains("turned off")),
+        "{refused:?}"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    host.delegate
+        .accepts_questions
+        .store(true, Ordering::SeqCst);
+    host.server.clear_answers();
+    ask().unwrap();
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "clearing answers forces a fresh ask instead of replaying the cached answer"
+    );
+}
+
+#[test]
 fn queued_questions_leave_the_queue_only_once_answered() {
     let host = Host::new();
     let asked = Arc::new(AtomicUsize::new(0));
@@ -969,6 +1125,7 @@ fn records_published_while_connected_are_pushed() {
         items,
         last_seq,
         done,
+        ..
     }) = seen.last()
     else {
         panic!("expected records")
@@ -1135,6 +1292,8 @@ fn a_newer_protocol_version_is_refused() {
             device_id: phone.device_id.clone(),
             cursor: 0,
             purpose: "sync".into(),
+            deflate: false,
+            resume: None,
         })
         .unwrap();
     let seen = recv_until(&channel, &mut inbox, |m| matches!(m, Message::Error { .. }));
@@ -1178,4 +1337,224 @@ fn stopping_the_server_closes_sessions_and_it_can_start_again() {
     assert!(host.server.is_running());
     let address = format!("127.0.0.1:{}", host.server.bound_port());
     assert_eq!(phone.client.sync(vec![address]).unwrap().received, 0);
+}
+
+fn publish_transcript(host: &Host, meeting: &str, word: &str) -> usize {
+    let segments: Vec<Value> = (0..4_000)
+        .map(|i| json!({ "start": i, "end": i + 1, "speaker": "Maya", "text": format!("{word} {i}") }))
+        .collect();
+    let body = json!({ "meetingId": meeting, "segments": segments }).to_string();
+    host.server
+        .publish("transcript".into(), meeting.into(), body.clone())
+        .unwrap();
+    body.len()
+}
+
+fn publish_long_transcript(host: &Host) -> usize {
+    publish_transcript(host, DESIGN_REVIEW, "line")
+}
+
+fn bytes_from_host(host: &Host, sync: impl FnOnce(String)) -> usize {
+    let (address, from_host) = counting_proxy(host.server.bound_port());
+    sync(address);
+    from_host.load(Ordering::SeqCst)
+}
+
+fn say_hello(phone: &Phone, cursor: u64) -> (Arc<Channel>, Inbox) {
+    let (channel, inbox) = phone.client.connect_raw().unwrap();
+    channel
+        .send(&Message::Hello {
+            protocol_version: 1,
+            schema_version: 1,
+            device_id: phone.device_id.clone(),
+            cursor,
+            purpose: "sync".into(),
+            deflate: true,
+            resume: None,
+        })
+        .unwrap();
+    (channel, inbox)
+}
+
+fn sends_compressed(phone: &Phone, cursor: u64) -> bool {
+    let (channel, mut inbox) = say_hello(phone, cursor);
+    let deadline = Some(Instant::now() + Duration::from_secs(10));
+    loop {
+        match inbox.recv(&channel, &fast_tuning(), deadline) {
+            Ok(Message::Records { done: true, .. }) => return false,
+            Ok(_) => {}
+            Err(SyncError::Protocol(reason))
+                if reason
+                    == "A compressed message arrived that this side did not offer to read." =>
+            {
+                return true;
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+}
+
+fn counting_proxy(host_port: u16) -> (String, Arc<AtomicUsize>) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let from_host = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&from_host);
+    std::thread::spawn(move || {
+        let (mut phone, _) = listener.accept().unwrap();
+        let mut host = TcpStream::connect(("127.0.0.1", host_port)).unwrap();
+        let (mut phone_in, mut host_out) = (phone.try_clone().unwrap(), host.try_clone().unwrap());
+        std::thread::spawn(move || std::io::copy(&mut phone_in, &mut host_out));
+        let mut buffer = [0u8; 16 * 1024];
+        while let Ok(read) = host.read(&mut buffer) {
+            if read == 0 {
+                break;
+            }
+            count.fetch_add(read, Ordering::SeqCst);
+            if phone.write_all(&buffer[..read]).is_err() {
+                break;
+            }
+        }
+    });
+    (address, from_host)
+}
+
+#[test]
+fn a_sync_sends_large_batches_compressed() {
+    let host = Host::new();
+    let transcript = publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (address, from_host) = counting_proxy(host.server.bound_port());
+    let report = phone.client.sync(vec![address.clone()]).unwrap();
+    assert_eq!(report.address, address);
+    let sent = from_host.load(Ordering::SeqCst);
+    assert!(sent > 0 && sent < transcript / 2, "{sent} of {transcript}");
+    let received = phone.client.transcript(DESIGN_REVIEW.into()).unwrap();
+    assert!(received.unwrap().contains("line 3999"));
+}
+
+#[test]
+fn a_phone_that_does_not_offer_compression_gets_plain_records() {
+    let host = Host::new();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (channel, mut inbox) = phone.client.connect_raw().unwrap();
+    channel
+        .send(&Message::Hello {
+            protocol_version: 1,
+            schema_version: 1,
+            device_id: phone.device_id.clone(),
+            cursor: 0,
+            purpose: "sync".into(),
+            deflate: false,
+            resume: None,
+        })
+        .unwrap();
+    let seen = recv_until(&channel, &mut inbox, |m| {
+        matches!(m, Message::Records { done: true, .. })
+    });
+    let items = seen.iter().map(|m| match m {
+        Message::Records { items, .. } => items.len(),
+        _ => 0,
+    });
+    assert_eq!(items.sum::<usize>(), 19);
+}
+
+#[test]
+fn syncs_after_the_first_are_plain() {
+    let host = Host::new();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    let changed = publish_transcript(&host, DESIGN_REVIEW, "changed");
+    let sent = bytes_from_host(&host, |address| {
+        assert_eq!(phone.client.sync(vec![address]).unwrap().received, 1);
+    });
+    assert!(sent > changed, "{sent} of {changed}");
+}
+
+#[test]
+fn a_device_that_always_claims_a_first_sync_gets_changed_records_plain() {
+    let host = Host::empty();
+    publish_transcript(&host, DESIGN_REVIEW, "before");
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    assert!(sends_compressed(&phone, 0));
+    assert!(!sends_compressed(&phone, 1));
+    assert!(sends_compressed(&phone, 0));
+    publish_transcript(&host, DESIGN_REVIEW, "changed");
+    assert!(!sends_compressed(&phone, 0));
+    assert!(!sends_compressed(&phone, 0));
+}
+
+#[test]
+fn a_device_that_synced_before_compression_existed_stays_plain() {
+    let host = Host::empty();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    assert!(!sends_compressed(&phone, 1));
+    assert!(!sends_compressed(&phone, 0));
+}
+
+#[test]
+fn a_first_sync_must_save_its_cutoff_before_welcome() {
+    let host = Host::empty();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let db =
+        rusqlite::Connection::open(host._dir.path().join("companion/companion.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_cutoff BEFORE UPDATE OF snapshot ON sync_pairings
+         BEGIN SELECT RAISE(ABORT, 'cutoff unavailable'); END;",
+    )
+    .unwrap();
+    let (channel, mut inbox) = say_hello(&phone, 0);
+    let deadline = Some(Instant::now() + Duration::from_secs(5));
+    let first = inbox.recv(&channel, &fast_tuning(), deadline);
+    assert!(first.is_err(), "unexpected reply before cutoff: {first:?}");
+    db.execute_batch("DROP TRIGGER reject_cutoff").unwrap();
+    assert!(sends_compressed(&phone, 0));
+}
+
+#[test]
+fn pairing_again_retires_a_connection_waiting_for_hello() {
+    let host = Host::empty();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (channel, mut inbox) = phone.client.connect_raw().unwrap();
+    wait_for(|| {
+        host.server
+            .connected_device_ids()
+            .contains(&phone.device_id)
+    });
+    phone.client.pair(host.offer()).unwrap();
+    let deadline = Some(Instant::now() + Duration::from_secs(5));
+    assert!(inbox.recv(&channel, &fast_tuning(), deadline).is_err());
+    assert!(sends_compressed(&phone, 0));
+}
+
+#[test]
+fn a_cut_first_sync_retries_compressed_except_for_changed_records() {
+    let host = Host::new();
+    let mut tuning = fast_tuning();
+    tuning.batch_bytes = 2048;
+    host.server.set_tuning(tuning);
+    let unchanged = publish_transcript(&host, STANDUP, "line");
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (channel, mut inbox) = say_hello(&phone, 0);
+    inbox.accept_deflate();
+    recv_until(&channel, &mut inbox, |m| {
+        matches!(m, Message::Records { done: false, .. })
+    });
+    channel.close();
+    let changed = publish_transcript(&host, DESIGN_REVIEW, "changed");
+    let sent = bytes_from_host(&host, |address| {
+        phone.client.sync(vec![address]).unwrap();
+    });
+    assert!(sent > changed, "{sent} of {changed}");
+    assert!(
+        sent < changed + unchanged / 2,
+        "{sent} of {changed} + {unchanged}"
+    );
 }

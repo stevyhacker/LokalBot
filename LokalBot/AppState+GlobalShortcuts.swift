@@ -52,6 +52,21 @@ extension AppState {
         }
     }
 
+    func applyCotypingForceActivateSetting(replacing previous: DictationShortcut? = nil) {
+        guard settings.cotypingForceActivateEnabled else {
+            cotypingForceActivateHotKey.setShortcut(nil)
+            return
+        }
+        let shortcut = settings.cotypingForceActivateShortcut
+        guard !cotypingForceActivateHotKey.setShortcut(shortcut) else { return }
+        lastError = "The autocomplete shortcut could not register \(shortcut.displayLabel). Another app may already use it."
+        if let previous, previous != shortcut, cotypingForceActivateHotKey.setShortcut(previous) {
+            settings.cotypingForceActivateShortcut = previous
+        } else {
+            settings.cotypingForceActivateEnabled = false
+        }
+    }
+
     func selectionMemoryContext(query: String) async -> SelectionMemoryContext {
         guard libraryReady, !query.isEmpty else { return .empty }
         let search = await libraryTools.run(ChatToolCall(name: "search_meetings", arguments: ["query": query]))

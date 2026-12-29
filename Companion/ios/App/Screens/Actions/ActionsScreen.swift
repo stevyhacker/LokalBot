@@ -3,11 +3,13 @@ import SwiftUI
 
 struct ActionsSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: ActionRoute?
 
     var body: some View {
         NavigationSplitView {
             ActionsList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -33,6 +35,8 @@ struct ActionsSplit: View {
 
 struct ActionsList: View {
     @Environment(CompanionSession.self) private var session
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isListColumn) private var isListColumn
     @Binding var selection: ActionRoute?
     @State private var model = ActionsModel()
 
@@ -43,12 +47,14 @@ struct ActionsList: View {
                     ForEach(group.rows) { row in
                         NavigationLink(value: ActionRoute(row)) {
                             ActionRowView(action: row.action, meetingID: row.meetingId, meetingTitle: row.meetingTitle,
-                                          linksMeeting: false, pending: row.pending, note: row.syncNote, today: model.today,
-                                          evidence: .hidden) {
+                                          pending: row.pending, note: row.syncNote, today: model.today,
+                                          evidence: .hidden, showsYou: model.owner != .mine) {
                                 Task { await model.setStatus(row.action.status == .done ? .open : .done, for: row, session: session) }
                             }
                         }
                         .swipeActions(edge: .trailing) { swipeActions(row) }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listColumnRow(isSelected: selection == ActionRoute(row))
                     }
                 } header: {
                     HStack {
@@ -61,6 +67,7 @@ struct ActionsList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .safeAreaInset(edge: .top, spacing: 0) { filters }
         .overlay {
@@ -69,8 +76,10 @@ struct ActionsList: View {
                                        description: Text("Choose another filter to see the rest."))
             }
         }
+        .listSectionSpacing(.compact)
         .navigationTitle("Actions")
-        .refreshable { await session.syncNow() }
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .refreshable { await session.pullToRefresh() }
         .task(id: TaskKey(revision: session.revision, status: model.status)) { await model.load(session) }
         .alert("Couldn't change the action", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK", role: .cancel) {}
@@ -84,7 +93,7 @@ struct ActionsList: View {
         let status: ActionStatus
     }
 
-    private var emptyTitle: String {
+    private var emptyTitle: LocalizedStringKey {
         switch model.status {
         case .open: model.owner == .mine ? "Nothing open for you" : "Nothing open"
         case .done: "Nothing done yet"
@@ -93,7 +102,7 @@ struct ActionsList: View {
     }
 
     private var filters: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dynamicTypeSize.isAccessibilitySize ? 8 : 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(ActionOrdering.Owner.allCases) { owner in
@@ -115,8 +124,8 @@ struct ActionsList: View {
                 .padding(.horizontal, 16)
             }
         }
-        .padding(.vertical, 8)
-        .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [])
+        .padding(.vertical, 2)
+        .background(isListColumn ? LBTokens.Palette.sidebar : Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [])
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Filters")
@@ -169,7 +178,7 @@ struct ActionDetailScreen: View {
     }
 
     private func load() async {
-        meeting = try? await session.store.meeting(id: route.meetingID)
+        meeting = await session.read { try await $0.meeting(id: route.meetingID) }
         row = meeting.flatMap { meeting in
             meeting.actions.first { $0.id == route.actionID }.map { ActionRow(meeting: meeting, action: $0) }
         }
@@ -189,7 +198,7 @@ struct ActionDetailScreen: View {
                     if action.ownerUnclear {
                         BrandChip(icon: "person.crop.circle.badge.questionmark", "Owner unclear", tint: LBTokens.Palette.attentionText)
                     } else {
-                        BrandChip(icon: "person", action.ownerIsUser ? "You" : action.owner ?? "Someone")
+                        BrandChip(icon: "person", action.ownerIsUser ? String(localized: "You") : action.owner ?? String(localized: "Someone"))
                     }
                     if let due = format.due(action.dueDate, status: action.status, today: session.today) {
                         BrandChip(icon: "calendar", due.text, tint: due.isOverdue ? LBTokens.Palette.recordingText : nil)
@@ -217,7 +226,7 @@ struct ActionDetailScreen: View {
                 .lbStatusSurface(LBTokens.Palette.attention)
             } else if let note = row.syncNote {
                 Label {
-                    Text(["Your computer didn't make the change you made here.", note.message].compactMap { $0 }.joined(separator: " "))
+                    Text([String(localized: "Your computer didn't make the change you made here."), note.message].compactMap { $0 }.joined(separator: " "))
                 } icon: {
                     Image(systemName: "exclamationmark.circle")
                 }
@@ -230,7 +239,7 @@ struct ActionDetailScreen: View {
 
             buttons(row)
 
-            WorkspaceSection("From the Meeting", icon: "quote.bubble") {
+            WorkspaceSection("From the meeting") {
                 NavigationLink(value: MeetingRoute(id: row.meetingId)) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -268,7 +277,7 @@ struct ActionDetailScreen: View {
         HStack(spacing: 10) {
             switch row.action.status {
             case .open:
-                Button { set(.done, row) } label: { Label("Mark Done", systemImage: "checkmark") }
+                Button { set(.done, row) } label: { Label("Mark done", systemImage: "checkmark") }
                     .primaryActionButton()
                 Button { set(.deferred, row) } label: { Label("Defer", systemImage: "clock.arrow.circlepath") }
                     .buttonStyle(.bordered)
@@ -276,7 +285,7 @@ struct ActionDetailScreen: View {
                 Button { set(.open, row) } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
                     .buttonStyle(.bordered)
             case .deferred:
-                Button { set(.done, row) } label: { Label("Mark Done", systemImage: "checkmark") }
+                Button { set(.done, row) } label: { Label("Mark done", systemImage: "checkmark") }
                     .primaryActionButton()
                 Button { set(.open, row) } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
                     .buttonStyle(.bordered)

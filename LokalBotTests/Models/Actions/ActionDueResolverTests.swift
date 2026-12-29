@@ -103,12 +103,11 @@ final class ActionDueResolverTests: XCTestCase {
         XCTAssertNil(ActionDueResolver.resolve(nil, spokenAt: tuesday, calendar: calendar))
     }
 
-    func testLabelsKeepTheOriginalPhraseBesideTheResolvedDate() {
-        let label = ActionDuePresentation.label("Friday", spokenAt: tuesday)
-        XCTAssertTrue(label.hasPrefix("Due "), label)
-        XCTAssertTrue(label.contains("said “Friday”"), label)
-        XCTAssertFalse(ActionDuePresentation.label("2026-10-01", spokenAt: tuesday).contains("said"))
-        XCTAssertTrue(ActionDuePresentation.label("when ready", spokenAt: tuesday).contains("said on"))
+    func testDueTextNamesTheDateOnceAndKeepsThePhraseForTheTooltip() {
+        XCTAssertEqual(ActionListWording.dueSource(of: "Friday"), "You said “Friday”.")
+        XCTAssertNil(ActionListWording.dueSource(of: "2026-10-01"))
+        XCTAssertNil(ActionListWording.dueSource(of: "  "))
+        XCTAssertNil(ActionListWording.dueSource(of: nil))
     }
 
     func testAttentionOrderPutsOverdueThenDueSoonFirst() throws {

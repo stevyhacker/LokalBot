@@ -5,10 +5,11 @@ use super::text::{is_cjk_closing_punctuation, is_terminal_period};
 pub enum StopReason {
     SentenceBoundary,
     ScaffoldingMarker,
+    CurrentWordComplete,
 }
 
 pub fn verdict(accumulated: &str, tokens_generated: usize) -> Option<StopReason> {
-    verdict_with_minimum(accumulated, tokens_generated, 2)
+    verdict_for_mode(accumulated, tokens_generated, 2, false)
 }
 
 pub fn verdict_with_minimum(
@@ -16,13 +17,40 @@ pub fn verdict_with_minimum(
     tokens_generated: usize,
     minimum_tokens: usize,
 ) -> Option<StopReason> {
+    verdict_for_mode(accumulated, tokens_generated, minimum_tokens, false)
+}
+
+pub fn verdict_for_mode(
+    accumulated: &str,
+    tokens_generated: usize,
+    minimum_tokens: usize,
+    current_word_only: bool,
+) -> Option<StopReason> {
     if accumulated.contains('<') && STOP_MARKERS.iter().any(|m| accumulated.contains(m)) {
         return Some(StopReason::ScaffoldingMarker);
+    }
+    if current_word_only && has_completed_current_word(accumulated) {
+        return Some(StopReason::CurrentWordComplete);
     }
     if tokens_generated < minimum_tokens {
         return None;
     }
     ends_sentence(accumulated).then_some(StopReason::SentenceBoundary)
+}
+
+fn has_completed_current_word(text: &str) -> bool {
+    let mut saw_word = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            return true;
+        }
+        if c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}' | '-') {
+            saw_word = true;
+        } else if saw_word {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn ends_sentence(text: &str) -> bool {

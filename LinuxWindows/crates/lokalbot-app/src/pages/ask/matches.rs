@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
@@ -657,7 +658,7 @@ impl AskPage {
                     .id(id)
                     .min_w_0()
                     .truncate()
-                    .cursor_pointer()
+                    .pressable()
                     .text_size(ty::BODY)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(lb.text)
@@ -701,7 +702,7 @@ impl AskPage {
             .px(px(6.))
             .py(px(3.))
             .rounded(px(6.))
-            .cursor_pointer()
+            .pressable()
             .hover(move |style| style.bg(lb.hover))
             .when_some(kind, |this, kind| {
                 this.child(
@@ -800,7 +801,7 @@ fn row_shell(
         .px(px(if style == ListStyle::Card { 14. } else { 10. }))
         .py(px(if style == ListStyle::Card { 12. } else { 9. }))
         .rounded(metric::ROW_RADIUS)
-        .when(is_selected, |this| this.bg(lb.accent_wash))
+        .when(is_selected, |this| this.bg(lb.selection))
         .child(div().flex_none().w(px(44.)).h(px(30.)).child(lead))
         .child(v_flex().flex_1().min_w_0().gap(px(3.)).children(content))
 }

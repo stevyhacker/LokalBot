@@ -1,5 +1,4 @@
 use chrono::{DateTime, Duration, Local, Utc};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, WindowExt as _, v_flex};
@@ -14,6 +13,7 @@ use super::TimelinePage;
 use crate::i18n::h_flex;
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{Ico, controls, settings_row};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +79,7 @@ impl TimelinePage {
         Some(
             Button::new("timeline-delete-range")
                 .outline()
-                .small()
+                .control_height()
                 .icon(Icon::new(Ico::Trash))
                 .label(lokalbot_i18n::tr("Delete screen moments…"))
                 .selected(self.range_deletion.is_some())
@@ -213,8 +213,8 @@ impl TimelinePage {
                 h_flex().justify_end().child(
                     Button::new("timeline-range-review")
                         .outline()
-                        .small()
-                        .label(lokalbot_i18n::tr("Review Deletion"))
+                        .control_height()
+                        .label(lokalbot_i18n::tr("Review deletion"))
                         .disabled(selected == 0)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some((start, end)) = interval {

@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 use chrono::{DateTime, Duration, Utc};
@@ -6,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+use super::booster::{PersonalizationBooster, PersonalizationSnapshot, memory_vocabulary};
 use super::normalize::looks_like_prompt_scaffolding;
 use super::surface::{self, SurfaceClass};
 use super::text::is_control;
@@ -106,6 +108,8 @@ mod uppercase_uuid {
 pub struct Snapshot {
     #[serde(default)]
     pub examples: Vec<Example>,
+    #[serde(default, skip_serializing_if = "PersonalizationSnapshot::is_empty")]
+    pub personalization: PersonalizationSnapshot,
 }
 
 fn is_retained(example: &Example, now: DateTime<Utc>) -> bool {
@@ -118,9 +122,47 @@ fn same_bundle(a: Option<&str>, b: &str) -> bool {
     a.is_some_and(|a| !a.is_empty() && !b.is_empty() && a.eq_ignore_ascii_case(b))
 }
 
+struct RankingTerms {
+    accepted_text: String,
+    prefix: HashSet<String>,
+    context: HashSet<String>,
+}
+
+struct LearnedExample {
+    example: Example,
+    terms: OnceCell<Option<RankingTerms>>,
+}
+
+impl LearnedExample {
+    fn new(example: Example) -> Self {
+        Self {
+            example,
+            terms: OnceCell::new(),
+        }
+    }
+
+    fn ranking_terms(&self) -> Option<&RankingTerms> {
+        self.terms
+            .get_or_init(|| {
+                Some(RankingTerms {
+                    accepted_text: accepted_text(&self.example.accepted_text)?,
+                    prefix: terms(&self.example.prefix_tail),
+                    context: self
+                        .example
+                        .context_hint
+                        .as_deref()
+                        .map(terms)
+                        .unwrap_or_default(),
+                })
+            })
+            .as_ref()
+    }
+}
+
 #[derive(Default)]
 pub struct LearningStore {
-    examples: Vec<Example>,
+    examples: Vec<LearnedExample>,
+    booster: PersonalizationBooster,
 }
 
 impl LearningStore {
@@ -138,40 +180,65 @@ impl LearningStore {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            examples: self.examples.clone(),
+            examples: self.examples.iter().map(|e| e.example.clone()).collect(),
+            personalization: self.booster.snapshot(),
         }
     }
 
     pub fn merge_loaded(&mut self, snapshot: Snapshot, now: DateTime<Utc>) {
-        let mut examples = snapshot.examples;
+        let mut examples: Vec<_> = snapshot
+            .examples
+            .into_iter()
+            .map(LearnedExample::new)
+            .collect();
         examples.append(&mut self.examples);
         self.examples = examples;
+        if self.booster.snapshot().is_empty() && !snapshot.personalization.is_empty() {
+            self.booster = PersonalizationBooster::from_snapshot(snapshot.personalization);
+        }
         self.trim();
         self.prune(now);
     }
 
     pub fn record(&mut self, place: &Place, accepted: &str, now: DateTime<Utc>) -> bool {
         let pruned = self.prune(now);
-        let (true, Some(scope), Some(accepted)) = (
+        let mut changed = pruned;
+        if place.surface() != SurfaceClass::Terminal
+            && let Some(cleaned) = accepted_text(accepted)
+            && self.booster.record(&place.before, &cleaned, now)
+        {
+            changed = true;
+        }
+        if let (true, Some(scope), Some(accepted)) = (
             place.can_learn(),
             place.scope_key(),
             accepted_text(accepted),
-        ) else {
-            return pruned;
-        };
-        self.examples.push(Example {
-            id: Uuid::new_v4(),
-            created_at: now,
-            app_name: place.app_name.clone(),
-            bundle_id: Some(surface::normalized_app_id(&place.app_id)),
-            surface_class: place.surface().raw_name().to_string(),
-            context_hint: place.context_hint(),
-            prefix_tail: prefix_tail(&place.before).unwrap_or_default(),
-            accepted_text: accepted,
-            scope_key: Some(scope),
-        });
-        self.trim();
-        true
+        ) {
+            self.examples.push(LearnedExample::new(Example {
+                id: Uuid::new_v4(),
+                created_at: now,
+                app_name: place.app_name.clone(),
+                bundle_id: Some(surface::normalized_app_id(&place.app_id)),
+                surface_class: place.surface().raw_name().to_string(),
+                context_hint: place.context_hint(),
+                prefix_tail: prefix_tail(&place.before).unwrap_or_default(),
+                accepted_text: accepted,
+                scope_key: Some(scope),
+            }));
+            self.trim();
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn logit_boosts(
+        &self,
+        before: &str,
+        memory_text: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Vec<(String, f32)> {
+        let vocab = memory_vocabulary(memory_text);
+        self.booster.logit_boosts(before, &vocab, now)
     }
 
     pub fn examples(&self, place: &Place, limit: usize, now: DateTime<Utc>) -> Vec<String> {
@@ -182,17 +249,19 @@ impl LearningStore {
         let surface_class = place.surface().raw_name();
         let prefix_terms = terms(&place.before);
         let context_terms = place.context_hint().map(|h| terms(&h)).unwrap_or_default();
-        let mut ranked: Vec<(usize, DateTime<Utc>, String)> = self
+        let mut ranked: Vec<(usize, DateTime<Utc>, &str)> = self
             .examples
             .iter()
-            .filter(|e| {
+            .filter(|learned| {
+                let e = &learned.example;
                 e.scope_key.as_deref() == Some(scope.as_str())
                     && same_bundle(e.bundle_id.as_deref(), &app_id)
                     && is_retained(e, now)
             })
-            .filter_map(|e| {
-                let text = accepted_text(&e.accepted_text)?;
-                let overlap = prefix_terms.intersection(&terms(&e.prefix_tail)).count();
+            .filter_map(|learned| {
+                let e = &learned.example;
+                let saved = learned.ranking_terms()?;
+                let overlap = prefix_terms.intersection(&saved.prefix).count();
                 if overlap < 2 {
                     return None;
                 }
@@ -200,16 +269,18 @@ impl LearningStore {
                 if e.surface_class == surface_class {
                     score += 3;
                 }
-                if let Some(hint) = &e.context_hint {
-                    score += context_terms.intersection(&terms(hint)).count().min(4);
-                }
+                score += context_terms.intersection(&saved.context).count().min(4);
                 if e.app_name
                     .trim()
                     .eq_ignore_ascii_case(place.app_name.trim())
                 {
                     score += 2;
                 }
-                (score >= MINIMUM_RANK_SCORE).then_some((score, e.created_at, text))
+                (score >= MINIMUM_RANK_SCORE).then_some((
+                    score,
+                    e.created_at,
+                    saved.accepted_text.as_str(),
+                ))
             })
             .collect();
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
@@ -219,17 +290,30 @@ impl LearningStore {
             .map(|(_, _, text)| text)
             .filter(|text| seen.insert(text.to_lowercase()))
             .take(limit)
+            .map(str::to_string)
             .collect()
+    }
+
+    pub fn holds_ranking_terms(&self) -> bool {
+        self.examples.iter().any(|e| e.terms.get().is_some())
+    }
+
+    pub fn drop_ranking_terms(&mut self) {
+        for learned in &mut self.examples {
+            learned.terms.take();
+        }
     }
 
     pub fn clear(&mut self) {
         self.examples.clear();
+        self.booster.reset();
     }
 
     pub fn prune(&mut self, now: DateTime<Utc>) -> bool {
         let before = self.examples.len();
-        self.examples.retain(|e| is_retained(e, now));
-        self.examples.len() != before
+        self.examples.retain(|e| is_retained(&e.example, now));
+        let booster_pruned = self.booster.prune(now);
+        self.examples.len() != before || booster_pruned
     }
 
     fn trim(&mut self) {
@@ -412,6 +496,7 @@ mod tests {
                     example(now - Duration::days(RETENTION_DAYS)),
                     example(now + Duration::hours(1)),
                 ],
+                ..Snapshot::default()
             },
             now,
         );
@@ -427,6 +512,161 @@ mod tests {
         }
         assert_eq!(store.len(), MAX_EXAMPLES);
         assert_eq!(store.snapshot().examples[0].accepted_text, "number 10");
+    }
+
+    fn read(store: &LearningStore) -> Vec<bool> {
+        store
+            .examples
+            .iter()
+            .map(|e| e.terms.get().is_some())
+            .collect()
+    }
+
+    #[test]
+    fn saved_text_is_read_once_and_its_terms_go_with_it() {
+        let now = Utc::now();
+        let before = "renewal contract review";
+        let mut store = LearningStore::new();
+        store.record(&doc(before), "the first numbers", now - Duration::days(29));
+        store.record(&doc(before), "the second numbers", now);
+        assert_eq!(read(&store), [false, false]);
+        let other = Place {
+            url: Some("https://docs.google.com/document/d/other/edit".into()),
+            ..doc(before)
+        };
+        assert!(store.examples(&other, 5, now).is_empty());
+        assert_eq!(read(&store), [false, false]);
+        assert_eq!(store.examples(&doc(before), 5, now).len(), 2);
+        assert_eq!(read(&store), [true, true]);
+        store.record(&doc(before), "the third numbers", now);
+        assert_eq!(read(&store), [true, true, false]);
+
+        let saved = serde_json::to_string(&store.snapshot().examples[0]).unwrap();
+        let fields: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&saved).unwrap();
+        assert_eq!(fields.len(), 9);
+
+        assert!(store.prune(now + Duration::days(2)));
+        assert_eq!(read(&store), [true, false]);
+        store.drop_ranking_terms();
+        assert_eq!(read(&store), [false, false]);
+        assert_eq!(store.examples(&doc(before), 5, now).len(), 2);
+        for index in 0..MAX_EXAMPLES - 1 {
+            store.record(&doc(before), &format!("number {index}"), now);
+        }
+        assert_eq!(store.len(), MAX_EXAMPLES);
+        assert_eq!(read(&store).iter().filter(|read| **read).count(), 1);
+        store.clear();
+        assert!(read(&store).is_empty());
+    }
+
+    #[test]
+    fn ranking_matches_reading_every_example_again() {
+        const WORDS: [&str; 20] = [
+            "renewal",
+            "Contract",
+            "the",
+            "ok",
+            "договор",
+            "Обнова",
+            "čćžšđ",
+            "CAFÉ",
+            "cafe\u{301}",
+            "straße",
+            "İstanbul",
+            "会议记录",
+            "明日の予定",
+            "회의록",
+            "👩‍👩‍👧‍👦",
+            "🇲🇪🇲🇪",
+            "a1b2",
+            "٣٤٥",
+            "\u{0}tab\t",
+            "On the clipboard:",
+        ];
+        let mut state = 42_u64;
+        let mut next = |below: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as usize % below
+        };
+        let mut text = |longest: usize| {
+            let separator = [" ", ", ", "\n", ""][next(4)];
+            let words: Vec<_> = (0..next(longest + 1))
+                .map(|_| WORDS[next(WORDS.len())])
+                .collect();
+            words.join(separator)
+        };
+        let now = Utc::now();
+        let mut found = 0;
+        for _ in 0..40 {
+            let examples: Vec<Example> = (0..40)
+                .map(|index| Example {
+                    id: Uuid::new_v4(),
+                    created_at: now - Duration::minutes(index),
+                    app_name: ["Firefox", " firefox ", "Other"][index as usize % 3].into(),
+                    bundle_id: Some("firefox".into()),
+                    surface_class: ["browser", "other"][index as usize % 2].into(),
+                    context_hint: (index % 4 > 0).then(|| text(8)),
+                    prefix_tail: text(20),
+                    accepted_text: text(6),
+                    scope_key: doc("").scope_key(),
+                })
+                .collect();
+            let mut store = LearningStore::new();
+            store.merge_loaded(
+                Snapshot {
+                    examples: examples.clone(),
+                    ..Snapshot::default()
+                },
+                now,
+            );
+            for _ in 0..5 {
+                let place = Place {
+                    window_title: text(5),
+                    ..doc(&text(30))
+                };
+                let expected = rank_rereading(&examples, &place, 5);
+                assert_eq!(store.examples(&place, 5, now), expected);
+                found += expected.len();
+            }
+        }
+        assert!(found > 200, "{found}");
+    }
+
+    fn rank_rereading(examples: &[Example], place: &Place, limit: usize) -> Vec<String> {
+        let prefix_terms = terms(&place.before);
+        let context_terms = place.context_hint().map(|h| terms(&h)).unwrap_or_default();
+        let mut ranked: Vec<(usize, DateTime<Utc>, String)> = examples
+            .iter()
+            .filter_map(|e| {
+                let text = accepted_text(&e.accepted_text)?;
+                let overlap = prefix_terms.intersection(&terms(&e.prefix_tail)).count();
+                if overlap < 2 {
+                    return None;
+                }
+                let mut score = 8 + overlap.min(5);
+                if e.surface_class == "browser" {
+                    score += 3;
+                }
+                if let Some(hint) = &e.context_hint {
+                    score += context_terms.intersection(&terms(hint)).count().min(4);
+                }
+                if e.app_name.trim().eq_ignore_ascii_case(&place.app_name) {
+                    score += 2;
+                }
+                Some((score, e.created_at, text))
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        let mut seen = HashSet::new();
+        ranked
+            .into_iter()
+            .map(|(_, _, text)| text)
+            .filter(|text| seen.insert(text.to_lowercase()))
+            .take(limit)
+            .collect()
     }
 
     #[test]

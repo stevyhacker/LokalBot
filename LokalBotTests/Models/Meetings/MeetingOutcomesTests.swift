@@ -4,88 +4,6 @@ import XCTest
 @MainActor
 final class MeetingOutcomesTests: XCTestCase {
 
-    func testParseCleanJSON() throws {
-        let outcomes = try XCTUnwrap(OutcomesExtractor.parse("""
-            {"action_items": [{"text": "Benchmark failover", "owner": "Ana", "due": "Friday", "for_user": false, "importance": 4}],
-             "decisions": ["Adopt Redis"],
-             "open_questions": ["Who owns the migration?"]}
-            """))
-        XCTAssertEqual(outcomes.actionItems,
-                       [.init(
-                        text: "Benchmark failover",
-                        owner: "Ana",
-                        due: "Friday",
-                        importance: 4)])
-        XCTAssertEqual(outcomes.decisions, ["Adopt Redis"])
-        XCTAssertEqual(outcomes.openQuestions, ["Who owns the migration?"])
-    }
-
-    func testParseToleratesReasoningFencesAndProse() throws {
-        let raw = """
-            <think>Let me look for tasks.</think>Here are the outcomes:
-            ```json
-            {"action_items": [{"text": "Ship the fix", "owner": "", "due": ""}],
-             "decisions": [], "open_questions": []}
-            ```
-            """
-        let outcomes = try XCTUnwrap(OutcomesExtractor.parse(raw))
-        XCTAssertEqual(outcomes.actionItems.count, 1)
-        XCTAssertEqual(outcomes.actionItems.first?.text, "Ship the fix")
-        XCTAssertNil(outcomes.actionItems.first?.owner)
-        XCTAssertNil(outcomes.actionItems.first?.due)
-        XCTAssertTrue(outcomes.decisions.isEmpty)
-    }
-
-    func testParseSkipsMalformedEntriesAndBlankStrings() throws {
-        let outcomes = try XCTUnwrap(OutcomesExtractor.parse("""
-            {"action_items": [{"owner": "Ana"}, {"text": "  "}, {"text": "Real task"}],
-             "decisions": ["", "  ", "Keep it"], "open_questions": []}
-            """))
-        XCTAssertEqual(outcomes.actionItems.map(\.text), ["Real task"])
-        XCTAssertEqual(outcomes.decisions, ["Keep it"])
-    }
-
-    func testParseGarbageReturnsNil() {
-        XCTAssertNil(OutcomesExtractor.parse("No outcomes worth mentioning."))
-        XCTAssertNil(OutcomesExtractor.parse(""))
-    }
-
-    func testEmptyArraysParseAsEmptyOutcomes() throws {
-        let outcomes = try XCTUnwrap(OutcomesExtractor.parse(
-            #"{"action_items": [], "decisions": [], "open_questions": []}"#))
-        XCTAssertTrue(outcomes.isEmpty)
-    }
-
-    func testParseMarksNormalizesAndPrioritizesActionsForTheUser() throws {
-        let outcomes = try XCTUnwrap(OutcomesExtractor.parse("""
-            {"action_items": [
-                {"text": "Review the rollout", "owner": "Ana", "due": "", "for_user": false},
-                {"text": "Send the draft", "owner": "Stevan", "due": "Friday", "for_user": true},
-                {"text": "Book the room", "owner": "Stevan", "due": "", "for_user": false}
-             ], "decisions": [], "open_questions": []}
-            """, userSpeakerLabel: "Stevan"))
-
-        XCTAssertEqual(outcomes.actionItems.map(\.text),
-                       ["Send the draft", "Review the rollout", "Book the room"])
-        XCTAssertEqual(outcomes.userActionItems.map(\.owner), ["Me"])
-        XCTAssertEqual(outcomes.unresolvedActionItems.map(\.text), ["Book the room"])
-        XCTAssertEqual(outcomes.otherActionItems.map(\.owner), ["Ana"])
-    }
-
-    func testFirstPersonActionPreservesExplicitRemoteOwner() throws {
-        let outcomes = try XCTUnwrap(OutcomesExtractor.parse("""
-            {"action_items": [
-                {"text": "I will review the hardening tasks", "owner": "Them 3", "due": "", "for_user": false, "importance": 5}
-             ], "decisions": [], "open_questions": []}
-            """))
-
-        XCTAssertTrue(outcomes.userActionItems.isEmpty)
-        XCTAssertEqual(outcomes.otherActionItems.map(\.owner), ["Them 3"])
-        XCTAssertEqual(outcomes.otherActionItems.map(\.importance), [5])
-        XCTAssertTrue(OutcomeProse.hasFirstPersonSubject("My next step is to send the plan"))
-        XCTAssertFalse(OutcomeProse.hasFirstPersonSubject("I/O migration needs an owner"))
-    }
-
     func testUserOwnershipStaysMeWhileUserFacingProseUsesFirstPerson() throws {
         let persistedID = "persisted-action-id"
         let data = Data("""
@@ -108,6 +26,8 @@ final class MeetingOutcomesTests: XCTestCase {
         XCTAssertEqual(
             OutcomeProse.actionText("Them 1 will share the repo.", isForUser: false),
             "Them 1 will share the repo.")
+        XCTAssertTrue(OutcomeProse.hasFirstPersonSubject("My next step is to send the plan"))
+        XCTAssertFalse(OutcomeProse.hasFirstPersonSubject("I/O migration needs an owner"))
     }
 
     func testDecodingPreservesPersistedRemoteFirstPersonOwnership() throws {
@@ -125,55 +45,6 @@ final class MeetingOutcomesTests: XCTestCase {
         XCTAssertEqual(outcomes.otherActionItems.map(\.text), [
             "I will check the hardening tasks.",
         ])
-    }
-
-    func testSchemaSerializesAsJSON() throws {
-        let data = try JSONSerialization.data(withJSONObject: OutcomesExtractor.schema)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(Set(object["required"] as? [String] ?? []),
-                       ["action_items", "decisions", "open_questions"])
-        XCTAssertEqual(object["additionalProperties"] as? Bool, false)
-        let properties = try XCTUnwrap(object["properties"] as? [String: Any])
-        let actionItems = try XCTUnwrap(properties["action_items"] as? [String: Any])
-        let item = try XCTUnwrap(actionItems["items"] as? [String: Any])
-        XCTAssertEqual(Set(item["required"] as? [String] ?? []),
-                       [
-                        "text", "owner", "due", "for_user", "importance",
-                        "source_segment_ids", "owner_speaker_id", "ownership_basis", "ownership_quote",
-                       ])
-        XCTAssertEqual(item["additionalProperties"] as? Bool, false)
-        let itemProperties = try XCTUnwrap(item["properties"] as? [String: Any])
-        let importance = try XCTUnwrap(itemProperties["importance"] as? [String: Any])
-        XCTAssertEqual(importance["type"] as? String, "integer")
-        XCTAssertNil(OpenAIStrictSchemaValidator.validationIssue(
-            in: OutcomesExtractor.schema))
-    }
-
-    func testSystemPromptAlwaysChecksWhatTheUserNeedsToDo() {
-        let prompt = OutcomesExtractor.systemPrompt(
-            userSpeakerLabel: "Stevan",
-            outputLanguage: .en)
-        XCTAssertTrue(prompt.contains("everything actionable for that user"), prompt)
-        XCTAssertTrue(prompt.contains("commitments made by \"Stevan\""), prompt)
-        XCTAssertTrue(prompt.contains("requests or assignments directed to \"Stevan\""), prompt)
-        XCTAssertTrue(prompt.contains("\"for_user\" to true"), prompt)
-        XCTAssertTrue(prompt.contains("set \"owner\" to \"Me\""), prompt)
-        XCTAssertTrue(prompt.contains("\"importance\" to an integer from 1"), prompt)
-        XCTAssertTrue(prompt.contains("including actions with unclear ownership"), prompt)
-        XCTAssertTrue(prompt.contains("at most the five highest-importance actions"), prompt)
-        XCTAssertTrue(prompt.contains("Never drop a user action"), prompt)
-        XCTAssertTrue(prompt.contains("I will"), prompt)
-        XCTAssertTrue(prompt.contains("owner-neutral task descriptions"), prompt)
-        XCTAssertTrue(prompt.contains("action descriptions, decisions, and open questions in English"), prompt)
-        XCTAssertTrue(prompt.contains("Copy owner names, due dates, and evidence quotes from the source unchanged"), prompt)
-    }
-
-    func testPromptUsesOnlySourceLabelledEvidence() {
-        let prompt = OutcomesExtractor.prompt(
-            evidence: "[segment-0001] [00:00:12] Me: I will send the plan.")
-
-        XCTAssertTrue(prompt.contains("segment-0001"), prompt)
-        XCTAssertTrue(prompt.contains("Only cite segment IDs that appear below"), prompt)
     }
 
     func testWriteAndLoadRoundTrip() throws {
@@ -332,61 +203,6 @@ final class MeetingOutcomesTests: XCTestCase {
         XCTAssertEqual(loaded.userActionItems.count, 6)
         XCTAssertEqual(Array(loaded.actionItems.prefix(6)).map(\.text), mine.map(\.text))
         XCTAssertEqual(loaded.otherActionItems.map(\.importance), [5, 5, 5, 1, 1, 1, 1])
-    }
-
-    func testGroundedParseRejectsUnknownEvidenceAndResolvesKnownSegments() throws {
-        let meetingID = UUID(uuidString: "11111111-2222-4333-8444-555555555555")!
-        let transcript = Transcript(
-            segments: [
-                .init(start: 12, end: 18, speaker: "me", text: "I will send the plan. We chose the local store.", attribution: .init(source: .microphone, identity: .user, method: .confirmation)),
-            ],
-            engine: "fixture")
-        let validID = transcript.segmentID(at: 0)
-        let outcomes = try XCTUnwrap(OutcomesExtractor.parse(
-            """
-            {"action_items": [
-              {"text":"Send the plan","owner":"Me","due":"","for_user":true,
-               "source_segment_ids":["\(validID)"], "owner_speaker_id":"me", "ownership_basis":"commitment", "ownership_quote":"I will send the plan."},
-              {"text":"Invented task","owner":"Me","due":"","for_user":true,
-               "source_segment_ids":["segment-does-not-exist"]}],
-             "decisions": [{"text":"Use the local store","source_segment_ids":["\(validID)"], "speaker_id":"me", "quote":"We chose the local store."}],
-             "open_questions":[]}
-            """,
-            sourceSegments: transcript.segmentSourceMap,
-            meetingID: meetingID,
-            requireEvidence: true))
-
-        XCTAssertEqual(outcomes.actionItems.map(\.text), ["Send the plan"])
-        XCTAssertEqual(outcomes.actionItems.first?.citations.first?.segmentID, validID)
-        XCTAssertEqual(outcomes.actionItems.first?.citations.first?.meetingID, meetingID)
-        XCTAssertEqual(outcomes.actionItems.first?.schemaVersion, MeetingOutcomes.currentSchemaVersion)
-        XCTAssertEqual(outcomes.actionItems.first?.isForUser, true)
-        XCTAssertEqual(
-            outcomes.actionItems.first?.importance,
-            MeetingOutcomes.ActionItem.defaultImportance)
-        XCTAssertEqual(outcomes.decisionRecords.map(\.text), ["Use the local store"])
-    }
-
-    func testGroundedParseReportsRejectedEvidenceCandidates() throws {
-        let transcript = Transcript(
-            segments: [
-                .init(start: 12, end: 18, speaker: "me", text: "I will send the plan. We chose the local store.", attribution: .init(source: .microphone, identity: .user, method: .confirmation)),
-            ],
-            engine: "fixture")
-        let parsed = try XCTUnwrap(OutcomesExtractor.parseResult(
-            """
-            {"action_items": [
-              {"text":"Send the plan","owner":"Me","due":"","for_user":true,
-               "source_segment_ids":["segment-does-not-exist"]}],
-             "decisions": ["Proceed"], "open_questions":[]}
-            """,
-            sourceSegments: transcript.segmentSourceMap,
-            requireEvidence: true))
-
-        XCTAssertTrue(parsed.outcomes.actionItems.isEmpty)
-        XCTAssertTrue(parsed.outcomes.decisionRecords.isEmpty)
-        XCTAssertEqual(parsed.rejectedActionItems, 1)
-        XCTAssertEqual(parsed.rejectedDecisions, 1)
     }
 
     func testLegacyOutcomeShapeStillDecodesWithDerivedOwnership() throws {

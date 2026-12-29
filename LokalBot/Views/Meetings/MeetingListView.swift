@@ -7,45 +7,25 @@ struct MeetingListView: View {
     @State private var contentMatches: Set<UUID> = []
     @State private var searchTask: Task<Void, Never>?
     @State private var mergeDraft: MeetingMergeDraft?
+    @State private var renaming: Meeting?
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        TextField("Search meetings", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(AppFont.scaled(.body))
-                            .accessibilityLabel("Search meetings")
-                            .accessibilityIdentifier("meeting.search")
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                            .help("Clear search")
-                            .accessibilityLabel("Clear search")
-                            .accessibilityIdentifier("meeting.search.clearLibrary")
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .workspaceControl()
+                    ListColumnSearchField(prompt: "Search meetings", text: $query, identifier: "meeting.search",
+                                          clearIdentifier: "meeting.search.clearLibrary")
                     Button {
                         app.isRecording ? app.stopRecording()
                             : app.startRecording(context: app.recordingContext(for: app.detector.activeApp))
                     } label: {
-                        Label(app.isRecording ? "Stop Recording" : "Record",
+                        Label(app.isRecording ? "Stop recording" : "Record",
                               systemImage: app.isRecording ? "stop.circle.fill" : "record.circle.fill")
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
                     .fixedSize()
-                    .help(app.isRecording ? "Stop Recording" : "Record Now")
+                    .help(app.isRecording ? "Stop recording" : "Record now")
                     .accessibilityIdentifier("toolbar.record")
                 }
                 if app.evidenceMeetingID != nil, !query.isEmpty {
@@ -81,7 +61,7 @@ struct MeetingListView: View {
             List(selection: $app.selectedMeetingIDs) {
                 ForEach(groupedMeetings, id: \.label) { group in
                     Group {
-                        SectionHeader(text: group.label)
+                        SectionHeader(text: LocalizedStringKey(group.label))
                             .selectionDisabled(true)
                         ForEach(group.items) { meeting in
                             MeetingRowView(meeting: meeting,
@@ -115,6 +95,10 @@ struct MeetingListView: View {
             }
         }
         .contextMenu(forSelectionType: Meeting.ID.self) { ids in
+            if ids.count == 1, let meeting = app.meetings.first(where: { ids.contains($0.id) && $0.endedAt != nil }) {
+                Button("Rename…", systemImage: "pencil") { renaming = meeting }
+                    .accessibilityIdentifier("meeting.rename")
+            }
             Button("Merge \(ids.count) meetings…", systemImage: "rectangle.3.group") {
                 let meetings = app.meetings.filter { ids.contains($0.id) }
                 guard canMerge(meetings) else { return }
@@ -133,6 +117,7 @@ struct MeetingListView: View {
         .task { app.selectDefaultMeetingIfNeeded(); searchContent() }
         .onChange(of: query) { app.evidenceMeetingID = nil; searchContent() }
         .onDisappear { searchTask?.cancel() }
+        .sheet(item: $renaming) { MeetingRenameSheet(meeting: $0) }
         .sheet(item: $mergeDraft) { draft in
             MeetingMergeSheet(meetings: draft.meetings, storage: app.storage)
                 .environmentObject(app)
@@ -183,7 +168,7 @@ struct MeetingListView: View {
             } description: {
                 Text("LokalBot detects meeting apps automatically, or start a recording now. You can also drop an audio or video file here.")
             } actions: {
-                Button("Import Recording…") { RecordingImportPanel.choose(into: app) }
+                Button("Import recording…") { RecordingImportPanel.choose(into: app) }
                     .accessibilityIdentifier("meeting.emptyImport")
                 if WisprFlowLibrary.defaultFolder != nil {
                     Button("Import from Wispr Flow…") { ExternalImportPanel.choose(.wisprFlow, into: app) }
@@ -201,7 +186,7 @@ struct MeetingListView: View {
     }
 
     private var libraryIsEmpty: Bool {
-        app.currentMeeting == nil && app.meetings.isEmpty
+        app.currentMeeting == nil && app.settlingMeetings.isEmpty && app.meetings.isEmpty
     }
 
     private var selectedMeetings: [Meeting] {
@@ -219,15 +204,15 @@ struct MeetingListView: View {
 
     private var groupedMeetings: [(label: String, items: [Meeting])] {
         let calendar = Calendar.current
-        let all = app.meetings
+        let all = (app.settlingMeetings + app.meetings)
             .filter { !$0.isMergedSource }
             .filter { matchesQuery($0) || $0.id == app.evidenceMeetingID }
         let groups = Dictionary(grouping: all) { calendar.startOfDay(for: $0.startedAt) }
         var result = groups.keys.sorted(by: >).map { day in
-            (label: Self.dayLabel(day), items: groups[day]!.sorted { $0.startedAt > $1.startedAt })
+            (label: dayLabel(day), items: groups[day]!.sorted { $0.startedAt > $1.startedAt })
         }
         if let live = app.currentMeeting, matchesQuery(live) || live.id == app.evidenceMeetingID {
-            result.insert((label: "Recording Now", items: [live]), at: 0)
+            result.insert((label: "Recording now", items: [live]), at: 0)
         }
         return result
     }
@@ -256,12 +241,56 @@ struct MeetingListView: View {
         app.meetings.filter { !$0.isMergedSource && app.pipeline.stages[$0.id]?.isFailure == true }
     }
 
-    private static func dayLabel(_ day: Date) -> String {
+    private func dayLabel(_ day: Date) -> String {
         if Calendar.current.isDateInToday(day) { return "Today" }
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide)
+            .locale(app.settings.appLanguage.locale))
+    }
+}
+
+struct MeetingRenameSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var title: String
+    @State private var errorMessage: String?
+    let meeting: Meeting
+
+    init(meeting: Meeting) {
+        self.meeting = meeting
+        _title = State(initialValue: meeting.displayTitle)
     }
 
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Rename").font(AppFont.scaled(.headline))
+            TextField("Title", text: $title)
+                .focused($focused)
+                .accessibilityIdentifier("meeting.rename.title")
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(Brand.error)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    do {
+                        try app.renameMeeting(meeting.id, to: title)
+                        dismiss()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .disabled(Meeting.cleanedTitle(title).isEmpty || Meeting.cleanedTitle(title) == meeting.displayTitle)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("meeting.rename.save")
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { focused = true }
+    }
 }
 
 struct MeetingRowView: View {

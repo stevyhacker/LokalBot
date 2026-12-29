@@ -1,9 +1,8 @@
 use chrono::{DateTime, Local, Timelike as _, Utc};
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, ElementId, FontWeight, Hsla, InteractiveElement as _,
@@ -17,6 +16,8 @@ use super::{DayModel, Selection, TimelinePage};
 use crate::i18n::h_flex;
 use crate::pages::today::digest::hm;
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::section_panel::{SectionPanel, SectionPanelLead};
 use crate::ui::{self, Ico};
 use crate::windows::screen_image::{self, ScreenImage};
@@ -57,7 +58,8 @@ impl TimelinePage {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.day == day {
+                let is_awaited = matches!(this.thumbnails.borrow().get(&id), Some(None));
+                if is_awaited && this.day == day {
                     this.thumbnails.borrow_mut().insert(id, Some(image));
                     cx.notify();
                 }
@@ -132,7 +134,7 @@ impl TimelinePage {
             .id(id)
             .gap(px(10.))
             .items_center()
-            .cursor_pointer()
+            .pressable()
             .rounded(metric::ROW_RADIUS)
             .hover(|s| s.bg(lb.hover))
             .on_click(
@@ -210,12 +212,12 @@ impl TimelinePage {
                         ],
                     )),
             )
-            .child(Input::new(&self.moment_search).small().cleanable(true))
+            .child(ui::search_field(&self.moment_search, cx))
             .child(
                 h_flex().child(
                     Button::new("session-browse-app")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(app_label)
                         .dropdown_caret(true)
                         .dropdown_menu(move |menu, _, _| {
@@ -588,7 +590,7 @@ fn track_block(
         .overflow_hidden()
         .rounded(px(4.))
         .bg(fill)
-        .cursor_pointer()
+        .pressable()
         .when_some(outline, |this, color| this.border_2().border_color(color))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .when(height >= 20., |this| {

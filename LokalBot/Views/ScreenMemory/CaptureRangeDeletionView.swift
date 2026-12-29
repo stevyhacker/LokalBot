@@ -55,7 +55,7 @@ struct CaptureRangeDeletionView: View {
             ForEach(deletionFailures, id: \.self) { Text($0).foregroundStyle(Brand.error) }
             HStack {
                 Spacer()
-                Button("Review Deletion") {
+                Button("Review deletion") {
                     guard let interval = selectedInterval else { return }
                     do {
                         deletionReview = try app.activityStore.captureDeletionReview(

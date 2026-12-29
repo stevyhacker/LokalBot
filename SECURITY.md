@@ -37,9 +37,9 @@ assessment, and coordinated release notes for a confirmed fix.
   LokalBot's settings in the running app; a change that widens what LokalBot
   captures or sends, and every API key, waits for approval in the app. On
   macOS, reading is gated by
-  **Allow external agents to read your LokalBot data** in Settings → External Agents,
+  **Allow external agents to read your LokalBot data** in Settings → AI agents,
   with a separate grant for each box under it: meetings, screen memory, shared
   Personal Context, and Files. On Windows and Linux, each of the four has its
-  own switch in Settings → Privacy & Data. Each grant lets trusted local processes read that
+  own switch, in Settings → AI agents or, for shared Personal Context, Settings → About you. Each grant lets trusted local processes read that
   data; the Files grant returns file paths and extracted text from the folders
   the user chose.

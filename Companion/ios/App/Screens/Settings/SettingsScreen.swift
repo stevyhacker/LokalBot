@@ -26,7 +26,7 @@ struct SettingsScreen: View {
                 .disabled(!appLock.canLock)
                 .tint(Brand.tealFill)
             } header: {
-                Text("App Lock")
+                Text("App lock")
             } footer: {
                 Text("LokalBot asks before showing your library, and hides it in the app switcher.")
             }
@@ -34,9 +34,10 @@ struct SettingsScreen: View {
                 Button(role: .destructive) {
                     confirmingRemoval = true
                 } label: {
-                    Label(session.mode == .sample ? "Close the Sample Library" : "Remove This Device",
+                    Label(session.mode == .sample ? "Close the sample library" : "Remove this device",
                           systemImage: session.mode == .sample ? "xmark.circle" : "trash")
                 }
+                .listItemTint(.red)
             } footer: {
                 if session.mode == .paired {
                     Text("Erases everything LokalBot keeps on this device and forgets the pairing. Also remove it on your computer in Settings → Phones & tablets.")
@@ -45,7 +46,7 @@ struct SettingsScreen: View {
             Section {
                 LabeledContent("Version", value: Bundle.main.versionLabel)
                 if let privacyURL = URL(string: "https://www.lokalbot.com/privacy") {
-                    Link("Privacy Policy", destination: privacyURL)
+                    Link("Privacy policy", destination: privacyURL)
                 }
             } footer: {
                 Text("LokalBot runs no server. Your library travels only between your own devices, end-to-end encrypted.")
@@ -54,7 +55,7 @@ struct SettingsScreen: View {
         .navigationTitle("Settings")
         .confirmationDialog(session.mode == .sample ? "Close the sample library?" : "Remove this device?",
                             isPresented: $confirmingRemoval, titleVisibility: .visible) {
-            Button(session.mode == .sample ? "Close Sample Library" : "Remove and Erase", role: .destructive) {
+            Button(session.mode == .sample ? "Close sample library" : "Remove and erase", role: .destructive) {
                 Task { await session.removeThisDevice() }
             }
         } message: {
@@ -73,15 +74,16 @@ struct SettingsScreen: View {
 
     private var sampleCloseMessage: String {
         let held = session.recordings.filter(\.isOnlyCopy).count
-        guard held > 0 else { return "You'll return to the welcome screen." }
-        return "You'll return to the welcome screen. \(held) recording\(held == 1 ? "" : "s") saved on this device stay\(held == 1 ? "s" : "") until you pair or delete \(held == 1 ? "it" : "them")."
+        let base = String(localized: "You'll return to the welcome screen.")
+        guard held > 0 else { return base }
+        return "\(base) \(String(localized: "\(held) recordings saved on this device stay until you pair or delete them."))"
     }
 
     private var removalMessage: String {
         let unsent = session.recordings.filter(\.isOnlyCopy).count
-        let base = "Meetings, actions and answers on this device are erased. Your computer keeps everything."
+        let base = String(localized: "Meetings, actions and answers on this device are erased. Your computer keeps everything.")
         guard unsent > 0 else { return base }
-        return "\(base) \(unsent) recording\(unsent == 1 ? " hasn't" : "s haven't") reached your computer and will be lost."
+        return "\(base) \(String(localized: "\(unsent) recordings haven't reached your computer and will be lost."))"
     }
 
     private var macSection: some View {
@@ -107,7 +109,7 @@ struct SettingsScreen: View {
                 LabeledContent("Last sync", value: format.ago(last, now: session.referenceDateOverride ?? Date()))
             }
             if session.status.pendingOps > 0 {
-                LabeledContent("Waiting to send", value: "\(session.status.pendingOps) change\(session.status.pendingOps == 1 ? "" : "s")")
+                LabeledContent("Waiting to send", value: String(localized: "\(session.status.pendingOps) changes"))
             }
             Button {
                 Task {
@@ -120,7 +122,7 @@ struct SettingsScreen: View {
                 }
             } label: {
                 HStack {
-                    Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                    Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
                     if session.isSyncing {
                         Spacer()
                         ProgressView()
@@ -135,7 +137,7 @@ struct SettingsScreen: View {
                     .foregroundStyle(LBTokens.Palette.attentionText)
             }
         } header: {
-            Text("Paired Computer")
+            Text("Paired computer")
         } footer: {
             Text("Syncs on the same Wi-Fi, or from anywhere when both devices are on Tailscale. Your computer needs to be awake with sharing on.")
         }
@@ -154,24 +156,24 @@ struct SettingsScreen: View {
             Button {
                 showingPairing = true
             } label: {
-                Label("Pair with Your Computer", systemImage: "qrcode.viewfinder")
+                Label("Pair with your computer", systemImage: "qrcode.viewfinder")
             }
         }
     }
 
     private var receivesSection: some View {
         let classes = session.manifest?.dataClasses ?? Manifest.DataClasses()
-        let items: [(String, String, Bool)] = [
+        let items: [(LocalizedStringKey, String, Bool)] = [
             ("Meetings and summaries", "waveform.circle", classes.meetings),
             ("Transcripts", "text.quote", classes.transcripts),
-            ("Day Digests", "sparkles", classes.digests),
+            ("Day Digests", "doc.text", classes.digests),
             ("Timeline", "calendar.day.timeline.left", classes.timeline),
             ("Window titles", "macwindow", classes.windowTitles),
             ("People", "person.2", classes.people),
             ("Projects", "folder", classes.projects),
         ]
         return Section {
-            ForEach(items, id: \.0) { title, icon, on in
+            ForEach(items, id: \.1) { title, icon, on in
                 LabeledContent {
                     Image(systemName: on ? "checkmark" : "minus")
                         .foregroundStyle(on ? Brand.teal : LBTokens.Palette.supporting)
@@ -181,11 +183,12 @@ struct SettingsScreen: View {
                 }
             }
             if let manifest = session.manifest {
-                LabeledContent("History", value: manifest.historyDays == 0 ? "All" : "Last \(manifest.historyDays) days")
+                LabeledContent("History", value: manifest.historyDays == 0
+                               ? String(localized: "All") : String(localized: "Last \(manifest.historyDays) days"))
             }
             LabeledContent("Storage used", value: ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file))
         } header: {
-            Text("This Device Receives")
+            Text("This device receives")
         } footer: {
             Text("Chosen on your computer in Settings → Phones & tablets. Screenshots, screen text, audio, email and API keys never leave your computer.")
         }

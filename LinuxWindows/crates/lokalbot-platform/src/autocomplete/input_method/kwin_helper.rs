@@ -324,7 +324,11 @@ impl Helper {
                     self.pending.surrounding = None;
                 }
             }
-            Request::Keys { accept, full } => self.accept = kwin_wire::accept_keys(accept, full),
+            Request::Keys {
+                accept,
+                full,
+                picker_count,
+            } => self.accept = kwin_wire::accept_keys(accept, full, picker_count),
             Request::Grab { on } => self.set_grab(on),
             Request::Ghost {
                 text,

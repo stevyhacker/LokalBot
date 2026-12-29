@@ -28,6 +28,7 @@ struct LokalBotCompanionApp: App {
                 .environment(environment.navigator)
                 .environment(environment.appLock)
                 .environment(environment.recording)
+                .environment(\.locale, .companion)
                 .task { await environment.start() }
         }
         .commands { CompanionCommands() }
@@ -41,6 +42,7 @@ struct LokalBotCompanionApp: App {
                 .environment(environment.navigator)
                 .environment(environment.appLock)
                 .environment(environment.recording)
+                .environment(\.locale, .companion)
         }
     }
 }
@@ -138,8 +140,12 @@ final class AppEnvironment {
             },
             scheduleNext: { BackgroundRefresh.schedule() },
             cancelScheduled: { BackgroundRefresh.cancel() },
-            onSynced: {
-                await session.refresh()
+            onSynced: { report, hadPendingOps, startingRevision in
+                await session.refresh(after: report, hadPendingOps: hadPendingOps, startingRevision: startingRevision)
+            },
+            currentRevision: { await session.revision },
+            onInterrupted: {
+                await session.reloadAfterNextSync()
             },
             onRevoked: {
                 await MainActor.run {

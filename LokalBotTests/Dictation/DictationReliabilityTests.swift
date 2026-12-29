@@ -421,6 +421,40 @@ final class DictationReliabilityTests: XCTestCase {
             transcript: spoken, prompt: "Mila Novak", speechSeconds: 1.6))
     }
 
+    func testUnseededRetryClearsVocabularyPromptProvenance() async throws {
+        var config = AppSettings()
+        config.transcriptionPrompt = "Nadja"
+        let audioURL = URL(fileURLWithPath: "/tmp/dictation-retry-test.wav")
+        let empty = Transcript(segments: [], engine: "test")
+        let spoken = Transcript(segments: [.init(
+            start: 0, end: 1.5, speaker: "me", text: "Nadja", confidence: nil)], engine: "test")
+
+        var seenPrompts: [String?] = []
+        let retried = try await DictationCoordinator.transcribeOutcome(
+            audioURL,
+            config: config,
+            retriesWithoutVocabulary: true,
+            audioDuration: { _ in 2.0 },
+            speechSeconds: { _ in 1.6 },
+            decode: { _, _, prompt in
+                seenPrompts.append(prompt)
+                return prompt == nil ? spoken : empty
+            })
+        XCTAssertEqual(seenPrompts, ["Nadja", nil])
+        XCTAssertEqual(retried.transcript.segments.first?.text, "Nadja")
+        XCTAssertFalse(retried.usedVocabularyPrompt)
+
+        let prompted = try await DictationCoordinator.transcribeOutcome(
+            audioURL,
+            config: config,
+            retriesWithoutVocabulary: true,
+            audioDuration: { _ in 2.0 },
+            speechSeconds: { _ in 1.6 },
+            decode: { _, _, _ in spoken })
+        XCTAssertEqual(prompted.transcript.segments.first?.text, "Nadja")
+        XCTAssertTrue(prompted.usedVocabularyPrompt)
+    }
+
     private static func temporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("dictation-\(UUID().uuidString)", isDirectory: true)

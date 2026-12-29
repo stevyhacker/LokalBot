@@ -9,6 +9,8 @@ pub mod language;
 pub mod models;
 mod sanitize;
 mod text;
+pub mod tinyasr_catalog;
+mod tinyasr_engine;
 mod transcriber;
 mod vad;
 mod voice;

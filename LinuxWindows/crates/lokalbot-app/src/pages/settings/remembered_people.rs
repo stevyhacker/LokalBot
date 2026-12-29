@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::i18n::h_flex;
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 
 struct Person {
     profile: VoiceProfile,
@@ -172,7 +173,7 @@ impl RememberedPeople {
                     .child(
                         Button::new(("person-rename", ix))
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Rename"))
                             .disabled(!changed || self.busy)
                             .on_click(cx.listener(move |this, _, window, cx| {

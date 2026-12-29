@@ -11,6 +11,7 @@ use sherpa_onnx::{
 };
 
 use crate::models::{Family, SpeechModel, model_file};
+use crate::tinyasr_engine::TinyAsrEngine;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Decoded {
@@ -70,11 +71,45 @@ fn c_safe(value: &str) -> String {
     value.replace('\0', "")
 }
 
+fn peel_text(raw: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let spaced = raw.replace('<', " <").replace('>', "> ");
+    for part in spaced.split_whitespace() {
+        if !part.starts_with('<') {
+            words.push(part.to_string());
+            continue;
+        }
+        let Some(word) = words.last_mut() else {
+            continue;
+        };
+        match part {
+            "<cap>" => {
+                if let Some(index) = word.find(|c: char| c.is_ascii_lowercase()) {
+                    word[index..=index].make_ascii_uppercase();
+                }
+            }
+            "<upp>" => word.make_ascii_uppercase(),
+            "<.>" => word.push('.'),
+            "<,>" => word.push(','),
+            "<?>" => word.push('?'),
+            _ => {}
+        }
+    }
+    words.join(" ")
+}
+
+enum AsrBackend {
+    Sherpa {
+        family: Family,
+        base: Box<OfflineRecognizerConfig>,
+        current: Mutex<(Option<String>, Arc<OfflineRecognizer>)>,
+    },
+    TinyAsr(Box<TinyAsrEngine>),
+}
+
 pub struct Asr {
     model: &'static SpeechModel,
-    family: Family,
-    base: OfflineRecognizerConfig,
-    current: Mutex<(Option<String>, Arc<OfflineRecognizer>)>,
+    backend: AsrBackend,
 }
 
 impl Asr {
@@ -85,6 +120,13 @@ impl Asr {
         let family = model
             .family()
             .ok_or_else(|| anyhow!("{} is not a transcription model", model.display_name))?;
+        if family == Family::TinyAsr {
+            let engine = TinyAsrEngine::load(paths, threads)?;
+            return Ok(Self {
+                model,
+                backend: AsrBackend::TinyAsr(Box::new(engine)),
+            });
+        }
         let file = |name: &str| path(model_file(paths, model, name));
         let mut config = OfflineRecognizerConfig::default();
         config.model_config.num_threads = threads.clamp(1, 64) as i32;
@@ -101,6 +143,17 @@ impl Asr {
                     ..Default::default()
                 };
                 config.model_config.tokens = Some(String::new());
+            }
+            Family::PeelListen => {
+                config.model_config.transducer = OfflineTransducerModelConfig {
+                    encoder: file("71mb/encoder.int8.onnx"),
+                    decoder: file("71mb/decoder.int8.onnx"),
+                    joiner: file("71mb/joiner.int8.onnx"),
+                };
+                config.model_config.tokens = file("71mb/tokens.txt");
+                config.model_config.model_type = Some("transducer".into());
+                config.decoding_method = Some("modified_beam_search".into());
+                config.max_active_paths = 4;
             }
             Family::NemoTransducer => {
                 config.model_config.transducer = OfflineTransducerModelConfig {
@@ -138,31 +191,51 @@ impl Asr {
                 config.model_config.tokens = file("tokens.txt");
                 config.model_config.model_type = Some("nemo_ctc".into());
             }
+            Family::TinyAsr => unreachable!(),
         }
         let recognizer = create(&config, model)?;
         Ok(Self {
             model,
-            family,
-            base: config,
-            current: Mutex::new((None, Arc::new(recognizer))),
+            backend: AsrBackend::Sherpa {
+                family,
+                base: Box::new(config),
+                current: Mutex::new((None, Arc::new(recognizer))),
+            },
         })
     }
 
-    fn recognizer(&self, language: Option<&str>) -> Result<Arc<OfflineRecognizer>> {
-        let fixed_language = match self.family {
+    pub fn detect_language(&self, samples: &[f32]) -> Result<Option<String>> {
+        match &self.backend {
+            AsrBackend::TinyAsr(engine) => engine.detect_language(samples),
+            AsrBackend::Sherpa { .. } => Ok(None),
+        }
+    }
+
+    fn sherpa_recognizer(
+        &self,
+        family: Family,
+        base: &OfflineRecognizerConfig,
+        current: &Mutex<(Option<String>, Arc<OfflineRecognizer>)>,
+        language: Option<&str>,
+    ) -> Result<Arc<OfflineRecognizer>> {
+        let fixed_language = match family {
             Family::SenseVoice => language
                 .filter(|l| self.model.supports_language(l))
                 .map(str::to_string),
             Family::Whisper => language.map(str::to_string),
-            Family::Qwen3Asr | Family::NemoTransducer | Family::NemoCtc => None,
+            Family::Qwen3Asr
+            | Family::PeelListen
+            | Family::NemoTransducer
+            | Family::NemoCtc
+            | Family::TinyAsr => None,
         };
-        let mut current = self.current.lock();
-        if current.0 == fixed_language {
-            return Ok(Arc::clone(&current.1));
+        let mut slot = current.lock();
+        if slot.0 == fixed_language {
+            return Ok(Arc::clone(&slot.1));
         }
-        let mut config = self.base.clone();
+        let mut config = base.clone();
         let wanted = fixed_language.clone().unwrap_or_default();
-        match self.family {
+        match family {
             Family::SenseVoice => {
                 config.model_config.sense_voice.language = Some(if wanted.is_empty() {
                     "auto".into()
@@ -174,7 +247,7 @@ impl Asr {
             _ => {}
         }
         let recognizer = Arc::new(create(&config, self.model)?);
-        *current = (fixed_language, Arc::clone(&recognizer));
+        *slot = (fixed_language, Arc::clone(&recognizer));
         Ok(recognizer)
     }
 
@@ -187,43 +260,57 @@ impl Asr {
         if samples.is_empty() {
             return Ok(Decoded::default());
         }
-        let decoded = self.decode_once(samples, language, hotwords)?;
-        if self.family != Family::NemoTransducer {
-            return Ok(decoded);
+        match &self.backend {
+            AsrBackend::TinyAsr(engine) => engine.decode(samples, language, hotwords),
+            AsrBackend::Sherpa {
+                family,
+                base,
+                current,
+            } => {
+                let decoded =
+                    self.decode_sherpa(*family, base, current, samples, language, hotwords)?;
+                if *family != Family::NemoTransducer {
+                    return Ok(decoded);
+                }
+                let duration = samples.len() as f32 / 16_000.0;
+                let last = decoded.timestamps.last().copied().unwrap_or(0.0);
+                if duration <= 2.0 || last + 1.5 >= duration {
+                    return Ok(decoded);
+                }
+                const LEAD: usize = 4_800;
+                let mut padded = vec![0.0f32; LEAD];
+                padded.extend_from_slice(samples);
+                let mut retry =
+                    self.decode_sherpa(*family, base, current, &padded, language, hotwords)?;
+                if retry.text.trim().chars().count() <= decoded.text.trim().chars().count() {
+                    return Ok(decoded);
+                }
+                let lead = LEAD as f32 / 16_000.0;
+                for stamp in &mut retry.timestamps {
+                    *stamp = (*stamp - lead).max(0.0);
+                }
+                log::debug!(
+                    "speech: transducer retry recovered {:?} (was {:?})",
+                    retry.text,
+                    decoded.text
+                );
+                Ok(retry)
+            }
         }
-        let duration = samples.len() as f32 / 16_000.0;
-        let last = decoded.timestamps.last().copied().unwrap_or(0.0);
-        if duration <= 2.0 || last + 1.5 >= duration {
-            return Ok(decoded);
-        }
-        const LEAD: usize = 4_800;
-        let mut padded = vec![0.0f32; LEAD];
-        padded.extend_from_slice(samples);
-        let mut retry = self.decode_once(&padded, language, hotwords)?;
-        if retry.text.trim().chars().count() <= decoded.text.trim().chars().count() {
-            return Ok(decoded);
-        }
-        let lead = LEAD as f32 / 16_000.0;
-        for stamp in &mut retry.timestamps {
-            *stamp = (*stamp - lead).max(0.0);
-        }
-        log::debug!(
-            "speech: transducer retry recovered {:?} (was {:?})",
-            retry.text,
-            decoded.text
-        );
-        Ok(retry)
     }
 
-    fn decode_once(
+    fn decode_sherpa(
         &self,
+        family: Family,
+        base: &OfflineRecognizerConfig,
+        current: &Mutex<(Option<String>, Arc<OfflineRecognizer>)>,
         samples: &[f32],
         language: Option<&str>,
         hotwords: &[String],
     ) -> Result<Decoded> {
-        let recognizer = self.recognizer(language)?;
+        let recognizer = self.sherpa_recognizer(family, base, current, language)?;
         let stream = recognizer.create_stream();
-        if self.family == Family::Qwen3Asr {
+        if family == Family::Qwen3Asr {
             stream.set_option(
                 "max_new_tokens",
                 &qwen_max_new_tokens(samples.len()).to_string(),
@@ -240,7 +327,11 @@ impl Asr {
                 stream.set_option("hotwords", &list);
             }
         }
-        let minimum = 1_600;
+        let minimum = if family == Family::PeelListen {
+            16_000
+        } else {
+            1_600
+        };
         if samples.len() < minimum {
             let mut padded = samples.to_vec();
             padded.resize(minimum, 0.0);
@@ -252,6 +343,12 @@ impl Asr {
         let result = stream
             .get_result()
             .ok_or_else(|| anyhow!("{} returned no result", self.model.display_name))?;
+        if family == Family::PeelListen {
+            return Ok(Decoded {
+                text: peel_text(&result.text),
+                ..Decoded::default()
+            });
+        }
         Ok(Decoded {
             words: Vec::new(),
             text: result.text,
@@ -274,6 +371,59 @@ fn create(config: &OfflineRecognizerConfig, model: &SpeechModel) -> Result<Offli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peel_applies_postfix_markers_without_leaking_control_tokens() {
+        assert_eq!(
+            peel_text("hello<cap><,> does the api <upp> work<?> yes <cap> <.>"),
+            "Hello, does the API work? Yes."
+        );
+        assert_eq!(peel_text("<cap> <unk><.>"), "");
+        assert_eq!(peel_text("i'm<cap> ready<.>"), "I'm ready.");
+    }
+
+    #[test]
+    fn peel_decodes_the_speech_fixture_when_weights_are_provided() {
+        let Some(source) = std::env::var_os("LOKALBOT_PEEL_MODEL_DIR") else {
+            return;
+        };
+        let root = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(root.path());
+        let model = crate::models::find("peel-listen-1").unwrap();
+        for file in model.files {
+            let target = model_file(&paths, model, file);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::copy(Path::new(&source).join(file), target).unwrap();
+        }
+        crate::models::finish_install(&paths, model).unwrap();
+        let asr = Asr::load(&paths, model, 3).unwrap();
+        let audio = lokalbot_audio::read_mono_16k(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../lokalbot-engine/assets/model-check-speech.wav")
+                .as_path(),
+        )
+        .unwrap();
+        let text = asr.decode(&audio, Some("en"), &[]).unwrap().text;
+        assert!(
+            text.starts_with("During this meeting,") && text.ends_with('.'),
+            "{text}"
+        );
+        assert!(asr.decode(&[0.0; 1600], None, &[]).unwrap().text.is_empty());
+        drop(asr);
+        let transcriber = crate::transcriber::Transcriber::load(&paths, model.id, 3).unwrap();
+        assert!(
+            transcriber
+                .transcribe_samples(&audio, Some("de"), None)
+                .is_err()
+        );
+        let segments = transcriber.transcribe_samples(&audio, None, None).unwrap();
+        assert!(segments.iter().any(|s| s.text.contains("release schedule")));
+        assert!(
+            segments
+                .iter()
+                .all(|s| !s.text.contains(['<', '>']) && s.end > s.start)
+        );
+    }
 
     #[test]
     fn qwen_settings() {

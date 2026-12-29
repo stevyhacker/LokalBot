@@ -82,7 +82,7 @@ final class SettingsUITests: XCTestCase {
         let models = app.buttons["settings.overview.models"]
         UITestHarness.scrollTo(models, in: app, within: overview)
         models.click()
-        XCTAssertTrue(app.descendants(matching: .any)["models.settings"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.descendants(matching: .any)["models.content"].waitForExistence(timeout: 6),
                       "Overview's Models row opens Models")
 
         UITestHarness.selectSettingsCategory("Overview", in: app)
@@ -181,7 +181,7 @@ final class SettingsUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(
             NSPredicate(format: "label ==[c] %@ OR value ==[c] %@", "Calendar access", "Calendar access")).count, 0,
                        "Meetings must not have a Calendar access row of its own")
-        XCTAssertFalse(app.buttons["Grant Calendar Access…"].exists,
+        XCTAssertFalse(app.buttons["Grant Calendar access…"].exists,
                        "Meetings must not ask for Calendar access in its own way")
         let headerLine = app.descendants(matching: .any)["settings.status.recording.allow.calendar"]
         let askedInHeader = headerLine.exists

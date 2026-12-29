@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -198,7 +200,7 @@ impl ContextPicker {
             .px(px(8.))
             .py(px(6.))
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
+            .pressable()
             .hover(|s| s.bg(lb.hover))
             .child(ui::icon(icon, px(15.), lb.text_secondary))
             .child(
@@ -275,7 +277,7 @@ impl Render for ContextPicker {
                     .child(
                         Button::new("agent-context-privacy")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Open AI agents settings"))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
@@ -341,7 +343,7 @@ impl Render for ContextPicker {
                     .child(
                         Button::new("agent-context-done")
                             .primary()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Done"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
@@ -555,8 +557,8 @@ impl Render for SavedSessions {
                     .px(px(10.))
                     .py(px(7.))
                     .rounded(metric::ROW_RADIUS)
-                    .cursor_pointer()
-                    .when(chosen, |this| this.bg(lb.sidebar_selection))
+                    .pressable()
+                    .when(chosen, |this| this.bg(lb.selection))
                     .when(!chosen, |this| this.hover(|s| s.bg(lb.hover)))
                     .child(div().pt(px(2.)).child(ui::icon(
                         Ico::MessageSquareText,
@@ -709,7 +711,7 @@ impl Render for SavedSessions {
                                 } else {
                                     Ico::SquareArrowOutUpRight
                                 }))
-                                .label(if open { lokalbot_i18n::tr("Already Open") } else { lokalbot_i18n::tr("Open Session") })
+                                .label(if open { lokalbot_i18n::tr("Already open") } else { lokalbot_i18n::tr("Open session") })
                                 .disabled(open)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let session = opening.clone();
@@ -754,7 +756,7 @@ impl Render for SavedSessions {
             None => (
                 ui::empty_state(
                     Ico::Clock,
-                    lokalbot_i18n::tr("Select a Session"),
+                    lokalbot_i18n::tr("Select a session"),
                     lokalbot_i18n::tr("Choose a saved session to see its workspace and reopen it."),
                     cx,
                 )
@@ -777,7 +779,7 @@ impl Render for SavedSessions {
                             .font_weight(FontWeight::BOLD)
                             .text_color(lb.text)
                             .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                                "Saved Sessions",
+                                "Saved sessions",
                             ))),
                     )
                     .child(
@@ -792,7 +794,7 @@ impl Render for SavedSessions {
                     .child(
                         Button::new("agent-saved-close")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Close"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),

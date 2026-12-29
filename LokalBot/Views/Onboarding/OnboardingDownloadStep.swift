@@ -182,7 +182,7 @@ struct OnboardingDownloadContent: View {
                     lead: destination == .onDevice
                         ? "The models are on this Mac, so notes and answers work offline too." : nil)
             } else {
-                OnboardingHeading(title: "Prepare Your Workflows")
+                OnboardingHeading(title: "Prepare your workflows")
             }
         }
     }
@@ -264,7 +264,7 @@ struct OnboardingDownloadContent: View {
         case .ready:
             OnboardingDoneLabel(text: "Ready")
         case .needsSetup:
-            Text("Needs Attention").font(.scaled(.callout).weight(.semibold))
+            Text("Needs attention").font(.scaled(.callout).weight(.semibold))
                 .foregroundStyle(LBTokens.Palette.attentionText)
         case .downloading(let progress):
             if let progress {

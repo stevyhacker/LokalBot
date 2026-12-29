@@ -12,7 +12,7 @@ struct EmailSettingsSection: View {
     static let privacyPolicyURL = URL(string: "https://www.lokalbot.com/privacy#email")!
 
     var body: some View {
-        Section("Email") {
+        Section {
             SettingsHelp("Read-only. LokalBot downloads conversations you wrote in and mail with people on your calendar from the last 90 days. Newsletters, promotions, and notifications are skipped. Mail stays encrypted on this Mac.")
                 .settingTarget("settings.email", selected: focusedSettingID)
             ForEach(email.accounts) { account in
@@ -20,7 +20,7 @@ struct EmailSettingsSection: View {
             }
             if email.hasGoogleClient {
                 HStack(spacing: 12) {
-                    Button(email.isSigningIn ? "Waiting for your browser…" : "Add Gmail Account…") {
+                    Button(email.isSigningIn ? "Waiting for your browser…" : "Add Gmail account…") {
                         revocationUnconfirmed = false
                         confirmingConnect = true
                     }
@@ -29,7 +29,7 @@ struct EmailSettingsSection: View {
                     if email.isSigningIn {
                         Button("Cancel") { email.cancelSignIn() }
                     } else if !email.hasBuiltInClient {
-                        Button("Change Client File…") { chooseClientFile() }
+                        Button("Change client file…") { chooseClientFile() }
                             .buttonStyle(.workspaceLink)
                     }
                 }
@@ -38,7 +38,7 @@ struct EmailSettingsSection: View {
                 }
             } else {
                 LabeledContent {
-                    Button("Choose Client File…") { chooseClientFile() }
+                    Button("Choose client file…") { chooseClientFile() }
                         .accessibilityIdentifier("settings.email.chooseClient")
                 } label: {
                     SettingsLabel("Google sign-in",
@@ -59,11 +59,11 @@ struct EmailSettingsSection: View {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsHelp("For your own Google Cloud project: enable the Gmail API, create an OAuth client of type Desktop app, publish it, download its JSON file, and choose it here. New sign-ins then use your client instead of LokalBot's.")
                         HStack(spacing: 12) {
-                            Button(email.usesOwnClient ? "Change Client File…" : "Choose Client File…") {
+                            Button(email.usesOwnClient ? "Change client file…" : "Choose client file…") {
                                 chooseClientFile()
                             }
                             if email.usesOwnClient {
-                                Button("Use LokalBot's Client") { email.useBuiltInClient() }
+                                Button("Use LokalBot's client") { email.useBuiltInClient() }
                                     .buttonStyle(.workspaceLink)
                             }
                         }
@@ -78,7 +78,7 @@ struct EmailSettingsSection: View {
         }
         .alert("Connect a Gmail account?", isPresented: $confirmingConnect) {
             Button("Continue") { email.connectGmail() }
-            Button("Privacy Policy") { NSWorkspace.shared.open(Self.privacyPolicyURL) }
+            Button("Privacy policy") { NSWorkspace.shared.open(Self.privacyPolicyURL) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("LokalBot asks Google for read-only access to Gmail. It downloads conversations you wrote in and mail with people on your calendar from the last 90 days, and uses them to brief you before meetings with those people. Mail stays encrypted on this Mac and is never sent to LokalBot or anyone else. Disconnecting deletes it.")
@@ -110,10 +110,10 @@ struct EmailSettingsSection: View {
                 if email.syncingAccountID == account.id {
                     ProgressView().controlSize(.small)
                 } else if account.sync.needsSignIn {
-                    Button("Sign In Again") { email.connectGmail(loginHint: account.address) }
+                    Button("Sign in again") { email.connectGmail(loginHint: account.address) }
                         .disabled(email.isSigningIn)
                 } else {
-                    Button("Check Now") { email.requestSync(account.id) }
+                    Button("Check now") { email.requestSync(account.id) }
                         .disabled(email.syncingAccountID != nil)
                 }
                 Button("Disconnect…") { disconnecting = account }

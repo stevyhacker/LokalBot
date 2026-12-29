@@ -4,6 +4,7 @@ use lokalbot_sync::OpOutcome;
 use uuid::Uuid;
 
 use super::records::{SET_STATUS, SetStatusOp};
+use super::sharing::Sharing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
@@ -76,7 +77,40 @@ fn parse_status(raw: &str) -> Option<ActionStatus> {
     }
 }
 
-pub fn apply(library: &Library, json: &str) -> Outcome {
+#[derive(serde::Deserialize)]
+#[serde(tag = "type")]
+enum TitleOp {
+    #[serde(rename = "meeting.rename")]
+    Rename {
+        #[serde(rename = "meetingId")]
+        meeting_id: Uuid,
+        title: String,
+    },
+}
+
+pub fn apply(library: &Library, sharing: &Sharing, json: &str) -> Outcome {
+    if let Ok(TitleOp::Rename { meeting_id, title }) = serde_json::from_str(json) {
+        if !sharing.enabled || !sharing.data_classes.meetings {
+            return Outcome::rejected("Meetings are not shared.");
+        }
+        let meeting = library
+            .meeting(meeting_id)
+            .ok()
+            .flatten()
+            .filter(|m| super::library::is_shared(m, sharing.history, chrono::Utc::now()));
+        let Some(meeting) = meeting else {
+            return Outcome::for_meeting(
+                "unmatched",
+                Some("This meeting is no longer shared."),
+                meeting_id,
+            );
+        };
+        if let Err(err) = library.rename_meeting(&meeting, &title) {
+            log::warn!("companion could not rename meeting: {err:#}");
+            return Outcome::rejected("Your computer could not rename the meeting.");
+        }
+        return Outcome::for_meeting("applied", None, meeting_id);
+    }
     let Ok(op) = serde_json::from_str::<SetStatusOp>(json) else {
         return Outcome::rejected("The change could not be read.");
     };

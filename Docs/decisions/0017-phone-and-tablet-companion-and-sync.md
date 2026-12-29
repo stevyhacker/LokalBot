@@ -145,7 +145,7 @@ Where: `LokalBotTests/Services/Companion/CompanionAskResponderTests.swift` (`tes
 
 ### The day or meeting a question is about is where the answer starts, not a limit
 
-Only the shared window limits a device question. When the day limited it, "Ask About Today" on a tablet once answered "the library has only one meeting".
+Only the shared window limits a device question. When the day limited it, "Ask about today" on a tablet once answered "the library has only one meeting".
 
 Where: `LinuxWindows/crates/lokalbot-engine/src/companion/ask.rs` (`AskResponder::answer`).
 
@@ -225,6 +225,21 @@ When a device's op is applied, the records it changed are sent before the op's r
 
 Where: `LinuxWindows/crates/lokalbot-engine/src/companion/host.rs` (`Delegate::apply_op`).
 
+### An interrupted catch-up continues from a mark the host still holds
+
+A first sync used to keep its position only at the end, so on a connection that dropped every few seconds it sent the same newest records each time and never finished. The host now sends a `resume` value with each batch, and the phone stores it in the same transaction as the records. Sending too much is harmless and skipping a record is not, so everything about it fails towards sending again:
+
+- A position is a place in the newest-first list, taken from the list and not from the record as sent. A record edited while the list is being sent may already have moved, and its new place would skip the ones in between.
+- A position covers only records whose `seq` is at or below its snapshot. Edits, moves and deletions raise `seq`, so they are always sent. New meetings also come first after a cut, instead of waiting behind the backlog; that is why a position can hold several steps, at most 8.
+- Each snapshot has a random mark in the host's `sync_snapshots` table (the newest 64 are kept). A database ID would survive restoring an older copy, whose counter can later pass the snapshot with different records. A mark written at the snapshot cannot, because any copy that holds it also holds everything up to that snapshot. The phone's older `cursor` has no such mark, so a recreated or rolled-back library whose counter passes it can still skip records there. Marking it would mean a host write on every sync and overriding the phone's record versions; pairing again fixes it.
+- The table also stores the order of record kinds, so a version that changes `KINDS` ignores older positions. A change to the comparison itself (`Position::cmp`) must do the same.
+
+Marks show which snapshot a position belongs to, not that the position is right or that the phone holds the records before it. A damaged `sortKey` that still parsed once skipped 55 of 100 records and still moved the cursor. A checksum would catch damage but not an intact position beside the wrong records. So when the host skips anything, its last batch carries a digest of every record the phone should now hold after its cursor, and the phone compares it with its own table in the transaction that would move the cursor. A mismatch drops the position and sends everything after the cursor again, once, in the same sync. The digest covers `kind`, `key` and `seq`, not the body, because the phone edits bodies for pending renames.
+
+At the end the cursor becomes the host's `lastSeq`. It used to take the highest `seq` seen, which could pass an edit made during the sync to a record that had already been sent.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/server/resume.rs`, `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::catch_up`, `HostStore::mark_snapshot`), `LinuxWindows/crates/lokalbot-sync/src/client/store.rs` (`ClientStore::apply`).
+
 ### A phone's action op is matched by its text snapshot, never guessed
 
 Action ids are content hashes, so reprocessing a meeting can change them while the phone still holds the old one. The op's text snapshot then finds the action when exactly one matches; anything else is reported back as unmatched.
@@ -249,6 +264,26 @@ Every thread that writes to an encrypted connection shares its sending half, and
 
 Where: `LinuxWindows/crates/lokalbot-sync/src/wire.rs` (`Channel`).
 
+### Only a device's first sync is compressed, and never a record that changed since
+
+Records travelled as plain JSON inside the encrypted channel, about three times the bytes they need, and a first sync over a slow connection waited for them. A phone with cursor 0 offers `deflate` in its `sync` hello, and the host sends `records` messages of 16 KiB or more as separate zlib streams, compressed before encryption. An older host ignores the offer and an older phone never makes it, so either one gets plain records.
+
+Compressing before encrypting makes the encrypted length depend on the content as well as its size. The known attack on this (CRIME) needs text the attacker chose compressed next to a secret, and many observations while that text changes. The first part is possible here: an invitation's title, a page title when window titles are shared, or words said in a call can share a batch with private records. Limiting compression to first syncs isn't enough to rule out the second part, because someone on the network can cut a first sync again and again and change the text in between.
+
+So the host decides from its own state. It stores its seq at a pairing's first sync (`sync_pairings`) and compresses a batch only if every record in it has a seq no higher than that. Any change gives a record a higher seq, so text that reacts to an observed length is never compressed, however often the sync is cut or the phone claims cursor 0. The host records the limit before sending `welcome`. A failed write ends that attempt before acknowledgment. Existing pairings get 0 on upgrade, so all their records stay plain.
+
+A pairing has a local sequence number independent of its device ID. Approving a replacement closes the old sessions. An earlier connection can neither register against the replacement nor set its limit. A database trigger removes the pairing row whenever a device is deleted, even by an older host after a rollback. The next upgrade treats pairings made on that older host like other existing pairings.
+
+What remains: someone who watches the traffic during a first sync learns roughly how repetitive each batch of the library is, on top of the exact plain lengths they could already see, and text they planted before that sync can influence those sizes.
+
+The cost is that a large catch-up after the first sync, such as after weeks away, travels plain, and so do records the computer publishes only after the first sync has begun. Batches are not padded, because the sizes left to observe come from fixed content.
+
+The level is 2. In a measurement on synthetic records it used about a third of level 6's CPU time for about 6% more bytes, so compressing doesn't hold up a sync on home Wi-Fi.
+
+A phone refuses, rather than shortens, a message that expands past the 64 MiB limit for plain messages, because a shortened batch could look complete. It also refuses a compressed message it didn't offer to read; the host never offers, so it never expands anything a device sends.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::first_sync_snapshot`), `LinuxWindows/crates/lokalbot-sync/src/server/session.rs` (`Worker::send_records`, `Worker::send_batch`), `LinuxWindows/crates/lokalbot-sync/src/wire.rs` (`Channel::send_bulk_json`, `inflate`, `FrameAssembler`), `LinuxWindows/crates/lokalbot-sync/src/client/mod.rs` (`SyncClient::hello`).
+
 ### Opening the sync stores clears removed Review Desk state
 
 v0.15.0 briefly shipped an experimental Review Desk that published `reviewDocument` and `reviewFollowUp` records and queued `review:*` ops with a `review_op_failures` table on the phone. Opening `HostStore` tombstones any still-live legacy `reviewDocument` or `reviewFollowUp` rows so paired older apps withdraw them on the next sync, and opening `ClientStore` drops `review_op_failures` and deletes any leftover `reviewDocument`/`reviewFollowUp` rows and `review:*` queued ops so upgraded devices never keep retrying ops the host no longer accepts.
@@ -263,11 +298,45 @@ The Rust sync core's calls block, so on iOS reads and local changes run on one s
 
 Where: `Companion/ios/App/Platform/RustStore.swift` (`RustStore`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
 
+### A sync that changed nothing does not reload the screens
+
+Every screen reads its records again when the library's revision changes, which costs more the larger the library is. A sync that brought nothing leaves the revision alone. The last sync time, sync errors and recording progress are observed on their own, so they still update.
+
+A sync reloads when in doubt. Both apps reload when records arrived or were removed, when a change was waiting or was made while the sync ran (a refused change counts nowhere in the report), when the day or time zone moved, and on the first success after a failed or cancelled sync. That last rule is about correctness: a sync that stops halfway may already have stored records or removals, and the next one reports them as nothing new. An iOS background sync that stops halfway counts as failed too. iOS also compares the pairing, manifest, recordings and sync cursor with what it last showed.
+
+On iOS, foreground and background syncs use the same rule. They check the sync report, whether edits were pending at the start and whether the library revision changed during sync. Pull to refresh always reloads, even when the sync brings nothing or fails. A recording update can trigger an earlier reload before a failing sync stores a deletion.
+
+An iOS screen shows nothing when a read of the local copy fails, so it can't keep removed records. Screens therefore read through `CompanionSession.read`, which makes the next successful sync reload after a failed read. Only a reload clears that request, so a read that fails after a sync cleared it asks again.
+
+Each iOS window has its own Ask conversation and draft. Saving an answer or queuing a question changes shared history independently of sync. Ask observes both library and history changes through `askRevision`, so other windows pick up those writes immediately while unrelated screens stay put. A history read that spans a change yields to the newer read, and reloading keeps local turns still in progress.
+
+On iOS a new answer in any window can push a turn from the open conversation past the newest 500 exchanges. The next question includes up to six exchanges. When the page is full, Ask checks up to six missing request IDs from the selected conversation against the local store. An index on `ask_history.request_id` keeps that lookup independent of the size of the conversation list. Only records returned by the store for that conversation reappear. A failed read leaves just the missing IDs for a retry, and changing conversations clears those IDs. Android already keeps the active turns separate from its recent list.
+
+Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`refresh(changed:)`, `read`, `pullToRefresh`, `askRevision`), `Companion/ios/App/Screens/Ask/AskScreen.swift`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/ReloadGate.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
+
+### Phones show five destinations and a More page; Record is a button, not a menu item
+
+A phone's bottom bar holds Today, Meetings, Actions, Ask and More on both systems. More is a page that lists Timeline, People, Projects and Settings, with Back returning to it, because a dropdown hid half the app behind an unlabelled icon. Recording starts from a visible button on Today and Meetings. Larger Android windows show every destination in the rail or the sidebar and have no More.
+
+Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/LokalBotApp.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/more/MoreScreen.kt`, `Companion/ios/App/Navigation/RootView.swift`.
+
+### Changing an action's status offers Undo instead of asking first
+
+Ticking an action moves it out of the list, so a mistaken tap looks like a lost action. Each change of status shows what happened with **Undo**, which queues the opposite change like any other; it never removes a change already sent to the computer. The iOS toast stays 5 seconds, or 15 with VoiceOver on.
+
+Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/components/ActionUndo.kt`, `Companion/ios/App/Screens/Shared/ActionUndoToast.swift`, `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`undoActionChange`).
+
 ### Whether more meetings exist is counted in returned rows
 
 A page asks the store for `limit + 1` rows. A meeting this build can't read is left out and must not look like the end of the list, so whether more exist is counted in rows returned, not in rows decoded.
 
 Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Models/StoreTypes.swift` (`MeetingsPage.init(rows:limit:)`).
+
+### The list of recorded days doesn't open the days
+
+Timeline asks for up to ten years of day names on every load, so the store answers from the record keys and never reads a day's body. Reading them all, even only to check that they are valid JSON, grows with the whole library. The phone only stores bodies it has already parsed, so an unreadable one means the file was damaged; that day is listed and opens like a day with no record.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/client/queries.rs` (`ClientStore::days`).
 
 ### Name colours use the Mac's hue formula
 
@@ -300,6 +369,36 @@ Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/Un
 Material 3 Adaptive's `calculatePaneScaffoldDirective` sets `maxVerticalPartitions = 2` with a 24 dp spacer whenever a compact-width window reaches expanded height (900 dp or taller, which includes tall phones) or tabletop posture, and `SupportingPaneScaffoldDefaults.adaptStrategies()` defaults the supporting pane to `AdaptStrategy.Reflow`. Together those split Timeline into two stacked scrollable `LazyColumn` panes on tall phones. `rememberPaneDirective` forces `maxVerticalPartitions = 1` with `0.dp` vertical spacer across all layouts, and `TimelineScreen` sets `supportingPaneAdaptStrategy = AdaptStrategy.Hide`. When Timeline is in single-pane mode, `DayPane` renders sessions inline inside the same `LazyColumn` instead of behind a separate button, matching iOS while keeping the side-by-side `SessionRail` on medium and expanded widths.
 
 Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/adaptive/WindowLayout.kt` (`rememberPaneDirective`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/timeline/TimelineScreen.kt` (`TimelineScreen`, `DayPane`).
+
+### Both apps draw their translations from one catalog
+
+`Companion/localization/<code>.json` maps each English text to its translation, and `generate.py` writes Android's `values-*/strings.xml` and `locales_config.xml` and iOS's `Localizable.xcstrings` and `InfoPlist.xcstrings` from it. The apps show mostly the same texts, so one catalog keeps them from drifting apart. It started from the Mac's catalogs but is independent of them, so Mac wording can change without touching the phones. The English text is the key, because it is what Swift extracts. Three keys are symbolic (`status.open`, `status.done`, `recording.noun`), where one English word needs two translations. CI fails when the generated files are stale, when Android's `strings.xml` or the texts Swift extracted hold something the catalog lacks, and when neither app uses an entry any more.
+
+Where: `Companion/localization/generate.py`, `.github/workflows/companion-android.yml`, `.github/workflows/companion-ios.yml`.
+
+### The apps follow the phone's language, and the system offers the per-app choice
+
+The languages are the desktop apps', except Egyptian Arabic. The desktop uses that only when someone picks it in the app, and reads the system's Arabic (Egypt) as Modern Standard Arabic; a phone app offering `ar-EG` would switch every Egyptian phone to the dialect. There is no language setting inside the apps, because iOS and Android 13 have one for each app. Google Play's language splits are off, so a language chosen there is already on the phone, as it is with the APK from GitHub. Texts the shared Rust core writes, exported documents, the sample library and everything the computer sends stay as they are.
+
+Where: `Companion/android/app/build.gradle.kts` (`bundle`), `Companion/android/app/src/main/AndroidManifest.xml` (`localeConfig`).
+
+### Serbian is Latin script for every Serbian and Montenegrin phone
+
+As on the desktop, Serbian is the ekavian Latin catalog. Neither system falls back from Serbian in Cyrillic to Serbian in Latin script, so the Latin texts are also generated as plain `sr`, and dates are formatted in Latin script to match. Android's language list leaves plain `sr` out so Serbian appears once.
+
+Where: `Companion/localization/generate.py` (`ANDROID_FOLDERS`, `IOS_COPIES`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/LibraryEnvironment.kt` (`inAppScript`), `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Formatting/CompanionLocale.swift`.
+
+### Text direction follows the text, alignment follows the language
+
+A meeting title in English on an Arabic phone, or the reverse, needs its own reading direction or its full stop lands on the wrong side. iOS does this by itself; Android's typography asks for it and aligns to the layout's side. Arabic and Urdu texts that start with a Latin name get a right-to-left mark from the generator, or the whole line would be read left to right.
+
+Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/theme/Type.kt`, `Companion/localization/generate.py` (`marked_right_to_left`).
+
+### Day keys are Gregorian whatever calendar the phone uses
+
+The computer names days `2026-10-30`. An iPhone set to the Hijri or Buddhist calendar shows dates in it, but turning a date into a day key, or back, always counts Gregorian days. Otherwise today's meetings and overdue actions go missing.
+
+Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Formatting/DayKey.swift`.
 
 ## Consequences
 

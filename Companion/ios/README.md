@@ -79,7 +79,7 @@ xcrun simctl launch booted me.dotenv.LokalBot.companion
 ## Pair
 
 **With the desktop app (Mac, Windows, or Linux).** On your computer, open
-LokalBot Settings > Phones & tablets, turn sharing on, and choose Add a Device.
+LokalBot Settings > Phones & tablets, turn sharing on, and choose Add a device.
 On the phone, tap Pair with Your Computer, then scan the code or paste its
 link. Name the device (your computer shows this name), tap Pair, and allow it
 on your computer. Both devices must be on the same Wi-Fi or on Tailscale. Any

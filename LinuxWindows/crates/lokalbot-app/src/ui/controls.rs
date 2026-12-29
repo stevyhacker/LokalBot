@@ -1,7 +1,9 @@
 use gpui_kit::ElementId;
 use gpui_kit::SharedString;
 use gpui_kit::component::Icon;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::{Styled as _, px};
 
 use super::Ico;
 
@@ -29,4 +31,14 @@ pub fn toolbar_icon(
         .ghost()
         .icon(Icon::new(icon))
         .tooltip(tooltip)
+}
+
+pub trait ControlHeight {
+    fn control_height(self) -> Self;
+}
+
+impl ControlHeight for Button {
+    fn control_height(self) -> Self {
+        self.small().h(px(28.)).px(px(10.))
+    }
 }

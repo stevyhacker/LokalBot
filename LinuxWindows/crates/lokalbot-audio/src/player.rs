@@ -1,6 +1,7 @@
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -80,13 +81,26 @@ impl Mix {
         self.cache
             .extend(mixed.into_iter().map(|s| s.clamp(-1.0, 1.0)));
     }
-}
 
-impl SampleSource for Mix {
     fn read(&mut self, start: i64, out: &mut [f32]) {
         self.fill_cache(start, out.len());
         let offset = (start - self.cache_start) as usize;
         out.copy_from_slice(&self.cache[offset..offset + out.len()]);
+    }
+}
+
+struct BoundedMix<'a> {
+    mix: &'a mut Mix,
+    end: i64,
+}
+
+impl SampleSource for BoundedMix<'_> {
+    fn read(&mut self, start: i64, out: &mut [f32]) {
+        let len = (self.end - start).clamp(0, out.len() as i64) as usize;
+        if len > 0 {
+            self.mix.read(start, &mut out[..len]);
+        }
+        out[len..].fill(0.0);
     }
 }
 
@@ -127,9 +141,16 @@ impl State {
         }
         match self.stretch.as_mut() {
             Some(wsola) => {
-                while out.len() < BLOCK {
-                    wsola.render(&mut self.mix, self.speed as f64, out);
+                let speed = f64::from(self.speed);
+                let remaining = ((end as f64 - wsola.position()) / speed).ceil() as usize;
+                let mut source = BoundedMix {
+                    mix: &mut self.mix,
+                    end: end as i64,
+                };
+                while out.len() < BLOCK.min(remaining) {
+                    wsola.render(&mut source, speed, out);
                 }
+                out.truncate(remaining);
             }
             None => {
                 let len = BLOCK.min((end - self.position) as usize);
@@ -147,6 +168,7 @@ struct Output {
 
 struct PlayerSource {
     state: Arc<Mutex<State>>,
+    discard_block: Arc<AtomicBool>,
     block: Vec<f32>,
     index: usize,
 }
@@ -155,8 +177,9 @@ impl Iterator for PlayerSource {
     type Item = rodio::Sample;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.block.len() {
+        if self.index >= self.block.len() || self.discard_block.load(Ordering::Acquire) {
             let mut state = self.state.lock();
+            self.discard_block.store(false, Ordering::Relaxed);
             state.render(&mut self.block);
             self.index = 0;
             if self.block.is_empty() {
@@ -189,6 +212,7 @@ impl rodio::Source for PlayerSource {
 
 pub struct Player {
     state: Arc<Mutex<State>>,
+    discard_block: Arc<AtomicBool>,
     output: Mutex<Option<Output>>,
     duration: f64,
 }
@@ -235,9 +259,19 @@ impl Player {
         };
         Ok(Player {
             state: Arc::new(Mutex::new(state)),
+            discard_block: Arc::new(AtomicBool::new(false)),
             output: Mutex::new(None),
             duration,
         })
+    }
+
+    fn source(&self) -> PlayerSource {
+        PlayerSource {
+            state: Arc::clone(&self.state),
+            discard_block: Arc::clone(&self.discard_block),
+            block: Vec::new(),
+            index: 0,
+        }
     }
 
     fn ensure_output(&self) -> Result<()> {
@@ -247,11 +281,7 @@ impl Player {
         }
         let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<(), String>>(1);
-        let source = PlayerSource {
-            state: Arc::clone(&self.state),
-            block: Vec::new(),
-            index: 0,
-        };
+        let source = self.source();
         std::thread::Builder::new()
             .name("lokalbot-playback".into())
             .spawn(
@@ -302,6 +332,7 @@ impl Player {
         state.set_frame(start);
         state.end_at = Some(((end * SAMPLE_RATE as f64) as u64).min(frames));
         state.playing = true;
+        self.discard_block.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -309,6 +340,7 @@ impl Player {
         let mut state = self.state.lock();
         state.playing = false;
         state.end_at = None;
+        self.discard_block.store(true, Ordering::Release);
     }
 
     pub fn toggle(&self) -> Result<()> {
@@ -329,6 +361,7 @@ impl Player {
             0
         };
         state.set_frame(frame);
+        self.discard_block.store(true, Ordering::Release);
     }
 
     pub fn set_speed(&self, speed: f32) {
@@ -406,6 +439,83 @@ mod tests {
         assert!((out[20_000] - 0.5 * 0.85).abs() < 1e-3);
         assert!(!player.is_playing());
         assert!((player.position() - 2.0).abs() < 1e-9);
+    }
+
+    fn offline_source(player: &Player) -> PlayerSource {
+        let (stop, _) = crossbeam_channel::bounded(0);
+        *player.output.lock() = Some(Output { _stop: stop });
+        player.source()
+    }
+
+    #[test]
+    fn switching_excerpts_discards_the_unread_part_of_the_old_block() {
+        let mut track = vec![-0.75; 4_000];
+        track[2_000..2_250].fill(0.5);
+        let (_dir, player) = player_with(&track, &vec![0.0; track.len()]);
+        let mut source = offline_source(&player);
+
+        for speed in [1.0, MIN_SPEED, MAX_SPEED] {
+            player.set_speed(speed);
+            player.play_range(0.0, 0.125).unwrap();
+            assert!(source.nth(100).unwrap() < 0.0);
+            player.play_range(0.125, 0.140625).unwrap();
+            let len = (250.0 / f64::from(speed)).ceil() as usize;
+            let reply: Vec<_> = source.by_ref().take(len).collect();
+            assert!(
+                reply.iter().all(|&sample| sample >= 0.0),
+                "old audio at {speed}x"
+            );
+            assert!(reply.iter().any(|&sample| sample > 0.0));
+            assert_eq!(source.next(), Some(0.0));
+            assert!(!player.is_playing());
+        }
+    }
+
+    #[test]
+    fn seek_and_pause_take_effect_inside_a_partly_played_block() {
+        let mut track = vec![-0.75; 4_000];
+        track[2_000..].fill(0.5);
+        let (_dir, player) = player_with(&track, &vec![0.0; track.len()]);
+        let mut source = offline_source(&player);
+        player.play().unwrap();
+        assert!(source.next().unwrap() < 0.0);
+        player.seek(0.125);
+        assert!(source.next().unwrap() > 0.0);
+        player.pause();
+        assert_eq!(source.next(), Some(0.0));
+    }
+
+    #[test]
+    fn a_short_excerpt_never_mixes_the_next_turn_at_any_speed() {
+        let start = 1_617;
+        let end = start + 701;
+        let mut track = vec![-0.75; 4_000];
+        track[start..end].fill(0.25);
+        let (_dir, player) = player_with(&track, &vec![0.0; track.len()]);
+        for speed in [MIN_SPEED, 1.0, 1.25, 1.5, MAX_SPEED] {
+            player.set_speed(speed);
+            {
+                let mut state = player.state.lock();
+                state.set_frame(start as u64);
+                state.end_at = Some(end as u64);
+                state.playing = true;
+            }
+            let samples = drain(&player, 10);
+            assert!(
+                samples.iter().all(|&s| s >= 0.0),
+                "adjacent turn at {speed}x"
+            );
+            assert!(
+                samples.iter().any(|&s| s > 0.1),
+                "missing reply at {speed}x"
+            );
+            assert_eq!(
+                samples.len(),
+                ((end - start) as f64 / f64::from(speed)).ceil() as usize
+            );
+            assert_eq!(player.state.lock().current_frame(), end as u64);
+            assert!(!player.is_playing());
+        }
     }
 
     #[test]

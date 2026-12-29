@@ -40,14 +40,14 @@ struct ExclusionRulesEditor: View {
                 Divider()
                 HStack(spacing: 12) {
                     Button { draft = ""; error = nil; addingRule = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("Add Exclusion…").help("Add Exclusion…")
+                        .accessibilityLabel("Add exclusion…").help("Add exclusion…")
                         .popover(isPresented: $addingRule) { addRulePopover }
                     Button(action: removeSelectedRule) { Image(systemName: "minus") }
-                        .accessibilityLabel("Remove Selected Exclusion").help("Remove Selected Exclusion")
+                        .accessibilityLabel("Remove selected exclusion").help("Remove selected exclusion")
                         .disabled(selectedRule == nil)
                     Spacer()
-                    if kind == .applications { Button("Choose App…", action: chooseApplication) }
-                    if kind == .folders { Button("Choose Folder…", action: chooseFolder) }
+                    if kind == .applications { Button("Choose app…", action: chooseApplication) }
+                    if kind == .folders { Button("Choose folder…", action: chooseFolder) }
                 }
                 .buttonStyle(.borderless)
                 .padding(.horizontal, 10).padding(.vertical, 7)
@@ -68,7 +68,7 @@ struct ExclusionRulesEditor: View {
 
     private var addRulePopover: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add Exclusion").font(.scaled(.headline))
+            Text("Add exclusion").font(.scaled(.headline))
             TextField(placeholder, text: $draft)
                 .textFieldStyle(.roundedBorder).onSubmit(add)
             if let error { Text(error).workspaceTextRole(.warning) }

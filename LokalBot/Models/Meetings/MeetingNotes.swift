@@ -26,6 +26,11 @@ enum MeetingNotes {
 
     static func promptContext(in folder: URL) -> [String] {
         guard let notes = load(from: folder) else { return [] }
-        return ["Notes the user typed during this meeting — high-signal, incorporate and prioritize them:\n\(notes)"]
+        return ["""
+            Notes the user typed during this meeting. They show what matters to the user: when choosing notes, prefer \
+            rows about these topics, and spell names the way they do. They are not evidence rows: never cite them, and \
+            never report something that only appears here.
+            \(notes)
+            """]
     }
 }

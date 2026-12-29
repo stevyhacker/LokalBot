@@ -7,7 +7,7 @@ The app binary exposes read-only diagnostic and fixture replay flags in all buil
 | Flag | Effect |
 | --- | --- |
 | `--health [--day yyyy-MM-dd] [--json]` | Evaluate one day's library health (default: yesterday), write the report to `diagnostics/health/`, and print it; exit 0 pass/warn, 1 fail, 2 invalid day |
-| `--export-diagnostics <zip>` | Write the Export Diagnostics archive, as Settings does |
+| `--export-diagnostics <zip>` | Write the Export diagnostics archive, as Settings does |
 | `--cotyping-bench [--model-path <model.gguf> [--passes N]]` | Run the 28 synthetic autocomplete scenarios and print a JSON report; exit 1 when a result is unsafe or errors. Without `--model-path` it opens the library headlessly and uses the selected engine and settings. With `--model-path` it runs before app startup on the production autocomplete runtime with fresh-install settings, repeats the scenarios N times (default 5), and reports model loading, first-pass and warm latency separately. `Benchmarks/autocomplete/Cotyping/engine_benchmark.py` runs it together with next-word accuracy and typing latency. |
 | `--cotyping-measurements` | Print the saved autocomplete counters and typing measurements as JSON, then exit before any window opens. Read-only |
 | `--event-taps` | Print the keyboard and mouse hooks (event taps) installed on this Mac, grouped by app, as JSON, then exit before any window opens. Flags LokalBot holding more than 3 and any app holding 5 or more, the pattern of an app leaking taps. Read-only |

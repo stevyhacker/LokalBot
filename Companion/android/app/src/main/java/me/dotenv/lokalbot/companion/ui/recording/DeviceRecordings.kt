@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.AlertDialog
@@ -23,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -149,7 +152,7 @@ fun DeviceRecordingRow(
             }
             text.detail?.let { Text(it, style = LokalBotType.caption, color = palette.attentionText) }
             if (status is RecordingStatus.Failed) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.offset(x = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     RowAction(stringResource(R.string.recording_retry), palette.accentText, onRetry)
                     RowAction(stringResource(R.string.recording_delete), palette.recordingText, onDelete)
                 }
@@ -204,21 +207,32 @@ fun DeleteRecordingDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun RenameRecordingDialog(title: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var draft by rememberSaveable { mutableStateOf(title) }
+fun RenameTitleDialog(
+    title: String,
+    heading: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+    allowEmpty: Boolean = false,
+) {
+    val draft = rememberTextFieldState(title, initialSelection = TextRange(0, title.length))
+    val name = draft.text.toString().trim()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.recording_rename_title)) },
+        title = { Text(heading) },
         text = {
             OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
+                state = draft,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.recording_rename_field)) },
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
             )
         },
-        confirmButton = { TextButton(onClick = { onSave(draft) }) { Text(stringResource(R.string.recording_save)) } },
+        confirmButton = {
+            TextButton(
+                enabled = allowEmpty || (name.isNotEmpty() && name != title),
+                onClick = { onSave(name) },
+            ) { Text(stringResource(R.string.recording_save)) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

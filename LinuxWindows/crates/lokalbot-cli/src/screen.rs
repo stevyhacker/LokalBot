@@ -73,6 +73,91 @@ pub struct Timeline {
     pub activity_truncated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screenshots_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "iso_option")]
+    pub next_after: Option<DateTime<Utc>>,
+}
+
+impl Timeline {
+    pub fn first_page(&self, limit: usize, fits: impl Fn(&Timeline) -> bool) -> Option<Timeline> {
+        let overflow = self
+            .activity
+            .get(limit)
+            .map(|block| block.started_at)
+            .into_iter()
+            .chain(self.screenshots.get(limit).map(|shot| shot.captured_at))
+            .min();
+        if overflow.is_none() {
+            let whole = Timeline {
+                activity_truncated: None,
+                screenshots_truncated: None,
+                ..self.clone()
+            };
+            if fits(&whole) {
+                return Some(whole);
+            }
+        }
+        let cuts: Vec<DateTime<Utc>> = self
+            .activity
+            .iter()
+            .map(|block| block.started_at)
+            .chain(self.screenshots.iter().map(|shot| shot.captured_at))
+            .filter(|at| overflow.is_none_or(|first| *at <= first))
+            .map(whole_second)
+            .filter(|at| *at > self.start)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if cuts.is_empty() {
+            return None;
+        }
+        let (mut kept, mut too_long) = (0, cuts.len());
+        while too_long - kept > 1 {
+            let middle = (kept + too_long) / 2;
+            if fits(&self.cut(cuts[middle])) {
+                kept = middle;
+            } else {
+                too_long = middle;
+            }
+        }
+        Some(self.cut(cuts[kept]))
+    }
+
+    fn cut(&self, time: DateTime<Utc>) -> Timeline {
+        Timeline {
+            start: self.start,
+            end: self.end,
+            activity: self
+                .activity
+                .iter()
+                .filter(|block| block.started_at < time)
+                .cloned()
+                .map(|mut block| {
+                    if block.ended_at > time {
+                        block.ended_at = time;
+                        block.duration_seconds = seconds_between(block.started_at, time);
+                    }
+                    block
+                })
+                .collect(),
+            screenshots: self
+                .screenshots
+                .iter()
+                .filter(|shot| shot.captured_at < time)
+                .cloned()
+                .collect(),
+            activity_truncated: None,
+            screenshots_truncated: None,
+            next_after: Some(time),
+        }
+    }
+}
+
+pub fn whole_second(at: DateTime<Utc>) -> DateTime<Utc> {
+    DateTime::from_timestamp(at.timestamp(), 0).unwrap_or(at)
+}
+
+fn seconds_between(start: DateTime<Utc>, end: DateTime<Utc>) -> f64 {
+    ((end - start).num_milliseconds() as f64 / 1000.0).max(0.0)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -245,7 +330,7 @@ impl ScreenReader {
                 "0"
             };
             let has_ocr = if Self::table_exists(&connection, "ocr_fts")? {
-                "EXISTS(SELECT 1 FROM ocr_fts o WHERE CAST(o.snapshot_id AS INTEGER) = s.id)"
+                "s.id IN (SELECT CAST(o.snapshot_id AS INTEGER) FROM ocr_fts o WHERE o.snapshot_id IS NOT NULL)"
             } else {
                 "0"
             };
@@ -283,6 +368,7 @@ impl ScreenReader {
             screenshots,
             activity_truncated,
             screenshots_truncated,
+            next_after: None,
         })
     }
 
@@ -466,6 +552,6 @@ fn activity_row(row: &rusqlite::Row) -> rusqlite::Result<ActivityBlock> {
         window_title: row.get(2)?,
         started_at: started,
         ended_at: ended,
-        duration_seconds: ((ended - started).num_milliseconds() as f64 / 1000.0).max(0.0),
+        duration_seconds: seconds_between(started, ended),
     })
 }

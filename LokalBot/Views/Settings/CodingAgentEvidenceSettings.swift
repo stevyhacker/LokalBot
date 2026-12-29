@@ -67,7 +67,7 @@ struct CodingAgentEvidenceSettings: View {
             if let error { Text(error).workspaceTextRole(.warning) }
         }
         .alert("Read coding agent notes?", isPresented: $confirmingNotes) {
-            Button("Turn On") { app.settings.codingAgentNotesEnabled = true }
+            Button("Turn on") { app.settings.codingAgentNotesEnabled = true }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("LokalBot reads the notes Claude Code and Codex saved for themselves, for every project they worked in, and keeps a searchable copy in its library. Nothing leaves this Mac. Turning this off deletes the copy.")
@@ -75,7 +75,7 @@ struct CodingAgentEvidenceSettings: View {
         .confirmationDialog(
             "Delete saved agent sessions?", isPresented: $confirmingDeletion, titleVisibility: .visible
         ) {
-            Button("Delete and Stop Reading", role: .destructive) {
+            Button("Delete and stop reading", role: .destructive) {
                 do {
                     try app.deleteCodingAgentEvidence()
                     error = nil

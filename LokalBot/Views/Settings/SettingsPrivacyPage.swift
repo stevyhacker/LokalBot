@@ -47,7 +47,7 @@ struct SettingsPrivacySections: View {
             }
             Section {
                 HStack(spacing: 16) {
-                    Link("Privacy Policy", destination: URL(string: "https://www.lokalbot.com/privacy")!)
+                    Link("Privacy policy", destination: URL(string: "https://www.lokalbot.com/privacy")!)
                         .buttonStyle(.workspaceLink)
                     Link("Support", destination: URL(string: "https://www.lokalbot.com/support")!)
                         .buttonStyle(.workspaceLink)
@@ -221,7 +221,7 @@ private struct RemoteOriginRevocation: ViewModifier {
         content
             .confirmationDialog("Revoke access to \(inference.map(SubscriptionPlan.approvalDisplayName) ?? "this server")?",
                                 isPresented: Binding(get: { inference != nil }, set: { if !$0 { inference = nil } })) {
-                Button("Revoke Access", role: .destructive) {
+                Button("Revoke access", role: .destructive) {
                     guard let origin = inference else { return }
                     app.settings.approvedRemoteInferenceOrigins.removeAll { $0 == origin }
                     inference = nil
@@ -232,7 +232,7 @@ private struct RemoteOriginRevocation: ViewModifier {
             .confirmationDialog(
                 "Stop sending audio to \(transcription.map(SubscriptionPlan.approvalDisplayName) ?? "this server")?",
                 isPresented: Binding(get: { transcription != nil }, set: { if !$0 { transcription = nil } })) {
-                Button("Revoke Access", role: .destructive) {
+                Button("Revoke access", role: .destructive) {
                     guard let origin = transcription else { return }
                     app.settings.approvedRemoteTranscriptionOrigins.removeAll { $0 == origin }
                     transcription = nil

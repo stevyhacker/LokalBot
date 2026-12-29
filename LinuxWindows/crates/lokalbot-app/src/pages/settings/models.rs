@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -41,6 +42,9 @@ pub fn model_name(id: &str) -> String {
     if lokalbot_speech::models::is_remote(id) {
         return lokalbot_i18n::tr("Transcription server").into();
     }
+    if let Some(pack) = lokalbot_speech::tinyasr_catalog::parse_pack_virtual_id(id) {
+        return pack.display_name.to_string();
+    }
     lokalbot_speech::models::find(id)
         .map(|m| m.display_name.to_string())
         .unwrap_or_else(|| id.to_string())
@@ -52,6 +56,13 @@ pub fn speech_needs(settings: &Settings) -> Vec<String> {
         ids.push(settings.transcription_model.clone());
         if lokalbot_speech::models::requires_llama_runtime(&settings.transcription_model) {
             ids.push(RUNTIME_ID.to_string());
+        }
+        if settings.transcription_model == lokalbot_speech::models::TINYASR_MODEL
+            && let Some(pack) = lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                &settings.transcription_language,
+            )
+        {
+            ids.push(lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id));
         }
     }
     ids.extend(lokalbot_speech::models::supporting_ids(
@@ -72,6 +83,9 @@ pub fn model_bytes(id: &str, settings: &Settings) -> u64 {
     }
     if id == lokalbot_ai::ocr::OCR_LANGUAGES_ID {
         return lokalbot_ai::ocr::languages_size();
+    }
+    if let Some(pack) = lokalbot_speech::tinyasr_catalog::parse_pack_virtual_id(id) {
+        return pack.file.size;
     }
     lokalbot_speech::models::find(id)
         .map(lokalbot_speech::models::SpeechModel::size_bytes)
@@ -114,7 +128,14 @@ pub fn models_in_use(settings: &Settings) -> Vec<String> {
 pub fn model_uses(settings: &Settings, id: &str) -> Vec<&'static str> {
     let mut uses = Vec::new();
     let transcribe_uses = (!lokalbot_speech::models::is_remote(&settings.transcription_model)
-        && settings.transcription_model == id)
+        && (settings.transcription_model == id
+            || (settings.transcription_model == lokalbot_speech::models::TINYASR_MODEL
+                && lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                    &settings.transcription_language,
+                )
+                .is_some_and(|pack| {
+                    lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id) == id
+                }))))
         || lokalbot_speech::models::supporting_ids(settings.multi_speaker_diarization)
             .iter()
             .any(|supporting| supporting == id);
@@ -177,6 +198,9 @@ pub(super) fn model_purpose(id: &str) -> &'static str {
         } else {
             lokalbot_i18n::tr("Autocomplete model")
         };
+    }
+    if lokalbot_speech::tinyasr_catalog::parse_pack_virtual_id(id).is_some() {
+        return lokalbot_i18n::tr("Transcribe model");
     }
     match lokalbot_speech::models::find(id).map(|m| m.kind) {
         Some(lokalbot_speech::models::ModelKind::Transcription(_)) => {
@@ -697,7 +721,7 @@ impl SettingsPage {
         };
         Button::new(SharedString::from(format!("{}-change", role_setting(role))))
             .outline()
-            .small()
+            .control_height()
             .label(lokalbot_i18n::tr("Change…"))
             .disabled(self.models.setup.is_switching())
             .dropdown_menu(move |mut menu, _, cx| {
@@ -790,7 +814,7 @@ impl SettingsPage {
         };
         Button::new("settings-reasoning")
             .outline()
-            .small()
+            .control_height()
             .label(title)
             .dropdown_caret(true)
             .tooltip(lokalbot_i18n::tr("How much the Think model reasons before it answers in summaries and Ask. The levels are the ones this model accepts. Automatic lets the model use its own default. A level applies to every task except quick ones, such as Compose and selection actions, which always skip reasoning. Agent Mode follows this unless you pick its own level in the Agent composer."))
@@ -1041,7 +1065,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-save-connection")
                         .primary()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Save connection"))
                         .disabled(!has_changes)
                         .on_click(move |_, _, cx| {
@@ -1141,7 +1165,7 @@ impl SettingsPage {
             let revoke = origin.clone();
             let button = Button::new(SharedString::from(format!("revoke-{origin}")))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Revoke…"))
                 .on_click(move |_, window, cx| {
                     confirm_revoke(data.clone(), revoke.clone(), window, cx)
@@ -1163,7 +1187,7 @@ impl SettingsPage {
             let revoke = origin.clone();
             let button = Button::new(SharedString::from(format!("revoke-audio-{origin}")))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Revoke…"))
                 .on_click(move |_, window, cx| {
                     confirm_revoke_audio(data.clone(), revoke.clone(), window, cx)
@@ -1300,7 +1324,7 @@ impl SettingsPage {
                     .child(
                         Button::new("settings-ollama-list")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(if listing {
                                 lokalbot_i18n::tr("Loading…")
                             } else {
@@ -1313,7 +1337,7 @@ impl SettingsPage {
                         this.child(
                             Button::new("settings-ollama-models")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(if chosen.is_empty() {
                                     lokalbot_i18n::tr("Choose a model").to_string()
                                 } else {
@@ -1412,6 +1436,12 @@ fn plan_model_name(settings: &Settings) -> String {
         return String::new();
     };
     let title = lokalbot_i18n::tr(plan.title());
+    if plan == SubscriptionPlan::Claude {
+        return match lokalbot_ai::plans::claude::display_name_for(&settings.claude_plan_model) {
+            Some(model) => format!("{model} · {title}"),
+            None => title.to_string(),
+        };
+    }
     let model = plan.model(settings);
     if model.is_empty() {
         title.to_string()
@@ -1571,7 +1601,7 @@ pub(super) fn confirm_revoke(
             .title(lokalbot_i18n::format("Revoke access to {origin}?", &[("origin", origin.to_string())]))
             .description(lokalbot_i18n::tr("This also revokes scheduled processing for this origin. Any model using it will require approval again."))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Revoke Access"))
+            .ok_text(lokalbot_i18n::tr("Revoke access"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
@@ -1621,7 +1651,7 @@ pub(super) fn confirm_revoke_audio(
             .title(lokalbot_i18n::format("Stop sending audio to {origin}?", &[("origin", origin.to_string())]))
             .description(lokalbot_i18n::tr("Meetings will wait for transcription until you approve this server again or choose a model on this computer."))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Revoke Access"))
+            .ok_text(lokalbot_i18n::tr("Revoke access"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
@@ -1798,5 +1828,19 @@ mod tests {
             lokalbot_ai::catalog::RECOMMENDED_SUMMARIZATION_ID,
         );
         assert!(unused_msg.contains("Your current settings don't use it"));
+    }
+
+    #[test]
+    fn claude_plan_think_name_formats_versioned_slugs_and_fallback() {
+        let mut settings = Settings {
+            summarizer_backend: SummarizerBackend::ClaudePlan,
+            claude_plan_model: "claude-opus-4-7".into(),
+            ..Settings::default()
+        };
+        assert_eq!(think_name(&settings), "Opus 4.7 · Claude plan");
+        settings.claude_plan_model = "claude-haiku-4-5-20251001".into();
+        assert_eq!(think_name(&settings), "Haiku 4.5 · Claude plan");
+        settings.claude_plan_model = String::new();
+        assert_eq!(think_name(&settings), "Claude plan");
     }
 }

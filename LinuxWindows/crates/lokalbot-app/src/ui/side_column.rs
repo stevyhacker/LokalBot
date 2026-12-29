@@ -9,6 +9,7 @@ use gpui_kit::{
 
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::Pressable as _;
 use crate::ui::{self, Ico};
 
 pub const SECTION_GAP: f32 = 22.;
@@ -215,7 +216,7 @@ pub fn decision_row(
                 .flex_none()
                 .max_w(px(if accent { 260. } else { 200. }))
                 .truncate()
-                .cursor_pointer()
+                .pressable()
                 .text_size(ty::SECONDARY)
                 .text_color(if accent {
                     lb.accent_text
@@ -267,7 +268,7 @@ pub fn meeting_link_row(
         .py(px(5.))
         .when(indented, |this| this.pl(px(18.)))
         .rounded(px(6.))
-        .cursor_pointer()
+        .pressable()
         .hover(|s| s.bg(lb.hover))
         .child(
             v_flex()

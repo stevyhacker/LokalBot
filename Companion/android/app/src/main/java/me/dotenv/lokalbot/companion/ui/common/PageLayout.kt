@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -45,9 +46,16 @@ fun CenteredColumn(maxWidth: Dp, modifier: Modifier = Modifier, content: @Compos
     }
 }
 
+val RowInset = 10.dp
+
 @Composable
-fun BackButton(onBack: () -> Unit) {
-    IconButton(onClick = onBack) {
+fun listPadding(twoPane: Boolean): Dp = (if (twoPane) 18.dp else pagePadding()) - RowInset
+
+val IconButtonInset = 12.dp
+
+@Composable
+fun BackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    IconButton(onClick = onBack, modifier = modifier.offset(x = -IconButtonInset)) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
     }
 }

@@ -1,6 +1,7 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::{
     AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
@@ -113,7 +114,7 @@ impl Render for TrySheet {
                     .child(
                         Button::new("settings-try-done")
                             .primary()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Done"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),

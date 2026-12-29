@@ -227,6 +227,13 @@ final class ClaudePlanEngineTests: XCTestCase {
         let overloaded = ClaudePlanEngine.failure(message: "API Error: 529 Overloaded", apiStatus: 529)
         XCTAssertEqual((overloaded as? TextEngineError)?.isRetryable, true)
 
+        let forbidden = ClaudePlanEngine.failure(message: "API Error: 403 Forbidden", apiStatus: 403)
+        guard case TextEngineError.httpStatus(403, let forbiddenDetail, nil) = forbidden else {
+            return XCTFail("expected HTTP 403, got \(forbidden)")
+        }
+        XCTAssertTrue(forbiddenDetail.contains("403 Forbidden"))
+        XCTAssertEqual((forbidden as? TextEngineError)?.isRetryable, false)
+
         let other = ClaudePlanEngine.failure(message: "Something odd", apiStatus: nil)
         XCTAssertEqual((other as? TextEngineError)?.isRetryable, false)
     }
@@ -339,6 +346,244 @@ final class ClaudePlanEngineTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? ClaudePlanError, .notInstalled)
         }
+    }
+
+    func testFormatModelIDHandlesCanonicalDated1MAndLegacyIDs() {
+        XCTAssertEqual(ClaudeCodeCLI.formatModelID("claude-opus-5-5"), "Opus 5.5")
+        XCTAssertEqual(ClaudeCodeCLI.formatModelID("claude-sonnet-5"), "Sonnet 5")
+        XCTAssertEqual(ClaudeCodeCLI.formatModelID("claude-haiku-4-5-20251001"), "Haiku 4.5")
+        XCTAssertEqual(ClaudeCodeCLI.formatModelID("claude-opus-4-7"), "Opus 4.7")
+        XCTAssertEqual(ClaudeCodeCLI.formatModelID("claude-opus-5-5[1m]"), "Opus 5.5 (1M)")
+        XCTAssertEqual(ClaudeCodeCLI.formatModelID("claude-3-5-sonnet-20241022"), "Sonnet 3.5")
+        XCTAssertEqual(ClaudeCodeCLI.formatModelID("claude-3-opus-20240229"), "Opus 3")
+        XCTAssertNil(ClaudeCodeCLI.formatModelID("opus"))
+        XCTAssertNil(ClaudeCodeCLI.formatModelID(""))
+    }
+
+    private func sampleInitializeOutput() -> Data {
+        let payload: [String: Any] = [
+            "type": "control_response",
+            "response": [
+                "subtype": "success",
+                "request_id": "lokalbot-models",
+                "response": [
+                    "models": [
+                        [
+                            "value": "default",
+                            "resolvedModel": "claude-opus-5-5",
+                            "displayName": "Default (recommended)",
+                            "description": "Opus 5.5 · For complex work",
+                            "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                            "supportsThinkingOff": false,
+                        ],
+                        [
+                            "value": "opus",
+                            "resolvedModel": "claude-opus-5-5",
+                            "displayName": "Opus 5.5",
+                            "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                            "supportsThinkingOff": false,
+                        ],
+                        [
+                            "value": "sonnet",
+                            "resolvedModel": "claude-sonnet-5-5",
+                            "displayName": "Sonnet 5.5",
+                            "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                            "supportsThinkingOff": false,
+                        ],
+                        [
+                            "value": "fable",
+                            "resolvedModel": "claude-fable-5-2",
+                            "displayName": "Fable 5.2",
+                            "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                            "supportsThinkingOff": false,
+                        ],
+                        [
+                            "value": "claude-haiku-4-5-20251001",
+                            "resolvedModel": "claude-haiku-4-5-20251001",
+                            "displayName": "Haiku 4.5",
+                            "overflow": true,
+                            "supportsThinkingOff": true,
+                        ],
+                        [
+                            "value": "claude-opus-4-6",
+                            "resolvedModel": "claude-opus-4-6",
+                            "displayName": "Opus 4.6",
+                            "overflow": true,
+                            "supportedEffortLevels": ["low", "medium", "high", "max"],
+                            "supportsThinkingOff": true,
+                        ],
+                    ],
+                ],
+            ],
+        ]
+        return Data((Self.jsonLine(payload) + "\n").utf8)
+    }
+
+    func testParseModelsOutputExtractsVersionsOverflowAndEffortLevels() {
+        let entries = ClaudeCodeCLI.parseModelsOutput(sampleInitializeOutput())
+        XCTAssertEqual(entries.count, 6)
+        XCTAssertEqual(entries[0].slug, "")
+        XCTAssertEqual(entries[0].resolvedModel, "claude-opus-5-5")
+        XCTAssertEqual(entries[0].displayName, "Claude Code default (Opus 5.5)")
+        XCTAssertEqual(entries[0].modelLabel, "Opus 5.5")
+        XCTAssertEqual(entries[1].slug, "opus")
+        XCTAssertEqual(entries[1].displayName, "Opus 5.5")
+        XCTAssertEqual(entries[4].slug, "claude-haiku-4-5-20251001")
+        XCTAssertEqual(entries[4].displayName, "Haiku 4.5")
+        XCTAssertTrue(entries[4].overflow)
+        XCTAssertEqual(entries[4].supportsThinkingOff, true)
+        XCTAssertTrue(entries[4].effortLevels.isEmpty)
+        XCTAssertEqual(entries[5].effortLevels, [.low, .medium, .high, .max])
+        XCTAssertEqual(ClaudeCodeCLI.parseModelsOutput(Data("not json".utf8)), [])
+    }
+
+    func testPickerChoicesAndDisplayNameShowVersionsAndFallbackCleanly() {
+        let entries = ClaudeCodeCLI.parseModelsOutput(sampleInitializeOutput())
+        let choices = ClaudeCodeCLI.pickerChoices(models: entries, selection: "claude-opus-4-7")
+        XCTAssertEqual(choices.first, .init(slug: "", displayName: "Claude Code default (Opus 5.5)"))
+        XCTAssertEqual(choices[1], .init(slug: "opus", displayName: "Opus 5.5"))
+        XCTAssertEqual(choices[2], .init(slug: "sonnet", displayName: "Sonnet 5.5"))
+        XCTAssertEqual(choices[3], .init(slug: "fable", displayName: "Fable 5.2"))
+        XCTAssertEqual(choices.last, .init(slug: "claude-opus-4-7", displayName: "Opus 4.7"))
+
+        XCTAssertEqual(ClaudeCodeCLI.displayName(for: "", in: entries), "Opus 5.5 (default)")
+        XCTAssertEqual(ClaudeCodeCLI.displayName(for: "opus", in: entries), "Opus 5.5")
+        XCTAssertEqual(ClaudeCodeCLI.displayName(for: "opus[1m]", in: entries), "Opus 5.5 (1M)")
+        XCTAssertEqual(ClaudeCodeCLI.displayName(for: "claude-opus-4-7", in: []), "Opus 4.7")
+        XCTAssertNil(ClaudeCodeCLI.displayName(for: "", in: []))
+        XCTAssertEqual(ClaudeCodeCLI.displayName(for: "sonnet", in: []), "sonnet")
+    }
+
+    @MainActor
+    func testCatalogUpdatesThinkAndEngineDisplayNamesWithoutChangingCheckpointIdentity() {
+        defer { ClaudeCodeModelCatalog.resetForTesting() }
+        ClaudeCodeModelCatalog.resetForTesting()
+
+        let defaultEngineBefore = ClaudePlanEngine(model: "")
+        let opusEngineBefore = ClaudePlanEngine(model: "opus")
+        var settings = AppSettings()
+        settings.summarizerBackend = .claudePlan
+        settings.claudePlanModel = ""
+        XCTAssertEqual(settings.thinkModelDisplayName, "Claude plan")
+
+        settings.claudePlanModel = "claude-opus-4-7"
+        XCTAssertEqual(settings.thinkModelDisplayName, "Opus 4.7 · Claude plan")
+
+        let entries = ClaudeCodeCLI.parseModelsOutput(sampleInitializeOutput())
+        ClaudeCodeModelCatalog.setModelsForTesting(entries)
+
+        settings.claudePlanModel = ""
+        XCTAssertEqual(settings.thinkModelDisplayName, "Opus 5.5 (default) · Claude plan")
+        settings.claudePlanModel = "sonnet"
+        XCTAssertEqual(settings.thinkModelDisplayName, "Sonnet 5.5 · Claude plan")
+        settings.claudePlanModel = "fable"
+        XCTAssertEqual(settings.thinkModelDisplayName, "Fable 5.2 · Claude plan")
+        settings.claudePlanModel = "claude-haiku-4-5-20251001"
+        XCTAssertEqual(settings.thinkModelDisplayName, "Haiku 4.5 · Claude plan")
+
+        let defaultEngineAfter = ClaudePlanEngine(model: "")
+        let opusEngineAfter = ClaudePlanEngine(model: "opus")
+        XCTAssertEqual(defaultEngineAfter.displayName, "Claude plan — Opus 5.5 (default)")
+        XCTAssertEqual(opusEngineAfter.displayName, "Claude plan — Opus 5.5")
+        XCTAssertEqual(defaultEngineAfter.checkpointIdentity, defaultEngineBefore.checkpointIdentity)
+        XCTAssertEqual(opusEngineAfter.checkpointIdentity, opusEngineBefore.checkpointIdentity)
+
+        let haikuTraits = ClaudePlanEngine(model: "claude-haiku-4-5-20251001").traits
+        XCTAssertTrue(haikuTraits.support.levels.isEmpty)
+        XCTAssertFalse(haikuTraits.thinksByDefault)
+        let opus46Traits = ClaudePlanEngine(model: "claude-opus-4-6").traits
+        XCTAssertEqual(opus46Traits.support.levels, [.low, .medium, .high, .max])
+        XCTAssertFalse(opus46Traits.thinksByDefault)
+    }
+
+    @MainActor
+    func testCompletedRunsRecordObservedResolvedModel() async throws {
+        defer { ClaudeCodeModelCatalog.resetForTesting() }
+        ClaudeCodeModelCatalog.resetForTesting()
+
+        let streamRunner = FakeRunner { _ in
+            [
+                Self.jsonLine(["type": "system", "subtype": "init", "model": "claude-sonnet-5-5"]),
+                Self.result(["result": "Hello"]),
+            ].joined(separator: "\n")
+        }
+        _ = try await ClaudePlanEngine(model: "sonnet", runner: streamRunner)
+            .generateStreaming(system: "s", prompt: "p", context: [], options: .init()) { _ in }
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet"), "Sonnet 5.5")
+
+        let jsonRunner = FakeRunner { _ in
+            Self.result([
+                "result": "Done",
+                "modelUsage": ["claude-opus-5-5": ["inputTokens": 5]],
+            ])
+        }
+        _ = try await ClaudePlanEngine(model: "", runner: jsonRunner)
+            .generate(system: "s", prompt: "p", context: [])
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: ""), "Opus 5.5 (default)")
+
+        ClaudeCodeModelCatalog.setModelsForTesting(ClaudeCodeCLI.parseModelsOutput(sampleInitializeOutput()))
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: ""), "Opus 5.5 (default)")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet"), "Sonnet 5.5")
+
+        ClaudeCodeModelCatalog.recordResolvedModel(requested: "", resolved: "claude-sonnet-5-5")
+        ClaudeCodeModelCatalog.recordResolvedModel(requested: "sonnet", resolved: "claude-sonnet-5-6")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: ""), "Sonnet 5.5 (default)")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet"), "Sonnet 5.6")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet[1m]"), "Sonnet 5.6 (1M)")
+    }
+
+    func testReasoningAllowanceKeepsTruncatedReplyAndStderrDrain() async throws {
+        XCTAssertEqual(ClaudePlanEngine(model: "sonnet").reasoningAllowance(for: .init(maxTokens: 4_096)), 4_096)
+        XCTAssertEqual(ClaudePlanEngine(model: "claude-haiku-4-5").reasoningAllowance(for: .init(maxTokens: 4_096)), 0)
+
+        let runner = FakeRunner { _ in
+            Self.result(["result": "Partial visible", "stop_reason": "max_tokens"])
+        }
+        let kept = try await ClaudePlanEngine(model: "sonnet", runner: runner)
+            .generate(system: "s", prompt: "p", context: [], options: .init(keepsTruncatedReply: true))
+        XCTAssertEqual(kept, "Partial visible")
+
+        let stderrOutput = try await PlanCLIProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'boom-stderr' >&2; exit 1"],
+            environment: [:],
+            timeout: .seconds(5),
+            programName: "Test CLI",
+            notInstalledError: ClaudePlanError.notInstalled,
+            failedError: ClaudePlanError.failed)
+        XCTAssertEqual(stderrOutput.status, 1)
+        XCTAssertEqual(stderrOutput.stderrTail, "boom-stderr")
+    }
+
+    func testPlanCLIProcessCompletesWhenGrandchildHoldsPipesAndDisarmsTimeoutOnExit() async throws {
+        let started = ProcessInfo.processInfo.systemUptime
+        let leaked = try await PlanCLIProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "echo ready; echo err >&2; (sleep 3) &"],
+            environment: [:],
+            timeout: .seconds(5),
+            programName: "Test CLI",
+            notInstalledError: ClaudePlanError.notInstalled,
+            failedError: ClaudePlanError.failed)
+        XCTAssertEqual(leaked.status, 0)
+        XCTAssertEqual(String(decoding: leaked.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), "ready")
+        XCTAssertTrue(leaked.stderrTail.contains("err"))
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 2.5)
+
+        let drained = try await PlanCLIProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "echo done; (sleep 3 >&2) &"],
+            environment: [:],
+            timeout: .seconds(1),
+            postExitDrain: .milliseconds(1_500),
+            programName: "Test CLI",
+            notInstalledError: ClaudePlanError.notInstalled,
+            failedError: ClaudePlanError.failed)
+        XCTAssertEqual(drained.status, 0)
+        XCTAssertEqual(String(decoding: drained.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), "done")
+
+        XCTAssertNil(PlanCLIProcess.matchedHTTPStatus("错误：503", codes: [503]))
+        XCTAssertEqual(PlanCLIProcess.matchedHTTPStatus("错误：http 503", codes: [503]), 503)
     }
 
     final class LineLog: @unchecked Sendable {

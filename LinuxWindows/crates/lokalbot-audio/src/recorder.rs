@@ -249,6 +249,18 @@ impl Recorder {
         self.origin.elapsed()
     }
 
+    pub fn time_without_speech(&self) -> Duration {
+        self.mic_state
+            .last_speech()
+            .max(
+                self.system_state
+                    .as_ref()
+                    .and_then(|state| state.last_speech()),
+            )
+            .unwrap_or(self.origin)
+            .elapsed()
+    }
+
     pub fn levels(&self) -> Levels {
         Levels {
             mic: if self.mic.is_some() {

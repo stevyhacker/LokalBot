@@ -9,6 +9,12 @@ Transcription turns a meeting's microphone and system tracks, and dictation, int
 
 ## Engines and models
 
+### Peel Listen 1 runs as an optional English recognizer
+
+The three desktop apps use the same pinned INT8 encoder, decoder, joiner and token list with sherpa-onnx's offline transducer and four active beam paths. The decoder emits punctuation and capitalization as separate markers. We apply them to the preceding word and use the original speech regions for timing and speaker labels. Auto-detect assumes English. An explicit language other than English needs a different model.
+
+We split speech at 15 seconds to bound decoder memory and pad inputs shorter than a second with silence for the encoder, keeping the original region times. The Mac command decodes its input files together, so each invocation takes at most four regions. Windows and Linux reuse an in-process recognizer. No model preset or companion transfer protocol changes.
+
 ### Qwen3-ASR runs on the bundled llama.cpp server through `/completion`
 
 Both tiers, 1.7B (`LlamaServerRole.qwenASR`) and 0.6B (`LlamaServerRole.qwenASRCompact`), run ggml-org's Q8_0 GGUFs. Against speech-swift's MLX builds on identical windows (Benchmarks/transcribe/QwenLlamaCpp), 1.7B scored AMI WER 17.76% vs 17.80% and Serbian with `sr` and a vocabulary list 12.4% vs 13.4%, about 10–17% slower, in a 2.3 GB server instead of up to 8.5 GB of MLX allocations; 0.6B against MLX 4-bit scored AMI WER 19.47% vs 20.90% (cpWER −0.74), FLEURS 3–4 points and Serbian 11 points better, about 30% slower, in a 1.6 GB server instead of a 2.5 GB process. llama-server's own `/v1/audio/transcriptions` is not used: it puts the language in a user instruction, ignores the system turn and leaves the `language X<asr_text>` prefix in the text. Each window goes to `/completion` with speech-swift's prompt instead, token for token.
@@ -17,7 +23,7 @@ Where: `LokalBot/Engines/QwenLlamaASR.swift` (`QwenLlamaASR`), `LinuxWindows/cra
 
 ### Windows and Linux run Qwen3-ASR 1.7B and LokalBot v1 0.6B on llama.cpp while preserving legacy sherpa-onnx 0.6B
 
-On Windows and Linux, `qwen3-asr-1.7b-lokalbot-v3`, `qwen3-asr-0.6b-lokalbot-v1` and stock `qwen3-asr-1.7b` run the same pinned Hugging Face Q8_0 GGUF + mmproj pairs as macOS on `Role::QwenAsr` (port 17877, 120 s idle timeout, `LLAMA_MEDIA_MARKER=<__media__>`, `--cache-ram 0`, `--ubatch-size 2048`). GPU backends (Vulkan and CUDA) launch with `--parallel 3` and `-c 6144` (matching the RX 6600 XT Vulkan measurement below), while CPU launches drop to `--parallel 1` and `-c 2048` so CPU-only machines do not thrash across parallel slots. Legacy `qwen3-asr-0.6b` stays backed by its existing `sherpa-onnx` archive so already-installed copies keep working without a forced re-download, while `DefaultModelUpgradeOffer` offers existing users a one-click upgrade to the fine-tuned `llama.cpp` defaults.
+On Windows and Linux, `qwen3-asr-1.7b-lokalbot-v5`, `qwen3-asr-1.7b-lokalbot-v3`, `qwen3-asr-0.6b-lokalbot-v1` and stock `qwen3-asr-1.7b` run the same pinned Hugging Face Q8_0 GGUF + mmproj pairs as macOS on `Role::QwenAsr` (port 17877, 120 s idle timeout, `LLAMA_MEDIA_MARKER=<__media__>`, `--cache-ram 0`, `--ubatch-size 2048`). GPU backends (Vulkan and CUDA) launch with `--parallel 3` and `-c 6144` (matching the RX 6600 XT Vulkan measurement below), while CPU launches drop to `--parallel 1` and `-c 2048` so CPU-only machines do not thrash across parallel slots. Legacy `qwen3-asr-0.6b` stays backed by its existing `sherpa-onnx` archive so already-installed copies keep working without a forced re-download, while `DefaultModelUpgradeOffer` offers existing users a one-click upgrade to the fine-tuned `llama.cpp` defaults.
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`Role::QwenAsr`), `LinuxWindows/crates/lokalbot-ai/src/qwen_asr.rs`, `LinuxWindows/crates/lokalbot-speech/src/models.rs`, `LinuxWindows/crates/lokalbot-engine/src/speech.rs`.
 
@@ -33,13 +39,29 @@ The MLX loader discovers safetensors by extension, so an unreviewed leftover sha
 
 Where: `LokalBot/Engines/PinnedSpeechModels.swift` (`PinnedModelSnapshot.validateDiscoveredFiles`), `LokalBot/Engines/TranscriptionEngine.swift` (`WhisperEngine.performPreparation`), `LokalBot/Services/Transcription/NemotronDiarizationModels.swift` (`NemotronDiarizationModels`).
 
-### Parakeet archives replaced upstream stay accepted
+### Sherpa speech models pin immutable `csukuangfj` Hugging Face revisions
 
-Upstream replaced both Parakeet archives on 2026-11-07 with a new export of the same weights under the same names. The archives this app downloaded, checked against its pin and ran until then stay accepted, because the previous model files (still in the Hugging Face mirror's history) gave the same text as the new export on the archives' own clips and on the sample meetings; nobody with one installed downloads half a gigabyte again. New downloads get the archive pinned in the catalog.
+`k2-fsa/sherpa-onnx` publishes release archives under floating GitHub release tags (`asr-models`, `speaker-segmentation-models`, `speaker-recongition-models`, `tts-models`) and replaces assets in place when re-exporting. Upstream overwrote Parakeet v3 and v2 on 2026-11-07, overwrote Parakeet v3 again on 2026-12-14, and on 2026-12-25 replaced both Parakeet archives with `--external-data` split graphs (`encoder.int8.onnx` + external weights), breaking every shipped binary's SHA-256 check each time.
 
-On 2026-12-14 the Parakeet v3 archive changed again. The new export retains the expected encoder, decoder, joiner and tokens. All three graphs passed ONNX validation and Sherpa 1.13.8 decoded the four bundled clips with timestamps. Existing installations retain both previously verified archive hashes.
+To stop upstream re-exports from breaking shipped builds, all eight sherpa-onnx speech models that have clean per-file repos under `csukuangfj` (and `csukuangfj2` for legacy Qwen3-ASR 0.6B) pin immutable 40-character Hugging Face commit revisions and per-file byte counts and SHA-256 digests instead of floating GitHub release tarballs: `parakeet-v3` (pinned to the verified 2026-12-14 commit `47ae16ffe8296c615b38407145d645adf5f9e8c0`), `parakeet-v2` (pinned to the verified 2026-11-07 commit `84b478d541cdbf0c296a7ab5f1e20a6f8f998114`), `whisper-large-v3-turbo`, legacy `qwen3-asr-0.6b`, `sense-voice`, `gigaam-russian`, `pyannote-segmentation-3.0`, and `speaker-titanet-small`. Both macOS (`OnnxTranscriptionEngine` for SenseVoice and GigaAM) and Windows/Linux (`lokalbot-speech`) pin the exact same Hugging Face commit URLs and digests, which also enables HF-Mirror / ModelScope routing through `ModelDownloadRouting` and `download_source`.
 
-Where: `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`earlier_archives`).
+Two models remain on `k2-fsa/sherpa-onnx` GitHub Releases and continue to be monitored nightly by `Scripts/ci/check-model-pins.py`: `silero-vad` (the verified 643 KB 16 kHz-only export is not published in `csukuangfj/vad`) and `kokoro-82m` (`csukuangfj/kokoro-multi-lang-v1_0` stores 378 loose files including 355 inside `espeak-ng-data/`, making per-file HTTP downloads slow and prone to rate limits). On 2026-12-26 upstream refreshed `kokoro-multi-lang-v1_0.tar.bz2`; every extracted file matches `csukuangfj/kokoro-multi-lang-v1_0` commit `8da34122463e59320677a45b8b86ff182ba07c82`, with 376 of 377 files (`model.onnx`, `voices.bin`, `tokens.txt`, `lexicon-us-en.txt`, and `espeak-ng-data/`) byte-identical to the prior revision and only `lexicon-zh.txt` updated (+41 entries and Mandarin IPA fixes), verified by live `sherpa-onnx` synthesis. Every previously verified GitHub archive SHA-256 stays accepted in `earlier_archives` (Windows/Linux) and `legacyArchiveSHA256` (macOS) so existing installations keep working without re-downloading.
+
+Where: `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`HuggingFaceFiles`, `earlier_archives`), `LokalBot/Engines/OnnxTranscriptionEngine.swift` (`PinnedFile`, `legacyArchiveSHA256`), `LokalBot/Engines/KokoroSpeechEngine.swift`, `Scripts/ci/check-model-pins.py`.
+
+### TinyASR runs as an opt-in desktop-only CPU engine with per-pack routing
+
+TinyASR (`dkaraush/tinyasr`, rev `39021c5372df3d311c9968583c60331e03ab097b`, API v10) ships 37 regional INT4 packs (`31-39 MB` gzipped each) plus `tinylid.bin.gz` and `silero_vad.onnx.gz`, all pinned by commit SHA and SHA-256 on `TelegramMessenger/TinyASR` (`7a22af6ecb5b28aab96afb92be6b528b079a4d7d`). In `Benchmarks/transcribe/TinyASR/2026-12-27/REPORT.md`, the `35.1 MiB` South Slavic pack scored `8.39%` pooled WER across all six full South Slavic FLEURS splits (`4,997` clips) against `15.72%` for `Qwen3-ASR-1.7B-LokalBot-v5`, Ukrainian scored `6.59%` (`750` clips), CPU throughput hit `127.7x` real time on 4 threads in `160 MiB` peak RSS, and silence hallucination was `0/74`. It stays opt-in while `Qwen3-ASR-1.7B-LokalBot-v5` remains the default because English AMI IHM/SDM WER (`14.38%` / `37.39%`) and long English dictation (`7.54%`) trail Qwen3-ASR and Cohere 2 Nano, and TinyASR v10 enforces one language per decode (no mid-meeting code-switching).
+
+Routing and runtime choices verified in the benchmark:
+- English always routes to `en-ru-uk.tzf`, never `en-es-it-pt.tzf` (`+6.36 pp` worse on AMI IHM and `+9.92 pp` worse on AMI SDM).
+- Montenegrin (`cnr`) and `bcms` route to `bs` (`9.62%` WER, `88.4%` Ijekavica preserved) instead of `sr_latn` (which rewrote `89.9%` of Montenegrin Ijekavica into Ekavica); Serbian (`sr`) routes to `sr_latn` (`6.48%` WER, `0.00%` Cyrillic) and explicit `sr-Cyrl` routes to `sr`; Ukrainian (`uk`) routes to `uk` in `en-ru-uk.tzf` (`6.59%` WER).
+- Automatic language detection runs `tinylid` once per track over up to 30 s of VAD speech, restricted to languages present in installed packs, avoiding the `15-41%` error rate of per-clip detection on short segments.
+- Upstream `tinyasr` is linked unmodified without lowering Silero VAD thresholds: a five-point ablation down to full VAD bypass (`0.00/0.00`) still left `39/200` empty AMI SDM clips (`-1.41 pp` SDM, `+0.08 pp` worse IHM), showing the far-field gap lives in the acoustic model rather than VAD.
+- TinyASR emits monotonic word timestamps natively, so macOS runs it in `.alignedWords` mode with `providesWordTimings = true` and `allowsForcedAlignment = false` (no 1.1 GB forced aligner), and Linux/Windows attribute speakers directly from those word times. Punctuation-only tokens (such as end-of-turn `...`) attach to the preceding word so word-start matching never drops a segment.
+- Desktop only (macOS via `lokalbot-tinyasr-ffi` XCFramework, Linux and Windows directly in `lokalbot-speech`). Companion apps (`Companion/ios`, `Companion/android`) do not bundle TinyASR because linking third-party `GPL-3.0-or-later` code into the iOS App Store build conflicts with GPLv3 Section 7 without an upstream exception, and shipping it on Android alone would split Companion parity.
+
+Where: `LinuxWindows/crates/lokalbot-tinyasr-ffi/src/lib.rs`, `LinuxWindows/crates/lokalbot-speech/src/tinyasr_catalog.rs`, `LinuxWindows/crates/lokalbot-speech/src/tinyasr_engine.rs`, `LokalBot/Engines/TinyASREngine.swift`, `Scripts/build/build-tinyasr-xcframework.sh`.
 
 ### Parakeet decodes a span again when its search stops early
 
@@ -82,6 +104,12 @@ Where: `LokalBotTests/Engines/FunASRNanoRuntimeTests.swift` (`testRepeatedRunsAl
 `SpanAudioReader` decodes 16 kHz mono Float32 windows straight from the file as each span is needed. Decoding a whole track up front held about 230 MB of samples per recorded hour per track before every speech span was copied out; reading per span keeps at most one span (seconds of audio, a few MB) resident while the ASR model works. It wraps an `AVAudioFile` and is not `Sendable`, so it is created inside the actor-isolated transcribe call and spans are read in order, since reads seek forward only.
 
 Where: `LokalBot/Engines/SpanAudioReader.swift` (`SpanAudioReader`).
+
+### Speaker regions share one open track
+
+Opening an AAC track costs time in proportion to its length, and a diarized track is cut into hundreds of regions, so opening it once per region grew quadratically. `RegionAudioExtractor` is an actor that owns one `SpanAudioReader` for the whole job, because the reader is not `Sendable`. It opens the track at the first region that has speech. Each region is still cut in a detached utility task that calls the actor: calling it straight from the main actor raised the work's priority and changed about 0.05% of the 16-bit samples by one step, for a reason not found. A track replaced or removed while the job runs is read to the end as it was when opened: the speaker turns were computed from that recording, and deleting a meeting cancels its job before the files go.
+
+Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`RegionAudioExtractor`).
 
 ### A converted window keeps exactly the source duration
 
@@ -177,6 +205,12 @@ The CoreML export replaced the MLX 4-bit aligner after attributing as well on id
 
 Where: `LokalBot/Engines/QwenWordAligner.swift` (`QwenWordAligner`), `LokalBotTests/Services/Transcription/WordAttributionTests.swift` (`testAlignerLanguagesAndPinnedSnapshot`).
 
+### Cohere Transcribe 2 Nano uses v3 + v5_int8 and native CoreML word timestamps without Qwen's forced aligner
+
+FluidAudio 0.18.8 ships `cohere_encoder_v3` (fixing the Neural Engine fp16 `pow` RMSNorm bug from #1242 and exposing alignment block states), `cohere_cross_kv` + `cohere_decoder_cache_external_v5_int8` (76 MB INT8 decoder), and `cohere_alignment_head` (54 MB FP32 CTC/boundary head) in 509.9 MB total. On Apple M4 Max (`Benchmarks/transcribe/CohereTranscribe2/2026-12-20/REPORT.md`), the CoreML `q8 + v5_int8` build matched Colab PyTorch `fp16` accuracy within 0.00–0.11 pp across AMI-400 and Guard EN/DE/FR/ES while running at 61.3× RT on the core suite (96.3× RT on long English), adding 12 ms per clip for word timestamps with zero monotonicity or bounds failures across supported languages. `CohereEngine.transcribe2Nano` therefore runs in `.alignedWords` mode with `providesWordTimings = true` and `allowsForcedAlignment = false`, so diarized meetings split speakers word by word without downloading or running the 1.1 GB Qwen aligner, and preparation removes superseded `cohere_encoder.mlmodelc` and `cohere_decoder_cache_external_v3.mlmodelc` bundles after verifying the upgraded snapshot. `Qwen3-ASR-1.7B-LokalBot-v5` (succeeding `v3`) remains the default because Cohere Transcribe 2 is restricted to 14 languages (94%+ WER on Serbian), drops English sentences in inter-sentential `EN+DE` windows, and accepts no custom vocabulary prompt.
+
+Where: `LokalBot/Engines/TranscriptionEngine.swift` (`CohereEngine`), `LokalBot/Engines/TranscriptionModelStore.swift` (`TranscriptionModelStore.isDownloaded`), `LokalBot/Resources/ModelAssets/pinned-speech-models.json` (`cohere2Nano`), `LokalBotTests/Engines/Cohere2NanoTests.swift`.
+
 ### Each aligner pass runs in its own autorelease pool
 
 Each CoreML pass returns about 12 MB of autoreleased `MLMultiArray`s, mostly logits, and a track aligns in one task; without a pool per pass they piled up, and the footprint grew from 0.8 GB to 4.6 GB over 101 minutes of audio. An opt-in hardware test checks that many passes over segments of different lengths keep the footprint flat.
@@ -200,6 +234,12 @@ Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`Attr
 The track is cut at every turn boundary before ASR, so text is never divided proportionally across speakers and overlapping voices never inherit a majority label. The microphone gives `local`, `local N` and `local unclear`; system audio gives `them`, `them N` and `them unclear`. In the port a server that times words is the exception: its clips span turns, and `attribute_words` splits its text at the words where the speaker changes.
 
 Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`AttributedTrackTranscriber`), `LinuxWindows/crates/lokalbot-speech/src/attribution.rs`.
+
+### Loops over a transcript read speaker names from one roster
+
+An unnamed speaker's label depends on the attribution of every segment it has, so looking up one name scans the whole transcript, and doing that per segment is quadratic. A loop takes the roster once and passes it to the lookup. The roster is a local value that is never stored, so a rename cannot leave it stale.
+
+Where: `LokalBot/Models/Transcription/Transcript.swift` (`Transcript.displaySpeaker(for:roster:)`), `LinuxWindows/crates/lokalbot-core/src/model/transcript.rs` (`Transcript::speaker_name_in`).
 
 ### Diarization allows one speaker at a time
 
@@ -471,13 +511,13 @@ Where: `LokalBot/Views/Meetings/SpeakerIdentityViews.swift` (`SpeakerProfilesVie
 
 ### Speaker evidence stays out of the transcript and everything built on it
 
-Voice evidence and the sealed speaker journal stay out of the transcript model and its search and export paths, the CLI and prompts; only names a person accepts reach them. Review lives inside the existing Name Speaker sheet, and in the port the journal, when this computer can open it, reaches only the speaker sheet and the recognized-voices line. Names recognized from earlier meetings start picked in the naming sheet and are applied only when the person saves.
+Voice evidence and the sealed speaker journal stay out of the transcript model and its search and export paths, the CLI and prompts; only names a person accepts reach them. Review lives inside the existing Name speaker sheet, and in the port the journal, when this computer can open it, reaches only the speaker sheet and the recognized-voices line. Names recognized from earlier meetings start picked in the naming sheet and are applied only when the person saves.
 
 Where: `LokalBot/Views/Meetings/SpeakerIdentityViews.swift` (`SpeakerIdentityReview`), `LinuxWindows/crates/lokalbot-app/src/pages/meetings/speaker_identity.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/model.rs` (`MeetingDoc.identity`), `LinuxWindows/crates/lokalbot-core/src/voice/mod.rs`.
 
 ### Calendar attendance suggests names but never identifies a voice
 
-The meeting's calendar guests and name hints are picker choices in Name Speaker, never a speaker attribution: even one invitee and one mixed remote track do not prove who spoke.
+The meeting's calendar guests and name hints are picker choices in Name speaker, never a speaker attribution: even one invitee and one mixed remote track do not prove who spoke.
 
 Where: `LokalBot/Services/Speakers/SpeakerAutoNamer.swift` (`SpeakerAutoNamer`), `LinuxWindows/crates/lokalbot-core/src/calendar/suggestion.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/speaker_suggestions.rs`.
 
@@ -522,6 +562,18 @@ Where: `LinuxWindows/crates/lokalbot-core/src/model/transcript.rs` (`MICROPHONE_
 Stored keys, aliases, owners, prompts and exports keep the canonical names ("Me", "Them 2"). "Local speaker" stays as it is, because that voice is not yet confirmed as the user.
 
 Where: `LokalBot/Views/Meetings/MeetingSpeakerPresentation.swift` (`SpeakerDisplayName`).
+
+### One participant can have several voice labels
+
+The meeting header shows the user once. The header and naming dialog group other named voices by calendar identity when available, otherwise by the case-insensitive name. Distinct calendar guests with the same name stay separate. Unnamed voices keep their own labels. The transcript retains every voice key so a person can correct an individual attribution there.
+
+Speaker review prefers a clear excerpt and falls back to a brief reply with valid timing and visible speech. A voice with no such turn is omitted from the list and its count. If the recording has expired, people can still assign names from the transcript. Playback stops at the end of the turn or after twelve seconds, whichever comes first.
+
+The action owner menu uses every attributed speaker in the transcript. A named participant remains selectable as an owner even if the speaker review has no usable excerpt for them.
+
+The same synthetic meeting shows the [header](../../LinuxWindows/docs/screenshots/meetings/linux-speakers.png) and the [first](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers.png) and [last](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers-scrolled.png) rows in the Linux dialog. Previously, the [header repeated names](../../LinuxWindows/docs/screenshots/meetings/linux-speakers-before.png) and the [dialog had no playable examples or scrolling](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers-before.png).
+
+Where: `LokalBot/Models/Meetings/MeetingDetailPresentation.swift`, `LokalBot/Models/Speakers/MeetingSpeakerReviewItem.swift`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/model.rs` and `presentation.rs`.
 
 ## Consequences
 

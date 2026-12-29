@@ -1,6 +1,6 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -15,6 +15,8 @@ use super::{SettingsPage, category_icon};
 use crate::i18n::h_flex;
 use crate::state::SettingsCategory;
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 use lokalbot_i18n::{directional, fill};
 
@@ -106,7 +108,7 @@ impl SettingsPage {
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(metric::READING_MAX_WIDTH + px(56.))
+                    .max_w(metric::SETTINGS_MAX_WIDTH)
                     .px(metric::DETAIL_PADDING)
                     .gap(metric::SECTION_SPACING)
                     .child(settings_row::section(None, first, cx))
@@ -245,7 +247,7 @@ impl SettingsPage {
         let data = data.clone();
         Button::new(id)
             .outline()
-            .small()
+            .control_height()
             .label(lokalbot_i18n::tr(title))
             .on_click(move |_, window, cx| perform(&action, &data, &open, window, cx))
             .into_any_element()
@@ -441,8 +443,8 @@ impl SettingsPage {
                         "settings-overview-library-open"
                     })
                     .outline()
-                    .small()
-                    .label(lokalbot_i18n::tr("Open Folder"))
+                    .control_height()
+                    .label(lokalbot_i18n::tr("Open folder"))
                     .on_click(move |_, _, cx| cx.open_with_system(&open_root)),
                 ),
             shows_path && self.is_focused("settings.libraryLocation"),
@@ -469,7 +471,7 @@ impl SettingsPage {
                 .id("settings-overview-models-open")
                 .gap(px(12.))
                 .items_center()
-                .cursor_pointer()
+                .pressable()
                 .child(
                     v_flex()
                         .flex_1()
@@ -536,7 +538,7 @@ impl SettingsPage {
                             .child(keys),
                     )
                     .when_some(page, |this, page| {
-                        this.cursor_pointer()
+                        this.pressable()
                             .on_click(move |_, window, cx| open(page, None, window, cx))
                     });
                 settings_row::content_row(("settings-overview-shortcut-row", index), row, false, cx)

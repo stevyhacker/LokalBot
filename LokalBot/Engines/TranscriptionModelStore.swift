@@ -63,6 +63,7 @@ struct TranscriptionModelStore {
 
     static func qwenWeights(for choice: TranscriptionModelChoice) -> QwenLlamaASR.Weights? {
         switch choice {
+        case .qwenASR17BLokalBotV5: QwenLlamaASR.accuracyLokalBotV5
         case .qwenASR17BLokalBotV3: QwenLlamaASR.accuracyLokalBotV3
         case .qwenASR17B: QwenLlamaASR.accuracy
         case .qwenASR06BLokalBotV1: QwenLlamaASR.compactLokalBotV1
@@ -83,7 +84,8 @@ struct TranscriptionModelStore {
         graniteConfiguration: GraniteSpeechModelConfiguration = .defaultModel,
         funASRNanoDirectory: String = "",
         remoteTranscriptionReady: Bool = false,
-        appleSpeechAssetInstalled: Bool = false
+        appleSpeechAssetInstalled: Bool = false,
+        tinyASRLanguage: String? = nil
     ) -> Set<String> {
         Set(TranscriptionModelChoice.allCases.filter {
             isDownloaded(
@@ -92,7 +94,8 @@ struct TranscriptionModelStore {
                 graniteConfiguration: graniteConfiguration,
                 funASRNanoDirectory: funASRNanoDirectory,
                 remoteTranscriptionReady: remoteTranscriptionReady,
-                appleSpeechAssetInstalled: appleSpeechAssetInstalled)
+                appleSpeechAssetInstalled: appleSpeechAssetInstalled,
+                tinyASRLanguage: tinyASRLanguage)
         }.map(\.id))
     }
 
@@ -101,7 +104,8 @@ struct TranscriptionModelStore {
                              graniteConfiguration: GraniteSpeechModelConfiguration = .defaultModel,
                              funASRNanoDirectory: String = "",
                              remoteTranscriptionReady: Bool = false,
-                             appleSpeechAssetInstalled: Bool = false) -> Bool {
+                             appleSpeechAssetInstalled: Bool = false,
+                             tinyASRLanguage: String? = nil) -> Bool {
         switch choice {
         case .parakeetUltra:
             return AsrModels.modelsExist(
@@ -115,7 +119,8 @@ struct TranscriptionModelStore {
             return AsrModels.modelsExist(
                 at: parakeetDirectory(.parakeetV2, environment: environment),
                 version: .v2)
-        case .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B:
+        case .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
+             .qwenASR06BLokalBotV1, .qwenASR06B:
             return qwenWeights(for: choice)?.isDownloaded(appSupport: environment.appSupport) ?? false
         case .graniteSpeech, .graniteSpeech5:
             let graniteConfiguration = choice == .graniteSpeech5
@@ -132,6 +137,10 @@ struct TranscriptionModelStore {
                     at: directory,
                     requiredFiles: whisperRequiredFiles)
             }
+        case .tinyASR:
+            return TinyASREngine.isDownloaded(
+                language: tinyASRLanguage,
+                appSupport: environment.appSupport)
         case .cohere:
             return requiredFilesPresent(
                 at: cohereDirectory(.cohereTranscribeCoreml, environment: environment),
@@ -139,11 +148,13 @@ struct TranscriptionModelStore {
         case .cohere2Nano:
             return requiredFilesPresent(
                 at: cohereDirectory(.cohereTranscribe2NanoCoreml, environment: environment),
-                requiredFiles: ModelNames.CohereTranscribe.requiredModels)
+                requiredFiles: ModelNames.CohereTranscribe.requiredModelsNanoWithWordTimestamps)
         case .funASRNano:
             return (try? FunASRNanoModel.load(directory: funASRNanoDirectory)) != nil
         case .senseVoice:
             return onnxModelExists(model: .senseVoice, environment: environment)
+        case .peelListen1:
+            return onnxModelExists(model: .peelListen1, environment: environment)
         case .gigaamRussian:
             return onnxModelExists(model: .gigaamRussian, environment: environment)
         case .appleSpeech:
@@ -181,7 +192,8 @@ struct TranscriptionModelStore {
             [parakeetDirectory(.parakeetV3, environment: environment)]
         case .parakeetV2:
             [parakeetDirectory(.parakeetV2, environment: environment)]
-        case .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B:
+        case .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
+             .qwenASR06BLokalBotV1, .qwenASR06B:
             []
         case .graniteSpeech:
             [GraniteSpeechEngine.modelRoot(
@@ -193,12 +205,17 @@ struct TranscriptionModelStore {
                 appSupport: environment.appSupport)]
         case .whisperLarge:
             whisperModelDirectories(environment: environment)
+        case .tinyASR:
+            [TinyASREngine.modelsRoot(appSupport: environment.appSupport)]
         case .cohere:
             [cohereDirectory(.cohereTranscribeCoreml, environment: environment)]
         case .cohere2Nano:
             [cohereDirectory(.cohereTranscribe2NanoCoreml, environment: environment)]
         case .funASRNano:
             []
+        case .peelListen1:
+            [onnxDirectory(folderName: OnnxTranscriptionEngine.Model.peelListen1.folderName,
+                           environment: environment)]
         case .senseVoice:
             [onnxDirectory(folderName: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
                            environment: environment)]

@@ -148,6 +148,7 @@ impl Keys {
             InterceptedKey::Escape => Some(self.escape),
             InterceptedKey::RightArrow => self.right,
             InterceptedKey::Backtick => self.backtick,
+            InterceptedKey::Digit(d) => Some(9 + d.clamp(1, 5)),
         }
     }
 }
@@ -661,6 +662,7 @@ mod tests {
         grabber.set_keys(AcceptKeys {
             accept: InterceptedKey::RightArrow,
             full: None,
+            picker_count: 0,
         });
         settle();
         press(&conn, root, keys.right.unwrap());

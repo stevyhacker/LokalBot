@@ -52,6 +52,7 @@ Key facts (v0.14.0, updated 2026-11-26):
 - [Best local and open-source AI meeting note takers (2026)](https://www.lokalbot.com/best-local-ai-meeting-notes): LokalBot, Meetily, Anarlog, OpenWhispr, MacWhisper, and Screenpipe compared on WER, RAM, MCP, and licenses
 - [The best open-source AI assistants you can run locally](https://www.lokalbot.com/best-open-source-ai-assistants): Ollama, LM Studio, Jan, AnythingLLM, Open WebUI, and LokalBot compared
 - [Meeting notes MCP for Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity](https://www.lokalbot.com/claude-code-codex-meeting-notes): read-only local stdio MCP setup, tool list, and privacy boundary
+- [Hermes Agent plugin](https://www.lokalbot.com/hermes) — preview a synthetic meeting decision, then search local meetings and personal commitments with permission.
 - [LokalBot plugins for Claude Code and Codex](https://www.lokalbot.com/claude-code-codex-plugins): catch-up brief, recall with citations, and guided setup skills
 - [Granola and Otter alternatives for Linux and Windows](https://www.lokalbot.com/granola-otter-alternatives-linux-windows): how to move Granola CSV notes to Linux and compare five bot-free recording options for Linux and Windows
 - [Best Rewind AI and Limitless Mac alternatives after the Meta shutdown](https://www.lokalbot.com/rewind-limitless-mac-alternatives): active local screen recall and meeting memory options on macOS
@@ -963,7 +964,7 @@ Screenpipe records your screen and audio continuously and turns that history int
 
 - **Q: Isn't Screenpipe open source?** It used to be MIT-licensed. Current versions are source-available under the Screenpipe Commercial License: free for personal, non-profit, educational, and research use, while business use needs a paid license. LokalBot is GPLv3, so anyone can use it at work, study it, and share changes.
 - **Q: Does LokalBot record my screen all the time?** No. Out of the box it saves the app name and window title. Visible text and encrypted screenshots are separate opt-ins (on a Mac, they need Accessibility and Screen Recording permission), and captures are deleted after 14 days by default.
-- **Q: Can AI agents read my LokalBot history?** Yes, if you allow it. The bundled CLI and MCP server are read-only and stay off until you allow them in Settings > External Agents on a Mac, or Settings > Privacy & Data on Windows and Linux.
+- **Q: Can AI agents read my LokalBot history?** Yes, if you allow it. The bundled CLI and MCP server are read-only and stay off until you allow them in Settings > AI agents.
 
 ### LokalBot vs Rewind / Limitless (https://www.lokalbot.com/lokalbot-vs-rewind · verified 2026-11-20)
 
@@ -1046,6 +1047,12 @@ Compare five Linux and Windows meeting recorders, move your Granola CSV to Markd
 - **Q: Does Granola work on Linux?** Granola lists Mac, Windows, iPhone and Android downloads. There is no native Linux recorder. You can convert a Granola CSV to Markdown on Linux and use a separate recorder for new meetings.
 - **Q: What is the best free local Granola alternative for Windows with no 30-day history limit?** LokalBot (GPLv3, alpha) records Teams, Zoom, and Meet audio locally on Windows 10 and 11 with no bot, runs Qwen3-ASR and Qwen3.5 4B LokalBot v4 on Vulkan, CUDA, or CPU, and keeps unlimited meeting history on your disk with no 30-day cutoff.
 - **Q: Which open-source apps transcribe locally on Linux?** LokalBot (.deb, .rpm, Arch, .tar.gz) and OpenWhispr (select on-device models during setup) both transcribe locally on Linux. Meetily transcribes locally too, built from source on Linux. Anarlog's Linux beta uses a cloud provider or self-hosted server for transcription. Screenpipe transcribes locally under a source-available commercial license.
+
+### Ask Hermes what changed in a meeting (https://www.lokalbot.com/hermes)
+Find the moment a decision changed, check a meeting summary and look up your open commitments in Hermes Agent with the read-only LokalBot plugin.
+- **Q: Does the demo read my data?** No. The preview uses a fixed synthetic example. Live answers use the local CLI to search meetings, read a summary or find your active commitments.
+- **Q: Can I use a remote Hermes server?** The plugin requires a private interactive session on the same computer as your library. It declines messaging, shared and unattended sessions.
+- **Q: How do I disconnect?** Run hermes plugins disable lokalbot and hermes plugins remove lokalbot. Separately turn off meeting access in LokalBot if other agents no longer need it. Earlier results can remain in Hermes.
 
 ### How do I connect meeting notes via MCP to Claude Code, Codex, and Cursor? (https://www.lokalbot.com/claude-code-codex-meeting-notes)
 Connect local meeting notes over stdio MCP to Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity. Read-only, zero cloud bots.

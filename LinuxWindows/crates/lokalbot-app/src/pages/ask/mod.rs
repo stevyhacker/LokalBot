@@ -17,7 +17,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::i18n::h_flex;
-use chrono::{DateTime, Utc};
 use gpui_kit::component::calendar::{CalendarEvent, CalendarState, Date};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::v_flex;
@@ -36,6 +35,7 @@ use self::search::Facet;
 use crate::pages::Page;
 use crate::state::{AppData, AppEvent, AskRequest, MeetingTab, Section};
 use crate::theme::LbThemeExt as _;
+use crate::ui;
 use crate::ui::answer_text::Answer;
 use crate::ui::screen_thumbnail::ScreenThumbnails;
 
@@ -126,7 +126,6 @@ pub struct AskPage {
     failed_matches: HashMap<Uuid, Option<search::Results>>,
     suggestion_names: Option<SuggestionNames>,
     suggestion_names_revision: Option<u64>,
-    draft_started: DateTime<Utc>,
     placeholder: Option<(PageKind, &'static str)>,
     date_picker: Entity<CalendarState>,
     picked_day: Option<chrono::NaiveDate>,
@@ -255,7 +254,6 @@ impl AskPage {
             failed_matches: HashMap::new(),
             suggestion_names: None,
             suggestion_names_revision: None,
-            draft_started: Utc::now(),
             placeholder: None,
             date_picker,
             picked_day: None,
@@ -431,9 +429,6 @@ impl AskPage {
             day,
         } = request;
         self.close_passage(cx);
-        if self.selected.is_some() {
-            self.draft_started = Utc::now();
-        }
         self.selected = None;
         self.date_scope = day.map_or(DateScope::AnyTime, DateScope::Day);
         self.facet = Facet::All;
@@ -510,9 +505,6 @@ impl AskPage {
     fn new_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         transcript::stop_answer_speech(cx);
         self.close_passage(cx);
-        if self.selected.is_some() {
-            self.draft_started = Utc::now();
-        }
         self.selected = None;
         self.pending_restore = None;
         self.reset_scope();
@@ -1044,11 +1036,9 @@ impl Render for AskPage {
         self.sync_placeholder(phase.page, window, cx);
         let problem = self.conversations_problem.clone().map(|problem| {
             div()
-                .px(gpui_kit::px(16.))
-                .py(gpui_kit::px(8.))
-                .text_size(crate::theme::ty::SECONDARY)
-                .text_color(lb.attention_text)
-                .child(crate::ui::text::paragraph(problem))
+                .px(crate::theme::metric::DETAIL_PADDING)
+                .pt(gpui_kit::px(14.))
+                .child(ui::notice(problem, cx))
         });
         let field = self.render_field_column(phase.page, window, cx);
         let detail = match phase.page {

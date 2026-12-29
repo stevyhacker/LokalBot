@@ -13,10 +13,10 @@ use crate::layout::{AgentDirectories, RuntimeLayout};
 use crate::manifest::RuntimeManifest;
 use crate::process::PiProcess;
 use crate::rpc::{LineTransport, REQUEST_TIMEOUT, RpcClient, Sink};
-use crate::session::{LaunchError, LaunchRequest, Launched, Launcher, RequestTag};
+use crate::session::{LaunchError, LaunchRequest, Launched, Launcher, ModelLease, RequestTag};
 use crate::shell::ShellChoice;
 
-const CAPABILITY_LIFETIME_HOURS: i64 = 24;
+const CAPABILITY_LIFETIME_HOURS: i64 = 1;
 
 pub type ApiKeySource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
@@ -108,7 +108,7 @@ impl PiLauncher {
                 agent_capability: Some(&capability),
                 session: &request.session,
                 tools: shell.tools(),
-                base_environment: crate::launch::sanitized_base_environment(std::env::vars()),
+                base_environment: launch::sanitized_base_environment(std::env::vars().collect()),
             });
             let client = RpcClient::new(sink, REQUEST_TIMEOUT);
             let reader = client.clone();
@@ -177,21 +177,25 @@ impl PiLauncher {
                 if !lokalbot_ai::catalog::is_downloaded(runtime.paths(), entry) {
                     return Err(not_downloaded());
                 }
-                let lease = runtime.main_server_for_task(entry).map_err(|err| {
+                let lease = runtime.main_server_for_agent(entry).map_err(|err| {
                     LaunchError::Other(format!("Couldn't start {}: {err:#}", entry.display_name))
                 })?;
+                let base_url = lease.base_url();
+                let token = lease.token().to_string();
                 let endpoint = LlmEndpoint {
-                    base_url: lease.base_url(),
+                    base_url: base_url.clone(),
                     model: entry.id.to_string(),
                     context_tokens: lokalbot_ai::Role::Main.context_tokens(),
-                    api_key: Some(lease.token().to_string()),
+                    api_key: Some(token.clone()),
                     reasoning_dialect: ReasoningDialect::LlamaServer,
                     api: ProviderApi::ChatCompletions,
                     plan: None,
+                    open_router_data_collection: None,
+                    request_overrides: endpoint::encode_request_overrides(entry.request_overrides),
                 };
                 Ok(Connection {
                     endpoint,
-                    lease: Some(lease),
+                    lease: Some(ModelLease::with_endpoint(lease, base_url, token)),
                     relay: None,
                 })
             }
@@ -221,6 +225,8 @@ impl PiLauncher {
             reasoning_dialect: ReasoningDialect::OpenAi,
             api: ProviderApi::Responses,
             plan: Some(SubscriptionPlan::ChatGpt),
+            open_router_data_collection: None,
+            request_overrides: None,
         };
         Ok(Connection {
             endpoint,
@@ -232,7 +238,7 @@ impl PiLauncher {
 
 struct Connection {
     endpoint: LlmEndpoint,
-    lease: Option<lokalbot_ai::Lease>,
+    lease: Option<ModelLease>,
     relay: Option<Relay>,
 }
 
@@ -249,6 +255,47 @@ impl Launcher for PiLauncher {
             .spawn(move || done(launcher.launch_blocking(request, sink)));
         if let Err(err) = spawned {
             log::error!("could not start the agent launch thread: {err}");
+        }
+    }
+
+    fn lease_built_in(
+        &self,
+        model_id: &str,
+        done: Box<dyn FnOnce(Result<Option<ModelLease>, String>) + Send>,
+    ) {
+        let Some(runtime) = self.runtime.clone() else {
+            done(Err("The built-in model runtime isn't available.".into()));
+            return;
+        };
+        let model_id = model_id.to_string();
+        let callback = Arc::new(parking_lot::Mutex::new(Some(done)));
+        let thread_callback = callback.clone();
+        let spawned = std::thread::Builder::new()
+            .name("lokalbot-agent-lease".into())
+            .spawn(move || {
+                let result = match lokalbot_ai::catalog::entry(&model_id) {
+                    Some(entry) => runtime
+                        .main_server_for_agent(entry)
+                        .map(|lease| {
+                            let base_url = lease.base_url();
+                            let token = lease.token().to_string();
+                            Some(ModelLease::with_endpoint(lease, base_url, token))
+                        })
+                        .map_err(|err| format!("Couldn't start {}: {err:#}", entry.display_name)),
+                    None => Err(
+                        "The selected built-in model is no longer available. Pick a model under Settings → Models."
+                            .into(),
+                    ),
+                };
+                if let Some(done) = thread_callback.lock().take() {
+                    done(result);
+                }
+            });
+        if let Err(err) = spawned {
+            log::error!("could not start the agent model lease thread: {err}");
+            if let Some(done) = callback.lock().take() {
+                done(Err(format!("Couldn't start the built-in model: {err}")));
+            }
         }
     }
 }
@@ -411,5 +458,10 @@ mod tests {
         assert!(!folder.join("old.json").exists());
         assert!(!folder.join("junk.json").exists());
         assert!(lokalbot_core::access::meetings_authorization(&paths, Some(&live)).is_some());
+    }
+
+    #[test]
+    fn capability_lifetime_is_one_hour() {
+        assert_eq!(CAPABILITY_LIFETIME_HOURS, 1);
     }
 }

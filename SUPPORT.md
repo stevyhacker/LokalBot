@@ -11,7 +11,7 @@ distribution, desktop, and X11 or Wayland), your Mac model or your PC's CPU,
 GPU and RAM, the exact action that failed, and the smallest reproducible steps.
 You may attach a redacted excerpt from LokalBot's log (`debug.log` in
 `~/Library/Application Support/me.dotenv.LokalBot/` on a Mac; the library's
-`logs` folder on Windows and Linux, under Settings → Advanced → Logs), but never
+`logs` folder on Windows and Linux, under Settings → Diagnostics → Logs), but never
 post meeting audio, transcripts, API keys, tokens, model-server credentials, or
 other private material.
 

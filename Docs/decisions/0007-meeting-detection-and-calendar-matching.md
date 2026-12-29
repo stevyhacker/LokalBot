@@ -219,7 +219,7 @@ Where: `LokalBot/Services/Calendar/UpcomingMeetingPreparation.swift`, `LokalBot/
 
 ### Live Radar stays out of the live view when off and sends nothing until Start Radar
 
-The live meeting view shows Live Transcript and Meeting Notes side by side when `liveRadarEnabled` is off so users who haven't enabled Live Radar don't lose the main pane to a setup placeholder. Once enabled (or when this meeting already has an active or populated radar), Live Radar sits beside the transcript and notes, and nothing is sent until the person presses Start Radar for that meeting. Meta Muse fast live text controls live in a collapsed disclosure group inside the Live Radar settings section rather than as a top-level Meetings section.
+The live meeting view shows Live transcript and Meeting notes side by side when `liveRadarEnabled` is off so users who haven't enabled Live Radar don't lose the main pane to a setup placeholder. Once enabled (or when this meeting already has an active or populated radar), Live Radar sits beside the transcript and notes, and nothing is sent until the person presses Start Radar for that meeting. Meta Muse fast live text controls live in a collapsed disclosure group inside the Live Radar settings section rather than as a top-level Meetings section.
 
 Where: `LokalBot/Views/Meetings/LiveMeetingDetailView.swift` (`LiveMeetingDetailView`), `LokalBot/Views/LiveRadar/MeetingRadarPanel.swift` (`MeetingRadarPanel`), `LokalBot/Views/LiveRadar/LiveRadarSettingsSection.swift` (`LiveRadarSettingsSection`).
 

@@ -12,23 +12,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.model.NamedDuration
-import me.dotenv.lokalbot.companion.ui.format.Formats
+import me.dotenv.lokalbot.companion.ui.LocalFormats
 import me.dotenv.lokalbot.companion.ui.theme.BrandColors
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 
-data class BarSegment(val name: String, val seconds: Double, val color: Color)
+data class BarSegment(val name: String, val seconds: Double, val color: Color) {
+    val label: String
+        @Composable get() = if (name == BrandColors.OTHER) stringResource(R.string.time_other) else name
+}
 
 @Composable
 fun rememberSegments(durations: List<NamedDuration>, maxSegments: Int = 6): List<BarSegment> {
@@ -43,7 +48,7 @@ fun rememberSegments(durations: List<NamedDuration>, maxSegments: Int = 6): List
 @Composable
 fun ProportionBar(segments: List<BarSegment>, modifier: Modifier = Modifier, height: Dp = 10.dp) {
     val track = LokalBotTheme.palette.chipFill
-    val description = segments.joinToString(", ") { "${it.name} ${Formats.duration(it.seconds)}" }
+    val description = segments.map { "${it.label} ${LocalFormats.current.duration(it.seconds)}" }.joinToString(", ")
     Canvas(modifier.fillMaxWidth().height(height).semantics { contentDescription = description }) {
         val radius = CornerRadius(size.height / 2)
         val clip = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, radius)) }
@@ -67,8 +72,8 @@ fun BarLegend(segments: List<BarSegment>, modifier: Modifier = Modifier) {
         segments.forEach { segment ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusDot(segment.color, size = 7.dp)
-                Text(segment.name, style = LokalBotType.secondary, maxLines = 1)
-                Text(Formats.duration(segment.seconds), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
+                Text(segment.label, style = LokalBotType.secondary, maxLines = 1)
+                Text(LocalFormats.current.duration(segment.seconds), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
             }
         }
     }

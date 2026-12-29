@@ -97,13 +97,15 @@ struct DictationDeliveryTarget: Equatable, Sendable {
     let bundleID: String?
     let focusIdentityKey: String?
     var selection: DictationTextSelection?
+    private let requiresFieldIdentity: Bool
 
     init(processID: pid_t, bundleID: String?, focusIdentityKey: String?,
-         selection: DictationTextSelection? = nil) {
+         selection: DictationTextSelection? = nil, requiresFieldIdentity: Bool = false) {
         self.processID = processID
         self.bundleID = bundleID
         self.focusIdentityKey = focusIdentityKey
         self.selection = selection
+        self.requiresFieldIdentity = requiresFieldIdentity
     }
 
     func matches(processID currentProcessID: pid_t,
@@ -124,6 +126,7 @@ struct DictationDeliveryTarget: Equatable, Sendable {
             bundleID: snapshot.bundleID,
             focusIdentityKey: snapshot.focusIdentityKey) else { return .focusMoved }
         if let current = snapshot.selection, current != selection { return .selectionChanged }
+        if requiresFieldIdentity, focusIdentityKey?.isEmpty != false { return .fieldUnreadable }
         return .deliverable
     }
 
@@ -131,13 +134,19 @@ struct DictationDeliveryTarget: Equatable, Sendable {
         check(snapshot) == .deliverable
     }
 
-    static func captured(from snapshot: DictationFocusSnapshot) -> Self? {
+    func isAppWithoutField(_ snapshot: DictationFocusSnapshot?) -> Bool {
+        guard let snapshot, !snapshot.isSecureOrBlocked else { return false }
+        return snapshot.processID == processID && snapshot.focusIdentityKey?.isEmpty != false
+    }
+
+    static func captured(from snapshot: DictationFocusSnapshot, requiresFieldIdentity: Bool = false) -> Self? {
         guard !snapshot.isSecureOrBlocked else { return nil }
         return Self(
             processID: snapshot.processID,
             bundleID: snapshot.bundleID,
             focusIdentityKey: snapshot.focusIdentityKey,
-            selection: snapshot.selection)
+            selection: snapshot.selection,
+            requiresFieldIdentity: requiresFieldIdentity)
     }
 }
 
@@ -181,14 +190,17 @@ struct DictationFocusSnapshot: Equatable, Sendable {
     let focusIdentityKey: String?
     let isSecureOrBlocked: Bool
     var selection: DictationTextSelection?
+    var fieldFrame: CGRect?
 
     init(processID: pid_t, bundleID: String?, focusIdentityKey: String?,
-         isSecureOrBlocked: Bool, selection: DictationTextSelection? = nil) {
+         isSecureOrBlocked: Bool, selection: DictationTextSelection? = nil,
+         fieldFrame: CGRect? = nil) {
         self.processID = processID
         self.bundleID = bundleID
         self.focusIdentityKey = focusIdentityKey
         self.isSecureOrBlocked = isSecureOrBlocked
         self.selection = selection
+        self.fieldFrame = fieldFrame
     }
 
     var blocksContextCapture: Bool { isSecureOrBlocked || selection != nil }
@@ -492,6 +504,7 @@ struct DictationShortcut: Equatable, Sendable {
     static let handyDefault = DictationShortcut(keyCode: 49, modifiers: .maskAlternate)
     static let quickRecallDefault = DictationShortcut(keyCode: 49, modifiers: [.maskControl, .maskShift])
     static let selectionActionsDefault = DictationShortcut(keyCode: 13, modifiers: [.maskControl, .maskShift])
+    static let cotypingForceActivateDefault = DictationShortcut(keyCode: 48, modifiers: [.maskControl, .maskShift])
     static let windowHandoffDefault = DictationShortcut(keyCode: 4, modifiers: [.maskControl, .maskShift])
     static let shadowDefault = DictationShortcut(keyCode: 1, modifiers: [.maskControl, .maskShift])
 

@@ -66,7 +66,6 @@ swift.push('}');
 swift.push('');
 
 const kt = [];
-kt.push(`// ${header}`);
 kt.push('package me.dotenv.lokalbot.companion.ui.theme');
 kt.push('');
 kt.push('import androidx.compose.ui.graphics.Color');
@@ -96,7 +95,6 @@ kt.push('    object Spacing {');
 for (const [k, v] of Object.entries(tokens.spacing)) kt.push(`        val ${k} = ${num(v)}.dp`);
 kt.push('    }');
 kt.push('');
-kt.push('    /** Animation durations in milliseconds. */');
 kt.push('    object Motion {');
 for (const [k, v] of Object.entries(tokens.motion)) if (!k.startsWith('$')) kt.push(`        const val ${k} = ${Math.round(v * 1000)}`);
 kt.push('    }');

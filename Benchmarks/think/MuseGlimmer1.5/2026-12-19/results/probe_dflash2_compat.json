@@ -1,0 +1,759 @@
+{
+  "llama_tag": "b13523",
+  "llama_version": "version: 1.2.0-dev (build 13523, commit 6e5718293)\nbuilt with GNU 13.3.0 for Linux x86_64",
+  "spec_help": [
+    "--spec-draft-type-k, -ctkd, --cache-type-k-draft TYPE",
+    "--spec-draft-type-v, -ctvd, --cache-type-v-draft TYPE",
+    "--spec-draft-hf, -hfd, -hfrd, --hf-repo-draft <user>/<model>[:quant]",
+    "--spec-draft-threads, -td, --threads-draft N",
+    "--spec-draft-threads-batch, -tbd, --threads-batch-draft N",
+    "--spec-draft-cpu-mask, -Cd, --cpu-mask-draft M",
+    "--spec-draft-cpu-range, -Crd, --cpu-range-draft lo-hi",
+    "--spec-draft-cpu-strict, --cpu-strict-draft <0|1>",
+    "--spec-draft-prio, --prio-draft N       set draft process/thread priority : 0-normal, 1-medium, 2-high,",
+    "--spec-draft-poll, --poll-draft <0|1>   Use polling to wait for draft model work (default: same as --poll)",
+    "--spec-draft-cpu-mask-batch, -Cbd, --cpu-mask-batch-draft M",
+    "--spec-draft-cpu-strict-batch, --cpu-strict-batch-draft <0|1>",
+    "--spec-draft-prio-batch, --prio-batch-draft N",
+    "--spec-draft-poll-batch, --poll-batch-draft <0|1>",
+    "--spec-draft-override-tensor, -otd, --override-tensor-draft <tensor name pattern>=<buffer type>,...",
+    "--spec-draft-cpu-moe, -cmoed, --cpu-moe-draft",
+    "--spec-draft-n-cpu-moe, --spec-draft-ncmoe, -ncmoed, --n-cpu-moe-draft N",
+    "--spec-draft-n-max N                    number of tokens to draft for speculative decoding (default: 3)",
+    "--spec-draft-n-min N                    minimum number of draft tokens to use for speculative decoding",
+    "--spec-draft-n-ubatch N                 physical maximum batch size of the draft context, use a smaller value",
+    "--spec-draft-p-split, --draft-p-split P",
+    "--spec-draft-p-min, --draft-p-min P     minimum speculative decoding probability (greedy) (default: 0.00)",
+    "--spec-draft-backend-sampling, --no-spec-draft-backend-sampling",
+    "--spec-draft-sampling {greedy,probabilistic}",
+    "--spec-draft-device, -devd, --device-draft <dev1,dev2,..>",
+    "--spec-draft-ngl, -ngld, --gpu-layers-draft, --n-gpu-layers-draft N",
+    "--spec-draft-model, -md, --model-draft FNAME",
+    "--spec-type none,draft-simple,draft-eagle3,draft-mtp,draft-dflash,draft-dspark,draft-dflash2,draft-lilicorr,ngram-simple,ngram-map-k,ngram-map-k4v,ngram-mod,ngram-cache",
+    "--draft, --draft-n, --draft-max N       the argument has been removed. use --spec-draft-n-max or",
+    "--draft-min, --draft-n-min N            the argument has been removed. use --spec-draft-n-min or"
+  ],
+  "gpu_before": "NVIDIA L4, 580.82.07, 23034 MiB, 0 MiB, 22564 MiB",
+  "llama_bench": [
+    {
+      "build_commit": "6e5718293",
+      "build_number": 13523,
+      "cpu_info": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+      "gpu_info": "NVIDIA L4",
+      "backends": "CUDA",
+      "model_filename": "/content/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "model_type": "muse-glimmer 30B Q4_K - Small",
+      "model_size": 15673149440,
+      "model_n_params": 27854794240,
+      "n_batch": 2048,
+      "n_ubatch": 512,
+      "n_threads": 6,
+      "cpu_mask": "0x0",
+      "cpu_strict": false,
+      "poll": 50,
+      "type_k": "f16",
+      "type_v": "f16",
+      "n_gpu_layers": 99,
+      "n_cpu_moe": 0,
+      "split_mode": "layer",
+      "main_gpu": 0,
+      "no_kv_offload": false,
+      "flash_attn": 1,
+      "devices": "auto",
+      "tensor_split": "0.00",
+      "tensor_buft_overrides": "none",
+      "load_mode": "auto",
+      "lazy_mode": "auto",
+      "embeddings": false,
+      "no_op_offload": 0,
+      "no_host": false,
+      "repack": true,
+      "fit_target": 0,
+      "fit_min_ctx": 0,
+      "n_prompt": 512,
+      "n_gen": 0,
+      "n_depth": 0,
+      "test_time": "2026-12-19T18:42:52Z",
+      "avg_ns": 566713787,
+      "stddev_ns": 4653776,
+      "avg_ts": 903.49495,
+      "stddev_ts": 7.428008,
+      "samples_ns": [
+        567149581,
+        561857504,
+        571134277
+      ],
+      "samples_ts": [
+        902.76,
+        911.263,
+        896.462
+      ]
+    },
+    {
+      "build_commit": "6e5718293",
+      "build_number": 13523,
+      "cpu_info": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+      "gpu_info": "NVIDIA L4",
+      "backends": "CUDA",
+      "model_filename": "/content/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "model_type": "muse-glimmer 30B Q4_K - Small",
+      "model_size": 15673149440,
+      "model_n_params": 27854794240,
+      "n_batch": 2048,
+      "n_ubatch": 512,
+      "n_threads": 6,
+      "cpu_mask": "0x0",
+      "cpu_strict": false,
+      "poll": 50,
+      "type_k": "f16",
+      "type_v": "f16",
+      "n_gpu_layers": 99,
+      "n_cpu_moe": 0,
+      "split_mode": "layer",
+      "main_gpu": 0,
+      "no_kv_offload": false,
+      "flash_attn": 1,
+      "devices": "auto",
+      "tensor_split": "0.00",
+      "tensor_buft_overrides": "none",
+      "load_mode": "auto",
+      "lazy_mode": "auto",
+      "embeddings": false,
+      "no_op_offload": 0,
+      "no_host": false,
+      "repack": true,
+      "fit_target": 0,
+      "fit_min_ctx": 0,
+      "n_prompt": 4096,
+      "n_gen": 0,
+      "n_depth": 0,
+      "test_time": "2026-12-19T18:42:54Z",
+      "avg_ns": 4636377314,
+      "stddev_ns": 2747680,
+      "avg_ts": 883.448581,
+      "stddev_ts": 0.5234,
+      "samples_ns": [
+        4633637610,
+        4639131229,
+        4636363104
+      ],
+      "samples_ts": [
+        883.971,
+        882.924,
+        883.451
+      ]
+    },
+    {
+      "build_commit": "6e5718293",
+      "build_number": 13523,
+      "cpu_info": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+      "gpu_info": "NVIDIA L4",
+      "backends": "CUDA",
+      "model_filename": "/content/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "model_type": "muse-glimmer 30B Q4_K - Small",
+      "model_size": 15673149440,
+      "model_n_params": 27854794240,
+      "n_batch": 2048,
+      "n_ubatch": 512,
+      "n_threads": 6,
+      "cpu_mask": "0x0",
+      "cpu_strict": false,
+      "poll": 50,
+      "type_k": "f16",
+      "type_v": "f16",
+      "n_gpu_layers": 99,
+      "n_cpu_moe": 0,
+      "split_mode": "layer",
+      "main_gpu": 0,
+      "no_kv_offload": false,
+      "flash_attn": 1,
+      "devices": "auto",
+      "tensor_split": "0.00",
+      "tensor_buft_overrides": "none",
+      "load_mode": "auto",
+      "lazy_mode": "auto",
+      "embeddings": false,
+      "no_op_offload": 0,
+      "no_host": false,
+      "repack": true,
+      "fit_target": 0,
+      "fit_min_ctx": 0,
+      "n_prompt": 0,
+      "n_gen": 128,
+      "n_depth": 0,
+      "test_time": "2026-12-19T18:43:13Z",
+      "avg_ns": 7994672516,
+      "stddev_ns": 3159640,
+      "avg_ts": 16.010664,
+      "stddev_ts": 0.006321,
+      "samples_ns": [
+        7992309996,
+        7993449362,
+        7998258192
+      ],
+      "samples_ts": [
+        16.0154,
+        16.0131,
+        16.0035
+      ]
+    }
+  ],
+  "compat": {
+    "both-controls": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "We need to parse task.\n\nUser prompt:\n\nAna said: I will send the updated release checklist by Friday. Extract owner and due.\n\nExtract only facts supported by the supplied evidence. Return only the requested JSON object.\n\nWe need to infer expected JSON format? Probably {\"owner\": \"Ana\", \"due\": \"Friday\"",
+      "reasoning_chars": 1737,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 406,
+        "prompt_tokens": 186,
+        "total_tokens": 592,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 186,
+        "prompt_ms": 417.39,
+        "prompt_per_token_ms": 2.2440322580645162,
+        "prompt_per_second": 445.62639258247685,
+        "predicted_n": 406,
+        "predicted_ms": 25956.471,
+        "predicted_per_token_ms": 64.09005185185185,
+        "predicted_per_second": 15.603045575802657
+      },
+      "wall_seconds": 26.379,
+      "valid_json": true
+    },
+    "template-only": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "We need to parse task.\n\nUser prompt:\n\nAna said: I will send the updated release checklist by Friday. Extract owner and due.\n\nExtract only facts supported by the supplied evidence. Return only the requested JSON object.\n\nWe need to infer expected JSON format? Probably {\"owner\": \"Ana\", \"due\": \"Friday\"",
+      "reasoning_chars": 1865,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 428,
+        "prompt_tokens": 186,
+        "total_tokens": 614,
+        "prompt_tokens_details": {
+          "cached_tokens": 181
+        }
+      },
+      "timings": {
+        "cache_n": 181,
+        "prompt_n": 5,
+        "prompt_ms": 145.394,
+        "prompt_per_token_ms": 29.0788,
+        "prompt_per_second": 34.38931455218234,
+        "predicted_n": 428,
+        "predicted_ms": 27443.275,
+        "predicted_per_token_ms": 64.26996487119439,
+        "predicted_per_second": 15.559367458876538
+      },
+      "wall_seconds": 27.602,
+      "valid_json": true
+    },
+    "budget-only": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "We need to parse task.\n\nUser prompt:\n\nAna said: I will send the updated release checklist by Friday. Extract owner and due.\n\nExtract only facts supported by the supplied evidence. Return only the requested JSON object.\n\nWe need to infer expected JSON format? Probably {\"owner\": \"Ana\", \"due\": \"Friday\"",
+      "reasoning_chars": 1865,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 428,
+        "prompt_tokens": 186,
+        "total_tokens": 614,
+        "prompt_tokens_details": {
+          "cached_tokens": 181
+        }
+      },
+      "timings": {
+        "cache_n": 181,
+        "prompt_n": 5,
+        "prompt_ms": 145.463,
+        "prompt_per_token_ms": 29.092599999999997,
+        "prompt_per_second": 34.373002069254724,
+        "predicted_n": 428,
+        "predicted_ms": 27489.619,
+        "predicted_per_token_ms": 64.37849882903981,
+        "predicted_per_second": 15.533136345032647
+      },
+      "wall_seconds": 27.648,
+      "valid_json": true
+    },
+    "effort-off": {
+      "ok": false,
+      "status": 500,
+      "error": "{\"error\":{\"code\":500,\"message\":\"\\n------------\\nWhile executing CallExpression at line 8, column 24 in source:\\n..._effort_map) -%}↵    {{- raise_exception('Unsupported reasoning_effort: ' ~ reas...\\n                                           ^\\nError: Jinja Exception: Unsupported reasoning_effort: off. Expected one of: low, medium, high, xhigh.\",\"type\":\"server_error\"}}",
+      "wall_seconds": 0.002,
+      "valid_json": false
+    },
+    "effort-low-budget-0": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "Extract only facts supported by supplied evidence. Return only requested JSON object.\n\nAna said: I will send updated release checklist by Friday. Extract owner and due.\n\nProbably owner Ana, due Friday.\n\nNeed JSON format? Not specified. Likely {\"owner\":\"Ana\",\"due\":\"Friday\"}\n\nReturn only JSON object.",
+      "reasoning_chars": 299,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 83,
+        "prompt_tokens": 186,
+        "total_tokens": 269,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 186,
+        "prompt_ms": 410.23,
+        "prompt_per_token_ms": 2.205537634408602,
+        "prompt_per_second": 453.4041878945957,
+        "predicted_n": 83,
+        "predicted_ms": 5277.256,
+        "predicted_per_token_ms": 64.35678048780488,
+        "predicted_per_second": 15.538378278408324
+      },
+      "wall_seconds": 5.692,
+      "valid_json": true
+    },
+    "effort-low-budget-512": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "Extract only facts supported by supplied evidence. Return only requested JSON object.\n\nAna said: I will send updated release checklist by Friday. Extract owner and due.\n\nProbably owner Ana, due Friday.\n\nNeed JSON format? Not specified. Likely {\"owner\":\"Ana\",\"due\":\"Friday\"}\n\nReturn only JSON object.",
+      "reasoning_chars": 299,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 83,
+        "prompt_tokens": 186,
+        "total_tokens": 269,
+        "prompt_tokens_details": {
+          "cached_tokens": 181
+        }
+      },
+      "timings": {
+        "cache_n": 181,
+        "prompt_n": 5,
+        "prompt_ms": 144.262,
+        "prompt_per_token_ms": 28.8524,
+        "prompt_per_second": 34.65916180283096,
+        "predicted_n": 83,
+        "predicted_ms": 5279.075,
+        "predicted_per_token_ms": 64.37896341463414,
+        "predicted_per_second": 15.533024251407682
+      },
+      "wall_seconds": 5.428,
+      "valid_json": true
+    },
+    "effort-medium-budget-4096": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "Extract only facts supported by supplied evidence. Return only requested JSON object.\n\nWe need parse task: Ana said: I will send the updated release checklist by Friday. Extract owner and due.\n\nProbably need JSON object with owner and due.\n\nOwner: Ana\nDue: Friday\n\nProbably format? Not specified sche",
+      "reasoning_chars": 784,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 191,
+        "prompt_tokens": 186,
+        "total_tokens": 377,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 186,
+        "prompt_ms": 413.035,
+        "prompt_per_token_ms": 2.2206182795698926,
+        "prompt_per_second": 450.3250329875192,
+        "predicted_n": 191,
+        "predicted_ms": 12246.017,
+        "predicted_per_token_ms": 64.45272105263157,
+        "predicted_per_second": 15.515248753941792
+      },
+      "wall_seconds": 12.671,
+      "valid_json": true
+    },
+    "effort-high-budget-8192": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "We need to parse task.\n\nUser prompt:\n\nAna said: I will send the updated release checklist by Friday. Extract owner and due.\n\nExtract only facts supported by the supplied evidence. Return only the requested JSON object.\n\nWe need to infer expected JSON format? Probably {\"owner\": \"Ana\", \"due\": \"Friday\"",
+      "reasoning_chars": 1750,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 403,
+        "prompt_tokens": 186,
+        "total_tokens": 589,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 186,
+        "prompt_ms": 414.025,
+        "prompt_per_token_ms": 2.2259408602150534,
+        "prompt_per_second": 449.24823380230663,
+        "predicted_n": 403,
+        "predicted_ms": 25938.737,
+        "predicted_per_token_ms": 64.52422139303482,
+        "predicted_per_second": 15.498056054155604
+      },
+      "wall_seconds": 26.366,
+      "valid_json": true
+    },
+    "effort-low-auto": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "Extract only facts supported by supplied evidence. Return only requested JSON object.\n\nAna said: I will send updated release checklist by Friday. Extract owner and due.\n\nProbably owner Ana, due Friday.\n\nNeed JSON format? Not specified. Likely {\"owner\":\"Ana\",\"due\":\"Friday\"}\n\nReturn only JSON object.",
+      "reasoning_chars": 299,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 83,
+        "prompt_tokens": 186,
+        "total_tokens": 269,
+        "prompt_tokens_details": {
+          "cached_tokens": 181
+        }
+      },
+      "timings": {
+        "cache_n": 181,
+        "prompt_n": 5,
+        "prompt_ms": 142.224,
+        "prompt_per_token_ms": 28.444799999999997,
+        "prompt_per_second": 35.155810552368095,
+        "predicted_n": 83,
+        "predicted_ms": 5282.921,
+        "predicted_per_token_ms": 64.42586585365854,
+        "predicted_per_second": 15.521716111219531
+      },
+      "wall_seconds": 5.44,
+      "valid_json": true
+    },
+    "default-auto": {
+      "ok": true,
+      "status": 200,
+      "finish_reason": "stop",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+      "reasoning_preview": "We need to parse task.\n\nUser prompt:\n\nAna said: I will send the updated release checklist by Friday. Extract owner and due.\n\nExtract only facts supported by the supplied evidence. Return only the requested JSON object.\n\nWe need to infer expected JSON format? Probably {\"owner\": \"Ana\", \"due\": \"Friday\"",
+      "reasoning_chars": 1865,
+      "content_chars": 33,
+      "tool_calls": null,
+      "usage": {
+        "completion_tokens": 428,
+        "prompt_tokens": 186,
+        "total_tokens": 614,
+        "prompt_tokens_details": {
+          "cached_tokens": 181
+        }
+      },
+      "timings": {
+        "cache_n": 181,
+        "prompt_n": 5,
+        "prompt_ms": 144.987,
+        "prompt_per_token_ms": 28.9974,
+        "prompt_per_second": 34.48585045555809,
+        "predicted_n": 428,
+        "predicted_ms": 27531.41,
+        "predicted_per_token_ms": 64.47637002341921,
+        "predicted_per_second": 15.509557992126085
+      },
+      "wall_seconds": 27.689,
+      "valid_json": true
+    }
+  },
+  "dflash_ab": {
+    "plain": {
+      "free_text_low": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "content": "# Technical Meeting Summary: Inference Service Migration\n\n**Date:** 2026-12-19  \n**Attendees:** Inference Platform, ML Engineering, Infrastructure  \n**Topic:** Migration from vLLM to llama.cpp\n\n## Decisions\n\nThe team approved migrating the production inference service from vLLM to llama.cpp. This decision was driven by improved Apple Silicon support, lower operational complexity, and better performance for smaller, quantized models on edge and cost-sensitive GPU workloads.\n\nThe target configuration will use **Q8 KV caching** to reduce memory bandwidth and enable longer contexts while maintaining acceptable quality. **DFlash-2 speculative decoding** will be enabled to accelerate generation by using a lightweight draft model to propose tokens verified by the main model.\n\nThe service will run on both **Apple Silicon** for local and on-device deployments and **NVIDIA L4 GPUs** for cloud inference. Model quantization, prompt formatting, and API compatibility layers will be standardized across both platforms to minimize divergence.\n\n## Risks\n\nQ8 KV caching may introduce subtle quality degradation on long-context or numerically sensitive prompts, requiring regression testing. DFlash-2 acceptance rates may vary by model and workload, potentially limiting speedup gains. Performance parity between Apple Silicon and L4 GPUs is not guaranteed, and llama.cpp feature maturity for advanced serving features remains lower than vLLM. Rollback procedures and traffic shadowing must be validated before full cutover.\n\n## Next Steps\n\n1. Prototype llama.cpp with Q8 KV cache and DFlash-2 on both target platforms.\n2. Benchmark latency, throughput, memory usage, and quality against the current vLLM baseline.\n3. Implement a compatibility shim and staged rollout with shadow traffic and rollback plan.\n4. Define acceptance criteria and complete a production pilot before general deployment.",
+        "reasoning_preview": "Write detailed 250-word technical meeting summary with sections Decisions, Risks, Next Steps based on team deciding migrate inference service from vLLM to llama.cpp with Q8 KV caching and DFlash-2 speculative decoding on Apple Silicon and NVIDIA L4 GPUs.\n\nNeed ~250 words. Probably count approx. Prov",
+        "reasoning_chars": 800,
+        "content_chars": 1891,
+        "tool_calls": null,
+        "usage": {
+          "completion_tokens": 546,
+          "prompt_tokens": 218,
+          "total_tokens": 764,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 218,
+          "prompt_ms": 419.831,
+          "prompt_per_token_ms": 1.925830275229358,
+          "prompt_per_second": 519.2565579959555,
+          "predicted_n": 546,
+          "predicted_ms": 35153.307,
+          "predicted_per_token_ms": 64.50148073394496,
+          "predicted_per_second": 15.50352005289289
+        },
+        "wall_seconds": 35.578
+      },
+      "json_notes_low": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "content": "{\"notes\": [{\"text\": \"Freeze the v0.12 build by Thursday at 18:00 CET.\", \"sources\": [\"s1\"]}, {\"text\": \"Keep Qwen3.5 4B as default for 16 GB machines and only add Glimmer 1.5 if Private28 recall holds.\", \"sources\": [\"s4\"]}, {\"text\": \"Translate the changelog to Serbian before release, in Latin script only without mixing scripts.\", \"sources\": [\"s5\", \"s6\"]}], \"actions\": [{\"owner\": \"Ana\", \"task\": \"Update the notarization script and run the macOS smoke test tomorrow morning.\", \"due\": \"tomorrow morning\", \"sources\": [\"s2\"]}, {\"owner\": \"Petar\", \"task\": \"Verify the Windows Vulkan installer on the RX 6600 XT box.\", \"due\": \"before Wednesday noon\", \"sources\": [\"s3\"]}, {\"owner\": \"Jelena\", \"task\": \"Prepare a draft of the Serbian changelog translation.\", \"due\": \"by Thursday morning\", \"sources\": [\"s5\"]}, {\"owner\": \"Marko\", \"task\": \"Freeze the v0.12 build.\", \"due\": \"Thursday at 18:00 CET\", \"sources\": [\"s1\"]}], \"decisions\": [{\"decision\": \"Keep Qwen3.5 4B as default for 16 GB machines; add Glimmer 1.5 only if Private28 recall holds.\", \"sources\": [\"s4\"]}, {\"decision\": \"Translate the changelog to Serbian before release, using Latin script only without mixing scripts.\", \"sources\": [\"s5\", \"s6\"]}]}",
+        "reasoning_preview": "Extract structured meeting notes and action items grounded strictly in transcript. Return valid JSON only.\n\nNeed parse. s1 freeze v0.12 by Thursday 18:00 CET.\ns2 Ana update notarization script and run macOS smoke test tomorrow morning.\ns3 Petar verify Windows Vulkan installer on RX 6600 XT box befor",
+        "reasoning_chars": 826,
+        "content_chars": 1191,
+        "tool_calls": null,
+        "usage": {
+          "completion_tokens": 567,
+          "prompt_tokens": 335,
+          "total_tokens": 902,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 335,
+          "prompt_ms": 579.063,
+          "prompt_per_token_ms": 1.7285462686567163,
+          "prompt_per_second": 578.520817251318,
+          "predicted_n": 567,
+          "predicted_ms": 37066.341,
+          "predicted_per_token_ms": 65.48823498233216,
+          "predicted_per_second": 15.26991833372493
+        },
+        "wall_seconds": 37.662
+      },
+      "serbian_cyrillic_low": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "content": "**Резиме састанка**\n\n* **Ана** ће послати документацију до петка.\n* **Марко** ће у сриједу проверити резервну копију базе података.",
+        "reasoning_preview": "Need respond exclusively in Serbian Cyrillic. No Russian words. Write short meeting summary: Ana will send documentation by Friday, Marko will check backup of database on Wednesday.\n\nUse Serbian Cyrillic. Ensure words: петак, сриједу? Serbian uses сриједу? Actually Serbian: сриједу is acceptable? St",
+        "reasoning_chars": 557,
+        "content_chars": 131,
+        "tool_calls": null,
+        "usage": {
+          "completion_tokens": 194,
+          "prompt_tokens": 217,
+          "total_tokens": 411,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 217,
+          "prompt_ms": 426.702,
+          "prompt_per_token_ms": 1.96636866359447,
+          "prompt_per_second": 508.5516355676795,
+          "predicted_n": 194,
+          "predicted_ms": 12440.638,
+          "predicted_per_token_ms": 64.45926424870467,
+          "predicted_per_second": 15.513673816407165
+        },
+        "wall_seconds": 12.883
+      }
+    },
+    "spec_type": "draft-dflash2",
+    "startup_s": 7.52,
+    "gpu_loaded": "NVIDIA L4, 580.82.07, 23034 MiB, 19130 MiB, 3434 MiB",
+    "cmd": [
+      "/content/llama/llama-b13523/llama-server",
+      "-m",
+      "/content/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "-a",
+      "muse-glimmer-1.5-30b",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "18090",
+      "-c",
+      "65536",
+      "-ngl",
+      "99",
+      "-fa",
+      "on",
+      "-ub",
+      "2048",
+      "--cache-type-k",
+      "q8_0",
+      "--cache-type-v",
+      "q8_0",
+      "--jinja",
+      "--no-webui",
+      "--parallel",
+      "2",
+      "--reasoning",
+      "auto",
+      "--model-draft",
+      "/content/models/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "--spec-type",
+      "draft-dflash2",
+      "--spec-draft-n-max",
+      "15",
+      "-ngld",
+      "999"
+    ],
+    "with_dflash": {
+      "free_text_low": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "content": "# Technical Meeting Summary: Inference Service Migration\n\n**Date:** 2026-12-19  \n**Attendees:** Inference Platform, ML Engineering, Infrastructure  \n**Topic:** Migration from vLLM to llama.cpp\n\n## Decisions\n\nThe team decided to migrate the production inference service from vLLM to llama.cpp. This decision was driven by the need for unified deployment across Apple Silicon (M-series) and NVIDIA L4 GPUs, where vLLM's CUDA-centric architecture created significant operational overhead and limited local development parity.\n\nThe target configuration will use **Q8 KV caching** to balance memory efficiency and output quality. Q8 quantization was selected over Q4 and FP16 after benchmarking showed acceptable perplexity degradation while reducing KV cache memory by approximately 50% compared to FP16, enabling longer context windows on the L4's 24GB VRAM.\n\n**DFlash-2 speculative decoding** will be enabled as the default decoding strategy. DFlash-2 was chosen for its draft-model efficiency and compatibility with llama.cpp's speculative decoding framework, projected to deliver 1.8x-2.4x throughput improvement over standard autoregressive decoding for repetitive and structured generation tasks.\n\n## Risks\n\nSeveral risks were identified. First, llama.cpp's scheduler and batching behavior differs substantially from vLLM, which may impact tail latency (p95/p99) under concurrent load. Second, Q8 KV caching may introduce quality regressions for long-context, retrieval-heavy prompts that require high-fidelity attention. Third, DFlash-2 draft model accuracy is sensitive to prompt distribution; performance gains may not generalize to all workloads. Finally, Apple Silicon performance characteristics do not perfectly predict L4 behavior, requiring separate validation.\n\n## Next Steps\n\n1.  **Benchmarking (Week 1):** Run A/B tests comparing vLLM vs. llama.cpp + Q8 + DFlash-2 on representative production traces for throughput, latency, and quality.\n2.  **Shadow Deployment (Week 2):** Deploy llama.cpp in shadow mode on L4 nodes, routing 5% of traffic with automatic fallback to vLLM.\n3.  **Apple Silicon Validation:** Validate local dev environment parity and establish performance baselines on M3 Max hardware.\n4.  **Go/No-Go Review:** Hold a decision gate after shadow deployment to approve full cutover or rollback based on SLO compliance.",
+        "reasoning_preview": "Write detailed 250-word technical meeting summary with sections Decisions, Risks, Next Steps based on team deciding migrate inference service from vLLM to llama.cpp with Q8 KV caching and DFlash-2 speculative decoding on Apple Silicon and NVIDIA L4 GPUs.\n\nNeed ~250 words. Probably count approx. Prov",
+        "reasoning_chars": 321,
+        "content_chars": 2347,
+        "tool_calls": null,
+        "usage": {
+          "completion_tokens": 554,
+          "prompt_tokens": 218,
+          "total_tokens": 772,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 218,
+          "prompt_ms": 673.796,
+          "prompt_per_token_ms": 3.0908073394495417,
+          "prompt_per_second": 323.5400625708671,
+          "predicted_n": 554,
+          "predicted_ms": 18884.594,
+          "predicted_per_token_ms": 34.14935623869801,
+          "predicted_per_second": 29.283128882728427,
+          "draft_n": 2895,
+          "draft_n_accepted": 360
+        },
+        "wall_seconds": 19.563
+      },
+      "json_notes_low": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "content": "{\"notes\": [{\"text\": \"Freeze the v0.12 build by Thursday at 18:00 CET.\", \"sources\": [\"s1\"]}, {\"text\": \"Keep Qwen3.5 4B as default for 16 GB machines and only add Glimmer 1.5 if Private28 recall holds.\", \"sources\": [\"s4\"]}, {\"text\": \"Translate the changelog to Serbian before release, using Latin script only without mixing scripts.\", \"sources\": [\"s5\", \"s6\"]}], \"actions\": [{\"owner\": \"Ana\", \"task\": \"Update the notarization script and run the macOS smoke test tomorrow morning.\", \"due\": \"tomorrow morning\", \"sources\": [\"s2\"]}, {\"owner\": \"Petar\", \"task\": \"Verify the Windows Vulkan installer on the RX 6600 XT box.\", \"due\": \"before Wednesday noon\", \"sources\": [\"s3\"]}, {\"owner\": \"Jelena\", \"task\": \"Prepare a draft of the Serbian changelog translation.\", \"due\": \"by Thursday morning\", \"sources\": [\"s5\"]}, {\"owner\": \"Marko\", \"task\": \"Freeze the v0.12 build.\", \"due\": \"Thursday at 18:00 CET\", \"sources\": [\"s1\"]}], \"decisions\": [{\"decision\": \"Keep Qwen3.5 4B as default for 16 GB machines; add Glimmer 1.5 only if Private28 recall holds.\", \"sources\": [\"s4\"]}, {\"decision\": \"Translate the changelog to Serbian before release, in Latin script only without mixing scripts.\", \"sources\": [\"s5\", \"s6\"]}]}",
+        "reasoning_preview": "Extract structured meeting notes and action items grounded strictly in transcript. Return valid JSON only.\n\nNeed parse. s1 freeze v0.12 by Thursday 18:00 CET.\ns2 Ana update notarization script and run macOS smoke test tomorrow morning.\ns3 Petar verify Windows Vulkan installer on RX 6600 XT box befor",
+        "reasoning_chars": 826,
+        "content_chars": 1191,
+        "tool_calls": null,
+        "usage": {
+          "completion_tokens": 568,
+          "prompt_tokens": 335,
+          "total_tokens": 903,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 335,
+          "prompt_ms": 592.515,
+          "prompt_per_token_ms": 1.7687014925373135,
+          "prompt_per_second": 565.386530298811,
+          "predicted_n": 568,
+          "predicted_ms": 7731.713,
+          "predicted_per_token_ms": 13.636178130511464,
+          "predicted_per_second": 73.33433095615422,
+          "draft_n": 1080,
+          "draft_n_accepted": 495
+        },
+        "wall_seconds": 8.348
+      },
+      "serbian_cyrillic_low": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "content": "**Резиме састанка**\n\n* **Ана** ће послати документацију до петка.\n* **Марко** ће у сриједу проверити резервну копију базе података.",
+        "reasoning_preview": "Need respond exclusively in Serbian Cyrillic. No Russian words. Write short meeting summary: Ana will send documentation by Friday, Marko will check backup of database on Wednesday.\n\nUse Serbian Cyrillic. Ensure words: петак, сриједа? In Serbian, Wednesday is сриједа (ijekavian) or среда. Use сријед",
+        "reasoning_chars": 573,
+        "content_chars": 131,
+        "tool_calls": null,
+        "usage": {
+          "completion_tokens": 199,
+          "prompt_tokens": 217,
+          "total_tokens": 416,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 217,
+          "prompt_ms": 430.617,
+          "prompt_per_token_ms": 1.984410138248848,
+          "prompt_per_second": 503.9280845856062,
+          "predicted_n": 199,
+          "predicted_ms": 5274.825,
+          "predicted_per_token_ms": 26.640530303030303,
+          "predicted_per_second": 37.53679032005802,
+          "draft_n": 810,
+          "draft_n_accepted": 144
+        },
+        "wall_seconds": 5.731
+      },
+      "parallel2_check": {
+        "json_ok": true,
+        "json_tg": 57.6440246631027,
+        "text_ok": true,
+        "text_tg": 28.196505729574252
+      }
+    },
+    "ok": true
+  },
+  "plain_startup_s": 6.04,
+  "plain_gpu_loaded": "NVIDIA L4, 580.82.07, 23034 MiB, 15840 MiB, 6724 MiB",
+  "plain_cmd": [
+    "/content/llama/llama-b13523/llama-server",
+    "-m",
+    "/content/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+    "-a",
+    "muse-glimmer-1.5-30b",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18090",
+    "-c",
+    "65536",
+    "-ngl",
+    "99",
+    "-fa",
+    "on",
+    "-ub",
+    "2048",
+    "--cache-type-k",
+    "q8_0",
+    "--cache-type-v",
+    "q8_0",
+    "--jinja",
+    "--no-webui",
+    "--parallel",
+    "2",
+    "--reasoning",
+    "auto"
+  ]
+}

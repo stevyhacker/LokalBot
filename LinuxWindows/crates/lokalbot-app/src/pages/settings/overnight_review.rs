@@ -12,6 +12,7 @@ use super::{Section, SettingsPage, hour_label};
 use crate::i18n::h_flex;
 use crate::state::AppEvent;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::settings_row;
 
 #[derive(Default)]
@@ -207,7 +208,7 @@ impl SettingsPage {
                     detail,
                     Button::new("settings-review-now")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Review now"))
                         .disabled(status.is_dreaming)
                         .on_click(move |_, _, cx| {
@@ -322,7 +323,7 @@ impl SettingsPage {
                     Button::new("settings-clear-memory-confirm")
                         .danger()
                         .small()
-                        .label(lokalbot_i18n::tr("Clear Work Memory"))
+                        .label(lokalbot_i18n::tr("Clear work memory"))
                         .on_click(move |_, _, cx| {
                             confirm_page.update(cx, |page, cx| page.clear_work_memory(cx))
                         }),
@@ -330,7 +331,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-clear-memory-cancel")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Cancel"))
                         .on_click(move |_, _, cx| {
                             cancel_page.update(cx, |page, cx| {

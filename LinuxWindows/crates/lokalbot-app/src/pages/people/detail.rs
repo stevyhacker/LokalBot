@@ -71,7 +71,7 @@ impl PeoplePage {
             side.push(self.projects(person, cx));
         }
         if !series.is_empty() {
-            side.push(self.meetings(person, &series, now, cx));
+            side.push(self.meetings(&series, now, cx));
         }
         if !person.other_names.is_empty() {
             side.push(self.names(person, cx));
@@ -211,7 +211,6 @@ impl PeoplePage {
                     thread,
                     ThreadRowOptions {
                         show_staleness: true,
-                        plays_evidence: true,
                         hint: self.hints.get(&thread.id),
                         ..Default::default()
                     },
@@ -295,10 +294,11 @@ impl PeoplePage {
                     .child(text),
             )
             .children(point.seek.map(|seek| {
-                action_row::play_time(
+                action_row::evidence_time(
                     ("person-note", index),
                     seek,
                     None,
+                    action_row::Evidence::Opens,
                     move |_, cx| {
                         page.update(cx, |page, cx| page.open_meeting(meeting_id, Some(seek), cx))
                     },
@@ -399,7 +399,6 @@ impl PeoplePage {
 
     fn meetings(
         &self,
-        person: &PersonProfile,
         series: &[Series],
         now: DateTime<Utc>,
         cx: &mut Context<Self>,
@@ -411,29 +410,25 @@ impl PeoplePage {
             model::VISIBLE_SERIES
         };
         let expanded = self.shows_all_series;
-        side_block(
-            lokalbot_i18n::tr("Meetings"),
-            Some(person.meeting_count()),
-            cx,
-        )
-        .child(
-            v_flex().w_full().children(
-                series
-                    .iter()
-                    .take(shown)
-                    .map(|item| self.series_row(item, now, cx)),
-            ),
-        )
-        .when(hidden > 0, |this| {
-            this.child(more_link(
-                "person-meetings-more",
-                expanded,
-                hidden,
-                |page, _| page.shows_all_series = !page.shows_all_series,
-                cx,
-            ))
-        })
-        .into_any_element()
+        side_block(lokalbot_i18n::tr("Meetings"), None, cx)
+            .child(
+                v_flex().w_full().children(
+                    series
+                        .iter()
+                        .take(shown)
+                        .map(|item| self.series_row(item, now, cx)),
+                ),
+            )
+            .when(hidden > 0, |this| {
+                this.child(more_link(
+                    "person-meetings-more",
+                    expanded,
+                    hidden,
+                    |page, _| page.shows_all_series = !page.shows_all_series,
+                    cx,
+                ))
+            })
+            .into_any_element()
     }
 
     fn series_row(

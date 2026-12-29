@@ -42,8 +42,9 @@ pub(crate) use devices::{history_label, pairing_prompt_changed};
 use std::collections::HashSet;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -118,7 +119,7 @@ pub fn category_icon(category: SettingsCategory) -> Ico {
         SettingsCategory::Meetings => Ico::AudioLines,
         SettingsCategory::DayMemory => Ico::AppWindow,
         SettingsCategory::Files => Ico::Folder,
-        SettingsCategory::Ask => Ico::Sparkles,
+        SettingsCategory::Ask => Ico::Search,
         SettingsCategory::PersonalContext => Ico::CircleUser,
         SettingsCategory::DailyReview => Ico::Moon,
         SettingsCategory::Writing => Ico::TextCursorInput,
@@ -225,6 +226,7 @@ pub struct SettingsPage {
     quick_recall_shortcut: Entity<ShortcutField>,
     dictation_shortcut: Entity<ShortcutField>,
     selection_actions_shortcut: Entity<ShortcutField>,
+    cotyping_force_activate_shortcut: Entity<ShortcutField>,
     digest_prompt: Entity<TextareaState>,
     cotyping_name: Entity<InputState>,
     cotyping_style: Entity<InputState>,
@@ -237,6 +239,7 @@ pub struct SettingsPage {
     cotyping_excluded_apps: Entity<RuleList>,
     cotyping_excluded_sites: Entity<RuleList>,
     debounce_slider: Entity<SliderState>,
+    synonyms_delay_slider: Entity<SliderState>,
     interval_slider: Entity<SliderState>,
     writing: writing::WritingState,
     overnight: overnight_review::OvernightState,
@@ -294,7 +297,7 @@ impl SettingsPage {
         let settings = data.read(cx).settings.clone();
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::placeholder(
-                "Search settings…",
+                "Search settings",
                 window,
                 cx,
             ))
@@ -341,6 +344,23 @@ impl SettingsPage {
             ShortcutField::new(
                 settings.selection_actions_shortcut.clone(),
                 "Ctrl+Alt+Space",
+                |candidate, cx| {
+                    let settings = &AppData::global(cx).read(cx).settings;
+                    let parse = |text: &str| Shortcut::parse(text).ok();
+                    let problem = parse(candidate)?.selection_actions_problem(
+                        parse(&settings.dictation_shortcut).as_ref(),
+                        parse(&settings.quick_recall_shortcut).as_ref(),
+                    )?;
+                    Some(lokalbot_i18n::tr(&problem.message()).to_string())
+                },
+                window,
+                cx,
+            )
+        });
+        let cotyping_force_activate_shortcut = cx.new(|cx| {
+            ShortcutField::new(
+                settings.cotyping_force_activate_shortcut.clone(),
+                "Ctrl+Shift+Tab",
                 |candidate, cx| {
                     let settings = &AppData::global(cx).read(cx).settings;
                     let parse = |text: &str| Shortcut::parse(text).ok();
@@ -433,6 +453,8 @@ impl SettingsPage {
                 .step(20.)
                 .default_value(settings.cotyping_debounce_ms as f32)
         });
+        let synonyms_delay_slider =
+            cx.new(|_| synonyms_delay_slider_state(settings.cotyping_selection_synonyms_delay_ms));
         let interval_slider = cx.new(|_| {
             SliderState::new()
                 .min(1.)
@@ -496,6 +518,25 @@ impl SettingsPage {
                     ShortcutEvent::Changed(value) => {
                         let value = value.clone();
                         this.update_settings(move |s| s.selection_actions_shortcut = value, cx);
+                    }
+                    ShortcutEvent::Recording(recording) => {
+                        let recording = *recording;
+                        this.data
+                            .update(cx, |data, cx| data.set_shortcut_recording(recording, cx));
+                        crate::desktop::sync_shortcuts_later(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &cotyping_force_activate_shortcut,
+                window,
+                |this, _, event: &ShortcutEvent, _, cx| match event {
+                    ShortcutEvent::Changed(value) => {
+                        let value = value.clone();
+                        this.update_settings(
+                            move |s| s.cotyping_force_activate_shortcut = value,
+                            cx,
+                        );
                     }
                     ShortcutEvent::Recording(recording) => {
                         let recording = *recording;
@@ -598,6 +639,15 @@ impl SettingsPage {
                 this.update_settings(move |s| s.cotyping_debounce_ms = ms, cx);
             },
         ));
+        subscriptions.push(cx.subscribe_in(
+            &synonyms_delay_slider,
+            window,
+            |this, _, event: &SliderEvent, _, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                let ms = (value.start().round() as u32).clamp(200, 2000);
+                this.update_settings(move |s| s.cotyping_selection_synonyms_delay_ms = ms, cx);
+            },
+        ));
         subscriptions.push(cx.observe(&practice, |this, _, cx| this.practice_sync(cx)));
         if let Some(autocomplete) = crate::autocomplete::global(cx) {
             subscriptions.push(cx.observe(&autocomplete, |_, _, cx| cx.notify()));
@@ -652,6 +702,7 @@ impl SettingsPage {
             quick_recall_shortcut,
             dictation_shortcut,
             selection_actions_shortcut,
+            cotyping_force_activate_shortcut,
             digest_prompt,
             cotyping_name,
             cotyping_style,
@@ -664,6 +715,7 @@ impl SettingsPage {
             cotyping_excluded_apps,
             cotyping_excluded_sites,
             debounce_slider,
+            synonyms_delay_slider,
             interval_slider,
             overnight: Default::default(),
             personal: Default::default(),
@@ -765,6 +817,12 @@ impl SettingsPage {
                 field.set_value(&settings.selection_actions_shortcut, cx)
             });
         }
+        if old.cotyping_force_activate_shortcut != settings.cotyping_force_activate_shortcut {
+            self.cotyping_force_activate_shortcut
+                .update(cx, |field, cx| {
+                    field.set_value(&settings.cotyping_force_activate_shortcut, cx)
+                });
+        }
         sync_text(
             &self.digest_prompt,
             &settings.day_digest_custom_prompt,
@@ -809,6 +867,14 @@ impl SettingsPage {
         sync_slider(
             &self.debounce_slider,
             settings.cotyping_debounce_ms as f32,
+            window,
+            cx,
+        );
+        sync_slider(
+            &self.synonyms_delay_slider,
+            settings
+                .cotyping_selection_synonyms_delay_ms
+                .clamp(200, 2000) as f32,
             window,
             cx,
         );
@@ -1341,11 +1407,7 @@ impl SettingsPage {
                             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation()
                             })
-                            .child(Input::new(&self.search).cleanable(true).prefix(ui::icon(
-                                Ico::Search,
-                                px(14.),
-                                lb.text_secondary,
-                            ))),
+                            .child(ui::search_field(&self.search, cx)),
                     ),
             ))
             .child(list)
@@ -1373,8 +1435,8 @@ impl SettingsPage {
             .gap(px(10.))
             .items_center()
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .pressable()
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
             .child(
                 gpui_kit::img("brand/lokalbot.svg")
@@ -1474,8 +1536,8 @@ impl SettingsPage {
             .gap(px(8.))
             .items_center()
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .pressable()
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
             .child(ui::icon(category_icon(page), px(16.), lb.accent_text))
             .child(
@@ -1569,7 +1631,7 @@ impl SettingsPage {
             return ui::empty_state(
                 Ico::Search,
                 lokalbot_i18n::format(
-                    "No Results for “{0}”",
+                    "No results for “{0}”",
                     &[("0", self.query.trim().to_string())],
                 ),
                 lokalbot_i18n::tr("Check the spelling or try a different setting name."),
@@ -1589,7 +1651,7 @@ impl SettingsPage {
                     .px(px(12.))
                     .py(px(9.))
                     .rounded(metric::ROW_RADIUS)
-                    .cursor_pointer()
+                    .pressable()
                     .hover(|s| s.bg(lb.hover))
                     .child(
                         v_flex()
@@ -1635,7 +1697,7 @@ impl SettingsPage {
                 v_flex().w_full().items_center().child(
                     v_flex()
                         .w_full()
-                        .max_w(metric::READING_MAX_WIDTH + px(56.))
+                        .max_w(metric::SETTINGS_MAX_WIDTH)
                         .px(metric::DETAIL_PADDING)
                         .pb(metric::DETAIL_PADDING)
                         .gap(px(2.))
@@ -1690,7 +1752,7 @@ impl Render for SettingsPage {
         let reading_column = || {
             v_flex()
                 .w_full()
-                .max_w(metric::READING_MAX_WIDTH + px(56.))
+                .max_w(metric::SETTINGS_MAX_WIDTH)
                 .px(metric::DETAIL_PADDING)
         };
 
@@ -1768,7 +1830,9 @@ impl Render for SettingsPage {
                     None => settings_row::section(
                         section
                             .title
-                            .map(|key| SharedString::from(lokalbot_i18n::tr(key))),
+                            .map(lokalbot_i18n::tr)
+                            .filter(|name| *name != catalog::category_title(category))
+                            .map(SharedString::from),
                         section.rows,
                         cx,
                     )
@@ -1793,7 +1857,7 @@ impl Render for SettingsPage {
 
         h_flex()
             .size_full()
-            .bg(lb.window)
+            .bg(lb.page)
             .child(self.render_categories(category, searching, &status, cx))
             .child(
                 v_flex()
@@ -1803,5 +1867,28 @@ impl Render for SettingsPage {
                     .child(self.render_top_bar(title, cx))
                     .child(div().flex_1().min_h_0().child(body)),
             )
+    }
+}
+
+fn synonyms_delay_slider_state(delay_ms: u32) -> SliderState {
+    SliderState::new()
+        .max(2000.)
+        .min(200.)
+        .step(50.)
+        .default_value(delay_ms.clamp(200, 2000) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synonyms_delay_slider_sets_bounds_without_panicking() {
+        let low = synonyms_delay_slider_state(0);
+        let mid = synonyms_delay_slider_state(650);
+        let high = synonyms_delay_slider_state(5000);
+        assert_eq!(low.value().start(), 200.);
+        assert_eq!(mid.value().start(), 650.);
+        assert_eq!(high.value().start(), 2000.);
     }
 }

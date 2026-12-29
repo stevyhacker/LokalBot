@@ -73,7 +73,7 @@ struct MenuBarStatusBlock: View {
                         Image(systemName: "stop.fill").foregroundStyle(LBTokens.Palette.recording)
                     }
                 }
-                .accessibilityLabel("Stop Recording")
+                .accessibilityLabel("Stop recording")
                 .accessibilityIdentifier("menubar.stop")
                 Button("Open live notes") { app.showLiveMeeting() }
                     .accessibilityIdentifier("menubar.liveNotes")
@@ -330,7 +330,7 @@ struct MenuBarAttentionWords {
             title = Text("Microphone access is off")
             detail = Text("Meetings and dictation can’t record until you turn it on.")
             strip = title
-            action = item == .microphoneRefused ? "Open System Settings" : "Grant Access"
+            action = item == .microphoneRefused ? "Open System Settings" : "Grant access"
             icon = "mic.slash"
             identifier = "menubar.microphone"
         case .error(let message):

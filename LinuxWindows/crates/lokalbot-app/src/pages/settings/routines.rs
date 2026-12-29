@@ -1,5 +1,4 @@
 use chrono::{Duration, NaiveDate, Utc};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::v_flex;
@@ -10,6 +9,7 @@ use super::exports::{choose_folder, folder_button};
 use super::{Section, SettingsPage, hour_label};
 use crate::state::AppEvent;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::settings_row;
 
 fn weekday_name(weekday: u32) -> String {
@@ -210,7 +210,7 @@ impl SettingsPage {
             running,
             Button::new("settings-routine-run")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Run now"))
                 .dropdown_caret(true)
                 .dropdown_menu(move |mut menu, _, _| {

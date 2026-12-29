@@ -6,6 +6,7 @@ struct ModelPickerSheet: View {
     @ObservedObject private var roles: ModelRoles
     @ObservedObject private var downloads = ModelDownloadManager.shared
     @ObservedObject private var setup: ModelSetupController
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @Environment(\.dismiss) private var dismiss
     let role: ModelPickerRole
     let openConnections: () -> Void
@@ -178,7 +179,11 @@ struct ModelPickerSheet: View {
             if transcription == .funASRNano || transcription == .remoteServer || transcription.isBuiltInSystem {
                 return false
             }
-            return !TranscriptionModelStore.isDownloaded(transcription, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory)
+            return !TranscriptionModelStore.isDownloaded(
+                transcription,
+                graniteConfiguration: granite,
+                funASRNanoDirectory: funASRNanoDirectory,
+                tinyASRLanguage: app.settings.transcriptionLanguage.code)
         }
         return patch.localModelIDs(in: app.settings).contains { id in
             guard let entry = ModelCatalog.entry(id: id, custom: app.settings.customBuiltInModels) else { return true }
@@ -461,7 +466,10 @@ struct ModelPickerSheet: View {
                             detail: transcriptionSize(choice),
                             inUse: choice == app.settings.transcriptionModel,
                             available: choice == .appleSpeech ? appleAvailable : TranscriptionModelStore.isDownloaded(
-                                choice, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory),
+                                choice,
+                                graniteConfiguration: granite,
+                                funASRNanoDirectory: funASRNanoDirectory,
+                                tinyASRLanguage: app.settings.transcriptionLanguage.code),
                             progress: status.progress,
                             blocked: choice == .appleSpeech && !appleAvailable,
                             builtInSystem: choice.isBuiltInSystem,
@@ -550,7 +558,11 @@ struct ModelPickerSheet: View {
     private var transcriptionChoices: [TranscriptionModelChoice] {
         TranscriptionModelChoice.allCases.filter { choice in
             guard !choice.isRemote else { return false }
-            let downloaded = TranscriptionModelStore.isDownloaded(choice, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory)
+            let downloaded = TranscriptionModelStore.isDownloaded(
+                choice,
+                graniteConfiguration: granite,
+                funASRNanoDirectory: funASRNanoDirectory,
+                tinyASRLanguage: app.settings.transcriptionLanguage.code)
             return (!choice.isLegacy || downloaded || choice == app.settings.transcriptionModel || choice.id == selectedID)
                 && (!installedOnly || downloaded)
                 && (query.isEmpty || "\(choice.displayName) \(choice.blurb)".localizedCaseInsensitiveContains(query))
@@ -560,7 +572,10 @@ struct ModelPickerSheet: View {
     private func transcriptionSize(_ choice: TranscriptionModelChoice) -> String {
         if choice == .appleSpeech { return app.settings.appLanguage.localized("Built into macOS") }
         if choice == .funASRNano { return app.settings.appLanguage.localized("Local model folder") }
-        guard let bytes = ModelSettingsPresentation.estimatedTranscriptionBytes(choice, granite: granite) else {
+        guard let bytes = ModelSettingsPresentation.estimatedTranscriptionBytes(
+            choice,
+            granite: granite,
+            language: app.settings.transcriptionLanguage.code) else {
             return "Download size varies"
         }
         return "About " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " download"
@@ -598,7 +613,7 @@ struct ModelPickerSheet: View {
                 if let removal = ModelSettingsPresentation.customModelRemoval(
                     entry, in: app.settings, downloaded: isDownloaded(entry)) {
                     HStack(spacing: 10) {
-                        Button("Remove from List") { removeCustomModel(entry) }
+                        Button("Remove from list") { removeCustomModel(entry) }
                             .disabled(removal != .allowed || setup.pending != nil
                                       || downloads.progress[entry.id] != nil)
                             .accessibilityIdentifier("models.picker.removeCustom")

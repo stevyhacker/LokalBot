@@ -13,6 +13,7 @@ pub enum Command {
         app_name: Option<String>,
     },
     StopRecording,
+    StopRecordingFromReminder(Uuid),
     StopRecordingForInactivity(Uuid),
     PrepareForQuit(crossbeam_channel::Sender<bool>),
     ProcessMeeting {
@@ -321,6 +322,20 @@ pub struct FieldContext {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AutocompleteCommand {
     Context(FieldContext),
+    ForceActivate(FieldContext),
+    RequestSynonyms {
+        field_id: u64,
+        app_name: String,
+        app_id: String,
+        window_title: String,
+        url: Option<String>,
+        before: String,
+        selected: String,
+        after: String,
+        is_integrated_terminal: bool,
+        is_code_buffer: bool,
+        force_activated: bool,
+    },
     Accepted {
         field_id: u64,
         text: String,
@@ -353,6 +368,7 @@ pub enum AutocompleteUpdate {
         field_id: u64,
         text: String,
         kind: lokalbot_ai::autocomplete::SuggestionKind,
+        picker_items: Vec<lokalbot_ai::autocomplete::PickerItem>,
         guard: Option<std::sync::Arc<lokalbot_ai::autocomplete::memory::MemoryGuard>>,
     },
     Clear,
@@ -412,6 +428,8 @@ pub enum RecordingUpdate {
         warnings: Vec<String>,
         saved: Option<RecordingSaved>,
     },
+    SpeechReminder(Uuid),
+    SpeechReminderDismissed(Uuid),
     CaptureWarnings {
         warnings: Vec<String>,
         notify: Vec<String>,

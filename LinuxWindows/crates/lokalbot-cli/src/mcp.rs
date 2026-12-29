@@ -168,11 +168,12 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "get_timeline",
-            "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. A list cut at the limit sets activity_truncated or screenshots_truncated; call again with after set to its last ended_at or captured_at to continue. Requires the separate screen-memory permission.",
+            "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. A long day comes in pages: next_after means more follows, so call again with the same day and after set to it. A block that spans two pages is split between them, so durations still add up. Today's block in progress may be missing until it ends. To find a topic use search_screen, and for time per app use get_app_usage. Requires the separate screen-memory permission.",
             json!({"type": "object", "properties": {
                 "day": {"type": "string", "description": "Local calendar day (YYYY-MM-DD); defaults to today."},
                 "after": {"type": "string", "description": "Optional ISO 8601 time; return only what follows it within the day."},
-                "limit": {"type": "integer", "description": "Maximum activity blocks and screenshots (default 200, maximum 500)."},
+                "limit": {"type": "integer", "description": "Maximum activity blocks, and maximum screenshots, per page (default 200, maximum 500)."},
+                "max_characters": {"type": "integer", "description": "Characters per page (default 40,000, maximum 200,000)."},
             }}),
         ),
         tool(
@@ -287,6 +288,10 @@ fn screen_json<T: serde::Serialize>(value: &T) -> String {
     swift_json::pretty(value, false)
 }
 
+fn compact_screen_json<T: serde::Serialize>(value: &T) -> String {
+    swift_json::compact(&serde_json::to_value(value).unwrap_or(Value::Null))
+}
+
 pub struct Provider {
     pub session: Session,
     pub now: Option<DateTime<Utc>>,
@@ -347,21 +352,63 @@ impl Provider {
         )
     }
 
+    fn screen_scope_rank(scope: ScreenScope) -> u8 {
+        match scope {
+            ScreenScope::Today => 1,
+            ScreenScope::RecentWeek => 2,
+            ScreenScope::RetainedHistory => 3,
+        }
+    }
+
+    fn meetings_grant(&self) -> Option<String> {
+        let token = std::env::var(access::CAPABILITY_ENV).ok();
+        access::meetings_authorization(&self.session.paths, token.as_deref())
+    }
+
     pub fn call(&self, name: &str, arguments: &Value) -> ToolResult {
-        if MEETING_TOOLS.contains(&name) && !self.meetings_authorized() {
-            return ToolResult::error(
-                ToolErrorCode::AccessDisabled,
-                access::MEETINGS_DISABLED_MESSAGE,
-            );
-        }
-        if SCREEN_TOOLS.contains(&name)
-            && access::screen_access_scope(&self.session.paths).is_none()
-        {
-            return ToolResult::error(
-                ToolErrorCode::ScreenAccessDisabled,
-                access::SCREEN_DISABLED_MESSAGE,
-            );
-        }
+        self.call_inner(name, arguments, || {})
+    }
+
+    #[cfg(test)]
+    pub(crate) fn call_with_after_read(
+        &self,
+        name: &str,
+        arguments: &Value,
+        after_read: impl FnOnce(),
+    ) -> ToolResult {
+        self.call_inner(name, arguments, after_read)
+    }
+
+    fn call_inner(&self, name: &str, arguments: &Value, after_read: impl FnOnce()) -> ToolResult {
+        let meeting_grant = if MEETING_TOOLS.contains(&name) {
+            let Some(grant) = self.meetings_grant() else {
+                return ToolResult::error(
+                    ToolErrorCode::AccessDisabled,
+                    access::MEETINGS_DISABLED_MESSAGE,
+                );
+            };
+            Some(grant)
+        } else {
+            None
+        };
+        let screen_grant = if SCREEN_TOOLS.contains(&name) {
+            let Some(scope) = access::screen_access_scope(&self.session.paths) else {
+                return ToolResult::error(
+                    ToolErrorCode::ScreenAccessDisabled,
+                    access::SCREEN_DISABLED_MESSAGE,
+                );
+            };
+            Some(scope)
+        } else {
+            None
+        };
+        let briefing_grants = (name == briefing::TOOL_NAME).then(|| {
+            (
+                self.meetings_grant(),
+                access::screen_access_scope(&self.session.paths),
+                access::personal_context_enabled(&self.session.paths),
+            )
+        });
         let result = match name {
             "list_meetings" => self.list_meetings(arguments),
             "get_meeting" => self.get_meeting(arguments),
@@ -400,7 +447,62 @@ impl Provider {
                 ))
             }
         };
-        result.unwrap_or_else(|failure| failure)
+        after_read();
+        let output = result.unwrap_or_else(|failure| failure);
+        if output.is_error {
+            return output;
+        }
+        if let Some(expected) = meeting_grant
+            && self.meetings_grant().as_deref() != Some(expected.as_str())
+        {
+            return ToolResult::error(
+                ToolErrorCode::AccessDisabled,
+                access::MEETINGS_DISABLED_MESSAGE,
+            );
+        }
+        if let Some(expected) = screen_grant {
+            let current = access::screen_access_scope(&self.session.paths);
+            if current.is_none_or(|scope| {
+                Self::screen_scope_rank(scope) < Self::screen_scope_rank(expected)
+            }) {
+                return ToolResult::error(
+                    ToolErrorCode::ScreenAccessDisabled,
+                    access::SCREEN_DISABLED_MESSAGE,
+                );
+            }
+        }
+        if name == personal::NAME && !access::personal_context_enabled(&self.session.paths) {
+            return ToolResult::error(
+                ToolErrorCode::PersonalContextDisabled,
+                personal::DISABLED_MESSAGE,
+            );
+        }
+        if name == files::NAME && !lokalbot_core::files::access::is_enabled(&self.session.paths) {
+            return ToolResult::error(ToolErrorCode::FilesAccessDisabled, files::DISABLED_MESSAGE);
+        }
+        if name == notes::NAME
+            && !lokalbot_core::agent_notes::access::is_enabled(&self.session.paths)
+        {
+            return ToolResult::error(
+                ToolErrorCode::AgentNotesAccessDisabled,
+                notes::DISABLED_MESSAGE,
+            );
+        }
+        if let Some((entry_meeting, entry_screen, entry_personal)) = briefing_grants {
+            let meeting_revoked = entry_meeting.is_some()
+                && self.meetings_grant().as_deref() != entry_meeting.as_deref();
+            let screen_narrowed = entry_screen.is_some_and(|expected| {
+                access::screen_access_scope(&self.session.paths).is_none_or(|current| {
+                    Self::screen_scope_rank(current) < Self::screen_scope_rank(expected)
+                })
+            });
+            let personal_revoked =
+                entry_personal && !access::personal_context_enabled(&self.session.paths);
+            if meeting_revoked || screen_narrowed || personal_revoked {
+                return ToolResult::text(&self.briefing());
+            }
+        }
+        output
     }
 
     fn list_meetings(&self, arguments: &Value) -> Result<ToolResult, ToolResult> {
@@ -739,6 +841,7 @@ impl Provider {
     fn timeline(&self, arguments: &Value) -> Result<ToolResult, ToolResult> {
         let (start, end) = self.day_interval(arguments, "day")?;
         let limit = bounded(arguments, "limit", 200, 500)? as usize;
+        let max_characters = bounded(arguments, "max_characters", 40_000, 200_000)? as usize;
         let mut after: Option<DateTime<Utc>> = None;
         if let Some(raw) = arguments.get("after").filter(|v| !v.is_null()) {
             after = Some(
@@ -756,20 +859,38 @@ impl Provider {
             .scoped(start, end)
             .filter(|(s, e)| *e > after.unwrap_or(*s))
         else {
-            return Ok(ToolResult::text(&screen_json(&screen::Timeline {
+            return Ok(ToolResult::text(&compact_screen_json(&screen::Timeline {
                 start,
                 end,
                 activity: Vec::new(),
                 screenshots: Vec::new(),
                 activity_truncated: None,
                 screenshots_truncated: None,
+                next_after: None,
             })));
         };
         let from = after.map_or(scoped_start, |a| a.max(scoped_start));
-        let timeline = screen::ScreenReader::new(self.session.paths.root())
-            .timeline(from, scoped_end, limit)
+        let reader = screen::ScreenReader::new(self.session.paths.root());
+        let page = reader
+            .timeline(from, scoped_end, limit + 1)
+            .map_err(screen_failure)?
+            .first_page(limit, |page| {
+                compact_screen_json(page).chars().count() <= max_characters
+            });
+        if let Some(page) = page {
+            return Ok(ToolResult::text(&compact_screen_json(&page)));
+        }
+        let next_second = screen::whole_second(from) + chrono::Duration::seconds(1);
+        let crowded = reader
+            .timeline(from, next_second.min(scoped_end), i32::MAX as usize)
             .map_err(screen_failure)?;
-        Ok(ToolResult::text(&screen_json(&timeline)))
+        Ok(ToolResult::text(&compact_screen_json(&screen::Timeline {
+            end: scoped_end,
+            activity_truncated: None,
+            screenshots_truncated: None,
+            next_after: (next_second < scoped_end).then_some(next_second),
+            ..crowded
+        })))
     }
 
     fn recent_activity(&self, arguments: &Value) -> Result<ToolResult, ToolResult> {
@@ -1170,4 +1291,76 @@ fn answer(
         out.flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lokalbot_core::{Library, LibraryPaths};
+
+    #[test]
+    fn call_rechecks_grants_before_returning_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let library = Library::open(paths.clone()).unwrap();
+        let meeting = library
+            .create_meeting("Launch Review", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "Launch date set to Tuesday.")
+            .unwrap();
+        access::set_meetings_access(&paths, true).unwrap();
+        access::set_screen_access(&paths, Some(ScreenScope::RetainedHistory)).unwrap();
+        lokalbot_core::personal::access::set_enabled(&paths, true).unwrap();
+        std::fs::write(
+            paths.control_dir().join(access::PERSONAL_PROJECTION),
+            r#"{"version":1,"generatedAt":"2026-10-01T00:00:00Z","claims":[{"id":"11111111-1111-1111-1111-111111111111","kind":"role","text":"Staff engineer","alwaysUse":false,"source":"userStated","createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z"}]}"#,
+        )
+        .unwrap();
+
+        let provider = Provider {
+            session: Session::open(paths.clone()).unwrap(),
+            now: None,
+        };
+
+        let revoked_meeting = provider.call_with_after_read("list_meetings", &json!({}), || {
+            access::set_meetings_access(&paths, false).unwrap()
+        });
+        assert!(revoked_meeting.is_error);
+        assert!(revoked_meeting.text.starts_with("[access_disabled]"));
+
+        access::set_meetings_access(&paths, true).unwrap();
+        let rotated_meeting = provider.call_with_after_read("list_meetings", &json!({}), || {
+            access::set_meetings_access(&paths, false).unwrap();
+            access::set_meetings_access(&paths, true).unwrap();
+        });
+        assert!(rotated_meeting.is_error);
+        assert!(rotated_meeting.text.starts_with("[access_disabled]"));
+
+        let narrowed_screen =
+            provider.call_with_after_read("get_recent_activity", &json!({}), || {
+                access::set_screen_access(&paths, Some(ScreenScope::Today)).unwrap()
+            });
+        assert!(narrowed_screen.is_error);
+        assert!(narrowed_screen.text.starts_with("[screen_access_disabled]"));
+
+        let revoked_personal =
+            provider.call_with_after_read(personal::NAME, &json!({"task": "engineer"}), || {
+                lokalbot_core::personal::access::set_enabled(&paths, false).unwrap()
+            });
+        assert!(revoked_personal.is_error);
+        assert!(
+            revoked_personal
+                .text
+                .starts_with("[personal_context_disabled]")
+        );
+
+        access::set_meetings_access(&paths, true).unwrap();
+        let briefing_after_revoke =
+            provider.call_with_after_read(briefing::TOOL_NAME, &json!({}), || {
+                access::set_meetings_access(&paths, false).unwrap()
+            });
+        assert!(!briefing_after_revoke.is_error);
+        assert!(!briefing_after_revoke.text.contains("Launch Review"));
+    }
 }

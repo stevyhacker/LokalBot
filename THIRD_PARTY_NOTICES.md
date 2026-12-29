@@ -27,6 +27,8 @@ has its own section, [LokalBot for Linux and Windows](#lokalbot-for-linux-and-wi
 | DigUpKit (DigUp's file crawler, readers, index and search, used by Files; image sizing ported to Swift in LokalBot) | MIT | https://github.com/ARahim3/DigUp |
 | sherpa-onnx | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
 | ONNX Runtime | MIT | https://github.com/microsoft/onnxruntime |
+| tinyasr (`dkaraush/tinyasr`, pure-Rust INT4 speech recognizer linked via `lokalbot-tinyasr-ffi`) | GPL-3.0-or-later | https://github.com/dkaraush/tinyasr |
+| TinyASR speech packs, TinyLID and Silero VAD (downloaded on request; models trained on YODAS v3 CC BY 3.0; Silero VAD MIT) | GPL-3.0-or-later / MIT | https://huggingface.co/TelegramMessenger/TinyASR |
 | Sample meeting recordings (bundled; a fictional script voiced in English with the ElevenLabs Eleven v4 premade voices "Bella" and "Chris", and in German, Simplified Chinese and Serbian with Gemini 3.8 Flash TTS voices) | Generated audio used under the ElevenLabs Terms of Service and the Gemini API Terms of Service; scripts GPL-3.0 as part of LokalBot | `LokalBot/Resources/SampleMeeting/README.md` |
 | Bun (optional Agent Mode runtime; it statically links JavaScriptCore, under LGPL-2, as its `LICENSE.md` describes) | MIT | https://github.com/oven-sh/bun |
 | pi agent packages (optional, installed on request) | MIT | https://github.com/earendil-works/pi |
@@ -211,9 +213,11 @@ protect them at least as much as Microsoft's own terms.
 
 The app doesn't include any AI model. It downloads the ones below when you
 choose them, or when you turn on a feature that needs them, and each stays
-under the license of the model it comes from. The speech models are
-sherpa-onnx's ONNX conversions from its `asr-models`,
-`speaker-segmentation-models`, `speaker-recongition-models` and `tts-models` releases
+under the license of the model it comes from. The speech models include
+Peel Listen 1 from BananaPeelLabs and
+sherpa-onnx's ONNX conversions pinned by commit on Hugging Face (`csukuangfj`
+and `csukuangfj2`) plus `silero_vad.onnx` and `kokoro-multi-lang-v1_0` from
+sherpa-onnx's `asr-models` and `tts-models` releases
 (https://github.com/k2-fsa/sherpa-onnx/releases), the ocrs models come from
 ocrs's own storage, Tesseract's language data comes from GitHub, and the text
 models come from Hugging Face, each pinned to a revision or digest. Tesseract
@@ -222,10 +226,12 @@ itself is not included: on Linux, LokalBot runs the copy your system installed.
 | Model | Used for | License | Source |
 | --- | --- | --- | --- |
 | Qwen3-ASR 0.6B (int8) | transcription (default) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-ASR-0.6B |
+| Peel Listen 1 (int8, 71 MB), BananaPeelLabs | English transcription (optional) | Apache-2.0 | https://huggingface.co/BananaPeelLabs/peel-listen-1 |
 | Parakeet TDT 0.6B v3 (int8), NVIDIA | transcription (optional) | CC-BY-4.0 | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3 |
 | Parakeet TDT 0.6B v2 (int8), NVIDIA | transcription (optional) | CC-BY-4.0 | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2 |
 | SenseVoice Small Yue (int8), ASLP-lab's fine-tune of FunAudioLLM's SenseVoice Small | transcription (optional) | WSYue-ASR's model card states Apache-2.0; SenseVoice Small is under the FunASR Model Open Source License Agreement 1.1, which also covers fine-tuned models | https://huggingface.co/ASLP-lab/WSYue-ASR, https://huggingface.co/FunAudioLLM/SenseVoiceSmall, https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE |
 | Whisper large-v3 turbo, OpenAI | transcription (optional) | MIT | https://huggingface.co/openai/whisper-large-v3-turbo |
+| TinyASR language packs and TinyLID (TelegramMessenger/TinyASR; trained on YODAS v3 CC BY 3.0; uses Silero VAD under MIT) | transcription (optional) | GPL-3.0-or-later | https://huggingface.co/TelegramMessenger/TinyASR |
 | GigaAM v3 Russian (CTC, int8) | transcription (optional) | MIT | https://huggingface.co/ai-sage/GigaAM-v3 |
 | Silero VAD | finding speech | MIT | https://github.com/snakers4/silero-vad |
 | pyannote segmentation 3.0 | telling speakers apart | MIT | https://huggingface.co/pyannote/segmentation-3.0 |

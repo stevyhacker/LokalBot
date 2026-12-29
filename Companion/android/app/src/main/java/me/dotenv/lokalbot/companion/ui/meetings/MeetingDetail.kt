@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,15 +20,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircleOutline
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,12 +42,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import me.dotenv.lokalbot.companion.R
+import me.dotenv.lokalbot.companion.data.model.AskScope
 import me.dotenv.lokalbot.companion.data.model.Citation
 import me.dotenv.lokalbot.companion.data.model.Meeting
 import me.dotenv.lokalbot.companion.data.model.Outcome
@@ -58,19 +63,24 @@ import me.dotenv.lokalbot.companion.ui.LocalFormats
 import me.dotenv.lokalbot.companion.ui.actions.ActionItemRow
 import me.dotenv.lokalbot.companion.ui.common.BackButton
 import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
+import me.dotenv.lokalbot.companion.ui.common.IconButtonInset
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
-import me.dotenv.lokalbot.companion.ui.components.BrandChip
+import me.dotenv.lokalbot.companion.ui.components.ActionToggleSize
 import me.dotenv.lokalbot.companion.ui.components.EmptyState
 import me.dotenv.lokalbot.companion.ui.components.EvidencePill
 import me.dotenv.lokalbot.companion.ui.components.InitialsAvatar
 import me.dotenv.lokalbot.companion.ui.components.MarkdownText
+import me.dotenv.lokalbot.companion.ui.components.ProjectMonogram
 import me.dotenv.lokalbot.companion.ui.components.RowDivider
+import me.dotenv.lokalbot.companion.ui.components.RowsPadding
+import me.dotenv.lokalbot.companion.ui.components.SectionNote
 import me.dotenv.lokalbot.companion.ui.components.StatusDot
 import me.dotenv.lokalbot.companion.ui.components.ToolbarTabs
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.chipChrome
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.format.Formats
+import me.dotenv.lokalbot.companion.ui.recording.RenameTitleDialog
 import me.dotenv.lokalbot.companion.ui.text.Markdown
 import me.dotenv.lokalbot.companion.ui.theme.BrandColors
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
@@ -101,6 +111,24 @@ fun MeetingDetail(
         return
     }
     val navigator = LocalAppNavigator.current
+    val renameFailed by viewModel.renameFailed.collectAsStateWithLifecycle()
+    val shareFormats = remember(meeting, state.transcript) { meeting.shareFormats(state.transcript) }
+    var sharing by remember(meetingId) { mutableStateOf(false) }
+    if (sharing && shareFormats.isNotEmpty()) {
+        MeetingShareDialog(meeting, state.transcript, shareFormats) { sharing = false }
+    }
+    var renaming by rememberSaveable(meetingId) { mutableStateOf(false) }
+    if (renaming) {
+        RenameTitleDialog(
+            title = meeting.title,
+            heading = stringResource(R.string.meeting_rename),
+            onSave = {
+                renaming = false
+                viewModel.rename(it)
+            },
+            onDismiss = { renaming = false },
+        )
+    }
     var tab by rememberSaveable(meetingId) { mutableStateOf(MeetingTab.Summary) }
     var highlightAt by rememberSaveable(meetingId) { mutableStateOf<Double?>(null) }
     var evidence by remember { mutableStateOf<Citation?>(null) }
@@ -141,6 +169,10 @@ fun MeetingDetail(
                 MeetingHeader(
                     meeting,
                     onBack = onBack,
+                    onRename = { renaming = true },
+                    onShare = { sharing = true }.takeIf { shareFormats.isNotEmpty() },
+                    onAsk = { navigator.ask(scope = AskScope(meetingId = meetingId)) },
+                    renameFailed = renameFailed,
                     onPerson = navigator::openPerson,
                     onProject = navigator::openProject,
                 )
@@ -155,7 +187,7 @@ fun MeetingDetail(
                         onSelect = { tab = it },
                         title = { stringResource(it.title) },
                         label = stringResource(R.string.meeting_tabs_label),
-                        modifier = Modifier.padding(vertical = 16.dp),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
                     )
                 } else {
                     Spacer(Modifier.size(16.dp))
@@ -203,7 +235,7 @@ fun MeetingDetail(
             onDismissRequest = { evidence = null },
             confirmButton = { TextButton(onClick = { evidence = null }) { Text(stringResource(R.string.done)) } },
             title = { Text(listOfNotNull(citation.speaker, Formats.offset(citation.start)).joinToString(" · ")) },
-            text = { Text("“${citation.excerpt}”", style = LokalBotType.reading.copy(fontStyle = FontStyle.Italic)) },
+            text = { Text(stringResource(R.string.quotation, Formats.isolated(citation.excerpt)), style = LokalBotType.reading.copy(fontStyle = FontStyle.Italic)) },
         )
     }
 }
@@ -218,33 +250,76 @@ fun segmentIndexAt(transcript: Transcript, at: Double): Int {
 }
 
 @Composable
-private fun MeetingHeader(meeting: Meeting, onBack: (() -> Unit)?, onPerson: (String) -> Unit, onProject: (String) -> Unit) {
+private fun MeetingHeader(
+    meeting: Meeting,
+    onBack: (() -> Unit)?,
+    onRename: () -> Unit,
+    onShare: (() -> Unit)?,
+    onAsk: () -> Unit,
+    renameFailed: Boolean,
+    onPerson: (String) -> Unit,
+    onProject: (String) -> Unit,
+) {
     val formats = LocalFormats.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (onBack != null) Box(Modifier.padding(start = 0.dp)) { BackButton(onBack) }
-        Text(meeting.title, style = LokalBotType.pageTitle)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            BrandChip("${formats.shortDay(meeting.day)} · ${formats.meetingTime(meeting)}", icon = Icons.Outlined.CalendarToday)
-            Formats.meetingDuration(meeting.durationSeconds)?.let { BrandChip(it, icon = Icons.Outlined.Schedule) }
-            meeting.appName?.let { BrandChip(it, icon = Icons.Outlined.Videocam) }
-            meeting.projects.forEach { project ->
-                BrandChip(project.name, icon = Icons.Outlined.Folder, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onProject(project.id) })
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                BackButton(onBack)
+                Spacer(Modifier.weight(1f))
+            } else {
+                Text(meeting.title, style = LokalBotType.pageTitle, modifier = Modifier.weight(1f).semantics { heading() })
             }
-        }
-        if (meeting.people.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                meeting.people.forEach { person ->
-                    Row(
-                        Modifier.clip(CircleShape).clickable(role = Role.Button) { onPerson(person.id) }.chipChrome().heightIn(min = 22.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        InitialsAvatar(person.displayName, size = 20.dp)
-                        Text(person.displayName, style = LokalBotType.secondary)
+            Row(Modifier.offset(x = IconButtonInset)) {
+                IconButton(onClick = onAsk) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = stringResource(R.string.meeting_ask), tint = LokalBotTheme.palette.accentText)
+                }
+                IconButton(onClick = onRename) {
+                    Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.meeting_rename))
+                }
+                if (onShare != null) {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.meeting_share))
                     }
                 }
             }
         }
+        if (onBack != null) Text(meeting.title, style = LokalBotType.question, modifier = Modifier.semantics { heading() })
+        Text(
+            "${formats.shortDay(meeting.day)} · ${formats.meetingMeta(meeting)}",
+            style = LokalBotType.timestamp,
+            color = LokalBotTheme.supportingText,
+        )
+        if (renameFailed || meeting.titleSyncFailed) {
+            Text(stringResource(R.string.meeting_rename_failed), style = LokalBotType.secondary, color = LokalBotTheme.palette.attentionText)
+        } else if (meeting.titlePending) {
+            Text(stringResource(R.string.action_waiting_for_mac), style = LokalBotType.secondary)
+        }
+        if (meeting.people.isNotEmpty() || meeting.projects.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                meeting.people.forEach { person ->
+                    LinkChip(person.displayName, onClick = { onPerson(person.id) }) { InitialsAvatar(person.displayName, size = 20.dp) }
+                }
+                meeting.projects.forEach { project ->
+                    LinkChip(project.name, onClick = { onProject(project.id) }) { ProjectMonogram(project.name, size = 20.dp) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkChip(text: String, onClick: () -> Unit, leading: @Composable () -> Unit) {
+    Row(
+        Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .chipChrome(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        leading()
+        Text(text, style = LokalBotType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -261,32 +336,34 @@ private fun SummaryTab(
             val recap = Markdown.section(summary, "Recap") ?: summary
             WorkspaceSection(stringResource(R.string.meeting_recap)) { MarkdownText(recap) }
         }
-        WorkspaceSection(stringResource(R.string.meeting_action_items), contentPadding = 6.dp) {
+        WorkspaceSection(stringResource(R.string.meeting_action_items), contentPadding = RowsPadding, spacing = 0.dp) {
             if (meeting.actions.isEmpty()) {
-                EmptyRow(stringResource(R.string.meeting_no_actions))
+                SectionNote(stringResource(R.string.meeting_no_actions))
             }
             meeting.actions.forEachIndexed { index, action ->
-                if (index > 0) RowDivider(Modifier.padding(start = 40.dp))
+                if (index > 0) RowDivider(Modifier.padding(start = ActionToggleSize))
                 ActionItemRow(
                     action = action,
                     today = state.today,
                     pending = action.id in state.pendingActionIds,
                     note = action.syncNote,
                     onToggle = { onToggle(action.id, it) },
-                    trailing = { action.citations.firstOrNull()?.let { EvidencePill(it.start, onClick = { onEvidence(it) }, Modifier.padding(top = 4.dp)) } },
+                    trailing = { action.citations.firstOrNull()?.let { EvidencePill(it.start, onClick = { onEvidence(it) }, Modifier.padding(end = 6.dp)) } },
                 )
             }
         }
-        WorkspaceSection(stringResource(R.string.meeting_decisions)) {
-            if (meeting.decisions.isEmpty()) EmptyRow(stringResource(R.string.meeting_no_decisions))
-            meeting.decisions.forEach { decision ->
+        WorkspaceSection(stringResource(R.string.meeting_decisions), contentPadding = RowsPadding, spacing = 0.dp) {
+            if (meeting.decisions.isEmpty()) SectionNote(stringResource(R.string.meeting_no_decisions))
+            meeting.decisions.forEachIndexed { index, decision ->
+                if (index > 0) RowDivider(Modifier.padding(start = ActionToggleSize))
                 OutcomeRow(decision, Icons.Outlined.CheckCircleOutline, palette.successText, onEvidence)
             }
         }
         if (meeting.openQuestions.isNotEmpty()) {
-            WorkspaceSection(stringResource(R.string.meeting_open_questions)) {
-                meeting.openQuestions.forEach { question ->
-                    OutcomeRow(question, Icons.AutoMirrored.Outlined.HelpOutline, palette.attention, onEvidence)
+            WorkspaceSection(stringResource(R.string.meeting_open_questions), contentPadding = RowsPadding, spacing = 0.dp) {
+                meeting.openQuestions.forEachIndexed { index, question ->
+                    if (index > 0) RowDivider(Modifier.padding(start = ActionToggleSize))
+                    OutcomeRow(question, Icons.AutoMirrored.Outlined.HelpOutline, palette.attentionText, onEvidence)
                 }
             }
         }
@@ -295,16 +372,13 @@ private fun SummaryTab(
 
 @Composable
 private fun OutcomeRow(outcome: Outcome, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, onEvidence: (Citation) -> Unit) {
-    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(20.dp))
-        Text(outcome.text, style = LokalBotType.body, modifier = Modifier.weight(1f))
-        outcome.citations.firstOrNull()?.let { EvidencePill(it.start, onClick = { onEvidence(it) }) }
+    Row(verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(ActionToggleSize), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Text(outcome.text, style = LokalBotType.body, modifier = Modifier.weight(1f).padding(top = 12.dp, bottom = 12.dp, end = 14.dp))
+        outcome.citations.firstOrNull()?.let { EvidencePill(it.start, onClick = { onEvidence(it) }, Modifier.padding(end = 6.dp)) }
     }
-}
-
-@Composable
-private fun EmptyRow(text: String) {
-    Text(text, style = LokalBotType.secondary, color = LokalBotTheme.supportingText, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp))
 }
 
 @Composable
@@ -323,7 +397,7 @@ fun TranscriptLine(segment: TranscriptSegment, showSpeaker: Boolean, highlighted
         Text(
             Formats.offset(segment.start),
             style = LokalBotType.timestamp,
-            color = palette.accentText,
+            color = LokalBotTheme.supportingText,
             modifier = Modifier.width(52.dp).padding(top = 2.dp),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

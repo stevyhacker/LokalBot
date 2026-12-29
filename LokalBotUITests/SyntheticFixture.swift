@@ -31,6 +31,24 @@ enum SyntheticFixture {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    static func plantExpiredActivity(in library: Library) throws {
+        var db: OpaquePointer?
+        guard sqlite3_open(library.root.appendingPathComponent("lokalbotv3.sqlite").path, &db) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 5_000)
+        let start = Date().addingTimeInterval(-60 * 86_400).timeIntervalSince1970
+        let sql = """
+            CREATE TABLE IF NOT EXISTS activity_blocks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+                start REAL NOT NULL, end REAL NOT NULL);
+            INSERT INTO activity_blocks (app, title, start, end)
+                VALUES ('Xcode', 'Expired window title', \(start), \(start + 600));
+            """
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     static func makeNotesPartial(for meeting: Meeting, in library: Library) throws {
         let folder = library.folder(for: meeting)
         let transcript = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("transcript.json")))

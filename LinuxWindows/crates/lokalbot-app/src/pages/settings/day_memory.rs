@@ -1,8 +1,9 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::slider::Slider;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Entity, IntoElement as _, ParentElement as _, SharedString,
@@ -341,9 +342,9 @@ impl SettingsPage {
                 h_flex().child(
                     Button::new("settings-capture-now")
                         .outline()
-                        .small()
+                        .control_height()
                         .icon(Icon::new(Ico::Camera))
-                        .label(lokalbot_i18n::tr("Capture Screen Now"))
+                        .label(lokalbot_i18n::tr("Capture screen now"))
                         .disabled(paused)
                         .on_click(move |_, _, cx| {
                             capture_data
@@ -467,7 +468,7 @@ pub(crate) fn screen_text_control(
             let data = data.clone();
             Button::new(id)
                 .primary()
-                .small()
+                .control_height()
                 .icon(Icon::new(Ico::CircleArrowDown))
                 .label(lokalbot_i18n::format(
                     "Download · {size}",

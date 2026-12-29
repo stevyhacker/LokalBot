@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,12 +26,37 @@ class UIRelevanceTests(unittest.TestCase):
                      "Scripts/build/sign-bundled-native-code.sh",
                      "LinuxWindows/crates/lokalbot-sync/src/lib.rs",
                      ".github/actions/lokalbot-sync/action.yml",
+                     "Scripts/build/build-tinyasr-xcframework.sh",
+                     "LinuxWindows/crates/lokalbot-tinyasr-ffi/src/lib.rs",
+                     ".github/actions/lokalbot-tinyasr/action.yml",
                      "LokalBotTests/Fixtures/stub-openai.ts",
                      ".agents/skills/lokalbot-cli/SKILL.md",
                      "PRIVACY.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "LICENSES/AGPL-3.0.txt",
                      "LokalBot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"]:
             with self.subTest(path=path):
                 self.assertTrue(relevance.relevant([path]))
+
+    def test_move_to_docs_keeps_the_removed_app_path_and_unquoted_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                "-c", "commit.gpgSign=false", *args], cwd=root, check=True, capture_output=True)
+
+            git("init")
+            (root / "LokalBot").mkdir()
+            (root / "Docs").mkdir()
+            source = "LokalBot/Über.swift"
+            target = "Docs/Über.md"
+            (root / source).write_text("sample")
+            git("add", source)
+            git("commit", "-m", "base")
+            git("mv", source, target)
+            git("commit", "-m", "move")
+            paths = relevance.changed_paths("HEAD^", "HEAD", cwd=root)
+            self.assertCountEqual(paths, [source, target])
+            self.assertTrue(relevance.relevant(paths))
 
     def test_empty_path_list_fails_closed(self):
         self.assertTrue(relevance.relevant([]))

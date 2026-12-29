@@ -174,7 +174,12 @@ impl ProjectNotes {
             .into_iter()
             .find(|p| p.id == project_id)
             .ok_or_else(|| anyhow!("That project no longer exists."))?;
-        let summary = project_status::generate(&think, &shared.library, &project)?;
+        let summary = project_status::generate(
+            &think,
+            &shared.library,
+            &project,
+            &lokalbot_ai::language::DailySummaryLanguage::from_settings(&settings),
+        )?;
         if automatic && !allows_automatic_main_inference(&shared.settings()) {
             return Ok(());
         }

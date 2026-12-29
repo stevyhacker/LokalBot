@@ -218,7 +218,7 @@ struct TimelineContextPanel: View {
                     dayScope: model.day,
                     screenSnapshotIDs: model.shots.filter { $0.ts >= session.start && $0.ts <= session.end }.map(\.id))
             } label: {
-                Label("Ask about this session", systemImage: "magnifyingglass")
+                Label("Ask about this session", systemImage: "sparkle.magnifyingglass")
             }
             .buttonStyle(.bordered)
         }
@@ -398,7 +398,7 @@ struct TimelineContextPanel: View {
                     query: "What matters from my \(block.app) activity, \(block.title)?",
                     dayScope: model.day)
             } label: {
-                Label("Ask about this activity", systemImage: "magnifyingglass")
+                Label("Ask about this activity", systemImage: "sparkle.magnifyingglass")
             }
             .buttonStyle(.bordered)
         }

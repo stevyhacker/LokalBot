@@ -10,6 +10,7 @@ public final class AskModel {
             case queued
             case macUnreachable
             case waiting
+            case stopped
             case failed(String)
         }
 
@@ -29,23 +30,84 @@ public final class AskModel {
         public let id: String
         public var turns: [Turn]
 
-        public var title: String { turns.first?.request.question ?? "New question" }
+        public var title: String { turns.first?.request.question ?? String(localized: "New question") }
         public var updatedAt: Date { turns.last?.askedAt ?? .distantPast }
     }
 
+    public struct Subjects: Hashable, Sendable {
+        public var person: String?
+        public var project: String?
+
+        public init(person: String? = nil, project: String? = nil) {
+            self.person = person.map { String($0.prefix(60)) }
+            self.project = project.map { String($0.prefix(60)) }
+        }
+    }
+
+    private static let historyLimit = 500
+    private static let contextLimit = 6
+    @ObservationIgnored private var retryIDs: [String] = []
     public private(set) var conversations: [Conversation] = []
-    public var currentID: String?
+    public var currentID: String? {
+        didSet {
+            guard currentID != oldValue else { return }
+            retryIDs.removeAll()
+            guard let last = current?.turns.last else { return }
+            scope = last.request.scope
+            scopeTitle = nil
+        }
+    }
     public var draft = ""
-    public var scope: AskRequest.Scope?
+    public private(set) var scope: AskRequest.Scope?
+    public private(set) var scopeTitle: String?
+    public private(set) var subjects = Subjects()
     public private(set) var loaded = false
+    private var answering: [String: Task<AskResult, any Error>] = [:]
 
     public init() {}
 
-    public static func suggestions(for mode: CompanionSession.Mode) -> [String] {
+    public static func suggestions(for mode: CompanionSession.Mode, subjects: Subjects = .init(),
+                                   scope: AskRequest.Scope? = nil) -> [String] {
+        if scope != nil {
+            return mode == .sample ? ["Summarize it", "What did we decide?", "What's still open?"]
+                : [String(localized: "Summarize it"), String(localized: "What did we decide?"), String(localized: "What's still open?")]
+        }
         if mode == .sample {
             return ["What came up about onboarding?", "What came up about pricing?", "What came up in the Northwind call?"]
         }
-        return ["What's overdue?", "Summarize yesterday", "What did Maya ask me for?"]
+        return [String(localized: "What's overdue?"), String(localized: "Summarize yesterday")]
+            + [subjects.person.map { String(localized: "What did \($0) ask me to do?") }, subjects.project.map { String(localized: "Where does \($0) stand?") }].compactMap { $0 }
+    }
+
+    public func loadSubjects(_ session: CompanionSession) async {
+        let people = (await session.read { try await $0.people() }) ?? []
+        let person = people.first { $0.openWork.contains { !$0.theirs } } ?? people.first
+        let project = ((await session.read { try await $0.projects() }) ?? []).first
+        subjects = Subjects(person: person?.displayName, project: project?.name)
+    }
+
+    public func nameScope(_ session: CompanionSession, format: LBFormat = .current) async {
+        let scope = scope
+        let title: String? = if let day = scope?.day {
+            DayKey(day).map(format.longDay) ?? day
+        } else if let meetingID = scope?.meetingId {
+            (try? await session.store.meeting(id: meetingID))?.title
+        } else {
+            nil
+        }
+        if self.scope == scope { scopeTitle = title }
+    }
+
+    public func clearScope() {
+        scope = nil
+        scopeTitle = nil
+    }
+
+    public func stop() {
+        for turn in current?.turns ?? [] where turn.state == .answering {
+            update(turn.id) { $0.state = .stopped }
+            answering[turn.id]?.cancel()
+        }
     }
 
     public var current: Conversation? {
@@ -61,17 +123,34 @@ public final class AskModel {
     }
 
     public func load(_ session: CompanionSession) async {
-        let history = (try? await session.store.askHistory(limit: 500)) ?? []
-        let queued = (try? await session.store.queuedQuestions()) ?? []
+        let revision = session.askRevision
+        let page = await session.read { try await $0.askHistory(limit: Self.historyLimit) }
+        let queued = (await session.read { try await $0.queuedQuestions() }) ?? []
+        guard revision == session.askRevision else { return }
+        var history = page ?? []
+        var saved = Set(history.map(\.id))
+        let active = current?.turns.filter { $0.state == .answered }.map(\.id) ?? []
+        let missing = Array((retryIDs + active).filter { !saved.contains($0) }.suffix(Self.contextLimit))
+        if history.count == Self.historyLimit, !missing.isEmpty, let selected = currentID {
+            let exchanges = await session.read { try await $0.askExchanges(requestIDs: missing) }
+            guard revision == session.askRevision else { return }
+            if currentID == selected {
+                retryIDs = exchanges == nil ? missing : []
+                for exchange in exchanges ?? [] where exchange.request.conversationId == selected && missing.contains(exchange.id) {
+                    if saved.insert(exchange.id).inserted { history.append(exchange) }
+                }
+            }
+        } else {
+            retryIDs = page == nil ? missing : []
+        }
         var turnsByConversation: [String: [Turn]] = [:]
         for exchange in history {
             turnsByConversation[exchange.request.conversationId, default: []].append(Turn(
                 request: exchange.request, answer: exchange.result.answer, result: exchange.result,
                 state: .answered, askedAt: exchange.result.answeredAt))
         }
-        let saved = Set(history.map(\.request.requestId))
         for request in queued where !saved.contains(request.requestId) {
-            if let memory = memoryTurn(request.requestId), memory.interrupted {
+            if let memory = memoryTurn(request.requestId), memory.interrupted || memory.state == .answering {
                 turnsByConversation[request.conversationId, default: []].append(memory)
                 continue
             }
@@ -101,6 +180,7 @@ public final class AskModel {
     public func newConversation(scope: AskRequest.Scope? = nil) {
         currentID = nil
         self.scope = scope
+        scopeTitle = nil
         draft = ""
     }
 
@@ -109,7 +189,7 @@ public final class AskModel {
         guard !question.isEmpty, !isAnswering else { return }
         draft = ""
         let conversationID = currentID ?? UUID().uuidString.lowercased()
-        let history = (current?.turns ?? []).filter { $0.state == .answered }.suffix(6).flatMap { turn in
+        let history = (current?.turns ?? []).filter { $0.state == .answered }.suffix(Self.contextLimit).flatMap { turn in
             [AskRequest.HistoryTurn(role: .user, text: turn.request.question),
              AskRequest.HistoryTurn(role: .assistant, text: AskCitationParser.plainText(turn.answer))]
         }
@@ -140,8 +220,10 @@ public final class AskModel {
         session.askingIDs.insert(id)
         defer { session.askingIDs.remove(id) }
         let addresses = session.mode == .sample ? [] : await session.discoverAddresses()
-        do {
-            let result = try await session.store.ask(request, extraAddresses: addresses) { [weak self] delta in
+        guard turn(id)?.state != .stopped else { return }
+        let store = session.store
+        let work = Task {
+            try await store.ask(request, extraAddresses: addresses) { [weak self] delta in
                 Task { @MainActor in
                     self?.update(id) {
                         guard $0.state == .answering else { return }
@@ -150,13 +232,22 @@ public final class AskModel {
                     }
                 }
             }
+        }
+        answering[id] = work
+        defer { answering[id] = nil }
+        do {
+            let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             update(id) {
                 $0.result = result
                 $0.answer = result.answer
                 $0.state = .answered
             }
+            session.askHistoryDidChange()
+        } catch where turn(id)?.state == .stopped {
+            return
         } catch CompanionStoreError.interrupted {
             update(id) { $0.state = .waiting; $0.interrupted = true }
+            session.askHistoryDidChange()
         } catch CompanionStoreError.revoked {
             update(id) { $0.state = .failed(CompanionStoreError.revoked.errorDescription ?? "") }
             await session.handleRevoked()
@@ -172,6 +263,7 @@ public final class AskModel {
         do {
             try await session.store.queueQuestion(turn.request)
             update(turnID) { $0.state = .queued }
+            session.askHistoryDidChange()
         } catch {
             update(turnID) { $0.state = .failed(error.localizedDescription) }
         }

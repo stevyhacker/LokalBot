@@ -50,12 +50,20 @@ DISPLAY_NUM="${CAPTURE_DISPLAY:-:91}"
 SIZE="${CAPTURE_SIZE:-1600x1000}"
 SUFFIX="${CAPTURE_SUFFIX:-}"
 mkdir -p "$OUT"
-Xvfb "$DISPLAY_NUM" -screen 0 "${SIZE}x24" -nolisten tcp >/tmp/lokalbot-xvfb.log 2>&1 &
-XVFB=$!
 PIDS=()
-trap 'kill "${PIDS[@]}" 2>/dev/null || true; kill $XVFB 2>/dev/null || true' EXIT
-sleep 1
-DISPLAY="$DISPLAY_NUM" xfwm4 --compositor=on >/tmp/lokalbot-xfwm4.log 2>&1 &
+trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT
+if [ "$DISPLAY_NUM" = auto ]; then
+  coproc { exec Xvfb -displayfd 1 -screen 0 "${SIZE}x24" -nolisten tcp 2>"${TMPDIR:-/tmp}/lokalbot-xvfb.log"; }
+  PIDS+=("$COPROC_PID")
+  read -r -t 30 number <&"${COPROC[0]}"
+  [[ $number =~ ^[0-9]+$ ]]
+  DISPLAY_NUM=":$number"
+else
+  Xvfb "$DISPLAY_NUM" -screen 0 "${SIZE}x24" -nolisten tcp >"${TMPDIR:-/tmp}/lokalbot-xvfb.log" 2>&1 &
+  PIDS+=($!)
+  sleep 1
+fi
+DISPLAY="$DISPLAY_NUM" xfwm4 --compositor=on >"${TMPDIR:-/tmp}/lokalbot-xfwm4.log" 2>&1 &
 PIDS+=($!)
 wait_for() {
   local what="$1"; shift
@@ -80,7 +88,7 @@ wait_for "window manager" wm_ready
 DISPLAY="$DISPLAY_NUM" hsetroot -add "#1d4e57" -add "#2b3446" -gradient 160 >/dev/null 2>&1 \
   || DISPLAY="$DISPLAY_NUM" xsetroot -solid '#2b3446' 2>/dev/null || true
 if [ -n "${LB_CAPTURE_SESSION:-}" ] && command -v xfce4-panel >/dev/null; then
-  DISPLAY="$DISPLAY_NUM" xfce4-panel >/tmp/lokalbot-panel.log 2>&1 &
+  DISPLAY="$DISPLAY_NUM" xfce4-panel >"${TMPDIR:-/tmp}/lokalbot-panel.log" 2>&1 &
   PIDS+=($!)
   wait_for "system tray" tray_ready
 fi
@@ -92,16 +100,16 @@ for page in "${PAGES[@]}"; do
     quick-recall) TITLE='^Quick Recall$'; ARGS=(--window quick-recall) ;;
     *) TITLE='^LokalBot$'; ARGS=(--page "$page") ;;
   esac
-  DISPLAY="$DISPLAY_NUM" LOKALBOT_STORAGE_ROOT="$ROOT" "$BIN" "${ARGS[@]}" >/tmp/lokalbot-$page.log 2>&1 &
+  DISPLAY="$DISPLAY_NUM" LOKALBOT_STORAGE_ROOT="$ROOT" "$BIN" "${ARGS[@]}" >"${TMPDIR:-/tmp}/lokalbot-$page.log" 2>&1 &
   APP=$!
   sleep "${CAPTURE_WAIT:-8}"
   if ! kill -0 "$APP" 2>/dev/null; then
-    echo "LokalBot exited early on page $page:"; cat "/tmp/lokalbot-$page.log"; exit 1
+    echo "LokalBot exited early on page $page:"; cat "${TMPDIR:-/tmp}/lokalbot-$page.log"; exit 1
   fi
   WID=$(DISPLAY="$DISPLAY_NUM" timeout "${CAPTURE_SEARCH_TIMEOUT:-30}" xdotool search --sync --onlyvisible --name "$TITLE" 2>/dev/null | head -1 || true)
   if [ -z "$WID" ]; then
     echo "capture-linux.sh: no visible '$TITLE' window found for page $page:" >&2
-    cat "/tmp/lokalbot-$page.log" >&2 || true
+    cat "${TMPDIR:-/tmp}/lokalbot-$page.log" >&2 || true
     kill "$APP" 2>/dev/null || true
     wait "$APP" 2>/dev/null || true
     exit 1

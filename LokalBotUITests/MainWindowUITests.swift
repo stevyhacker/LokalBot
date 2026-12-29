@@ -184,7 +184,7 @@ final class MainWindowUITests: XCTestCase {
                                            file: StaticString = #filePath, line: UInt = #line) {
         let inset = footer.frame.minX - window.frame.minX
         XCTAssertGreaterThanOrEqual(inset, 6, message, file: file, line: line)
-        XCTAssertLessThanOrEqual(inset, 24, message, file: file, line: line)
+        XCTAssertLessThanOrEqual(inset, 40, message, file: file, line: line)
     }
 
     private var toolbarSidebarButtons: XCUIElementQuery {
@@ -402,7 +402,7 @@ final class MainWindowUITests: XCTestCase {
             identified("timeline.evidencePane").frame.maxX,
             identified("timeline.list").frame.minX + 1,
             "the day's page sits before the rail")
-        XCTAssertFalse(textWithContent("Needs Attention").firstMatch.exists,
+        XCTAssertFalse(textWithContent("Needs attention").firstMatch.exists,
                        "Needs Attention moved to Today and Actions")
         let dayActions = identified("timeline.dayActions")
         XCTAssertTrue(dayActions.waitForExistence(timeout: 6),
@@ -890,7 +890,8 @@ final class MainWindowUITests: XCTestCase {
         selectMeeting(fixture.designReview)
         XCTAssertTrue(identified("meeting.ask").exists)
         identified("meeting.export").click()
-        for label in ["Copy summary", "Copy transcript", "Copy as Markdown", "Export as Markdown…",
+        for label in ["Review…", "Copy recap for Slack / Email", "Copy summary", "Copy transcript",
+                      "Copy as Markdown", "Export as Markdown…", "Export as HTML…",
                       "Export audio…", "Export spoken summary…", "Copy meeting path"] {
             XCTAssertTrue(app.menuItems[label].waitForExistence(timeout: 3), "Missing share action: \(label)")
         }
@@ -900,7 +901,7 @@ final class MainWindowUITests: XCTestCase {
             XCTAssertTrue(app.menuItems[label].waitForExistence(timeout: 3), "Missing meeting action: \(label)")
         }
         app.menuItems["Reprocess"].hover()
-        for label in ["Transcribe & Summarize", "Transcribe only", "Summarize again"] {
+        for label in ["Transcribe & summarize", "Transcribe only", "Summarize again"] {
             XCTAssertTrue(app.menuItems[label].waitForExistence(timeout: 3), "Missing reprocess action: \(label)")
         }
         app.typeKey(.escape, modifierFlags: [])

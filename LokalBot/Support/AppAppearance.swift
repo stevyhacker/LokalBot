@@ -8,7 +8,7 @@ enum AppTheme: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .system: "Match System"
+        case .system: "Match system"
         case .light: "Light"
         case .dark: "Dark"
         }

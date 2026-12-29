@@ -35,6 +35,64 @@ final class CompanionOpApplierTests: XCTestCase {
         return MeetingOutcomeStore.loadState(from: folder).actions[actionID]?.status
     }
 
+    private func editableLibrary() throws -> AppState {
+        let app = AppState(storage: StorageManager(rootURL: fixture.root))
+        try app.dreamStore.save(DreamMemory(updatedAt: fixture.now))
+        app.appendImportedMeetings(meetings)
+        return app
+    }
+
+    func testRenamingReplacesTheIndexedTitleAndKeepsTheSameMeeting() async throws {
+        let app = try editableLibrary()
+        let original = fixture.designReview
+        app.selectedMeetingIDs = [original.id]
+        app.searchIndex.reindex(original, storage: app.storage)
+        XCTAssertThrowsError(try app.renameMeeting(original.id, to: " \n "))
+        XCTAssertThrowsError(try app.renameMeeting(UUID(), to: "Missing"))
+        let transcript = SessionLookup.transcriptData(for: original, root: fixture.root)
+        try app.renameMeeting(original.id, to: "  Meeting   about\nZircon / 設計 ")
+        await app.finishSearchIndexingForTesting()
+        let saved = try XCTUnwrap(SessionLookup.loadAllMeetings(root: fixture.root).first { $0.id == original.id })
+        XCTAssertEqual(saved.displayTitle, "Meeting about Zircon / 設計")
+        XCTAssertEqual(saved.displayTitle, app.selectedMeeting?.displayTitle)
+        XCTAssertEqual(saved.calendarTitle, original.calendarTitle)
+        XCTAssertEqual(saved.relativePath, original.relativePath)
+        XCTAssertEqual(SessionLookup.transcriptData(for: saved, root: fixture.root), transcript)
+        XCTAssertEqual(app.searchIndex.search("Zircon", kind: .title).map(\.meetingID), [original.id])
+        XCTAssertFalse(app.searchIndex.search("onboarding", kind: .title).contains { $0.meetingID == original.id })
+        let notes = original.folderURL(in: app.storage).appendingPathComponent(MeetingNotes.fileName)
+        try "Delayed notes".write(to: notes, atomically: true, encoding: .utf8)
+        app.searchIndex.reindex(original, storage: app.storage)
+        XCTAssertEqual(app.searchIndex.search("Delayed", kind: .notes).map(\.meetingID), [original.id])
+        XCTAssertEqual(app.searchIndex.search("Zircon", kind: .title).map(\.meetingID), [original.id])
+    }
+
+    func testDeviceRenameRequiresAnEligibleSharedMeetingAndRepublishesItsID() async throws {
+        let app = try editableLibrary()
+        let applier = CompanionOpApplier(outcomes: outcomes, meetings: { app.meetings }, rename: app.renameMeeting)
+        func rename(_ meeting: Meeting, _ title: String, sharing: CompanionSharing) throws -> CompanionOpApplier.Outcome {
+            let json = try CompanionJSON.encode(["type": "meeting.rename", "meetingId": CompanionJSON.id(meeting.id),
+                                                 "title": title])
+            return applier.apply(json, sharing: sharing)
+        }
+        let meeting = fixture.designReview
+        var sharing = CompanionSharing(enabled: false)
+        XCTAssertEqual(try rename(meeting, "Private", sharing: sharing).result.status, .rejected)
+        sharing.enabled = true
+        sharing.dataClasses.meetings = false
+        XCTAssertEqual(try rename(meeting, "Private", sharing: sharing).result.status, .rejected)
+        sharing.dataClasses.meetings = true
+        sharing.history = .days30
+        XCTAssertEqual(try rename(fixture.olderMeeting, "Old", sharing: sharing).result.status, .unmatched)
+        XCTAssertEqual(try rename(fixture.sampleMeeting, "Sample", sharing: sharing).result.status, .unmatched)
+        XCTAssertEqual(try rename(meeting, " ", sharing: sharing).result.status, .rejected)
+        let outcome = try rename(meeting, "Team sync", sharing: sharing)
+        await app.finishSearchIndexingForTesting()
+        XCTAssertEqual(outcome.result.status, .applied)
+        XCTAssertEqual(outcome.meetingID, meeting.id)
+        XCTAssertEqual(app.meetings.first { $0.id == meeting.id }?.title, "Team sync")
+    }
+
     func testSetStatusByID() throws {
         let outcome = applier.apply(try op(actionID: "act-deck"))
         XCTAssertEqual(outcome.result.status, .applied)

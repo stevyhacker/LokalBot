@@ -2,6 +2,27 @@ import Foundation
 
 struct ModelCatalog {
 
+    enum DraftSpecKind: String, Codable, Equatable, Hashable, Sendable {
+        case dflash2 = "draft-dflash2"
+        case mtp = "draft-mtp"
+
+        var specType: String { rawValue }
+
+        var defaultNMax: Int {
+            switch self {
+            case .dflash2: 15
+            case .mtp: 3
+            }
+        }
+
+        var supportsUnifiedInferd: Bool {
+            switch self {
+            case .dflash2: true
+            case .mtp: false
+            }
+        }
+    }
+
     struct FileShard: Codable, Equatable, Hashable, Sendable {
         let fileName: String
         let url: String
@@ -50,12 +71,16 @@ struct ModelCatalog {
         let disablesThinking: Bool
         let visionProjector: VisionProjector?
         let additionalFiles: [FileShard]
+        let draftFileName: String?
+        let draftSpecKind: DraftSpecKind?
+        let optionalDraftFile: FileShard?
         let isLegacy: Bool
         let residentSizeGB: Double?
 
         enum CodingKeys: String, CodingKey {
             case id, displayName, fileName, url, sha256, sizeBytes, sizeGB, blurb,
-                 disablesThinking, visionProjector, additionalFiles, isLegacy, residentSizeGB
+                 disablesThinking, visionProjector, additionalFiles, draftFileName,
+                 draftSpecKind, optionalDraftFile, isLegacy, residentSizeGB
         }
 
         init(id: String, displayName: String, fileName: String, url: String,
@@ -64,6 +89,9 @@ struct ModelCatalog {
              disablesThinking: Bool,
              visionProjector: VisionProjector? = nil,
              additionalFiles: [FileShard] = [],
+             draftFileName: String? = nil,
+             draftSpecKind: DraftSpecKind? = nil,
+             optionalDraftFile: FileShard? = nil,
              isLegacy: Bool = false,
              residentSizeGB: Double? = nil) {
             self.id = id
@@ -77,6 +105,9 @@ struct ModelCatalog {
             self.disablesThinking = disablesThinking
             self.visionProjector = visionProjector
             self.additionalFiles = additionalFiles
+            self.draftFileName = draftFileName
+            self.draftSpecKind = draftSpecKind
+            self.optionalDraftFile = optionalDraftFile
             self.isLegacy = isLegacy
             self.residentSizeGB = residentSizeGB
         }
@@ -94,6 +125,9 @@ struct ModelCatalog {
             disablesThinking = try c.decode(Bool.self, forKey: .disablesThinking)
             visionProjector = try c.decodeIfPresent(VisionProjector.self, forKey: .visionProjector)
             additionalFiles = try c.decodeIfPresent([FileShard].self, forKey: .additionalFiles) ?? []
+            draftFileName = try c.decodeIfPresent(String.self, forKey: .draftFileName)
+            draftSpecKind = try c.decodeIfPresent(DraftSpecKind.self, forKey: .draftSpecKind)
+            optionalDraftFile = try c.decodeIfPresent(FileShard.self, forKey: .optionalDraftFile)
             isLegacy = try c.decodeIfPresent(Bool.self, forKey: .isLegacy) ?? false
             residentSizeGB = try c.decodeIfPresent(Double.self, forKey: .residentSizeGB)
         }
@@ -111,6 +145,9 @@ struct ModelCatalog {
             try c.encode(disablesThinking, forKey: .disablesThinking)
             try c.encodeIfPresent(visionProjector, forKey: .visionProjector)
             if !additionalFiles.isEmpty { try c.encode(additionalFiles, forKey: .additionalFiles) }
+            try c.encodeIfPresent(draftFileName, forKey: .draftFileName)
+            try c.encodeIfPresent(draftSpecKind, forKey: .draftSpecKind)
+            try c.encodeIfPresent(optionalDraftFile, forKey: .optionalDraftFile)
             if isLegacy { try c.encode(isLegacy, forKey: .isLegacy) }
             try c.encodeIfPresent(residentSizeGB, forKey: .residentSizeGB)
         }
@@ -145,6 +182,20 @@ struct ModelCatalog {
                 ModelFile(fileName: $0.fileName, url: $0.url, sha256: $0.sha256, sizeBytes: $0.sizeBytes)
             }
             return [primary] + extras
+        }
+
+        var allManagedFiles: [ModelFile] {
+            guard let optionalDraftFile else { return files }
+            return files + [ModelFile(
+                fileName: optionalDraftFile.fileName,
+                url: optionalDraftFile.url,
+                sha256: optionalDraftFile.sha256,
+                sizeBytes: optionalDraftFile.sizeBytes)]
+        }
+
+        var effectiveDraftSpecKind: DraftSpecKind? {
+            if let draftSpecKind { return draftSpecKind }
+            return draftFileName != nil ? .dflash2 : nil
         }
 
         var memorySizeGB: Double { residentSizeGB ?? sizeGB }
@@ -207,7 +258,14 @@ struct ModelCatalog {
               sha256: "678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
               sizeBytes: 2_741_241_952,
               sizeGB: 2.74, blurb: "Default Think model fine-tuned for LokalBot notes, memory, and Ask. 16 GB Macs.",
-              disablesThinking: true),
+              disablesThinking: true,
+              draftFileName: "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+              draftSpecKind: .mtp,
+              optionalDraftFile: FileShard(
+                  fileName: "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+                  url: "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/785b4d5d8f97943c28411eb706a49321d5b9dd9a/mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+                  sha256: "8aaa0659add1fbcf8f58cda5c237e03058b04b80270dba8ceb781bd5155dfd63",
+                  sizeBytes: 607_067_488)),
         Entry(id: compactFallbackID, displayName: "Qwen3.5 2B (LokalBot v4)",
               fileName: "Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf",
               url: "https://huggingface.co/stevyhacker/Qwen3.5-2B-LokalBot-GGUF/resolve/4efd3b4d7fa1ac2cfea6b5e5bcbfec7d5ae87959/Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf",
@@ -256,6 +314,30 @@ struct ModelCatalog {
                       sizeBytes: 4_897_230_240),
               ],
               residentSizeGB: 18.0),
+        Entry(id: "muse-glimmer-1.5-30b", displayName: "Muse Glimmer 1.5 30B",
+              fileName: "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+              url: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+              sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+              sizeBytes: 17_570_253_632,
+              sizeGB: 17.57, blurb: "30B dense model with DFlash-2 speculative drafter (~19 GB in memory). Strong real-meeting notes. 32 GB+ Macs.",
+              disablesThinking: false,
+              visionProjector: VisionProjector(
+                  id: "muse-glimmer-1.5-30b-mmproj",
+                  fileName: "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+                  url: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+                  sha256: "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+                  sizeBytes: 1_664_293_760,
+                  sizeGB: 1.66),
+              additionalFiles: [
+                  FileShard(
+                      fileName: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                      url: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                      sha256: "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+                      sizeBytes: 1_883_980_192),
+              ],
+              draftFileName: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+              draftSpecKind: .dflash2,
+              residentSizeGB: 19.0),
         Entry(id: "inkling-2-mini", displayName: "Inkling 2 Mini",
               fileName: "Inkling-2-Mini-IQ4_NL.gguf",
               url: "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/e8a2cecf0e78914f07cc27b9be711a9b2c7561d9/Inkling-2-Mini-IQ4_NL.gguf",
@@ -473,7 +555,7 @@ struct ModelCatalog {
     static func hasAnyLocalFiles(for entry: Entry, storage: StorageManager) -> Bool {
         let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
         let fileManager = FileManager.default
-        return entry.files.contains { file in
+        return entry.allManagedFiles.contains { file in
             fileManager.fileExists(atPath: folder.appendingPathComponent(file.fileName).path)
         }
     }

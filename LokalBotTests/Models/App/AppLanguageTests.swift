@@ -59,8 +59,8 @@ final class AppLanguageTests: XCTestCase {
         XCTAssertEqual(AppLanguage.system.localizationIdentifier(preferredLanguages: ["arz-EG", "ar"]), "ar-EG")
         XCTAssertEqual(AppLanguage.egyptianArabic.localizationIdentifier(preferredLanguages: ["ar"]), "ar-EG")
         XCTAssertEqual(AppLanguage.matching(AppLanguage.egyptianArabic.locale), .egyptianArabic)
-        XCTAssertNotEqual(AppLanguage.egyptianArabic.localized("Enable the Access You Need"),
-                          AppLanguage.arabic.localized("Enable the Access You Need"))
+        XCTAssertNotEqual(AppLanguage.egyptianArabic.localized("Enable the access you need"),
+                          AppLanguage.arabic.localized("Enable the access you need"))
     }
 
     func testNativeLanguageNamesRemainRecognizable() {
@@ -118,6 +118,10 @@ final class AppLanguageTests: XCTestCase {
         var settings = AppSettings()
         settings.cotypingUserName = "Settings"
         XCTAssertEqual(descriptor.currentValue(in: settings, language: .simplifiedChinese), "Settings")
+
+        settings.retentionDays = 14
+        let retention = try XCTUnwrap(SettingDescriptor.all.first { $0.id == "settings.retentionDays" })
+        XCTAssertEqual(retention.currentValue(in: settings, language: .english), "14 days")
     }
 
     func testBundledStringTablesAreBinary() throws {

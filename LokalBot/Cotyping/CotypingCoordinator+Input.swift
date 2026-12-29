@@ -3,8 +3,10 @@ import Foundation
 extension CotypingCoordinator {
     func handleKey(_ event: CotypingInputEvent) {
         guard isRunning else { return }
+        focusTracker.wakeFromActivity()
         warmModelAfterPause()
         discardRevokedMemoryContext()
+        cancelSelectionSynonyms()
         noteKey(event, live: focusTracker.focus.field)
         if event.isEscape, let shown = session, overlay.isVisible, inputMonitor.isAcceptActive {
             pendingKeystrokeUptime = nil
@@ -55,15 +57,30 @@ extension CotypingCoordinator {
             lastSuggestion = nil
             state = .idle
         }
-        if let session,
-           CotypingSessionReconciler.shouldClearActiveSessionOnFocusChange(
-               session,
-               liveField: focus.field,
-               pendingInsertionConsumedCount: pendingInsertionConsumedCount) {
-            clearSuggestion()
-            if case .ready = state { state = .idle }
-        } else if let field = focus.field {
-            reanchorVisibleSuggestion(to: field)
+        if let session {
+            let keepSynonymSession: Bool
+            if case .synonym(let shownSelected) = session.kind,
+               let liveSelection = focus.selection,
+               liveSelection.focusIdentityKey == session.field.focusIdentityKey,
+               CotypingSynonyms.eligibleSelection(liveSelection.selectedText) == shownSelected {
+                keepSynonymSession = true
+            } else {
+                keepSynonymSession = false
+            }
+            if !keepSynonymSession,
+               CotypingSessionReconciler.shouldClearActiveSessionOnFocusChange(
+                   session,
+                   liveField: focus.field,
+                   pendingInsertionConsumedCount: pendingInsertionConsumedCount) {
+                clearSuggestion()
+                if case .ready = state { state = .idle }
+            } else if !keepSynonymSession, let field = focus.field {
+                reanchorVisibleSuggestion(to: field)
+            }
+        }
+        if let pinned = forceActivatedFocusIdentity,
+           focus.focusIdentityKey != pinned {
+            forceActivatedFocusIdentity = nil
         }
         if session == nil, state == .idle || isDisabledState,
            !isMeetingRecordingActive(), !isPausedForLowPowerMode {
@@ -73,6 +90,8 @@ extension CotypingCoordinator {
                 excludedApps: settings.cotypingExcludedAppList,
                 excludedDomains: settings.cotypingExcludedDomainList,
                 suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
+                appOverrides: settings.cotypingAppOverrides,
+                forceActivated: isForceActivated(for: focus),
                 selfBundleID: selfBundleID, focus: focus),
                case .unsupported = focus.capability {
                 state = .disabled(reason)
@@ -80,6 +99,7 @@ extension CotypingCoordinator {
                 state = .idle
             }
         }
+        scheduleSelectionSynonymsIfNeeded(for: focus)
         scheduleFocusPrewarm(for: focus)
     }
 

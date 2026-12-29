@@ -72,11 +72,11 @@ struct TimelineScreen: View {
                 Button {
                     navigator.ask(about: .init(day: model.day.description))
                 } label: {
-                    Label("Ask About This Day", systemImage: "sparkle.magnifyingglass")
+                    Label("Ask about this day", systemImage: "sparkle.magnifyingglass")
                 }
             }
         }
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) {
             await model.load(session)
             await consumeRequestedDay()
@@ -177,14 +177,14 @@ struct DayStrip: View {
                 Text(summary)
                     .font(LBTokens.Typography.secondary)
                     .workspaceSupportingForeground()
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button {
                     showingCalendar = true
                 } label: {
-                    Label("Calendar", systemImage: "calendar")
+                    Label("Calendar", systemImage: "calendar").labelStyle(.iconOnly)
                 }
-                .font(LBTokens.Typography.secondary.weight(.semibold))
+                .font(LBTokens.Typography.body)
                 .buttonStyle(.workspaceLink)
                 .popover(isPresented: $showingCalendar) { calendar }
             }
@@ -201,7 +201,7 @@ struct DayStrip: View {
     private var summary: String {
         var parts = [format.longDay(model.day)]
         if let tracked = model.record?.timeline?.trackedSeconds, tracked > 0 {
-            parts.append("\(LBFormat.hm(tracked)) tracked")
+            parts.append(String(localized: "\(LBFormat.hm(tracked)) tracked"))
         }
         return parts.joined(separator: " · ")
     }
@@ -216,9 +216,13 @@ struct DayStrip: View {
             VStack(spacing: 3) {
                 Text(format.weekday(day))
                     .font(LBTokens.Typography.caption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                     .foregroundStyle(selected ? Color.white.opacity(0.9) : LBTokens.Palette.supporting)
-                Text("\(day.day)")
+                Text(day.day, format: .number)
                     .font(LBTokens.Typography.body.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                     .foregroundStyle(selected ? Color.white : isToday ? Brand.teal : Color.primary)
                 Circle()
                     .fill(model.hasRecord(day) ? (selected ? Color.white : Brand.teal) : Color.clear)
@@ -231,12 +235,13 @@ struct DayStrip: View {
             }
             .contentShape(Rectangle())
             .opacity(future ? 0.35 : 1)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         .buttonStyle(.plain)
         .disabled(future)
         .lbHoverEffect()
         .accessibilityLabel(format.longDay(day))
-        .accessibilityValue([isToday ? "Today" : nil, model.hasRecord(day) ? "Has activity" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([isToday ? String(localized: "Today") : nil, model.hasRecord(day) ? String(localized: "Has activity") : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -290,7 +295,7 @@ struct TimelineDayPane: View {
                 }
                 digest
                 if !model.meetings.isEmpty {
-                    WorkspaceSection("Meetings", icon: "waveform.circle") {
+                    WorkspaceSection("Meetings") {
                         VStack(spacing: 0) {
                             ForEach(model.meetings) { meeting in
                                 NavigationLink(value: MeetingRoute(id: meeting.id)) {
@@ -313,7 +318,7 @@ struct TimelineDayPane: View {
                     SessionRail(model: model, selected: nil, onSelect: onSelect)
                 }
                 if let moments = model.record?.timeline?.savedMoments, !moments.isEmpty {
-                    WorkspaceSection("Saved Moments", icon: "bookmark") {
+                    WorkspaceSection("Saved moments") {
                         ForEach(Array(moments.enumerated()), id: \.offset) { _, moment in
                             HStack(spacing: 10) {
                                 Image(systemName: "bookmark.fill").foregroundStyle(Brand.amber).accessibilityHidden(true)
@@ -335,17 +340,14 @@ struct TimelineDayPane: View {
 
     @ViewBuilder private var digest: some View {
         VStack(alignment: .leading, spacing: LBTokens.Spacing.headerToContent) {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(Brand.teal).accessibilityHidden(true)
-                Text("Day Digest").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
-            }
+            DigestHeader(record: model.record) { EmptyView() }
             Group {
                 if let digest = model.record?.digest {
                     VStack(alignment: .leading, spacing: 12) {
                         DayDigestView(digest: digest)
                         let meta = [
-                            digest.userEdited ? "Edited on your computer" : nil,
-                            digest.generatedAt.map { "Written \(format.time($0, in: model.timeZone))" },
+                            digest.userEdited ? String(localized: "Edited on your computer") : nil,
+                            digest.generatedAt.map { String(localized: "Written \(format.time($0, in: model.timeZone))") },
                         ].compactMap { $0 }.joined(separator: " · ")
                         if !meta.isEmpty {
                             Text(meta)

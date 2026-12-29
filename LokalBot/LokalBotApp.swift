@@ -415,7 +415,7 @@ struct LokalBotApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultPosition(.center)
 
-        Window(app.settings.appLanguage.localized("Hand Off"), id: "window-handoff") {
+        Window(app.settings.appLanguage.localized("Hand off"), id: "window-handoff") {
             WindowHandoffView()
                 .environmentObject(app)
                 .brandTinted()
@@ -426,7 +426,7 @@ struct LokalBotApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultPosition(.center)
 
-        Window(language.localized("Set Up with Your Agent"), id: "agent-setup") {
+        Window(language.localized("Set up with your agent"), id: "agent-setup") {
             AgentSetupView()
                 .environmentObject(app)
                 .brandTinted()
@@ -436,7 +436,7 @@ struct LokalBotApp: App {
         .windowResizability(.contentSize)
         .defaultPosition(.center)
 
-        Window(language.localized("Approve Settings Change"), id: "settings-approval") {
+        Window(language.localized("Approve settings change"), id: "settings-approval") {
             SettingsApprovalView()
                 .environmentObject(app)
                 .brandTinted()

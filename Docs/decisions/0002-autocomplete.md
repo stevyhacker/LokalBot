@@ -289,6 +289,12 @@ An accepted suggestion becomes an example later prompts in the same document can
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/autocomplete/learning.rs`, `LokalBot/Cotyping/CotypingLearningStore.swift` (`CotypingLearningScope`), `LokalBot/Cotyping/CotypingAXHelper.swift` (`CotypingAXHelper.learningDocumentURL`).
 
+### Each learned example is read once and its words live only beside it
+
+Ranking compares the words of every example saved for the open document, on every request, so an example is cleaned and split into words the first time its document asks and not again. Those words are what someone typed: they are held in the same in-memory object as their example, outside the type that is encoded, so they are never saved or logged and go when the example does (forgetting, 30-day expiry, the 500-example cap). Turning learning or autocomplete off drops them too, even where the examples themselves stay, and work that began while learning was on must not bring them back: the Mac checks the current settings again when it builds a request, and on Windows and Linux the settings message itself says that learning went off, so turning it off and quickly on again still drops them. Nothing is read at launch, so the first request in a document still pays the full cost.
+
+Where: `LokalBot/Cotyping/CotypingLearningStore.swift` (`CotypingLearnedExample`), `LokalBot/Cotyping/CotypingCoordinator+Prediction.swift` (`CotypingCoordinator.buildRequest`), `LinuxWindows/crates/lokalbot-ai/src/autocomplete/learning.rs` (`LearnedExample`), `LinuxWindows/crates/lokalbot-engine/src/autocomplete.rs` (`Worker.on_settings_changed`).
+
 ### Forgotten learned text cannot come back
 
 Forgetting cancels what could bring the text back, clears memory at once and deletes after every older queued write, and new learning waits until that is done, so a late write cannot restore it. Examples that cannot be opened are left alone on Windows and Linux: nothing is written over them (the Mac reads them as empty and later overwrites them).
@@ -531,6 +537,12 @@ Drawing into a caret-width rectangle indents every continuation line beneath the
 
 Where: `LokalBot/Support/RehearsalTextEditor.swift` (`RehearsalTextEditor.draw`).
 
+### The practice editor advances the suggestion with each edit
+
+AppKit can deliver several keystrokes between SwiftUI updates. Waiting for a view change to advance the suggestion could leave the last typed character visible twice. The editor binding now updates the draft and the remaining suggestion together, so an immediate Tab accepts the next word. Applying the updated draft back to the native editor must not count as another edit.
+
+Where: `LokalBot/Views/Autocomplete/AutocompleteExperienceView.swift` (`AutocompleteRehearsal.updateText`) and `LokalBot/Support/RehearsalTextEditor.swift` (`Coordinator.textDidChange`).
+
 ### On Windows the ghost is a plain `WS_POPUP` sized at the target monitor's DPI before painting
 
 GPUI creates pop-ups as overlapped windows, which Windows gives a caption and border, so the client area sat inside the ghost's frame, its text was shifted and clipped, and DWM drew a thin border. A plain `WS_POPUP` without DWM's frame, rounded corners and border is exactly the ghost's frame; it is never activated, lets clicks through, stays out of the taskbar and Alt+Tab and, when asked, out of screenshots and recordings. On cross-monitor moves `place_overlay` moves the window to the target monitor before applying its new pixel size so GPUI's `WM_DPICHANGED` handler cannot overwrite the height with the old scaled rect, `Overlay::move_native` resizes before refreshing `GhostView`, and `layout::place` expands tight WinUI 3 caret boxes symmetrically to at least `1.35 × font_size` so DirectWrite's line layer never clips descenders.
@@ -674,6 +686,54 @@ Where: `LinuxWindows/crates/lokalbot-platform/src/autocomplete/input_method/over
 Sway and Hyprland pass `zwp_input_method_v2` preedit on over `zwp_text_input_v3` as KWin does, so the same browsers commit it on blur. The route draws the KDE pill on a `zwp_input_popup_surface_v2`, which the compositor places at the field's cursor rectangle. Sway before 1.10 accepts the popup but never shows it, which would leave suggestions invisible, so the popup counts as placed only once the compositor sends `text_input_rectangle`; if none arrives within `POPUP_PLACED_WITHIN` of the first suggestion, the route falls back to preedit for the session. On KDE the helper takes no keys when KWin offers no input panel, since a suggestion it cannot draw must not take Tab. The pill loads the system font database on a thread of its own when the route starts, so the first suggestion does not wait for it.
 
 Where: `LinuxWindows/crates/lokalbot-platform/src/autocomplete/input_method/wlroots.rs` (`POPUP_PLACED_WITHIN`, `State::tick`), `overlay_pill.rs` (`OverlayPill::attach_popup`, `Fonts`), `input_method.rs` (`Core::fall_back_to_preedit`), `kwin_helper.rs` (`Helper::set_grab`).
+
+### Structured tokens heal across URL, path, email and section delimiters
+
+Token healing extends across `.`, `/`, `@`, `_`, `-` and `:` inside non-whitespace structured prefixes (such as URLs, file paths, email addresses, file extensions and section numbers like `2.3.`), while keeping sentence-ending punctuation (`end.`) unhealed. The text normalizer checks the prefix before inserting a sentence-boundary space after `.` so completions after `CotypingEngine.`, `https://lokalbot.` or `2.3.` attach directly without injecting a stray space, and `shouldGenerate` explicitly admits numeric section headings (`1. `, `2.3. `) while continuing to suppress bare numbers, decimals, times and codes.
+
+Where: `LokalBot/Cotyping/Llama/CotypingTokenHealing.swift`, `LokalBot/Cotyping/CotypingPrefixWindow.swift`, `LokalBot/Cotyping/CotypingTextNormalizer.swift`, `LinuxWindows/crates/lokalbot-ai/src/autocomplete/{healing.rs, window.rs, normalize.rs}`.
+
+### Full completion accept honors the trailing-punctuation setting
+
+When `cotypingAutoAcceptTrailingPunctuation` ("Include trailing punctuation") is off, accepting the whole suggestion trims a single trailing punctuation character (`.`, `,`, `;`, `:`, `!`, `?`) unless that punctuation is the entire remaining suggestion, leaving the punctuation ready for a second press or letting the user end the sentence differently.
+
+Where: `LokalBot/Cotyping/CotypingAcceptanceChunker.swift`, `LokalBot/Cotyping/CotypingContinuationAcceptance.swift`, `LinuxWindows/crates/lokalbot-ai/src/autocomplete/accept.rs`.
+
+### Current-word-only mode stops at the first word boundary
+
+When `cotypingCurrentWordOnly` is enabled, generation runs only while the caret is inside a partial word or structured token, caps response tokens to 8 and words to 1, stops decoding as soon as whitespace or punctuation completes the current word (`currentWordComplete`), truncates normalized output to the current word, and disables open-ended suggestion top-up.
+
+Where: `LokalBot/Cotyping/CotypingEngine.swift`, `LokalBot/Cotyping/CotypingDecodeStopPolicy.swift`, `LokalBot/Cotyping/CotypingTextNormalizer.swift`, `LinuxWindows/crates/lokalbot-ai/src/autocomplete/{prompt.rs, stop.rs, normalize.rs}`.
+
+### Mid-sentence completions condition on trailing text and trim overlap
+
+When the caret sits before remaining text in the same paragraph, the prompt renderer includes a `Continues into: <snippet>` line (up to 160 characters, never naming UI concepts) and leaves prompts byte-identical when nothing follows the caret. The normalizer trims any suffix of the completion that overlaps the start of the text already after the caret.
+
+Where: `LokalBot/Cotyping/CotypingPromptRenderer.swift`, `LokalBot/Cotyping/CotypingTextNormalizer.swift`, `LinuxWindows/crates/lokalbot-ai/src/autocomplete/{prompt.rs, normalize.rs}`.
+
+### Smart quotes follow the system setting or document style outside code
+
+On prose fields outside code editors, terminals, inline code spans and URLs, the normalizer converts straight quotes and apostrophes to typographic curly quotes when the system smart-quotes preference is enabled or the surrounding field already uses curly quotes.
+
+Where: `LokalBot/Cotyping/CotypingSmartQuotes.swift`, `LinuxWindows/crates/lokalbot-ai/src/autocomplete/smart_quotes.rs`.
+
+### Cross-app personalization boosts frequent tokens without sharing raw sentences
+
+Document-scoped sentence learning (`CotypingLearningExample`) stays isolated per identified document. Alongside it inside the same encrypted learning file (`cotyping-learning.enc`), a 30-day unigram/bigram/trigram frequency booster records non-secret tokens across non-secure, non-terminal apps (and combines them with ephemeral vocabulary from active memory context) to supply bounded positive logit biases (up to +1.2, max 16 tokens) to the sampler after raw-logit confidence and EOG checks. Forgetting learned text wipes both stores atomically.
+
+Where: `LokalBot/Cotyping/CotypingPersonalizationBooster.swift`, `LokalBot/Cotyping/CotypingLearningStore.swift`, `LokalBot/Cotyping/Llama/LlamaCotypingRuntime.swift`, `LinuxWindows/crates/lokalbot-ai/src/autocomplete/{booster.rs, learning.rs, client.rs}`.
+
+### Multi-match emoji and contextual synonyms share a numbered picker
+
+Typing `:shortcode` offers Mac key symbols (`:cmd`, `:opt`, `:shift`, `:ctrl`, `:esc`, `:ret`, etc.) and renders up to five ranked matches with highlighted match spans in a numbered picker. Selecting an eligible word or short phrase (when `cotypingSelectionSynonyms` is enabled) schedules a configurable dwell timer (200–2000 ms) that generates up to five contextual, case-matched synonyms in the same picker. Pressing physical top-row or numpad digits `1`–`5` (layout-independent for AZERTY/Dvorak/QWERTZ) replaces the shortcode or selection; synthetic typing isolates non-BMP/ZWJ emoji into single-grapheme events and chunks long insertions to 20 UTF-16 code units.
+
+Where: `LokalBot/Cotyping/{CotypingEmoji.swift, CotypingSynonyms.swift, CotypingCoordinator+Synonyms.swift, CotypingInputMonitor.swift, CotypingInserter.swift, CotypingOverlayController.swift}`, `LinuxWindows/crates/lokalbot-ai/src/autocomplete/{emoji.rs, synonyms.rs}`, `LinuxWindows/crates/lokalbot-platform/src/autocomplete/{mod.rs, win32.rs, x11.rs, uia.rs, atspi.rs}`, `LinuxWindows/crates/lokalbot-app/src/autocomplete/{mod.rs, layout.rs, overlay.rs}`.
+
+### Per-app settings, coding-agent terminals, force-activate and idle suspension
+
+Terminals and detected code-editor buffers stay off by default, while per-app overrides (`cotypingAppOverrides`) let users explicitly enable, disable, or opt into code-editor or terminal completions (stripping coding-agent prompt markers like `❯ ` / `› ` / `> ` only inside prompt building so raw acceptance matching stays exact). Password managers, secure fields, private browser windows, and Open/Save file dialogs (`openAndSavePanelService` on macOS, `#32770` dialogs on Windows) can never be bypassed by overrides or the global force-activate shortcut. On macOS, focus tracking attaches an `AXObserver` to the frontmost app and suspends its fallback timer once deeply idle, `CotypingEventTapDiagnostics` inspects `CGGetEventTapList` to warn when third-party apps leak keyboard hooks, Electron apps are detected via both known bundle IDs and `Electron Framework.framework`, degenerate web proxy frames climb to their visible container, and ghost contrast uses WCAG linear sRGB composited over background luminance across all platforms.
+
+Where: `LokalBot/Cotyping/{CotypingAppSettings.swift, CotypingAvailability.swift, CotypingAXHelper.swift, CotypingFocusTracker.swift, CotypingEventTapDiagnostics.swift, CotypingFieldStyle.swift, CotypingBackgroundSampler.swift}`, `LinuxWindows/crates/lokalbot-platform/src/autocomplete/{policy.rs, geometry.rs, uia.rs, atspi.rs}`.
 
 ## Consequences
 

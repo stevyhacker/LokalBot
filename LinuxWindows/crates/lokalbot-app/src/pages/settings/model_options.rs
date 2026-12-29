@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -376,13 +377,14 @@ impl SettingsPage {
         let language_data = self.data.clone();
         let picker = Button::new("settings-transcription-language")
             .outline()
-            .small()
+            .control_height()
             .label(lokalbot_i18n::tr(language::language_name(&code)))
             .dropdown_caret(true)
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.scrollable(true);
                 for (option, title) in language::TRANSCRIPTION_LANGUAGES {
                     let data = language_data.clone();
+                    let active_model = picker_model.clone();
                     menu = menu.item(
                         PopupMenuItem::new(lokalbot_i18n::tr(title))
                             .checked(code == option)
@@ -392,7 +394,23 @@ impl SettingsPage {
                                     data.update_settings(
                                         |s| s.transcription_language = option.to_string(),
                                         cx,
-                                    )
+                                    );
+                                    if active_model == lokalbot_speech::models::TINYASR_MODEL
+                                        && let Some(pack) =
+                                            lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                                                option,
+                                            )
+                                    {
+                                        let pack_id =
+                                            lokalbot_speech::tinyasr_catalog::pack_virtual_id(
+                                                pack.id,
+                                            );
+                                        if !data.models.installed.contains(&pack_id)
+                                            && !data.downloads.contains_key(&pack_id)
+                                        {
+                                            data.request(AppEvent::DownloadModel(pack_id), cx);
+                                        }
+                                    }
                                 })
                             }),
                     );
@@ -580,7 +598,7 @@ impl SettingsPage {
                 this.child(
                     Button::new("settings-server-forget-key")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Forget"))
                         .on_click(move |_, _, cx| {
                             forget_page.update(cx, |page, cx| {
@@ -643,8 +661,8 @@ impl SettingsPage {
             .child(
                 Button::new("settings-use-server")
                     .primary()
-                    .small()
-                    .label(lokalbot_i18n::tr("Use This Server"))
+                    .control_height()
+                    .label(lokalbot_i18n::tr("Use this server"))
                     .disabled(self.models.setup.is_switching())
                     .on_click(move |_, _, cx| {
                         use_page.update(cx, |page, cx| page.use_transcription_server(cx))
@@ -872,7 +890,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-speech-sample")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(if playing {
                             lokalbot_i18n::tr("Stop sample")
                         } else {
@@ -893,7 +911,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-speech-remove")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Remove download"))
                         .on_click(move |_, window, cx| {
                             stop_sample(cx);
@@ -916,7 +934,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-speech-cancel")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Cancel"))
                         .on_click(move |_, _, cx| {
                             sample_data.update(cx, |data, cx| {
@@ -928,7 +946,7 @@ impl SettingsPage {
         } else {
             Button::new("settings-speech-download")
                 .primary()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Download voice model"))
                 .on_click(move |_, _, cx| {
                     sample_data.update(cx, |data, cx| {
@@ -1003,7 +1021,7 @@ impl SettingsPage {
         let button = if downloading {
             Button::new("settings-remove-kokoro")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Cancel"))
                 .on_click(move |_, _, cx| {
                     data.update(cx, |data, cx| {
@@ -1013,13 +1031,13 @@ impl SettingsPage {
         } else if installed {
             Button::new("settings-remove-kokoro")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Remove…"))
                 .on_click(move |_, window, cx| confirm_remove_voice(data.clone(), window, cx))
         } else {
             Button::new("settings-remove-kokoro")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Retry"))
                 .on_click(move |_, _, cx| {
                     data.update(cx, |data, cx| {

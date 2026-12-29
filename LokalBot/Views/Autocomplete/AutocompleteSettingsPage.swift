@@ -11,6 +11,8 @@ struct AutocompleteSettingsSections: View {
 
     @State private var forgettingLearning = false
     @State private var learningMessage: String?
+    @State private var selectedAppOverrideID: String?
+    @State private var newOverrideAppInput = ""
 
     private var localized: (String) -> String { app.settings.appLanguage.catalog }
 
@@ -36,14 +38,23 @@ struct AutocompleteSettingsSections: View {
         Section("Suggestions") {
             LabeledContent("Length") {
                 HStack(spacing: 8) {
-                    Text("Up to \(app.settings.cotypingMaxWords) words").monospacedDigit().settingsSecondary()
+                    Text(app.settings.cotypingCurrentWordOnly
+                         ? "Current word only"
+                         : "Up to \(app.settings.cotypingMaxWords) words")
+                        .monospacedDigit()
+                        .settingsSecondary()
                     Stepper("Length", value: $app.settings.cotypingMaxWords, in: 2...50)
                         .labelsHidden()
+                        .disabled(app.settings.cotypingCurrentWordOnly)
                         .accessibilityLabel("Length")
                         .accessibilityValue(Text("Up to \(app.settings.cotypingMaxWords) words"))
                 }
             }
             .settingTarget("settings.cotypingMaxWords", selected: app.focusedSettingID)
+            SettingsSwitchRow("Current word only",
+                              info: "Finish the word you are typing and never suggest the next word.",
+                              isOn: $app.settings.cotypingCurrentWordOnly)
+                .settingTarget("settings.cotypingCurrentWordOnly", selected: app.focusedSettingID)
             LabeledContent {
                 HStack(spacing: 10) {
                     Slider(value: Binding(
@@ -79,8 +90,8 @@ struct AutocompleteSettingsSections: View {
                               isOn: $app.settings.cotypingTabMovesToNextField)
                 .disabled(app.settings.cotypingAcceptKey != .tab)
                 .settingTarget("settings.cotypingTabMovesToNextField", selected: app.focusedSettingID)
-            SettingsSwitchRow("Take punctuation with the word",
-                              info: "When off, a full stop or comma after a word takes its own press, so you can still end the sentence differently.",
+            SettingsSwitchRow("Include trailing punctuation",
+                              info: "When off, trailing punctuation is left out when accepting a word or a full completion, so you can end the sentence differently.",
                               isOn: $app.settings.cotypingAutoAcceptTrailingPunctuation)
                 .settingTarget("settings.cotypingAutoAcceptTrailingPunctuation", selected: app.focusedSettingID)
             LabeledContent("Escape on a suggestion") {
@@ -95,7 +106,32 @@ struct AutocompleteSettingsSections: View {
             }
             .settingTarget("settings.cotypingEscapeBehavior", selected: app.focusedSettingID)
             SettingsSwitchRow("Suggestions longer than one line", isOn: $app.settings.cotypingMultiLine)
+                .disabled(app.settings.cotypingCurrentWordOnly)
                 .settingTarget("settings.cotypingMultiLine", selected: app.focusedSettingID)
+            SettingsSwitchRow("Enable force-activate shortcut",
+                              info: "Trigger a suggestion on demand even while paused on battery or in an app where completions are off by default.",
+                              isOn: $app.settings.cotypingForceActivateEnabled)
+                .settingTarget("settings.cotypingForceActivateEnabled", selected: app.focusedSettingID)
+            if app.settings.cotypingForceActivateEnabled {
+                LabeledContent("Force-activate shortcut") {
+                    ShortcutRecorder(
+                        shortcut: $app.settings.cotypingForceActivateShortcut,
+                        defaultShortcut: .cotypingForceActivateDefault,
+                        accessibilityIdentifier: "settings.cotypingForceActivateShortcut",
+                        changeHelp: "Change the force-activate autocomplete shortcut",
+                        validate: { candidate in
+                            QuickRecallHotKeyController.problem(
+                                for: candidate,
+                                dictationShortcut: app.settings.dictationShortcut,
+                                askShortcut: app.settings.quickRecallShortcut,
+                                selectionActionsShortcut: app.settings.selectionActionsShortcut,
+                                windowHandoffShortcut: app.settings.windowHandoffShortcut,
+                                shadowShortcut: app.settings.shadowShortcut)
+                        },
+                        onRecordingChanged: { app.setShortcutRecording($0) })
+                }
+                .settingTarget("settings.cotypingForceActivateShortcut", selected: app.focusedSettingID)
+            }
         }
     }
 
@@ -164,6 +200,31 @@ struct AutocompleteSettingsSections: View {
                 .settingTarget("settings.cotypingEmoji", selected: app.focusedSettingID)
             SettingsSwitchRow("Macros", isOn: $app.settings.cotypingMacros)
                 .settingTarget("settings.cotypingMacros", selected: app.focusedSettingID)
+            SettingsSwitchRow("Synonyms for selected words",
+                              info: "Select a word or short phrase and hold still to see contextual synonyms right below it. Press 1–5 to replace your selection.",
+                              isOn: $app.settings.cotypingSelectionSynonyms)
+                .settingTarget("settings.cotypingSelectionSynonyms", selected: app.focusedSettingID)
+            if app.settings.cotypingSelectionSynonyms {
+                LabeledContent {
+                    HStack(spacing: 10) {
+                        Slider(value: Binding(
+                            get: { Double(app.settings.cotypingSelectionSynonymsDelayMs) },
+                            set: { app.settings.cotypingSelectionSynonymsDelayMs = Int($0) }),
+                            in: Double(CotypingSynonyms.minimumDelayMs)...Double(CotypingSynonyms.maximumDelayMs),
+                            step: 50)
+                            .frame(maxWidth: 220)
+                            .accessibilityLabel("Synonyms delay")
+                            .accessibilityValue(Text(verbatim: "\(app.settings.cotypingSelectionSynonymsDelayMs) ms"))
+                        Text(verbatim: "\(app.settings.cotypingSelectionSynonymsDelayMs) ms")
+                            .monospacedDigit()
+                            .settingsSecondary()
+                            .frame(minWidth: 56, alignment: .trailing)
+                    }
+                } label: {
+                    SettingsLabel("Synonyms delay", help: "How long a selection stays put before showing synonyms")
+                }
+                .settingTarget("settings.cotypingSelectionSynonymsDelayMs", selected: app.focusedSettingID)
+            }
             SettingsSwitchRow("Match the app’s font and text color", isOn: $app.settings.cotypingMatchHostStyle)
                 .settingTarget("settings.cotypingMatchHostStyle", selected: app.focusedSettingID)
         }
@@ -187,7 +248,7 @@ struct AutocompleteSettingsSections: View {
                              detail: "Your name, style and languages. Dictation uses it too.",
                              value: DictationView.writingProfileSummary(app.settings, localized: localized),
                              identifier: "settings.autocomplete.profile") { open(.autocompleteProfile) }
-            SettingsDrillRow(title: "Apps and sites to skip", value: skippedSummary,
+            SettingsDrillRow(title: "App settings and exclusions", value: skippedSummary,
                              identifier: "settings.autocomplete.exclusions") { open(.autocompleteExclusions) }
             SettingsDrillRow(title: "Usage", detail: "Words accepted and time saved, counted on this Mac",
                              value: stats.usage.isEmpty ? localized("None yet") : nil,
@@ -199,6 +260,7 @@ struct AutocompleteSettingsSections: View {
 
     private var skippedSummary: String {
         let count = ExclusionRuleCount.count(app.settings.cotypingExcludedApps, app.settings.cotypingExcludedDomains)
+            + app.settings.cotypingAppOverrides.count
         return count == 0 ? localized("None") : String(count)
     }
 
@@ -231,8 +293,82 @@ struct AutocompleteSettingsSections: View {
         }
     }
 
-    private var exclusionsSection: some View {
-        Section {
+    @ViewBuilder private var exclusionsSection: some View {
+        Section("Per-app settings") {
+            HStack(spacing: 8) {
+                TextField("App name or bundle ID (e.g. Code, Terminal)", text: $newOverrideAppInput)
+                    .textFieldStyle(.roundedBorder)
+                Button("Add app") {
+                    addAppOverride(identifier: newOverrideAppInput, displayName: newOverrideAppInput)
+                    newOverrideAppInput = ""
+                }
+                .disabled(newOverrideAppInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .settingTarget("settings.cotypingAppOverrides", selected: app.focusedSettingID)
+            let quickApps = availableRunningAppsForOverride
+            if !quickApps.isEmpty {
+                Menu("Add running app…") {
+                    ForEach(quickApps, id: \.id) { running in
+                        Button(running.name) {
+                            addAppOverride(identifier: running.id, displayName: running.name)
+                        }
+                    }
+                }
+            }
+            if !app.settings.cotypingAppOverrides.isEmpty {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(app.settings.cotypingAppOverrides) { entry in
+                            Button {
+                                selectedAppOverrideID = entry.id
+                            } label: {
+                                HStack {
+                                    Text(entry.displayName).lineLimit(1)
+                                    Spacer()
+                                    Text(entry.mode.label).settingsSecondary()
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    (selectedAppOverrideID ?? app.settings.cotypingAppOverrides.first?.id) == entry.id
+                                        ? Color.accentColor.opacity(0.14)
+                                        : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(minWidth: 160, maxWidth: 210, alignment: .topLeading)
+
+                    if let activeID = selectedAppOverrideID ?? app.settings.cotypingAppOverrides.first?.id,
+                       let index = app.settings.cotypingAppOverrides.firstIndex(where: { $0.id == activeID }) {
+                        let binding = $app.settings.cotypingAppOverrides[index]
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(binding.wrappedValue.displayName).fontWeight(.semibold)
+                                    Text(binding.wrappedValue.appIdentifier).font(.caption).settingsSecondary()
+                                }
+                                Spacer()
+                                Button("Remove", role: .destructive) {
+                                    app.settings.cotypingAppOverrides.remove(at: index)
+                                    selectedAppOverrideID = app.settings.cotypingAppOverrides.first?.id
+                                }
+                            }
+                            Picker("Completions", selection: binding.mode) {
+                                ForEach(CotypingAppMode.allCases) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            Toggle("Complete in code editors", isOn: binding.completeInCodeEditors)
+                            Toggle("Complete in terminals", isOn: binding.completeInTerminal)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+        Section("Legacy app and site exclusions") {
             ExclusionRulesEditor(title: "Never suggest in these apps", value: $app.settings.cotypingExcludedApps,
                                  kind: .applications)
                 .settingTarget("settings.cotypingExcludedApps", selected: app.focusedSettingID)
@@ -243,6 +379,43 @@ struct AutocompleteSettingsSections: View {
                               isOn: $app.settings.cotypingSuggestInIntegratedTerminals)
                 .settingTarget("settings.cotypingSuggestInIntegratedTerminals", selected: app.focusedSettingID)
         }
+    }
+
+    private var availableRunningAppsForOverride: [(id: String, name: String)] {
+        let existing = Set(app.settings.cotypingAppOverrides.map(\.id))
+        let selfBundle = Bundle.main.bundleIdentifier?.lowercased()
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { running -> (id: String, name: String)? in
+                guard let name = running.localizedName, !name.isEmpty else { return nil }
+                let identifier = running.bundleIdentifier ?? name
+                let lowered = identifier.lowercased()
+                guard lowered != selfBundle,
+                      !ScreenContextPrivacy.passwordManagerBundleIdentifiers.contains(lowered),
+                      !existing.contains(lowered) else { return nil }
+                return (id: identifier, name: name)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func addAppOverride(identifier: String, displayName: String) {
+        let trimmedID = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else { return }
+        let lowered = trimmedID.lowercased()
+        guard !ScreenContextPrivacy.passwordManagerBundleIdentifiers.contains(lowered) else { return }
+        if let existing = app.settings.cotypingAppOverrides.first(where: { $0.id == lowered }) {
+            selectedAppOverrideID = existing.id
+            return
+        }
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = CotypingAppOverride(
+            appIdentifier: trimmedID,
+            displayName: name.isEmpty ? trimmedID : name,
+            mode: .default,
+            completeInCodeEditors: false,
+            completeInTerminal: false)
+        app.settings.cotypingAppOverrides.append(entry)
+        selectedAppOverrideID = entry.id
     }
 
     @ViewBuilder private var usageSections: some View {

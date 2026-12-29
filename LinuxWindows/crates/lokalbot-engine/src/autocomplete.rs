@@ -20,8 +20,8 @@ use lokalbot_ai::autocomplete::surface::SurfaceClass;
 use lokalbot_ai::autocomplete::typo::{SpellSource, Speller, TypoDecision};
 use lokalbot_ai::autocomplete::window_text::{self, Capture, Frame, Snapshot, Ticket};
 use lokalbot_ai::autocomplete::{
-    self as ac, Completer, Completion, Extras, Personalization, Reconciled, Request, Session,
-    SuggestionKind, clipboard, debounce, emoji, macros, seam, session,
+    self as ac, Completer, Completion, Extras, Personalization, PickerItem, Reconciled, Request,
+    Sampling, Session, SuggestionKind, clipboard, debounce, emoji, macros, seam, session, synonyms,
 };
 use lokalbot_ai::catalog::{self, ModelKind};
 use lokalbot_core::cotyping_stats::{self, CotypingStats, UsageHistory};
@@ -416,7 +416,9 @@ impl Host for EngineHost {
                 Ok(()) => Outcome::Prefilled,
                 Err(err) => self.failed(&err),
             },
-            JobKind::Fresh { request, .. } | JobKind::TopUp { request, .. } => {
+            JobKind::Fresh { request, .. }
+            | JobKind::TopUp { request, .. }
+            | JobKind::Synonyms { request, .. } => {
                 let generating = &self.shared.autocomplete_generating;
                 generating.store(true, Ordering::Relaxed);
                 let completed = completer.complete(request, &|| cancel.load(Ordering::Relaxed));
@@ -464,7 +466,9 @@ impl EngineHost {
     ) -> Outcome {
         let request = match job {
             JobKind::Prefill { .. } => return Outcome::Prefilled,
-            JobKind::Fresh { request, .. } | JobKind::TopUp { request, .. } => request,
+            JobKind::Fresh { request, .. }
+            | JobKind::TopUp { request, .. }
+            | JobKind::Synonyms { request, .. } => request,
         };
         match server::complete(endpoint, request, cancel, &self.server_memory) {
             Ok((completion, failure)) => {
@@ -624,6 +628,13 @@ pub(crate) enum JobKind {
         prefix: String,
         request: Request,
     },
+    Synonyms {
+        field_id: u64,
+        before: String,
+        selected: String,
+        after: String,
+        request: Request,
+    },
     Prefill {
         request: Request,
     },
@@ -639,7 +650,9 @@ pub(crate) enum Outcome {
 
 enum Message {
     Command(AutocompleteCommand),
-    SettingsChanged,
+    SettingsChanged {
+        learning_off: bool,
+    },
     Finished {
         job: u64,
         kind: JobKind,
@@ -700,8 +713,10 @@ impl Autocomplete {
         let _ = self.sender.send(Message::Command(command));
     }
 
-    pub fn settings_changed(&self) {
-        let _ = self.sender.send(Message::SettingsChanged);
+    pub fn settings_changed(&self, settings: &Settings) {
+        let _ = self.sender.send(Message::SettingsChanged {
+            learning_off: !settings.cotyping_enabled || !settings.cotyping_use_local_learning,
+        });
     }
 
     pub fn stop(&mut self) {
@@ -810,6 +825,7 @@ struct Worker {
     learning: LearningStore,
     learning_state: LearningState,
     learning_generation: u64,
+    last_learning_prune: Option<chrono::DateTime<chrono::Utc>>,
     forgetting: bool,
     forgotten: Option<bool>,
     batch: AcceptedBatch,
@@ -822,6 +838,7 @@ struct Worker {
     active_memory: Option<Arc<MemoryGuard>>,
     active_visible: bool,
     memory_use: (Vec<String>, bool),
+    force_activated_field: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -861,6 +878,7 @@ impl Worker {
             learning: LearningStore::new(),
             learning_state: LearningState::Closed,
             learning_generation: 0,
+            last_learning_prune: None,
             forgetting: false,
             forgotten: None,
             batch: AcceptedBatch::default(),
@@ -873,6 +891,7 @@ impl Worker {
             active_memory: None,
             active_visible: false,
             memory_use: (Vec::new(), false),
+            force_activated_field: None,
         }
     }
 
@@ -903,7 +922,9 @@ impl Worker {
             for message in others.into_iter().chain(finished) {
                 match message {
                     Message::Command(command) => self.on_command(command),
-                    Message::SettingsChanged => self.on_settings_changed(),
+                    Message::SettingsChanged { learning_off } => {
+                        self.on_settings_changed(learning_off)
+                    }
                     Message::Finished {
                         job,
                         kind,
@@ -961,6 +982,32 @@ impl Worker {
     fn on_command(&mut self, command: AutocompleteCommand) {
         match command {
             AutocompleteCommand::Context(context) => self.on_context(context),
+            AutocompleteCommand::ForceActivate(context) => self.on_force_activate(context),
+            AutocompleteCommand::RequestSynonyms {
+                field_id,
+                app_name,
+                app_id,
+                window_title,
+                url,
+                before,
+                selected,
+                after,
+                is_integrated_terminal,
+                is_code_buffer,
+                force_activated,
+            } => self.on_request_synonyms(
+                field_id,
+                &app_name,
+                &app_id,
+                window_title,
+                url,
+                before,
+                selected,
+                after,
+                is_integrated_terminal,
+                is_code_buffer,
+                force_activated,
+            ),
             AutocompleteCommand::Accepted {
                 field_id,
                 text,
@@ -998,6 +1045,7 @@ impl Worker {
         }
         self.clear_suggestion();
         self.field = None;
+        self.force_activated_field = None;
         self.window_text.remove_all();
         self.host.forget_window(false);
         self.measures.note_left_field(Instant::now());
@@ -1012,6 +1060,7 @@ impl Worker {
         self.accepted_tail = None;
         self.learning.clear();
         self.learning_generation += 1;
+        self.last_learning_prune = None;
         self.forgetting = true;
         self.forgotten = None;
         self.emit_learning();
@@ -1038,7 +1087,9 @@ impl Worker {
             LearningOpen::Loaded(snapshot) => {
                 let had_new = !self.learning.is_empty();
                 let loaded = snapshot.examples.len();
-                self.learning.merge_loaded(snapshot, chrono::Utc::now());
+                let now = chrono::Utc::now();
+                self.learning.merge_loaded(snapshot, now);
+                self.last_learning_prune = Some(now);
                 self.learning_state = LearningState::Ready;
                 if had_new || self.learning.len() != loaded {
                     self.save_learning();
@@ -1261,7 +1312,8 @@ impl Worker {
         let advanced = match &current.kind {
             SuggestionKind::Emoji
             | SuggestionKind::Macro { .. }
-            | SuggestionKind::Correction { .. } => {
+            | SuggestionKind::Correction { .. }
+            | SuggestionKind::Synonym { .. } => {
                 (text == current.full_text).then(|| current.advanced(current.full_text.len()))
             }
             SuggestionKind::Continuation => {
@@ -1328,7 +1380,10 @@ impl Worker {
         }
     }
 
-    fn on_settings_changed(&mut self) {
+    fn on_settings_changed(&mut self, learning_off: bool) {
+        if learning_off {
+            self.learning.drop_ranking_terms();
+        }
         let settings = self.host.settings();
         let was_enabled = std::mem::replace(&mut self.enabled, settings.cotyping_enabled);
         let privacy = PrivacySettings::of(&settings);
@@ -1353,6 +1408,7 @@ impl Worker {
             self.memory.reset();
             self.learning.clear();
             self.learning_generation += 1;
+            self.last_learning_prune = None;
             if !matches!(self.learning_state, LearningState::Blocked(_)) {
                 self.learning_state = LearningState::Closed;
             }
@@ -1415,15 +1471,160 @@ impl Worker {
     }
 
     fn allowed(&self, settings: &Settings, field: &FieldContext) -> bool {
-        settings.cotyping_enabled
-            && !is_excluded(
-                &settings.cotyping_excluded_apps,
-                &field.app_name,
-                &field.app_id,
-            )
-            && SurfaceClass::of(&field.app_id, &field.app_name) != SurfaceClass::Terminal
-            && (!field.integrated_terminal || settings.cotyping_suggest_in_integrated_terminals)
-            && !self.host.recording()
+        use lokalbot_core::settings::CotypingAppMode;
+        if !settings.cotyping_enabled || self.host.recording() {
+            return false;
+        }
+        if lokalbot_platform::privacy::is_password_manager(&field.app_name, &field.app_id) {
+            return false;
+        }
+        let app_override = settings
+            .cotyping_app_overrides
+            .iter()
+            .find(|entry| entry.matches(&field.app_name, &field.app_id));
+        if app_override.is_some_and(|o| o.mode == CotypingAppMode::Disabled) {
+            return false;
+        }
+        let force_active = self.force_activated_field == Some(field.field_id);
+        let is_terminal =
+            SurfaceClass::of(&field.app_id, &field.app_name) == SurfaceClass::Terminal;
+        if is_terminal {
+            let terminal_ok = force_active
+                || app_override
+                    .is_some_and(|o| o.complete_in_terminal || o.mode == CotypingAppMode::Enabled);
+            if !terminal_ok {
+                return false;
+            }
+        } else {
+            let explicitly_allowed = app_override.is_some_and(|o| {
+                o.mode == CotypingAppMode::Enabled
+                    || o.complete_in_terminal
+                    || o.complete_in_code_editors
+            });
+            if !explicitly_allowed
+                && is_excluded(
+                    &settings.cotyping_excluded_apps,
+                    &field.app_name,
+                    &field.app_id,
+                )
+            {
+                return false;
+            }
+        }
+        if field.integrated_terminal {
+            let integrated_ok = settings.cotyping_suggest_in_integrated_terminals
+                || force_active
+                || app_override
+                    .is_some_and(|o| o.complete_in_terminal || o.mode == CotypingAppMode::Enabled);
+            if !integrated_ok {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn on_force_activate(&mut self, context: FieldContext) {
+        let settings = self.host.settings();
+        if !settings.cotyping_enabled || self.host.recording() {
+            return;
+        }
+        self.force_activated_field = Some(context.field_id);
+        if !self.allowed(&settings, &context) {
+            self.force_activated_field = None;
+            return;
+        }
+        self.cancel_all();
+        self.clear_suggestion();
+        self.field = Some(context);
+        self.request_suggestion();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn on_request_synonyms(
+        &mut self,
+        field_id: u64,
+        app_name: &str,
+        app_id: &str,
+        window_title: String,
+        url: Option<String>,
+        before: String,
+        selected: String,
+        after: String,
+        is_integrated_terminal: bool,
+        is_code_buffer: bool,
+        force_activated: bool,
+    ) {
+        let settings = self.host.settings();
+        if !settings.cotyping_enabled
+            || !settings.cotyping_selection_synonyms
+            || self.host.recording()
+            || !self.host.ready(&settings)
+        {
+            return;
+        }
+        let policy = ReadPolicy::from_settings(&settings, settings.cotyping_enabled);
+        let focus = lokalbot_platform::autocomplete::FocusSnapshot {
+            app_name: app_name.to_string(),
+            app_id: app_id.to_string(),
+            capability: lokalbot_platform::autocomplete::Capability::Supported,
+            field: Some(lokalbot_platform::autocomplete::FieldSnapshot {
+                app_name: app_name.to_string(),
+                app_id: app_id.to_string(),
+                window_title,
+                url,
+                is_integrated_terminal,
+                is_code_buffer,
+                ..Default::default()
+            }),
+            focus_key: None,
+            selection: None,
+        };
+        if lokalbot_platform::autocomplete::policy::disabled_reason_with_force(
+            &policy,
+            &focus,
+            force_activated,
+        )
+        .is_some()
+        {
+            return;
+        }
+        let Some(eligible) = synonyms::eligible_selection(&selected) else {
+            return;
+        };
+        let prompt = synonyms::prompt(&before, eligible, &after, synonyms::DEFAULT_LIMIT);
+        let request = Request {
+            prompt,
+            prefix: before.clone(),
+            after: after.clone(),
+            multi_line: true,
+            max_tokens: 48,
+            max_words: 20,
+            sampling: Sampling {
+                temperature: 0.3,
+                top_p: 0.85,
+                top_k: 30,
+                min_p: 0.05,
+                repeat_penalty: 1.1,
+                ..Sampling::default()
+            },
+            force_word_continuation: false,
+            word_prefix: String::new(),
+            word_prefix_is_valid_word: true,
+            conditioning_preface: None,
+            current_word_only: false,
+            use_smart_quotes: false,
+            is_raw_prompt: true,
+            logit_boosts: Vec::new(),
+        };
+        self.cancel_all();
+        self.clear_suggestion();
+        self.launch(JobKind::Synonyms {
+            field_id,
+            before,
+            selected: eligible.to_string(),
+            after,
+            request,
+        });
     }
 
     fn schedule(&mut self, settings: &Settings, before: &str) {
@@ -1458,22 +1659,30 @@ impl Worker {
         if !self.allowed(&settings, &field) {
             return;
         }
-        if settings.cotyping_emoji
-            && let Some(hit) = emoji::match_trailing(&field.before)
-        {
-            self.present(
-                field.field_id,
-                Session::new(
+        if settings.cotyping_emoji {
+            let hits = emoji::matches_trailing(&field.before, 5);
+            if let Some(first) = hits.first() {
+                let mut session = Session::new(
                     &field.before,
                     &field.after,
-                    hit.glyph,
+                    first.glyph,
                     SuggestionKind::Emoji,
-                ),
-                String::new(),
-                true,
-                None,
-            );
-            return;
+                );
+                if hits.len() > 1 {
+                    session.picker_items = hits
+                        .iter()
+                        .map(|hit| PickerItem {
+                            label: hit.glyph.to_string(),
+                            insertion: hit.glyph.to_string(),
+                            detail: Some(format!(":{}:", hit.shortcode)),
+                            highlight_start: hit.match_start,
+                            highlight_len: hit.match_len,
+                        })
+                        .collect();
+                }
+                self.present(field.field_id, session, String::new(), true, None);
+                return;
+            }
         }
         if settings.cotyping_macros
             && let Some(hit) = macros::match_trailing(&field.before)
@@ -1593,6 +1802,19 @@ impl Worker {
         allows_blank_prefix: bool,
     ) -> Extras {
         let learned = self.learned_examples(field, settings);
+        let logit_boosts = if settings.cotyping_use_local_learning {
+            self.learning
+                .logit_boosts(&field.before, memory.as_deref(), chrono::Utc::now())
+        } else if memory.is_some() {
+            let vocab = lokalbot_ai::autocomplete::booster::memory_vocabulary(memory.as_deref());
+            lokalbot_ai::autocomplete::booster::PersonalizationBooster::default().logit_boosts(
+                &field.before,
+                &vocab,
+                chrono::Utc::now(),
+            )
+        } else {
+            Vec::new()
+        };
         let clipboard = self.pinned_clipboard(field, settings);
         let word_prefix_is_valid_word = self
             .host
@@ -1601,6 +1823,7 @@ impl Worker {
         Extras {
             memory,
             learned_examples: learned,
+            logit_boosts,
             clipboard,
             window,
             word_prefix_is_valid_word,
@@ -1767,8 +1990,14 @@ impl Worker {
         let where_typed = place(field, &finished, settings);
         self.open_learning_if_needed(settings, &where_typed);
         let now = chrono::Utc::now();
-        if self.learning.prune(now) {
-            self.save_learning();
+        let prune_due = self
+            .last_learning_prune
+            .is_none_or(|last| now - last >= chrono::Duration::hours(1));
+        if prune_due {
+            self.last_learning_prune = Some(now);
+            if self.learning.prune(now) {
+                self.save_learning();
+            }
         }
         let limit = settings.cotyping_learning_examples_in_prompt.clamp(1, 5) as usize;
         self.learning.examples(&where_typed, limit, now)
@@ -1933,6 +2162,13 @@ impl Worker {
                     prefix,
                     ..
                 } => self.on_top_up(&settings, field_id, &full_text, &prefix, completion),
+                JobKind::Synonyms {
+                    field_id,
+                    before,
+                    selected,
+                    after,
+                    ..
+                } => self.on_synonyms(field_id, &before, &selected, &after, completion),
                 JobKind::Prefill { .. } => {}
             }
         } else if let (Outcome::Failed, JobKind::Fresh { field, .. }) = (&outcome, &kind)
@@ -2049,7 +2285,8 @@ impl Worker {
             text,
             SuggestionKind::Continuation,
         );
-        fresh.open_ended = session::is_open_ended(text, word_limit);
+        fresh.open_ended =
+            !settings.cotyping_current_word_only && session::is_open_ended(text, word_limit);
         self.anchors.record(
             &identity(&asked),
             &fingerprint,
@@ -2161,6 +2398,40 @@ impl Worker {
         }
     }
 
+    fn on_synonyms(
+        &mut self,
+        field_id: u64,
+        before: &str,
+        selected: &str,
+        after: &str,
+        completion: &Completion,
+    ) {
+        let candidates =
+            synonyms::parse_candidates(&completion.raw, selected, synonyms::DEFAULT_LIMIT);
+        let Some(first) = candidates.first() else {
+            return;
+        };
+        let mut session = Session::new(
+            before,
+            after,
+            first,
+            SuggestionKind::Synonym {
+                selected: selected.to_string(),
+            },
+        );
+        session.picker_items = candidates
+            .into_iter()
+            .map(|word| PickerItem {
+                label: word.clone(),
+                insertion: word,
+                detail: None,
+                highlight_start: None,
+                highlight_len: 0,
+            })
+            .collect();
+        self.present(field_id, session, String::new(), true, None);
+    }
+
     fn emit_suggestion(&mut self) {
         let Some(shown) = &self.shown else {
             return;
@@ -2173,6 +2444,7 @@ impl Worker {
             field_id: shown.field_id,
             text: text.to_string(),
             kind: shown.session.kind.clone(),
+            picker_items: shown.session.picker_items.clone(),
             guard: shown.guard.clone(),
         });
         self.visible = true;
@@ -2181,9 +2453,12 @@ impl Worker {
     fn clear_suggestion(&mut self) {
         if let Some((place, text)) = self.batch.complete()
             && !self.forgetting
-            && self.learning.record(&place, &text, chrono::Utc::now())
         {
-            self.save_learning();
+            let now = chrono::Utc::now();
+            self.last_learning_prune = Some(now);
+            if self.learning.record(&place, &text, now) {
+                self.save_learning();
+            }
         }
         if std::mem::take(&mut self.accepted_any) {
             self.persist();
@@ -2465,6 +2740,7 @@ mod tests {
         delay: Duration,
         requests: Mutex<Vec<(String, String)>>,
         prompts: Mutex<Vec<String>>,
+        raw_prompts: Mutex<Vec<bool>>,
         stopped: AtomicBool,
         facts: Mutex<Vec<memory::Item>>,
         server_up: AtomicBool,
@@ -2508,12 +2784,14 @@ mod tests {
             let (kind, request) = match job {
                 JobKind::Fresh { request, .. } => ("fresh", request),
                 JobKind::TopUp { request, .. } => ("top-up", request),
+                JobKind::Synonyms { request, .. } => ("synonyms", request),
                 JobKind::Prefill { request, .. } => ("prefill", request),
             };
             self.requests
                 .lock()
                 .push((kind.to_string(), request.prefix.clone()));
             self.prompts.lock().push(request.prompt.clone());
+            self.raw_prompts.lock().push(request.is_raw_prompt);
             if !self.server_up.load(Ordering::Relaxed) {
                 let start = self.start_ms.load(Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(start));
@@ -2608,6 +2886,7 @@ mod tests {
             delay: Duration::from_millis(delay_ms),
             requests: Mutex::new(Vec::new()),
             prompts: Mutex::new(Vec::new()),
+            raw_prompts: Mutex::new(Vec::new()),
             stopped: AtomicBool::new(false),
             facts: Mutex::new(Vec::new()),
             server_up: AtomicBool::new(true),
@@ -2644,6 +2923,11 @@ mod tests {
     }
 
     impl Harness {
+        fn settings_changed(&self) {
+            self.autocomplete
+                .settings_changed(&self.host.settings.lock().clone());
+        }
+
         fn send(&self, context: FieldContext) {
             self.autocomplete
                 .handle(AutocompleteCommand::Context(context));
@@ -2692,6 +2976,7 @@ mod tests {
             field_id,
             text: text.into(),
             kind: SuggestionKind::Continuation,
+            picker_items: Vec::new(),
             guard: None,
         }
     }
@@ -2907,7 +3192,7 @@ mod tests {
         h.type_text(1, "I wanted to follow");
         assert_eq!(h.suggestion(), " up");
         h.host.settings.lock().cotyping_enabled = false;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         assert_eq!(h.next(), Some(AutocompleteUpdate::Clear));
         std::thread::sleep(Duration::from_millis(20));
         assert!(h.host.stopped.load(Ordering::Relaxed));
@@ -3086,7 +3371,7 @@ mod tests {
         h.send(window_field(1, "I will read"));
         std::thread::sleep(Duration::from_millis(60));
         h.host.settings.lock().cotyping_use_window_text = false;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         std::thread::sleep(Duration::from_millis(20));
         h.send(window_field(1, "I will read it"));
         let _ = h.suggestion();
@@ -3104,7 +3389,7 @@ mod tests {
     fn a_fresh_related_copy_joins_the_prompt_only_with_its_grant() {
         let h = harness(&[" soon", " later", " again"], 0);
         h.host.settings.lock().cotyping_use_clipboard = true;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         std::thread::sleep(Duration::from_millis(20));
         let copied = |count: u64| clipboard::Snapshot {
             count,
@@ -3135,7 +3420,7 @@ mod tests {
             h.host.prompts.lock().last()
         );
         h.host.settings.lock().cotyping_use_clipboard = false;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         std::thread::sleep(Duration::from_millis(20));
         h.type_text(1, "About the cutover tt");
         let _ = h.suggestion();
@@ -3377,6 +3662,48 @@ mod tests {
     }
 
     #[test]
+    fn turning_learning_or_autocomplete_off_and_on_again_drops_only_the_ranking_terms() {
+        let off: [fn(&mut Settings); 2] = [
+            |settings| settings.cotyping_use_local_learning = false,
+            |settings| settings.cotyping_enabled = false,
+        ];
+        for turn_off in off {
+            let h = harness(&[], 0);
+            let (sender, receiver) = unbounded();
+            let autocomplete = Autocomplete {
+                sender: sender.clone(),
+                thread: None,
+            };
+            let mut worker = Worker::new(h.host.clone(), sender);
+            let on = h.host.settings.lock().clone();
+            let field = google_doc("renewal contract review");
+            let place = place(&field, &field.before, &on);
+            let now = chrono::Utc::now();
+            worker.learning.record(&place, "the usual next step", now);
+            assert_eq!(worker.learning.examples(&place, 1, now).len(), 1);
+            let handle_queued = |worker: &mut Worker| {
+                for message in receiver.try_iter() {
+                    if let Message::SettingsChanged { learning_off } = message {
+                        worker.on_settings_changed(learning_off);
+                    }
+                }
+            };
+
+            autocomplete.settings_changed(&on);
+            handle_queued(&mut worker);
+            assert!(worker.learning.holds_ranking_terms());
+
+            let mut changed = on.clone();
+            turn_off(&mut changed);
+            autocomplete.settings_changed(&changed);
+            autocomplete.settings_changed(&on);
+            handle_queued(&mut worker);
+            assert!(!worker.learning.holds_ranking_terms());
+            assert_eq!(worker.learning.len(), 1);
+        }
+    }
+
+    #[test]
     fn a_store_that_cannot_open_says_so_and_is_never_written_over() {
         let first = "Churn in the enterprise segment grew, so we should prioritize";
         let h = harness(&[" the retention playbook first"], 0);
@@ -3428,6 +3755,7 @@ mod tests {
                 accepted_text: "prioritize retention".into(),
                 scope_key: Some("abc".into()),
             }],
+            personalization: Default::default(),
         };
         let sealed = lokalbot_core::screen::seal_image(
             &key,
@@ -3607,5 +3935,102 @@ mod tests {
         h.autocomplete.handle(AutocompleteCommand::Context(edited));
         assert_eq!(h.suggestion(), "check the logs");
         assert_eq!(h.kinds(), ["prefill", "fresh"]);
+    }
+
+    #[test]
+    fn synonyms_respect_private_windows_excluded_domains_and_apps_and_use_raw_prompt() {
+        let h = harness(&[" rapid\n2. swift\n3. quick", " brisk\n2. speedy"], 0);
+        {
+            let mut settings = h.host.settings.lock();
+            settings.cotyping_selection_synonyms = true;
+            settings.cotyping_excluded_domains = "bank.example.com".into();
+            settings.cotyping_excluded_apps = "SecretApp".into();
+            settings.cotyping_app_overrides = vec![lokalbot_core::settings::CotypingAppOverride {
+                app_identifier: "blocked-note".into(),
+                display_name: "BlockedNote".into(),
+                mode: lokalbot_core::settings::CotypingAppMode::Disabled,
+                complete_in_code_editors: false,
+                complete_in_terminal: false,
+            }];
+        }
+        for (app_name, app_id, window_title, url) in [
+            (
+                "Google Chrome",
+                "google-chrome",
+                "Inbox - Incognito",
+                Some("https://mail.example.com"),
+            ),
+            (
+                "Google Chrome",
+                "google-chrome",
+                "Banking",
+                Some("https://app.bank.example.com/transfer"),
+            ),
+            ("Google Chrome", "google-chrome", "Untitled", None),
+            ("SecretApp", "secret-app", "Doc", None),
+            ("BlockedNote", "blocked-note", "Note", None),
+        ] {
+            h.autocomplete.handle(AutocompleteCommand::RequestSynonyms {
+                field_id: 1,
+                app_name: app_name.into(),
+                app_id: app_id.into(),
+                window_title: window_title.into(),
+                url: url.map(str::to_string),
+                before: "This was very ".into(),
+                selected: "fast".into(),
+                after: " today.".into(),
+                is_integrated_terminal: false,
+                is_code_buffer: false,
+                force_activated: true,
+            });
+        }
+        for (is_integrated_terminal, is_code_buffer) in [(true, false), (false, true)] {
+            h.autocomplete.handle(AutocompleteCommand::RequestSynonyms {
+                field_id: 1,
+                app_name: "Visual Studio Code".into(),
+                app_id: "code".into(),
+                window_title: "main.rs".into(),
+                url: None,
+                before: "This was very ".into(),
+                selected: "fast".into(),
+                after: " today.".into(),
+                is_integrated_terminal,
+                is_code_buffer,
+                force_activated: false,
+            });
+        }
+        assert!(h.host.raw_prompts.lock().is_empty());
+        h.autocomplete.handle(AutocompleteCommand::RequestSynonyms {
+            field_id: 2,
+            app_name: "Google Chrome".into(),
+            app_id: "google-chrome".into(),
+            window_title: "Draft".into(),
+            url: Some("https://docs.example.com/draft".into()),
+            before: "This was very ".into(),
+            selected: "fast".into(),
+            after: " today.".into(),
+            is_integrated_terminal: false,
+            is_code_buffer: false,
+            force_activated: false,
+        });
+        assert_eq!(h.suggestion(), "rapid");
+        assert_eq!(h.kinds(), ["synonyms"]);
+        assert_eq!(*h.host.raw_prompts.lock(), [true]);
+
+        h.autocomplete.handle(AutocompleteCommand::RequestSynonyms {
+            field_id: 3,
+            app_name: "Visual Studio Code".into(),
+            app_id: "code".into(),
+            window_title: "main.rs".into(),
+            url: None,
+            before: "This was very ".into(),
+            selected: "fast".into(),
+            after: " today.".into(),
+            is_integrated_terminal: true,
+            is_code_buffer: false,
+            force_activated: true,
+        });
+        assert_eq!(h.suggestion(), "brisk");
+        assert_eq!(*h.host.raw_prompts.lock(), [true, true]);
     }
 }

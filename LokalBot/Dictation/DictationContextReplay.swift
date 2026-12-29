@@ -92,8 +92,10 @@ enum DictationContextReplay {
                 screenContext: {
                     screenReads += 1
                     guard useScreen, let screen = item.screen else { return nil }
-                    return DictationScreenContext(appName: screen.appName, bundleID: nil,
-                                                  windowTitle: screen.windowTitle, visibleText: screen.text)
+                    return DictationScreenContext(
+                        appName: screen.appName, bundleID: nil,
+                        windowTitle: screen.windowTitle, visibleText: screen.text,
+                        draftExcluded: true)
                 }, visibleContext: {
                     visible = source?.capture(enabled: fixture.useVisibleContext)
                     return visible

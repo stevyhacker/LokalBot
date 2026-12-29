@@ -219,6 +219,62 @@ The language list is taller than onboarding's window, and GPUI only enables scro
 
 Where: `LinuxWindows/crates/lokalbot-app/src/ui/settings_row.rs` (`picker`).
 
+## Look and wording
+
+### Titles, buttons and links use sentence case; menu bar commands keep title case
+
+Section titles, panel titles, buttons, links and window titles read as sentences on every platform ("Needs attention", "Hand off"). The Mac's menu bar and the iPad's menu commands keep title case, because the system's own commands beside them do. Feature names (Day Digest, Agent Mode, Quick Recall, Live Radar, Shadow Mode, Personal Context) are names and stay capitalised. Windows and Linux share the Mac's strings, so a label that differs only in case would become a second key to translate.
+
+Where: `LokalBot/Resources/en.lproj/Localizable.strings`, `LinuxWindows/crates/lokalbot-i18n/src/catalogs.rs`.
+
+### Three surfaces: list, page, raised panel
+
+Lists and side columns sit on the window colour, what you open sits on the page colour, and a panel is lighter than the page in both themes, so it reads as raised; its footers and bands are recessed. Every selected row uses one neutral grey (`selection`), which leaves teal for links and for what LokalBot found. On iPad and Android tablets the row open beside its details has the light accent wash instead, and its text keeps its own colours: the system's solid accent fill turns only the title white and leaves the second line unreadable. Panel header icons are neutral for the same reason. A row's meeting link is neutral until the pointer is over it (`quietLink`), so a page of meetings isn't a page of teal.
+
+Where: `LokalBot/Support/DesignTokens.swift` (`Palette`), `LokalBot/Views/Components/SectionPanel.swift`, `LinuxWindows/crates/lokalbot-app/src/theme.rs` (test `panels_are_raised_above_the_page`).
+
+### A highlighted row's colours are picked when it is drawn
+
+A focused list fills the selected row with solid teal, so a teal icon or an orange "Paused" has to turn white on it. SwiftUI sets `backgroundProminence` inside the row's cell: a row view that reads it itself gets the list's value, never sees the highlight, and draws teal on teal. `selectableRow(_:)` is a shape style, so it reads the value where the icon is drawn.
+
+Where: `LokalBot/Support/DesignSystem.swift` (`SelectableRowStyle`, test `SelectableRowStyleTests`).
+
+### A list column's group titles are rows
+
+Meetings, People, Projects, Ask and Agent draw "Today" or "Tracked" as an ordinary row with `SectionHeader`, not as a native section header. On macOS 26 the first row to appear in an empty list under a native header keeps the table's default height of 24 points, which cut the second line off every new Agent task. A task is listed once it has a name, a draft, an attachment or a conversation; until then the column says where tasks will appear.
+
+Where: `LokalBot/Views/Agent/AgentTaskSidebar.swift`, `LokalBot/Agent/AgentSessionTabs.swift` (`isUntouched`, UI test `testStarterOnlyPrefillsAndRuntimeWaitsForExplicitSend`), `LinuxWindows/crates/lokalbot-app/src/pages/agent/sidebar.rs` (`task_rows`).
+
+### An icon says what a click does
+
+A play triangle appears only where clicking plays audio; evidence that opens its source has the quote icon. Evidence times sit at the right end of the title row. Ask buttons use the sparkle magnifier (on Windows and Linux, whose icon set has none, the plain magnifier), and a sparkle alone marks Ask, LokalBot's answers and text LokalBot wrote, never a sample, an upgrade or a promotion. A menu opened by a symbol has no chevron; one opened by text has.
+
+Where: `LokalBot/Views/Components/WorkspacePageBlocks.swift` (`EvidenceTimeButton`), `LokalBot/Support/WorkspaceMenu.swift` (`WorkspaceMenu`), `LinuxWindows/crates/lokalbot-app/src/ui/action_row.rs`.
+
+### A due date is worded in one place
+
+The Actions page, a meeting, Today and find-in-page all say "Due tomorrow" or "Was due Mon, Dec 21" from one function. The phrase it came from ("tomorrow") is in the details and the tooltip, because beside the date it reads as a second, different date.
+
+Where: `LokalBot/Models/Actions/ActionsListPresentation.swift` (`ActionListWording.dueLabel`), `LinuxWindows/crates/lokalbot-app/src/pages/actions/model.rs` (`DueLabel::of_thread`).
+
+### A settings page's header does not repeat its name or say Off
+
+The title bar names the page, so the header card holds the icon, the description, the switch and the status lines, and a section titled like the page hides its title. A switch that is off already says so; only Autocomplete and Dictation add a line, because it says what stops working. Each missing model has its own line and the first one carries **Download**. Settings content is at most 960 points wide, like the other pages, instead of a narrow centred column.
+
+Where: `LokalBot/Views/Settings/SettingsPageHeader.swift`, `LokalBot/Models/Settings/SettingsStatus.swift` (`missingLines`), `LinuxWindows/crates/lokalbot-app/src/pages/settings/status.rs`.
+
+### A retention change that deletes nothing is not reviewed
+
+The review sheet exists to confirm a deletion. When nothing is past the new limit the change applies at once and says "Nothing needed to be deleted."; otherwise the sheet lists only the kinds of record it removes, without rows of zeros. What gets deleted, and the check that the scope hasn't grown since the review, are unchanged.
+
+Where: `LokalBot/Views/Settings/RetentionSettingsControls.swift` (`loadReview`), `LokalBot/Models/ScreenMemory/RetentionReview.swift` (`isEmpty`, `rows`), `LinuxWindows/crates/lokalbot-app/src/pages/settings/retention_review.rs`.
+
+### A Windows or Linux window always has something focused
+
+GPUI looks up Tab in the focused element's key context, so in a window where nothing has focus Tab does nothing: at launch, and after the focused element disappears with its page. `HomeFocus` keeps an invisible starting point, focuses it when the window opens and returns to it when focus is lost. Clickable elements go through `Pressable`, which makes them tab stops with a visible ring.
+
+Where: `LinuxWindows/crates/lokalbot-app/src/ui/home_focus.rs`, `LinuxWindows/crates/lokalbot-app/src/ui/mod.rs` (`Pressable`).
+
 ## Quick Recall
 
 ### One AppKit responder owns the Quick Recall field's typing and list keys
@@ -276,6 +332,30 @@ Where: `LokalBotTests/Models/App/AppLanguageTests.swift` (`AppLanguageTests.test
 A Timeline list row shows "9:10" on a 12-hour clock, without AM or PM (the list sits under Morning, Afternoon and Evening) and without a leading zero; a 24-hour clock keeps its locale's own form. The pattern is built by hand because `Date.FormatStyle` with the day period omitted pads the hour ("09:10") on macOS 15 and 26.
 
 Where: `LokalBot/Models/Timeline/TimelineDayList.swift` (`TimelineListClock`).
+
+### On Windows and Linux, a page rebuilds the library only while it shows
+
+Every new activity block and stored capture advances `AppData.revision`. People, Projects and Timeline used to reload on each one even when another page was showing, and People and Projects each re-read every transcript, summary and outcome file, which cost seconds of processor time per window switch in a large library. They now reload only when they show and are out of date, as Actions does. On the Mac, views exist only while they show, so there is nothing to gate.
+
+People and Projects share one build (`LibraryProfiles`). One build runs at a time; changes that arrive meanwhile cause a single later build. It is preloaded once, three seconds after the library first loads, so opening either page shows its last contents at once and replaces them when the new build arrives.
+
+An explicit deletion drops the old contents of all three pages at once, whether they are showing or hidden, and a build that started before the deletion is thrown away. The next time one of them opens it says it is loading. `evidence::removals` counts deletions per library: meetings, screen moments, time ranges, retention, coding-agent sessions, saved moments and cleared work memory. It is separate from `AppData.revision`, which also advances for every new activity block.
+
+Because a page can now open with older contents, an edit to people or projects must not write back the copy on screen: that would overwrite a project assignment made from Timeline. Each edit is saved as a change applied to the file as it is on disk at that moment, under the library lock, never as a copy of the whole file from the page. So nothing the page has not seen yet can be lost, whether it came from Timeline, an earlier edit or a save of the other file. Saves run in the order the edits were made. A project's generated note is removed only after the edit that merged or untracked it has been saved.
+
+A minimized window keeps its page, so People or Projects still rebuild there if one of them was showing.
+
+Where: `LinuxWindows/crates/lokalbot-app/src/pages/library_profiles.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/timeline/mod.rs` (`TimelinePage.on_data_changed`), `LinuxWindows/crates/lokalbot-core/src/evidence.rs` (`removals`).
+
+### On the Mac, People and Projects are built before they are opened
+
+People, Projects and the links in Actions come from one build (`WorkMemoryConnections`). It used to start when one of those pages opened, and nothing showed until the whole build finished, about four seconds with 140 meetings and a month of Timeline. It is now loaded three seconds after the library and its outcomes are ready, as on Windows and Linux, so a page shows its last contents at once and replaces them when the new build arrives.
+
+One build runs at a time, and changes that arrive meanwhile cause a single later build. A change used to cancel the build in progress and start over, so steady changes could hold the first contents back. If a page opens before the first build finishes, the people list shows as soon as it is ready, a small part of the work, and notes and projects follow. Later builds replace everything together, so notes on screen don't disappear and return.
+
+A deletion (`EvidenceChange.removal`), scheduled retention and cleared work memory drop the contents and the build in progress at once, whichever page is showing. An edit keeps the last contents until the next build.
+
+Where: `LokalBot/Services/People/WorkMemoryConnections.swift` (`refresh`, `discard`), `LokalBot/AppState.swift` (`preloadConnections`, `discardConnections`).
 
 ## Consequences
 
