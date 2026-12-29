@@ -12,12 +12,18 @@ pub struct MeetingRetrieval {
     pub projects: HashSet<Uuid>,
     pub aliases: Vec<String>,
     pub original: bool,
+    pub mixed: bool,
+    pub requests_actions: bool,
     pub started: HashMap<Uuid, DateTime<Utc>>,
 }
 
 impl MeetingRetrieval {
     pub fn matching_owners(question: &str, owners: &[String], mine: &[bool]) -> Vec<bool> {
         Query::parse(question).owner_matches(owners, mine)
+    }
+
+    pub fn is_mixed(question: &str) -> bool {
+        Query::parse(question).mixed
     }
 
     pub fn has_date_filter(question: &str) -> bool {
@@ -92,11 +98,13 @@ impl MeetingRetrieval {
             projects,
             aliases: evidence.aliases,
             original: query.original,
+            mixed: query.mixed,
+            requests_actions: query.actions,
         })
     }
 
     pub fn scoped_ids(&self) -> HashSet<Uuid> {
-        if self.actions.is_empty() {
+        if self.mixed || self.actions.is_empty() {
             self.allowed.clone()
         } else {
             self.actions.iter().map(|a| a.meeting_id).collect()
@@ -113,6 +121,7 @@ impl MeetingRetrieval {
                     query.since.is_none_or(|s| *date >= s) && query.until.is_none_or(|u| *date < u)
                 })
         };
+        let mut actions = Vec::new();
         if !self.actions.is_empty()
             && query
                 .kinds
@@ -120,13 +129,16 @@ impl MeetingRetrieval {
                 .is_none_or(|k| k.contains(&DocKind::Outcome))
         {
             let deleted = library.deleted_meeting_ids();
-            return Ok(self
+            actions = self
                 .actions
                 .iter()
                 .filter(|h| in_scope(&h.meeting_id) && !deleted.contains(&h.meeting_id))
                 .take(query.limit)
                 .cloned()
-                .collect());
+                .collect();
+            if !self.mixed {
+                return Ok(actions);
+            }
         }
         let mut scoped = query.clone();
         scoped.meeting_ids = Some(self.allowed.iter().copied().filter(in_scope).collect());
@@ -144,6 +156,12 @@ impl MeetingRetrieval {
                 hits = extra;
             }
             hits.sort_by_key(|hit| !self.projects.contains(&hit.meeting_id));
+        }
+        if !actions.is_empty() {
+            let keep = actions.len().min(query.limit.div_ceil(2));
+            actions.splice(keep..keep, hits);
+            actions.truncate(query.limit);
+            return Ok(actions);
         }
         Ok(hits)
     }
@@ -171,10 +189,7 @@ impl MeetingRetrieval {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ActionItem, ActionState, LibraryPaths, MeetingOutcomes, OutcomeState, ProjectCuration,
-        TrackedProject,
-    };
+    use crate::{ActionItem, LibraryPaths, MeetingOutcomes, ProjectCuration, TrackedProject};
 
     #[test]
     fn corrected_evidence_tracks_scope_aliases_and_deletion() -> Result<()> {
@@ -193,11 +208,7 @@ mod tests {
             vec![],
             None,
         );
-        let mut state = OutcomeState::default();
-        let mut change = ActionState::untouched();
-        change.owner_override = Some("Me".into());
-        change.text_correction = Some("Publish roadmap".into());
-        state.actions.insert(action.id.clone(), change);
+        let action_id = action.id.clone();
         library.save_outcomes(
             &meeting,
             &MeetingOutcomes {
@@ -205,7 +216,16 @@ mod tests {
                 ..Default::default()
             },
         )?;
-        library.save_outcome_state(&meeting, &state)?;
+        library.reindex_meeting(&meeting)?;
+        library.correct_action(
+            &meeting,
+            &action_id,
+            crate::actions::ActionCorrection {
+                text: Some("Publish roadmap".into()),
+                owner: Some(Some("Me".into())),
+                due: None,
+            },
+        )?;
         library.save_project_curation(&ProjectCuration {
             tracked: vec![TrackedProject {
                 id: Uuid::new_v4(),
@@ -215,11 +235,20 @@ mod tests {
             }],
             ..Default::default()
         })?;
-        library.reindex_meeting(&meeting)?;
         let ask = |q: &str| MeetingRetrieval::new(&library, q, [&meeting]);
         let question = "My commitments for Nimbus in meetings with Chris Lane in Q1 2026";
         let aliases = ask("Nimbus")?.search(&library, &SearchQuery::new("Nimbus", 2))?;
         assert_eq!(aliases[0].meeting_id, meeting.id);
+        let other = library.create_meeting("Launch decisions", "Zoom", date)?;
+        library.reindex_meeting(&other)?;
+        let mixed = MeetingRetrieval::new(
+            &library,
+            "My action items and decisions",
+            [&meeting, &other],
+        )?;
+        let hits = mixed.search(&library, &SearchQuery::new("decisions", 4))?;
+        assert!(hits.iter().any(|h| h.meeting_id == meeting.id));
+        assert!(hits.iter().any(|h| h.meeting_id == other.id));
         let plan = ask(question)?;
         assert_eq!(plan.actions.len(), 1);
         assert!(plan.actions[0].snippet.contains("Publish roadmap"));
@@ -235,6 +264,7 @@ mod tests {
         let mut narrowed = SearchQuery::new(question, 1);
         narrowed.meeting_ids = Some(Vec::new());
         assert!(plan.search(&library, &narrowed)?.is_empty());
+        library.delete_meeting(&other)?;
         library.delete_meeting(&meeting)?;
         assert!(ask(question)?.actions.is_empty());
         assert!(

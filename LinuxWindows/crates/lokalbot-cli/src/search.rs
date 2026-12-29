@@ -122,24 +122,15 @@ pub fn hits(
         else {
             return Vec::new();
         };
-        if !plan.actions.is_empty() {
-            return action_hits(&plan, meetings, limit);
-        }
-        if plan.allowed.len() != meetings.len() {
-            let scoped: Vec<_> = meetings
-                .iter()
-                .filter(|m| plan.allowed.contains(&m.id))
-                .cloned()
-                .collect();
-            return text_hits(
-                session,
-                query,
-                limit,
-                &scoped,
-                transcript_hits_per_meeting,
-                require_all_words,
-            );
-        }
+        return planned_hits(
+            session,
+            query,
+            limit,
+            meetings,
+            transcript_hits_per_meeting,
+            require_all_words,
+            &plan,
+        );
     }
     text_hits(
         session,
@@ -151,7 +142,58 @@ pub fn hits(
     )
 }
 
-pub fn action_hits(
+pub fn planned_hits(
+    session: &Session,
+    query: &str,
+    limit: usize,
+    meetings: &[Meeting],
+    transcript_hits_per_meeting: Option<usize>,
+    require_all_words: bool,
+    plan: &lokalbot_core::retrieval::MeetingRetrieval,
+) -> Vec<SearchHit> {
+    let mut actions = action_hits(plan, meetings, limit);
+    if !actions.is_empty() && !plan.mixed {
+        return actions;
+    }
+    let scoped: Vec<_> = meetings
+        .iter()
+        .filter(|m| plan.allowed.contains(&m.id))
+        .cloned()
+        .collect();
+    let mut hits = text_hits(
+        session,
+        query,
+        limit,
+        &scoped,
+        transcript_hits_per_meeting,
+        require_all_words,
+    );
+    if !plan.projects.is_empty() {
+        let projects: Vec<_> = scoped
+            .into_iter()
+            .filter(|m| plan.projects.contains(&m.id))
+            .collect();
+        let ids: HashSet<_> = projects.iter().map(short_id).collect();
+        if !hits.iter().any(|h| ids.contains(&h.meeting_id)) {
+            let extra = text_hits(
+                session,
+                &plan.aliases.join(" "),
+                limit,
+                &projects,
+                transcript_hits_per_meeting,
+                false,
+            );
+            hits.splice(..0, extra);
+        }
+        hits.sort_by_key(|h| !ids.contains(&h.meeting_id));
+    }
+    let keep = actions.len().min(limit.div_ceil(2));
+    actions.splice(keep..keep, hits);
+    actions.truncate(limit);
+    actions
+}
+
+fn action_hits(
     plan: &lokalbot_core::retrieval::MeetingRetrieval,
     meetings: &[Meeting],
     limit: usize,

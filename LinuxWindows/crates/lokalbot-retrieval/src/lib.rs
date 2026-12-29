@@ -43,6 +43,15 @@ pub struct Window {
 }
 
 impl Window {
+    fn intersect(&mut self, range: Self) {
+        if let Some(start) = range.since {
+            self.since = Some(self.since.map_or(start, |d| d.max(start)));
+        }
+        if let Some(end) = range.until {
+            self.until = Some(self.until.map_or(end, |d| d.min(end)));
+        }
+    }
+
     pub fn contains(self, date: NaiveDate) -> bool {
         self.since.is_none_or(|s| date >= s) && self.until.is_none_or(|u| date < u)
     }
@@ -131,17 +140,8 @@ pub fn window(raw: &str, today: NaiveDate) -> Window {
                 } else {
                     &c[1]
                 };
-            let range = date_range(modifier, start, next);
-            if let Some(start) = range.since {
-                result.since = Some(result.since.map_or(start, |d| d.max(start)));
-            }
-            if let Some(end) = range.until {
-                result.until = Some(result.until.map_or(end, |d| d.min(end)));
-            }
+            result.intersect(date_range(modifier, start, next));
         }
-    }
-    if result != Window::default() {
-        return result;
     }
     for c in PERIOD.captures_iter(&query) {
         let (m, span) = if let Some(q) = c[2].strip_prefix('q').and_then(|s| s.parse::<u32>().ok())
@@ -156,10 +156,10 @@ pub fn window(raw: &str, today: NaiveDate) -> Window {
             && let Some(start) = NaiveDate::from_ymd_opt(y, m, 1)
             && let Some(next) = start.checked_add_months(chrono::Months::new(span))
         {
-            return date_range(c.get(1).map_or("", |v| v.as_str()), start, next);
+            result.intersect(date_range(c.get(1).map_or("", |v| v.as_str()), start, next));
         }
     }
-    Window::default()
+    result
 }
 
 static MINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -173,12 +173,22 @@ static ACTION: LazyLock<Regex> = LazyLock::new(|| {
 ).unwrap()
 });
 
+static OWNER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b[\p{L}\p{M}-]+['’]s\s+(?:commitments?|action items?|tasks?|promises?|follow[ -]ups?)\b").unwrap()
+});
+
+static OTHER_EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:decisions?|decided|summari[sz]e|summar(?:y|ies)|transcripts?|open questions?|discussed|discussion|notes)\b").unwrap()
+});
+
 #[derive(Debug)]
 pub struct Query {
     pub dates: Window,
     pub original: bool,
     pub mine: bool,
     pub actions: bool,
+    pub mixed: bool,
+    explicit_owner: bool,
     pub text: String,
 }
 
@@ -186,6 +196,8 @@ impl Query {
     pub fn parse(raw: &str) -> Self {
         let text = format!(" {} ", key(&tokens(raw).collect::<Vec<_>>().join(" ")));
         let mine = MINE.is_match(&text);
+        let explicit_owner = OWNER.is_match(raw);
+        let actions = mine || explicit_owner || ACTION.is_match(&text);
         let original = [
             "original",
             "originally",
@@ -201,7 +213,9 @@ impl Query {
             dates: window(raw, Local::now().date_naive()),
             original,
             mine,
-            actions: mine || ACTION.is_match(&text),
+            actions,
+            mixed: actions && OTHER_EVIDENCE.is_match(&text),
+            explicit_owner,
             text,
         }
     }
@@ -220,7 +234,10 @@ impl Query {
 
     pub fn owner_matches(&self, owners: &[String], mine: &[bool]) -> Vec<bool> {
         let named = !self.mine && owners.iter().any(|owner| self.person(owner, false));
-        let specific = named || self.text.contains(" assigned to ") || self.text.contains(" does ");
+        let specific = self.explicit_owner
+            || named
+            || self.text.contains(" assigned to ")
+            || self.text.contains(" does ");
         owners
             .iter()
             .zip(mine)
@@ -274,7 +291,9 @@ impl Query {
                     | "owes"
                     | "commit"
                     | "promise"
+                    | "commitment"
                     | "commitments"
+                    | "promises"
                     | "action"
                     | "follow"
                     | "tasks"
@@ -392,7 +411,10 @@ pub fn restated_indices(
 ) -> Vec<u32> {
     let mut kept: Vec<(usize, HashSet<String>, bool)> = Vec::new();
     let mut skip = Vec::new();
-    for (index, text) in texts.iter().enumerate() {
+    let mut order: Vec<_> = (0..texts.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(times.get(i).copied()));
+    for index in order {
+        let text = &texts[index];
         let normalized = key(text);
         let subjects: HashSet<_> = normalized
             .split_whitespace()
@@ -460,7 +482,10 @@ pub fn restated_indices(
                 if texts[*i].trim().eq_ignore_ascii_case(text.trim()) {
                     return true;
                 }
-                if !revision {
+                if !revision
+                    || key(&texts[*i]).split_whitespace().next()
+                        != normalized.split_whitespace().next()
+                {
                     return false;
                 }
                 let shared = subjects.intersection(other).count();
@@ -472,6 +497,7 @@ pub fn restated_indices(
             kept.push((index, subjects, changed));
         }
     }
+    skip.sort_unstable();
     skip
 }
 
@@ -501,6 +527,12 @@ mod tests {
         assert!(!range.contains(day("2026-01-16")));
         assert!(!range.contains(day("2025-12-31")));
         assert_eq!(window("as of February 30, 2026", today), Window::default());
+        let february = window("after January 2026 and before March 2026", today);
+        assert_eq!(february.since, Some(day("2026-02-01")));
+        assert_eq!(february.until, Some(day("2026-03-01")));
+        let partial = window("after January 2026 and before February 12, 2026", today);
+        assert_eq!(partial.since, Some(day("2026-02-01")));
+        assert_eq!(partial.until, Some(day("2026-02-12")));
         let quarter = window("in Q4 2025", today);
         assert!(quarter.contains(day("2025-10-01")));
         assert!(!quarter.contains(day("2026-01-01")));
@@ -511,6 +543,8 @@ mod tests {
         for question in [
             "my commitments in meetings with Luis",
             "action items assigned to Sasha",
+            "Show Sasha’s commitments",
+            "Sasha's tasks",
             "my commitments for Neptune",
         ] {
             let candidates = Candidates {
@@ -524,6 +558,23 @@ mod tests {
                     .is_empty()
             );
         }
+    }
+
+    #[test]
+    fn mixed_questions_and_different_people_retain_their_evidence() {
+        assert!(Query::parse("My commitments; summarize Atlas review").mixed);
+        assert!(Query::parse("My action items and decisions").mixed);
+        assert!(!Query::parse("What did I promise?").mixed);
+        let texts = ["Bob now works on Atlas", "Alice works on Atlas"];
+        assert!(
+            restated_indices(
+                &texts.map(str::to_owned),
+                &["fact".into(), "fact".into()],
+                &[false; 2],
+                &[2, 1]
+            )
+            .is_empty()
+        );
     }
 
     #[test]

@@ -95,9 +95,10 @@ enum MeetingChatFormat {
 
     static func threadedOutcomes(
         _ projections: [MeetingOutcomeProjection],
-        statusFilter: ActionStatusFilter = .all
+        statusFilter: ActionStatusFilter = .all,
+        selectedThreads: [ActionThread]? = nil
     ) -> String {
-        let threads = ActionThreadClusterer.cluster(
+        let threads = selectedThreads ?? ActionThreadClusterer.cluster(
             projections.flatMap(\.actionReferences))
             .filter(statusFilter.includes)
         var sections: [String] = []
@@ -489,11 +490,9 @@ final class MeetingChatTools: ChatToolRunner {
             MeetingRetrieval(query, meetings: meetings, databaseURL: url)
         }.value
         let allowedIDs = plan.scopedIDs
-        let keyword = plan.actions.isEmpty
-            ? searchIndex.meetingHits(query, limit: 8, meetingIDs: allowedIDs, plan: plan)
-            : searchIndex.actionHits(plan.actions, limit: 8)
+        let keyword = searchIndex.meetingHits(query, limit: 8, meetingIDs: allowedIDs, plan: plan)
         var semantic: [EmbeddingIndex.Hit] = []
-        if plan.actions.isEmpty, settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
+        if !plan.actionOnly, settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
             let seen = Set(keyword.map { "\($0.meetingID)-\(Int($0.start))" })
             semantic = await embeddingIndex.search(query, limit: 5, meetingIDs: allowedIDs)
                 .filter {
@@ -590,22 +589,16 @@ final class MeetingChatTools: ChatToolRunner {
                 scopeLabel = "last \(days) days"
             }
         }
-        var projections = scoped.compactMap { meeting in
+        let projections = scoped.compactMap { meeting in
             MeetingOutcomeProjection.load(for: meeting, storage: storage)
         }
+        var threads = ActionThreadClusterer.cluster(projections.flatMap(\.actionReferences))
         if let question = call.string("_lokalbot_action_question") {
-            let references = projections.flatMap(\.actionReferences)
-            let matches = matchingActionOwners(raw: question, owners: references.map { $0.owner ?? "" },
-                                                mine: references.map(\.isForUser))
-            let selected = Set(zip(references, matches).compactMap { $1 ? $0.id : nil })
-            for index in projections.indices {
-                let meetingID = projections[index].meeting.id
-                projections[index].outcomes.actionItems.removeAll { !selected.contains("\(meetingID.uuidString):\($0.id)") }
-            }
+            let matches = matchingActionOwners(raw: question, owners: threads.map { $0.owner ?? "" },
+                                               mine: threads.map(\.isForUser))
+            threads = zip(threads, matches).compactMap { $1 ? $0 : nil }
         }
-        let threads = ActionThreadClusterer.cluster(
-            projections.flatMap(\.actionReferences))
-            .filter(statusFilter.includes)
+        threads = threads.filter(statusFilter.includes)
         let count = threads.count
         var evidence = ChatEvidence()
         for reference in threads.flatMap(\.references) { evidence.addMeeting(reference.meetingID) }
@@ -614,7 +607,7 @@ final class MeetingChatTools: ChatToolRunner {
             nonActions.actionItems = []
             if !nonActions.isEmpty { evidence.addMeeting(projection.meeting.id) }
         }
-        return ChatToolResult(text: MeetingChatFormat.threadedOutcomes(projections, statusFilter: statusFilter),
+        return ChatToolResult(text: MeetingChatFormat.threadedOutcomes(projections, statusFilter: statusFilter, selectedThreads: threads),
                               summary: "\(scopeLabel) — \(count) action item\(count == 1 ? "" : "s")", evidence: evidence)
     }
 

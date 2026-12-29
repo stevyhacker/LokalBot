@@ -20,10 +20,18 @@ pub struct SharedClaim {
     #[serde(default)]
     pub always_use: bool,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learned_for_retrieval: Option<bool>,
     #[serde(with = "iso_seconds")]
     pub created_at: DateTime<Utc>,
     #[serde(with = "iso_seconds")]
     pub updated_at: DateTime<Utc>,
+    #[serde(
+        default,
+        with = "iso_seconds::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fact_updated_at: Option<DateTime<Utc>>,
 }
 
 impl ContextItem for SharedClaim {
@@ -39,8 +47,12 @@ impl ContextItem for SharedClaim {
     fn updated_at(&self) -> DateTime<Utc> {
         self.updated_at
     }
+    fn fact_time(&self) -> DateTime<Utc> {
+        self.fact_updated_at.unwrap_or(self.created_at)
+    }
     fn learned(&self) -> bool {
-        self.source.starts_with("learned_")
+        self.learned_for_retrieval
+            .unwrap_or_else(|| self.source.starts_with("learned_"))
     }
     fn always_use(&self) -> bool {
         self.always_use
@@ -57,6 +69,8 @@ impl From<&Claim> for SharedClaim {
             source: claim.projection_source().to_string(),
             created_at: claim.created_at,
             updated_at: claim.updated_at,
+            fact_updated_at: claim.fact_updated_at,
+            learned_for_retrieval: Some(claim.learned()),
         }
     }
 }

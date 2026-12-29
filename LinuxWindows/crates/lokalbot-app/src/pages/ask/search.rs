@@ -492,7 +492,7 @@ pub fn fuse_meetings(
     ) else {
         return;
     };
-    if !plan.actions.is_empty() {
+    if !plan.mixed && !plan.actions.is_empty() {
         return;
     }
     let scope = Some(&plan.allowed);

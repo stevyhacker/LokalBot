@@ -39,7 +39,7 @@ bash Benchmarks/memory/RepeatMem/2026-12-28/run.sh \
 
 ## Replay the commitment questions through production retrieval
 
-Run these commands from the repository root with the fixtures from the run above. The replay creates a temporary library, applies corrections and deletions through the library APIs, and uses the desktop meeting search and ranking code. It skips the experimental index, embedding server and answer generation.
+Run these commands from the repository root with the fixtures from the run above. The replay creates a temporary library, saves the initial actions and deletes the trap meetings through the library APIs, and uses the desktop meeting search and ranking code. It skips the experimental index, embedding server and answer generation.
 
 ```sh
 here=Benchmarks/memory/RepeatMem/2026-12-28

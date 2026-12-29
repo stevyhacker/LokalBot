@@ -163,11 +163,19 @@ public actor FixtureStore: CompanionStore {
 
     public func search(_ query: String, limit: Int) -> [SearchHit] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return [] }
-        let words = needle.hasSuffix("?") ? AskModel.searchTerms(needle) : needle
+        guard limit > 0, !needle.isEmpty else { return [] }
+        let words = AskModel.searchTerms(needle)
         let terms = (words.isEmpty ? needle : words).split(whereSeparator: \.isWhitespace).map(String.init)
+        let all = search(terms: terms, limit: limit, requireAll: true)
+        return all.isEmpty && terms.count > 1 ? search(terms: terms, limit: limit, requireAll: false) : all
+    }
+
+    private func search(terms: [String], limit: Int, requireAll: Bool) -> [SearchHit] {
         func matches(_ text: String) -> Bool {
-            terms.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            func contains(_ word: String) -> Bool {
+                text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+            return requireAll ? terms.allSatisfy(contains) : terms.contains(where: contains)
         }
         var hits: [SearchHit] = []
         for meeting in allMeetings {

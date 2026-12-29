@@ -899,7 +899,7 @@ pub fn build_context(session: &Session, question: &str, meetings: &[Meeting]) ->
         .iter()
         .filter(|m| {
             let title = m.title.trim();
-            plan.actions.is_empty()
+            (plan.mixed || plan.actions.is_empty())
                 && title.chars().count() >= 4
                 && lowered.contains(&title.to_lowercase())
         })
@@ -933,20 +933,15 @@ pub fn build_context(session: &Session, question: &str, meetings: &[Meeting]) ->
         }
     }
     let terms = search_terms(question);
-    let hits = if !plan.actions.is_empty() {
-        search::action_hits(&plan, meetings, search::MAXIMUM_SEARCH_HITS)
-    } else if terms.is_empty() {
-        Vec::new()
-    } else {
-        search::text_hits(
-            session,
-            &terms.join(" "),
-            search::MAXIMUM_SEARCH_HITS,
-            meetings,
-            None,
-            false,
-        )
-    };
+    let hits = search::planned_hits(
+        session,
+        &terms.join(" "),
+        search::MAXIMUM_SEARCH_HITS,
+        meetings,
+        None,
+        false,
+        &plan,
+    );
     let mut seen = std::collections::HashSet::new();
     let mut per_meeting: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();

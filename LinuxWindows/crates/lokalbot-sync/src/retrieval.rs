@@ -6,6 +6,7 @@ pub struct MeetingIntent {
     pub until_day: Option<String>,
     pub oldest_first: bool,
     pub requests_actions: bool,
+    pub mixed: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -49,6 +50,7 @@ pub fn meeting_intent(raw: String) -> MeetingIntent {
         until_day: query.dates.until.map(|d| d.to_string()),
         oldest_first: query.original,
         requests_actions: query.actions,
+        mixed: query.mixed,
     }
 }
 

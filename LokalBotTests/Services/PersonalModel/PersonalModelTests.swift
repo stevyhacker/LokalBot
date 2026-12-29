@@ -273,6 +273,19 @@ final class PersonalContextBuilderTests: XCTestCase {
                       createdAt: base.addingTimeInterval(minutes * 60))
     }
 
+    func testSharingKeepsTheLatestFactAndTheProjectionPreservesAuthority() {
+        var older = claim("Atlas launch is Monday", .fact, minutes: 1)
+        var newer = claim("Atlas launch is now Tuesday", .fact, minutes: 2)
+        older.updatedAt = base.addingTimeInterval(240)
+        let ranked = PersonalContextSelection.ordered([older, newer], query: "Atlas")
+        XCTAssertEqual(ranked.map(\.id), [newer.id])
+        older.authority = .confirmed
+        newer.authority = .learned
+        var projected = [older, newer].map(PersonalContextProjection.Claim.init)
+        projected[0].source = .learnedFromMeeting
+        XCTAssertEqual(PersonalContextSelection.ordered(projected, query: "Atlas").count, 2)
+    }
+
     func testUpdatedClaimsKeepPinsAndShortAcronyms() {
         let claims = [
             claim("Atlas launch is Monday", .fact, minutes: 1),

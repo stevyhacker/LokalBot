@@ -156,6 +156,11 @@ fn commitments_respect_owner_participant_and_date_before_limiting() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].key, "jan");
     assert_eq!(hits[0].snippet, "Write briefing");
+    let oldest = phone
+        .client
+        .search("original commitments for Mercury in Q1 2026".into(), 1)
+        .unwrap();
+    assert_eq!(oldest[0].key, "jan");
     let hits = phone
         .client
         .search(

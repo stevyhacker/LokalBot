@@ -270,7 +270,7 @@ extension RecallSearch {
             searchMeetings ? MeetingRetrieval(query, meetings: live, databaseURL: url) : nil
         }.value
         let scopedMeetingIDs = plan?.allowed
-        let useActions = (facet.kind == nil || facet.kind == .outcome) && plan?.actions.isEmpty == false
+        let actionOnly = plan?.actionOnly == true
         let fileWords = searchFiles
             ? await app.fileSearch.search(query, queryVector: nil, interval: interval, limit: displayLimit + 1)
             : []
@@ -278,8 +278,7 @@ extension RecallSearch {
             var result = Result()
             if searchMeetings {
                 let index = SearchIndex(databaseURL: url, readOnly: true)
-                let hits = useActions ? index.actionHits(plan?.actions ?? [], limit: 2_000)
-                    : index.meetingHits(query, kind: facet.kind, limit: 2_000, meetingIDs: scopedMeetingIDs, plan: plan)
+                let hits = index.meetingHits(query, kind: facet.kind, limit: 2_000, meetingIDs: scopedMeetingIDs, plan: plan)
                 result.setMeetings(groups(readable(hits, query: query), limit: displayLimit + 1))
             }
             if searchNotes {
@@ -308,7 +307,7 @@ extension RecallSearch {
         }
         guard !Task.isCancelled else { return Result() }
         guard app.settings.semanticSearchEnabled else { return result }
-        if searchMeetings, !useActions, state.facet == .all, app.embeddingIndex.hasEmbeddings {
+        if searchMeetings, !actionOnly, state.facet == .all, app.embeddingIndex.hasEmbeddings {
             let semantic = await app.embeddingIndex.search(query, limit: 200, meetingIDs: scopedMeetingIDs,
                                                            priority: .interactive)
             guard !Task.isCancelled else { return Result() }

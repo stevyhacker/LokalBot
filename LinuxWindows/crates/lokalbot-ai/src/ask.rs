@@ -387,7 +387,7 @@ fn gather(
         let keyword = plan.search(library, &query)?;
         let semantic = match think
             .embedder()
-            .filter(|_| scope.search_by_meaning && plan.actions.is_empty())
+            .filter(|_| scope.search_by_meaning && (plan.mixed || plan.actions.is_empty()))
         {
             Some(embedder) => {
                 scoped_meeting_hits(&embedder, library, &query_text, 15, Some(&allowed))
@@ -920,7 +920,6 @@ pub(crate) fn dated_scope<'a>(
     if scope.include_meetings && MeetingRetrieval::has_date_filter(question) {
         let mut filtered = scope.clone();
         filtered.work_memory.clear();
-        filtered.personal_context.clear();
         std::borrow::Cow::Owned(filtered)
     } else {
         std::borrow::Cow::Borrowed(scope)
@@ -1113,7 +1112,7 @@ pub fn ask_library(think: &ThinkClient, library: &Library, question: &str) -> Re
     let mut titled: Vec<&Meeting> = meetings
         .iter()
         .filter(|m| {
-            plan.actions.is_empty()
+            (plan.mixed || plan.actions.is_empty())
                 && m.title.trim().chars().count() >= 4
                 && lowered.contains(&m.title.trim().to_lowercase())
         })

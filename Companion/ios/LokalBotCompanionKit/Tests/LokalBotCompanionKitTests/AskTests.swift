@@ -68,6 +68,15 @@ struct AskCitationParserTests {
 @Suite("Ask model")
 @MainActor
 struct AskModelTests {
+    @Test func onboardingSuggestionFindsPartialMatches() async throws {
+        let store = try FixtureStore.sampleLibrary()
+        for question in ["What came up about onboarding?", "What came up about onboarding"] {
+            let hits = await store.search(question, limit: 2)
+            #expect(!hits.isEmpty && hits.count <= 2)
+            #expect(hits.contains { $0.title.localizedCaseInsensitiveContains("onboarding") })
+        }
+    }
+
     @Test func suggestedQuestionsMatchTheLibraryMode() {
         #expect(AskModel.suggestions(for: .sample) == [
             "What came up about onboarding?", "What came up about pricing?", "What came up in the Northwind call?",

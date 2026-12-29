@@ -478,7 +478,8 @@ fn ambient_context(
     history: &[ChatMessage],
     scope: &AskScope,
 ) -> (Ambient, Vec<Uuid>) {
-    let unscoped = is_unscoped(scope, settings.coding_agent_notes_enabled);
+    let unscoped = is_unscoped(scope, settings.coding_agent_notes_enabled)
+        && !lokalbot_core::retrieval::MeetingRetrieval::has_date_filter(question);
     let mut ambient = Ambient::default();
     if unscoped {
         ambient.work_memory =

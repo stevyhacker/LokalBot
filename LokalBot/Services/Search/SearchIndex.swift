@@ -309,6 +309,9 @@ final class SearchIndex {
     }
 
     func meetingHits(_ query: String, kind: Kind? = nil, limit: Int, meetingIDs: Set<UUID>?, plan: MeetingRetrieval?) -> [Hit] {
+        let useActions = kind == nil || kind == .outcome
+        let actions = useActions ? actionHits(plan?.actions.filter { meetingIDs?.contains($0.id) ?? true } ?? [], limit: limit) : []
+        if useActions, plan?.actionOnly == true { return actions }
         var hits = search(query, kind: kind, limit: limit, meetingIDs: meetingIDs)
         if hits.isEmpty {
             hits = search(query, kind: kind, limit: limit, matchAll: false, dropStopWords: true, meetingIDs: meetingIDs)
@@ -322,7 +325,7 @@ final class SearchIndex {
             }
             hits.sort { projects.contains($0.meetingID) && !projects.contains($1.meetingID) }
         }
-        return hits
+        return plan?.combined(actions, hits, limit: limit) ?? hits
     }
 
     private func ftsSearch(_ query: String, kind: Kind?, limit: Int, matchAll: Bool,

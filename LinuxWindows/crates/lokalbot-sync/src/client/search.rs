@@ -223,10 +223,11 @@ fn actions(
     query: &lokalbot_retrieval::Query,
     limit: usize,
 ) -> Result<(Vec<Row>, std::collections::HashSet<String>)> {
-    let mut statement=db.prepare("SELECT key, json_extract(body,'$.people'), json_extract(body,'$.projects'),json_extract(body,'$.actions')
+    let order = if query.original { "ASC" } else { "DESC" };
+    let mut statement=db.prepare(&format!("SELECT key, json_extract(body,'$.people'), json_extract(body,'$.projects'),json_extract(body,'$.actions')
         FROM records WHERE kind='meeting' AND deleted=0 AND json_extract(body,'$.mergedInto') IS NULL
         AND (?1 IS NULL OR json_extract(body,'$.day')>=?1) AND (?2 IS NULL OR json_extract(body,'$.day')<?2)
-        ORDER BY sort_key DESC, key")?;
+        ORDER BY sort_key {order}, key"))?;
     let mut rows = statement.query(params![
         query.dates.since.map(|d| d.to_string()),
         query.dates.until.map(|d| d.to_string())
@@ -315,8 +316,8 @@ pub(crate) fn search(db: &Connection, query: &str, limit: usize) -> Result<Vec<S
         Default::default()
     };
     let condition = visible(&intent, &excluded);
-    let rows = if !structured.is_empty() {
-        structured
+    let mut rows = if !structured.is_empty() && !intent.mixed {
+        Vec::new()
     } else if cjk::contains_cjk(query) {
         let mut rows = substring_search(db, query, &condition, limit, true, false)?;
         if rows.is_empty() {
@@ -333,6 +334,15 @@ pub(crate) fn search(db: &Connection, query: &str, limit: usize) -> Result<Vec<S
         }
         rows
     };
+    rows.splice(
+        ..0,
+        structured.into_iter().take(if intent.mixed {
+            limit.div_ceil(2)
+        } else {
+            limit
+        }),
+    );
+    rows.truncate(limit);
     let mut titles: HashMap<String, Option<(String, Option<String>)>> = HashMap::new();
     let mut hits = Vec::with_capacity(rows.len());
     for row in rows {

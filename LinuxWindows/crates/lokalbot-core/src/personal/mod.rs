@@ -208,6 +208,12 @@ pub struct Claim {
         with = "iso_seconds::option",
         skip_serializing_if = "Option::is_none"
     )]
+    pub fact_updated_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "iso_seconds::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
@@ -226,6 +232,7 @@ impl Claim {
             quote: None,
             created_at: now,
             updated_at: now,
+            fact_updated_at: None,
             last_used_at: None,
         }
     }
@@ -282,6 +289,7 @@ pub trait ContextItem {
     fn updated_at(&self) -> DateTime<Utc>;
     fn always_use(&self) -> bool;
     fn learned(&self) -> bool;
+    fn fact_time(&self) -> DateTime<Utc>;
 }
 
 impl ContextItem for Claim {
@@ -296,6 +304,9 @@ impl ContextItem for Claim {
     }
     fn updated_at(&self) -> DateTime<Utc> {
         self.updated_at
+    }
+    fn fact_time(&self) -> DateTime<Utc> {
+        self.fact_updated_at.unwrap_or(self.created_at)
     }
     fn learned(&self) -> bool {
         self.authority == Authority::Learned
@@ -325,7 +336,10 @@ pub fn content_words(text: &str) -> HashSet<String> {
 }
 
 fn retrieval_words(text: &str) -> HashSet<String> {
-    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+    text.nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect::<String>()
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .map(|w| w.trim_matches('\''))
         .filter_map(|raw| {
             let word = ids::fold(raw);
@@ -364,7 +378,7 @@ pub fn ordered<'a, Item: ContextItem>(
         &newest.iter().map(|i| i.always_use()).collect::<Vec<_>>(),
         &newest
             .iter()
-            .map(|i| i.updated_at().timestamp_millis())
+            .map(|i| i.fact_time().timestamp_millis())
             .collect::<Vec<_>>(),
     );
     for i in skip.into_iter().rev() {
@@ -622,7 +636,11 @@ impl PersonalModel {
             .cloned()
             .ok_or(EditError::NotFound)?;
         if let Some(raw) = &edit.text {
-            claim.text = validated_text(raw)?;
+            let text = validated_text(raw)?;
+            if claim.text != text {
+                claim.fact_updated_at = Some(now);
+                claim.text = text;
+            }
             let key = duplicate_key(&claim.text);
             self.claims
                 .retain(|c| c.id == id || duplicate_key(&c.text) != key);

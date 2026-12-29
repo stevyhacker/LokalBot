@@ -46,6 +46,7 @@ struct PersonalClaim: Codable, Identifiable, Equatable, Sendable, PersonalContex
     var quote: String?
     let createdAt: Date
     var updatedAt: Date
+    var factUpdatedAt: Date?
     var lastUsedAt: Date?
 
     init(id: UUID = UUID(), kind: Kind, text: String, origin: Origin,
@@ -68,7 +69,7 @@ struct PersonalClaim: Codable, Identifiable, Equatable, Sendable, PersonalContex
         self.lastUsedAt = lastUsedAt
     }
 
-    var learnedForRetrieval: Bool { authority == .learned }
+    var isLearnedForRetrieval: Bool { authority == .learned }
 
     var isLearned: Bool {
         switch origin {
@@ -79,7 +80,7 @@ struct PersonalClaim: Codable, Identifiable, Equatable, Sendable, PersonalContex
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, text, origin, alwaysUse, sharing, status, authority, evidence, quote
-        case createdAt, updatedAt, lastUsedAt
+        case createdAt, updatedAt, factUpdatedAt, lastUsedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -96,6 +97,7 @@ struct PersonalClaim: Codable, Identifiable, Equatable, Sendable, PersonalContex
         quote = try c.decodeIfPresent(String.self, forKey: .quote)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+        factUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .factUpdatedAt)
         lastUsedAt = try c.decodeIfPresent(Date.self, forKey: .lastUsedAt)
     }
 }
@@ -143,7 +145,8 @@ extension PersonalContextProjection.Claim {
         case .workMemory: source = claim.authority == .stated ? .addedInSettings : .learnedFromWorkMemory
         }
         self.init(id: claim.id, kind: claim.kind, text: claim.text, alwaysUse: claim.alwaysUse,
-                  source: source, createdAt: claim.createdAt, updatedAt: claim.updatedAt)
+                  source: source, createdAt: claim.createdAt, updatedAt: claim.updatedAt,
+                  factUpdatedAt: claim.factUpdatedAt, learnedForRetrieval: claim.isLearnedForRetrieval)
     }
 }
 
@@ -293,7 +296,9 @@ struct PersonalModel: Codable, Equatable, Sendable {
         var claim = claims[index]
         if let raw {
             switch Self.validatedText(raw) {
-            case .success(let valid): claim.text = valid
+            case .success(let valid):
+                if claim.text != valid { claim.factUpdatedAt = now }
+                claim.text = valid
             case .failure(let error): return .failure(error)
             }
             let key = Self.duplicateKey(claim.text)

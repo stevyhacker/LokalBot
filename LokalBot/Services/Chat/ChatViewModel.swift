@@ -1028,8 +1028,8 @@ final class ChatViewModel: ObservableObject {
                 agent.workMemory = workMemory()
             }
             var usedClaimIDs: [UUID] = []
-            if !scopedTools.inferredDates, askMemoryEnabled(), let personalModel {
-                let unscoped = scopes == AskSourceScope.defaults && dayScopeKey == nil
+            if askMemoryEnabled(), let personalModel {
+                let unscoped = !scopedTools.inferredDates && scopes == AskSourceScope.defaults && dayScopeKey == nil
                     && meetingIDs == nil && screenSnapshotIDs == nil
                 let recentUserTurns = history.filter { $0.role == .user }.suffix(2).map(\.text)
                 let selection = PersonalContextBuilder.select(

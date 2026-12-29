@@ -13,8 +13,10 @@ protocol PersonalContextItem {
     var kind: PersonalClaimKind { get }
     var text: String { get }
     var updatedAt: Date { get }
+    var createdAt: Date { get }
+    var factUpdatedAt: Date? { get }
     var alwaysUse: Bool { get }
-    var learnedForRetrieval: Bool { get }
+    var isLearnedForRetrieval: Bool { get }
 }
 
 enum PersonalContextSelection {
@@ -26,9 +28,9 @@ enum PersonalContextSelection {
         }
         let sorted = items.sorted(by: isNewer)
         let skip = Set(restatedClaims(texts: sorted.map(\.text),
-                                      kinds: sorted.map { "\($0.kind.rawValue):\($0.learnedForRetrieval)" },
+                                      kinds: sorted.map { "\($0.kind.rawValue):\($0.isLearnedForRetrieval)" },
                                       pinned: sorted.map(\.alwaysUse),
-                                      times: sorted.map { Int64($0.updatedAt.timeIntervalSince1970 * 1_000) }))
+                                      times: sorted.map { Int64(($0.factUpdatedAt ?? $0.createdAt).timeIntervalSince1970 * 1_000) }))
         let newestFirst = sorted.enumerated().compactMap { skip.contains(UInt32($0.offset)) ? nil : $0.element }
         var ordered: [Item] = []
         var placed: Set<UUID> = []
@@ -109,9 +111,11 @@ struct PersonalContextProjection: Codable, Equatable, Sendable {
         var text: String
         var alwaysUse: Bool
         var source: Source
-        var learnedForRetrieval: Bool { source.rawValue.hasPrefix("learned_") }
+        var isLearnedForRetrieval: Bool { learnedForRetrieval ?? source.rawValue.hasPrefix("learned_") }
         var createdAt: Date
         var updatedAt: Date
+        var factUpdatedAt: Date?
+        var learnedForRetrieval: Bool?
     }
 
     static let currentVersion = 1

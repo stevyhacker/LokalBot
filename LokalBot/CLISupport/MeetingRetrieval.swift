@@ -16,8 +16,21 @@ struct MeetingRetrieval: Sendable {
     let hasDates: Bool
     let hasExclusions: Bool
 
+    let requestsActions: Bool
+    let mixed: Bool
+
+    var actionOnly: Bool { !mixed && !actions.isEmpty }
+
     var scopedIDs: Set<UUID> {
-        actions.isEmpty ? allowed : Set(actions.map(\.id))
+        actionOnly ? Set(actions.map(\.id)) : allowed
+    }
+
+    func combined<Hit>(_ actionHits: [Hit], _ textHits: [Hit], limit: Int) -> [Hit] {
+        guard limit > 0 else { return [] }
+        let keep = min(actionHits.count, limit / 2 + limit % 2)
+        var result = actionHits
+        result.insert(contentsOf: textHits, at: keep)
+        return Array(result.prefix(limit))
     }
 
     init(_ question: String, meetings: [Meeting], databaseURL: URL, timeZone: TimeZone = .current) {
@@ -27,6 +40,8 @@ struct MeetingRetrieval: Sendable {
         let start = intent.sinceDay.flatMap { LibraryInputPolicy.localDay($0, calendar: calendar) }
         let end = intent.untilDay.flatMap { LibraryInputPolicy.localDay($0, calendar: calendar) }
         oldestFirst = intent.oldestFirst
+        requestsActions = intent.requestsActions
+        mixed = intent.mixed
         hasDates = start != nil || end != nil
         let eligible = meetings.filter { meeting in
             !meeting.isMergedSource && (start.map { meeting.startedAt >= $0 } ?? true)

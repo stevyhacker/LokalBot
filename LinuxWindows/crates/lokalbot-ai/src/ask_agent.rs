@@ -664,7 +664,10 @@ impl<'a> Tools<'a> {
         let live = self.live_meetings();
         let plan = MeetingRetrieval::new(
             self.library,
-            self.action_question.as_deref().unwrap_or(query),
+            self.action_question
+                .as_deref()
+                .filter(|q| !MeetingRetrieval::is_mixed(q))
+                .unwrap_or(query),
             live.iter().copied(),
         )?;
         let allowed = plan.scoped_ids();
@@ -688,7 +691,7 @@ impl<'a> Tools<'a> {
             .map(|h| (h.meeting_id, h.start.unwrap_or(0.0) as i64))
             .collect();
         let semantic: Vec<_> = match &self.embedder {
-            Some(embedder) if plan.actions.is_empty() => {
+            Some(embedder) if plan.mixed || plan.actions.is_empty() => {
                 scoped_meeting_hits(embedder, self.library, query, 15, Some(&allowed))
                     .unwrap_or_else(|err| {
                         log::warn!("meaning search unavailable for Ask: {err:#}");
@@ -937,23 +940,21 @@ impl<'a> Tools<'a> {
             .iter()
             .filter_map(|m| self.library.outcome_projection(m).ok().flatten())
             .collect();
-        let mut actions: Vec<_> = projections
+        let actions = projections
             .iter()
             .flat_map(|p| p.action_references())
             .collect();
+        let mut threads = lokalbot_core::actions::cluster_threads(actions);
         if let Some(question) = &self.action_question {
-            let (owners, mine): (Vec<_>, Vec<_>) = actions
+            let (owners, mine): (Vec<_>, Vec<_>) = threads
                 .iter()
-                .map(|r| (r.owner.clone().unwrap_or_default(), r.is_for_user))
+                .map(|t| (t.owner.clone().unwrap_or_default(), t.is_for_user()))
                 .unzip();
             let mut matches =
                 MeetingRetrieval::matching_owners(question, &owners, &mine).into_iter();
-            actions.retain(|_| matches.next() == Some(true));
+            threads.retain(|_| matches.next() == Some(true));
         }
-        let threads: Vec<_> = lokalbot_core::actions::cluster_threads(actions)
-            .into_iter()
-            .filter(|t| keep(t.status()) == Some(true))
-            .collect();
+        threads.retain(|t| keep(t.status()) == Some(true));
         let mut evidence = Sources::default();
         let mut sections = Vec::new();
         if !threads.is_empty() {
@@ -1749,16 +1750,13 @@ pub fn answer_with_tools(
     )?;
     if scope.include_meetings {
         let plan = MeetingRetrieval::new(library, question, &tools.meetings)?;
-        let allowed = plan.scoped_ids();
-        tools.meetings.retain(|m| allowed.contains(&m.id));
-        if !plan.actions.is_empty() || MeetingRetrieval::has_date_filter(question) {
+        let narrowed = tools.meetings.len() != plan.allowed.len();
+        tools.meetings.retain(|m| plan.allowed.contains(&m.id));
+        if narrowed || MeetingRetrieval::has_date_filter(question) {
             tools.scope.meeting_ids = tools.meetings.iter().map(|m| m.id).collect();
         }
-        if !plan.actions.is_empty() {
+        if plan.requests_actions {
             tools.action_question = Some(question.to_owned());
-            tools
-                .meetings
-                .sort_by_key(|m| plan.actions.iter().position(|h| h.meeting_id == m.id));
         }
     }
     let specs = tools.specs();
