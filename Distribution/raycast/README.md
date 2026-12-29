@@ -12,8 +12,8 @@ leaving Raycast.
   need the LokalBot app running)
 - **Allow external agents to read your LokalBot data** turned on in LokalBot's
   Settings → AI agents (External Agents, or Privacy → External agents,
-  in earlier versions), with **Meetings** ticked (older
-  releases call it **Allow external agents to read your meeting library**)
+  in earlier versions). Enable **Meetings** for meeting commands. For Search
+  Files, enable **Files** and choose folders under Settings → Files.
 
 The extension calls LokalBot's read-only `lokalbot-cli` helper. Ask LokalBot
 and Draft Reply send your question, or the text you selected, to LokalBot's
@@ -48,6 +48,13 @@ meeting matches gets no draft.
 
 Browse the 20 most recent meetings with their capture source, transcript and
 summary state, duration, and a Finder reveal action.
+
+### Search Files
+
+Search the folders you chose under Settings → Files by words across documents,
+PDF pages, screenshots, images, and audio/video filenames. Filter by file kind,
+preview the matching passage, copy the path or passage, open the file, or reveal
+it in Finder.
 
 ## CLI path
 
