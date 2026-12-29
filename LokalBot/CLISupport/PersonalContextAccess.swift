@@ -1,4 +1,5 @@
 import Foundation
+import LokalBotSync
 
 enum PersonalClaimKind: String, Codable, CaseIterable, Sendable {
     case fact
@@ -12,17 +13,25 @@ protocol PersonalContextItem {
     var kind: PersonalClaimKind { get }
     var text: String { get }
     var updatedAt: Date { get }
+    var createdAt: Date { get }
+    var factUpdatedAt: Date? { get }
     var alwaysUse: Bool { get }
+    var isLearnedForRetrieval: Bool { get }
 }
 
 enum PersonalContextSelection {
     static func ordered<Item: PersonalContextItem>(_ items: [Item], query: String,
                                                    recentTurns: [String] = []) -> [Item] {
-        var queryWords = contentWords(query)
+        var queryWords = retrievalWords(query)
         for turn in recentTurns.suffix(2) {
-            queryWords.formUnion(contentWords(turn))
+            queryWords.formUnion(retrievalWords(turn))
         }
-        let newestFirst = items.sorted(by: isNewer)
+        let sorted = items.sorted(by: isNewer)
+        let skip = Set(restatedClaims(texts: sorted.map(\.text),
+                                      kinds: sorted.map { "\($0.kind.rawValue):\($0.isLearnedForRetrieval)" },
+                                      pinned: sorted.map(\.alwaysUse),
+                                      times: sorted.map { Int64(($0.factUpdatedAt ?? $0.createdAt).timeIntervalSince1970 * 1_000) }))
+        let newestFirst = sorted.enumerated().compactMap { skip.contains(UInt32($0.offset)) ? nil : $0.element }
         var ordered: [Item] = []
         var placed: Set<UUID> = []
         func place(_ item: Item) {
@@ -34,7 +43,7 @@ enum PersonalContextSelection {
         for item in newestFirst where item.kind == .principle || item.kind == .preference { place(item) }
         var matches: [(item: Item, score: Int)] = []
         for item in newestFirst where !placed.contains(item.id) {
-            let score = contentWords(item.text).intersection(queryWords).count
+            let score = retrievalWords(item.text).intersection(queryWords).count
             if score > 0 { matches.append((item, score)) }
         }
         let bestFirst = matches.enumerated().sorted { lhs, rhs in
@@ -72,6 +81,18 @@ enum PersonalContextSelection {
         }
         return words
     }
+
+    private static func retrievalWords(_ text: String) -> Set<String> {
+        var words: Set<String> = []
+        for raw in text.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }) {
+            let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+            let word = token.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            let acronym = token.count == 2 && token.allSatisfy { $0.isASCII && $0.isUppercase }
+            guard acronym || (word.count >= 3 && !stopwords.contains(word)) else { continue }
+            words.insert(word)
+        }
+        return words
+    }
 }
 
 struct PersonalContextProjection: Codable, Equatable, Sendable {
@@ -90,8 +111,11 @@ struct PersonalContextProjection: Codable, Equatable, Sendable {
         var text: String
         var alwaysUse: Bool
         var source: Source
+        var isLearnedForRetrieval: Bool { learnedForRetrieval ?? source.rawValue.hasPrefix("learned_") }
         var createdAt: Date
         var updatedAt: Date
+        var factUpdatedAt: Date?
+        var learnedForRetrieval: Bool?
     }
 
     static let currentVersion = 1

@@ -1148,6 +1148,7 @@ dependencies = [
  "log",
  "lokalbot-i18n",
  "lokalbot-infer-ipc",
+ "lokalbot-retrieval",
  "parking_lot",
  "regex",
  "rusqlite",
@@ -1224,6 +1225,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "lokalbot-retrieval"
+version = "0.17.1"
+dependencies = [
+ "chrono",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

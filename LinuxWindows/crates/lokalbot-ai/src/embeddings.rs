@@ -74,13 +74,23 @@ pub fn semantic_meeting_hits(
     query: &str,
     limit: usize,
 ) -> Result<Vec<SemanticHit>> {
+    scoped_meeting_hits(embedder, library, query, limit, None)
+}
+
+pub fn scoped_meeting_hits(
+    embedder: &EmbeddingClient,
+    library: &Library,
+    query: &str,
+    limit: usize,
+    allowed: Option<&std::collections::HashSet<Uuid>>,
+) -> Result<Vec<SemanticHit>> {
     let query = query.trim();
     if query.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
     let vector = embedder.embed_query(query)?;
     Ok(library
-        .semantic_search(&vector, limit, MEETING_SIMILARITY_FLOOR)?
+        .semantic_search_in(&vector, limit, MEETING_SIMILARITY_FLOOR, allowed)?
         .into_iter()
         .map(|(meeting_id, start, text, score)| SemanticHit {
             meeting_id,

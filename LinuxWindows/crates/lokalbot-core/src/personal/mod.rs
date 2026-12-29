@@ -208,6 +208,12 @@ pub struct Claim {
         with = "iso_seconds::option",
         skip_serializing_if = "Option::is_none"
     )]
+    pub fact_updated_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "iso_seconds::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
@@ -226,6 +232,7 @@ impl Claim {
             quote: None,
             created_at: now,
             updated_at: now,
+            fact_updated_at: None,
             last_used_at: None,
         }
     }
@@ -281,6 +288,8 @@ pub trait ContextItem {
     fn text(&self) -> &str;
     fn updated_at(&self) -> DateTime<Utc>;
     fn always_use(&self) -> bool;
+    fn learned(&self) -> bool;
+    fn fact_time(&self) -> DateTime<Utc>;
 }
 
 impl ContextItem for Claim {
@@ -295,6 +304,12 @@ impl ContextItem for Claim {
     }
     fn updated_at(&self) -> DateTime<Utc> {
         self.updated_at
+    }
+    fn fact_time(&self) -> DateTime<Utc> {
+        self.fact_updated_at.unwrap_or(self.created_at)
+    }
+    fn learned(&self) -> bool {
+        self.authority == Authority::Learned
     }
     fn always_use(&self) -> bool {
         self.always_use
@@ -320,15 +335,30 @@ pub fn content_words(text: &str) -> HashSet<String> {
         .collect()
 }
 
+fn retrieval_words(text: &str) -> HashSet<String> {
+    text.nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect::<String>()
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|w| w.trim_matches('\''))
+        .filter_map(|raw| {
+            let word = ids::fold(raw);
+            let acronym = raw.len() == 2 && raw.chars().all(|c| c.is_ascii_uppercase());
+            (acronym || (word.chars().count() >= 3 && !STOPWORDS.contains(&word.as_str())))
+                .then_some(word)
+        })
+        .collect()
+}
+
 pub fn ordered<'a, Item: ContextItem>(
     items: &'a [Item],
     query: &str,
     recent_turns: &[String],
 ) -> Vec<&'a Item> {
-    let mut query_words = content_words(query);
+    let mut query_words = retrieval_words(query);
     let start = recent_turns.len().saturating_sub(2);
     for turn in &recent_turns[start..] {
-        query_words.extend(content_words(turn));
+        query_words.extend(retrieval_words(turn));
     }
     let mut newest: Vec<&Item> = items.iter().collect();
     newest.sort_by(|a, b| {
@@ -336,6 +366,24 @@ pub fn ordered<'a, Item: ContextItem>(
             .cmp(&a.updated_at())
             .then_with(|| ids::uuid_upper(&a.id()).cmp(&ids::uuid_upper(&b.id())))
     });
+    let skip = lokalbot_retrieval::restated_indices(
+        &newest
+            .iter()
+            .map(|i| i.text().to_owned())
+            .collect::<Vec<_>>(),
+        &newest
+            .iter()
+            .map(|i| format!("{}:{}", i.kind(), i.learned()))
+            .collect::<Vec<_>>(),
+        &newest.iter().map(|i| i.always_use()).collect::<Vec<_>>(),
+        &newest
+            .iter()
+            .map(|i| i.fact_time().timestamp_millis())
+            .collect::<Vec<_>>(),
+    );
+    for i in skip.into_iter().rev() {
+        newest.remove(i as usize);
+    }
     let mut placed: HashSet<Uuid> = HashSet::new();
     let mut out: Vec<&Item> = Vec::new();
     for item in newest.iter().filter(|i| i.always_use()) {
@@ -357,7 +405,7 @@ pub fn ordered<'a, Item: ContextItem>(
         .map(|i| {
             (
                 *i,
-                content_words(i.text()).intersection(&query_words).count(),
+                retrieval_words(i.text()).intersection(&query_words).count(),
             )
         })
         .filter(|(_, score)| *score > 0)
@@ -588,7 +636,11 @@ impl PersonalModel {
             .cloned()
             .ok_or(EditError::NotFound)?;
         if let Some(raw) = &edit.text {
-            claim.text = validated_text(raw)?;
+            let text = validated_text(raw)?;
+            if claim.text != text {
+                claim.fact_updated_at = Some(now);
+                claim.text = text;
+            }
             let key = duplicate_key(&claim.text);
             self.claims
                 .retain(|c| c.id == id || duplicate_key(&c.text) != key);

@@ -523,6 +523,42 @@ final class IndexPersistenceTests: XCTestCase {
         XCTAssertEqual(index.search("velvetbudget", kind: .notes).count, 0)
     }
 
+    func testStructuredEvidenceFollowsCorrectionsDatesAndDeletion() throws {
+        let storage = StorageManager(rootURL: root.appendingPathComponent("structured", isDirectory: true))
+        let meeting = Meeting(id: UUID(), title: "Atlas review", appName: "Tests",
+                              startedAt: Date(timeIntervalSince1970: 1_700_000_000), endedAt: nil,
+                              relativePath: "meetings/structured", hasSystemTrack: false)
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let action = MeetingOutcomes.ActionItem(text: "Write first draft", owner: "Alex")
+        try MeetingOutcomes(actionItems: [action]).write(to: folder)
+        try writeTranscript(text: "Notes", to: folder.appendingPathComponent("transcript.json"),
+                            modificationDate: Date().addingTimeInterval(60))
+        let url = storage.rootURL.appendingPathComponent("lokalbotv3.sqlite")
+        let index = SearchIndex(databaseURL: url)
+        index.reindex(meeting, storage: storage)
+        XCTAssertEqual(MeetingRetrieval("Action items assigned to Alex", meetings: [meeting], databaseURL: url).actions.count, 1)
+        var state = MeetingOutcomeState()
+        state.actions[action.id] = .init(ownerOverride: "Me", textCorrection: "Publish roadmap", userEdited: true)
+        try MeetingOutcomeStore.writeState(state, to: folder)
+        index.reindex(meeting, storage: storage)
+        let projects = storage.rootURL.appendingPathComponent("projects")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        try Data(#"{"tracked":[{"name":"Atlas","otherNames":["Nimbus"]}]}"#.utf8)
+            .write(to: projects.appendingPathComponent("tracked.json"))
+        let alias = MeetingRetrieval("Nimbus", meetings: [meeting], databaseURL: url)
+        XCTAssertEqual(index.meetingHits("Nimbus", limit: 10, meetingIDs: alias.allowed, plan: alias).first?.meetingID, meeting.id)
+        let plan = MeetingRetrieval("My commitments for Nimbus in Q4 2023", meetings: [meeting], databaseURL: url)
+        XCTAssertEqual(plan.actions.map(\.id), [meeting.id])
+        XCTAssertTrue(plan.actions.first?.text.contains("Publish roadmap") == true)
+        XCTAssertTrue(MeetingRetrieval("My commitments as of 2023-11-01", meetings: [meeting], databaseURL: url).allowed.isEmpty)
+        XCTAssertTrue(MeetingRetrieval("Action items assigned to Alex", meetings: [meeting], databaseURL: url).actions.isEmpty)
+        XCTAssertEqual(index.search("Atlas’s").map(\.meetingID), [meeting.id])
+        XCTAssertTrue(index.remove(meeting.id))
+        XCTAssertTrue(index.actionHits(plan.actions, limit: 10).isEmpty)
+        XCTAssertTrue(MeetingRetrieval("My commitments", meetings: [meeting], databaseURL: url).actions.isEmpty)
+    }
+
     func testClearedNotesAndRemovedOutcomesLeaveTheSearchIndex() throws {
         let storage = StorageManager(rootURL: root.appendingPathComponent("cleared-library", isDirectory: true))
         let meeting = Meeting(

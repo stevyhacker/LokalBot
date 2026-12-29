@@ -212,6 +212,8 @@ final class CompanionAskResponder {
                                                   namesMeetingLimit: historyIsLimited,
                                                   activityNotBefore: activityNotBefore,
                                                   focus: startingPoint)
+                await runner.prepareMeetings(for: request.question)
+                try Task.checkCancellation()
                 var agent = ChatAgent(engine: engine, runner: runner)
                 agent.adaptLimits(to: engine)
                 let stream = CompanionAnswerStream()

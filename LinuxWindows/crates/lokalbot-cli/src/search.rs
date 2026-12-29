@@ -116,6 +116,116 @@ pub fn hits(
 ) -> Vec<SearchHit> {
     let trimmed = query.trim();
     let quoted = trimmed.chars().count() > 2 && trimmed.starts_with('"') && trimmed.ends_with('"');
+    if !quoted {
+        let Ok(plan) =
+            lokalbot_core::retrieval::MeetingRetrieval::new(&session.library, query, meetings)
+        else {
+            return Vec::new();
+        };
+        return planned_hits(
+            session,
+            query,
+            limit,
+            meetings,
+            transcript_hits_per_meeting,
+            require_all_words,
+            &plan,
+        );
+    }
+    text_hits(
+        session,
+        query,
+        limit,
+        meetings,
+        transcript_hits_per_meeting,
+        require_all_words,
+    )
+}
+
+pub fn planned_hits(
+    session: &Session,
+    query: &str,
+    limit: usize,
+    meetings: &[Meeting],
+    transcript_hits_per_meeting: Option<usize>,
+    require_all_words: bool,
+    plan: &lokalbot_core::retrieval::MeetingRetrieval,
+) -> Vec<SearchHit> {
+    let mut actions = action_hits(plan, meetings, limit);
+    if !actions.is_empty() && !plan.mixed {
+        return actions;
+    }
+    let scoped: Vec<_> = meetings
+        .iter()
+        .filter(|m| plan.allowed.contains(&m.id))
+        .cloned()
+        .collect();
+    let mut hits = text_hits(
+        session,
+        query,
+        limit,
+        &scoped,
+        transcript_hits_per_meeting,
+        require_all_words,
+    );
+    if !plan.projects.is_empty() {
+        let projects: Vec<_> = scoped
+            .into_iter()
+            .filter(|m| plan.projects.contains(&m.id))
+            .collect();
+        let ids: HashSet<_> = projects.iter().map(short_id).collect();
+        if !hits.iter().any(|h| ids.contains(&h.meeting_id)) {
+            let extra = text_hits(
+                session,
+                &plan.aliases.join(" "),
+                limit,
+                &projects,
+                transcript_hits_per_meeting,
+                false,
+            );
+            hits.splice(..0, extra);
+        }
+        hits.sort_by_key(|h| !ids.contains(&h.meeting_id));
+    }
+    let keep = actions.len().min(limit.div_ceil(2));
+    actions.splice(keep..keep, hits);
+    actions.truncate(limit);
+    actions
+}
+
+fn action_hits(
+    plan: &lokalbot_core::retrieval::MeetingRetrieval,
+    meetings: &[Meeting],
+    limit: usize,
+) -> Vec<SearchHit> {
+    let by_id: HashMap<_, _> = meetings.iter().map(|m| (m.id, m)).collect();
+    plan.actions
+        .iter()
+        .filter_map(|action| {
+            let m = by_id.get(&action.meeting_id)?;
+            Some(SearchHit {
+                meeting_id: short_id(m),
+                meeting_title: m.title.clone(),
+                match_kind: "outcome".into(),
+                snippet: action.snippet.clone(),
+                timestamp: None,
+                sample: m.is_sample().then_some(true),
+            })
+        })
+        .take(limit)
+        .collect()
+}
+
+pub fn text_hits(
+    session: &Session,
+    query: &str,
+    limit: usize,
+    meetings: &[Meeting],
+    transcript_hits_per_meeting: Option<usize>,
+    require_all_words: bool,
+) -> Vec<SearchHit> {
+    let trimmed = query.trim();
+    let quoted = trimmed.chars().count() > 2 && trimmed.starts_with('"') && trimmed.ends_with('"');
     let phrase = fold(if quoted {
         &trimmed[1..trimmed.len() - 1]
     } else {

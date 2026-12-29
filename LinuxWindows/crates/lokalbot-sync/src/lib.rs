@@ -8,6 +8,7 @@ mod messages;
 mod net;
 mod pairing;
 mod records;
+mod retrieval;
 mod server;
 pub mod share;
 mod wire;

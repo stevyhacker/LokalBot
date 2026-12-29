@@ -20,13 +20,6 @@ pub const SOURCE_FILES: &[&str] = &[
     "outcome-state.json",
 ];
 
-const DOCUMENT_SOURCES: &[(DocKind, &str)] = &[
-    (DocKind::Segment, "transcript.json"),
-    (DocKind::Summary, "summary.md"),
-    (DocKind::Notes, "notes.md"),
-    (DocKind::Outcome, "outcomes.json"),
-];
-
 const STORED_MEETING_IDS_SQL: &str = "SELECT meeting_id FROM ( \
         SELECT DISTINCT stored.c1 AS meeting_id \
         FROM docs CROSS JOIN docs_content AS stored ON stored.id = docs.rowid \
@@ -120,11 +113,7 @@ pub enum MatchMode {
 }
 
 pub fn fts_query(raw: &str, mode: MatchMode) -> Option<String> {
-    let mut terms: Vec<String> = raw
-        .split_whitespace()
-        .map(|t| t.replace('"', ""))
-        .filter(|t| !t.is_empty())
-        .collect();
+    let mut terms = lokalbot_retrieval::terms(raw);
     if mode == MatchMode::Any {
         let content: Vec<String> = terms
             .iter()
@@ -162,23 +151,46 @@ pub fn fts_query(raw: &str, mode: MatchMode) -> Option<String> {
     })
 }
 
+type IndexedOutcome = (String, Option<(bool, String)>);
+
 struct Document {
+    action: Option<(bool, String)>,
     text: String,
     kind: DocKind,
     start: f64,
     speaker: String,
 }
 
-fn mtime(path: &Path) -> Option<f64> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(to_epoch(DateTime::<Utc>::from(modified)))
+fn source_revision(folder: &Path) -> (f64, String) {
+    let mut latest = 0.0_f64;
+    let mut revision = String::new();
+    for (index, name) in SOURCE_FILES.iter().enumerate() {
+        let Ok(metadata) = std::fs::metadata(folder.join(name)) else {
+            continue;
+        };
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        let date = DateTime::<Utc>::from(modified);
+        latest = latest.max(to_epoch(date));
+        #[cfg(unix)]
+        let identity = std::os::unix::fs::MetadataExt::ino(&metadata);
+        #[cfg(windows)]
+        let identity = std::os::windows::fs::MetadataExt::creation_time(&metadata);
+        #[cfg(not(any(unix, windows)))]
+        let identity = 0;
+        revision.push_str(&format!(
+            "{index}:{identity}:{}:{}:{}|",
+            metadata.len(),
+            date.timestamp(),
+            date.timestamp_subsec_nanos()
+        ));
+    }
+    (latest, revision)
 }
 
 pub fn source_mtime(folder: &Path) -> f64 {
-    SOURCE_FILES
-        .iter()
-        .filter_map(|name| mtime(&folder.join(name)))
-        .fold(0.0, f64::max)
+    source_revision(folder).0
 }
 
 fn query_plan(db: &Connection, sql: &str, expression: &str) -> Result<Vec<String>> {
@@ -235,6 +247,17 @@ pub(crate) fn migrate(db: &Connection) -> Result<()> {
         )?;
         tx.commit()?;
     }
+    db.execute_batch(lokalbot_retrieval::desktop::SCHEMA)?;
+    let migration = "meeting-retrieval-v1";
+    if !done(migration)? {
+        let tx = db.unchecked_transaction()?;
+        tx.execute("UPDATE indexed_meetings SET source_mtime = 0", [])?;
+        tx.execute(
+            "INSERT INTO search_index_migrations (name) VALUES (?1)",
+            [migration],
+        )?;
+        tx.commit()?;
+    }
     reconcile_deleted(db)?;
     Ok(())
 }
@@ -270,27 +293,9 @@ pub(crate) fn delete_documents(db: &Connection, meeting_id: &str) -> Result<()> 
     Ok(())
 }
 
-fn has_removed_source(db: &Connection, meeting_id: &str, folder: &Path) -> Result<bool> {
-    let mut statement = db.prepare(
-        "SELECT DISTINCT docs.kind FROM search_document_rows AS source \
-         JOIN docs ON docs.rowid = source.doc_rowid WHERE source.meeting_id = ?1",
-    )?;
-    let kinds: Vec<String> = statement
-        .query_map([meeting_id], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(DOCUMENT_SOURCES.iter().any(|(kind, file)| {
-        kinds.iter().any(|k| k == kind.as_str()) && !folder.join(file).exists()
-    }))
-}
-
-fn indexed_mtime(db: &Connection, meeting_id: &str) -> Result<Option<f64>> {
-    Ok(db
-        .query_row(
-            "SELECT source_mtime FROM indexed_meetings WHERE meeting_id = ?1",
-            [meeting_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+fn already_indexed(db: &Connection, id: &str, mtime: f64, revision: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM indexed_meetings i JOIN meeting_retrieval r ON i.meeting_id=r.meeting_id
+    WHERE i.meeting_id=?1 AND i.source_mtime=?2 AND r.facet='revision' AND r.value=?3)",params![id,mtime,revision],|r|r.get(0))?)
 }
 
 fn is_tombstoned(db: &Connection, meeting_id: &str) -> Result<bool> {
@@ -306,14 +311,22 @@ fn is_tombstoned(db: &Connection, meeting_id: &str) -> Result<bool> {
 
 impl Library {
     pub fn outcome_search_texts(&self, meeting: &Meeting) -> Result<Vec<String>> {
+        Ok(self
+            .indexed_outcomes(meeting)?
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect())
+    }
+
+    fn indexed_outcomes(&self, meeting: &Meeting) -> Result<Vec<IndexedOutcome>> {
         let Some(projection) = self.outcome_projection(meeting)? else {
             return Ok(Vec::new());
         };
-        let mut out: Vec<String> = projection
+        let mut out: Vec<_> = projection
             .outcomes
             .decision_records
             .iter()
-            .map(|d| format!("Decision: {}", d.text))
+            .map(|d| (format!("Decision: {}", d.text), None))
             .collect();
         for reference in projection.action_references() {
             let mut details = Vec::new();
@@ -338,43 +351,59 @@ impl Library {
             } else {
                 format!(" ({})", details.join(", "))
             };
-            out.push(format!("Action: {}{suffix}", reference.text));
+            out.push((
+                format!("Action: {}{suffix}", reference.text),
+                Some((reference.is_for_user, reference.owner.unwrap_or_default())),
+            ));
         }
         out.extend(
             projection
                 .outcomes
                 .open_questions
                 .iter()
-                .map(|q| format!("Open question: {q}")),
+                .map(|q| (format!("Open question: {q}"), None)),
         );
         Ok(out)
     }
 
     pub fn reindex_meeting(&self, meeting: &Meeting) -> Result<()> {
+        self.reindex_if_stale(meeting).map(|_| ())
+    }
+
+    fn reindex_if_stale(&self, meeting: &Meeting) -> Result<bool> {
         if self.is_read_only() {
             bail!("the library is open read-only");
         }
         let folder = self.meeting_dir(meeting);
         if !folder.is_dir() {
-            return Ok(());
+            return Ok(false);
         }
         let id = crate::ids::uuid_upper(&meeting.id);
-        let mtime = source_mtime(&folder);
-        let fresh = self.with_db(|db| {
-            Ok(
-                indexed_mtime(db, &id)?.is_some_and(|indexed| indexed >= mtime)
-                    && !has_removed_source(db, &id, &folder)?,
-            )
-        })?;
-        if fresh {
-            return Ok(());
+        let (mtime, revision) = source_revision(&folder);
+        if self.with_db(|db| already_indexed(db, &id, mtime, &revision))? {
+            return Ok(false);
         }
 
         let current =
             crate::library::read_json::<Meeting>(&folder.join(crate::library::META_FILE))?
                 .filter(|saved| saved.id == meeting.id);
-        let title = &current.as_ref().unwrap_or(meeting).title;
+        let saved = current.as_ref().unwrap_or(meeting);
+        let title = &saved.title;
+        let mut people: std::collections::BTreeSet<_> = saved
+            .participant_name_hints
+            .iter()
+            .flatten()
+            .cloned()
+            .chain(
+                saved
+                    .calendar_participant_identities
+                    .iter()
+                    .flatten()
+                    .filter_map(|p| p.name.clone()),
+            )
+            .collect();
         let mut documents = vec![Document {
+            action: None,
             text: format!("{} {}", title, meeting.app_name),
             kind: DocKind::Title,
             start: 0.0,
@@ -382,8 +411,10 @@ impl Library {
         }];
         if let Ok(Some(transcript)) = self.transcript(meeting) {
             let roster = transcript.speaker_roster();
+            people.extend(roster.values().cloned());
             for segment in &transcript.segments {
                 documents.push(Document {
+                    action: None,
                     text: segment.text.clone(),
                     kind: DocKind::Segment,
                     start: segment.start,
@@ -393,6 +424,7 @@ impl Library {
         }
         if let Ok(Some(summary)) = self.summary(meeting) {
             documents.push(Document {
+                action: None,
                 text: summary,
                 kind: DocKind::Summary,
                 start: 0.0,
@@ -402,16 +434,9 @@ impl Library {
         let notes = self.notes(meeting).unwrap_or_default();
         if !notes.trim().is_empty() {
             documents.push(Document {
+                action: None,
                 text: notes,
                 kind: DocKind::Notes,
-                start: 0.0,
-                speaker: String::new(),
-            });
-        }
-        for text in self.outcome_search_texts(meeting).unwrap_or_default() {
-            documents.push(Document {
-                text,
-                kind: DocKind::Outcome,
                 start: 0.0,
                 speaker: String::new(),
             });
@@ -421,33 +446,50 @@ impl Library {
             !d.text.is_empty()
         });
 
+        for (text, action) in self.indexed_outcomes(meeting).unwrap_or_default() {
+            documents.push(Document {
+                action,
+                text: text.trim().to_owned(),
+                kind: DocKind::Outcome,
+                start: 0.0,
+                speaker: String::new(),
+            });
+        }
         self.with_db(|db| {
             let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
-            if is_tombstoned(&tx, &id)? || !folder.exists() {
-                return Ok(());
-            }
-            if indexed_mtime(&tx, &id)?.is_some_and(|indexed| indexed >= mtime)
-                && !has_removed_source(&tx, &id, &folder)?
-            {
-                return Ok(());
+            if is_tombstoned(&tx,&id)? || !folder.exists() || already_indexed(&tx,&id,mtime,&revision)?
+                || source_revision(&folder).1 != revision {
+                return Ok(false);
             }
             delete_documents(&tx, &id)?;
+            tx.execute("DELETE FROM meeting_retrieval WHERE meeting_id=?1", [&id])?;
             {
+                let mut facet = tx.prepare("INSERT OR IGNORE INTO meeting_retrieval(meeting_id,facet,value,doc_rowid) VALUES (?1,?2,?3,?4)")?;
+                facet.execute(params![id,"revision",revision,0])?;
+                for name in &people {
+                    if !name.trim().is_empty() && !name.contains('@') {
+                        facet.execute(params![id,"person",name,0])?;
+                    }
+                }
                 let mut insert_doc =
                     tx.prepare("INSERT INTO docs (text, meeting_id, kind, start, speaker) VALUES (?1, ?2, ?3, ?4, ?5)")?;
                 let mut insert_row =
                     tx.prepare("INSERT INTO search_document_rows (doc_rowid, meeting_id) VALUES (?1, ?2)")?;
                 for document in &documents {
                     insert_doc.execute(params![document.text, id, document.kind.as_str(), document.start, document.speaker])?;
-                    insert_row.execute(params![tx.last_insert_rowid(), id])?;
+                    let rowid=tx.last_insert_rowid();
+                    insert_row.execute(params![rowid, id])?;
+                    if let Some((mine, owner)) = &document.action {
+                        facet.execute(params![id,if *mine {"mine"} else {"owner"},owner,rowid])?;
+                    }
                 }
             }
             tx.execute(
-                "INSERT OR REPLACE INTO indexed_meetings (meeting_id, source_mtime) VALUES (?1, ?2)",
+                "INSERT INTO indexed_meetings (meeting_id, source_mtime) VALUES (?1, ?2) ON CONFLICT(meeting_id) DO UPDATE SET source_mtime=excluded.source_mtime",
                 params![id, mtime],
             )?;
             tx.commit()?;
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -459,14 +501,9 @@ impl Library {
         let visible = self.list_meetings()?;
         let mut count = 0;
         for meeting in &visible {
-            let id = crate::ids::uuid_upper(&meeting.id);
-            let before = self.with_db(|db| indexed_mtime(db, &id))?;
-            if let Err(err) = self.reindex_meeting(meeting) {
-                log::warn!("indexing {} failed: {err:#}", meeting.short_id());
-                continue;
-            }
-            if self.with_db(|db| indexed_mtime(db, &id))? != before {
-                count += 1;
+            match self.reindex_if_stale(meeting) {
+                Ok(changed) => count += usize::from(changed),
+                Err(err) => log::warn!("indexing {} failed: {err:#}", meeting.short_id()),
             }
         }
         let live: std::collections::HashSet<String> =
@@ -1048,6 +1085,33 @@ mod tests {
                 .semantic_passage(meeting.id, 0.0, text, "launch")
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn corrections_are_indexed_when_the_newest_file_time_is_unchanged() {
+        let (_dir, library, meeting) = semantic_library();
+        let folder = library.meeting_dir(&meeting);
+        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(folder.join("transcript.json"))
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+        let before = source_mtime(&folder);
+        library
+            .save_notes(&meeting, "Revised zircon notes")
+            .unwrap();
+        assert_eq!(before, source_mtime(&folder));
+        library.reindex_meeting(&meeting).unwrap();
+        assert_eq!(
+            library
+                .search(&SearchQuery::new("zircon", 10))
+                .unwrap()
+                .len(),
+            1
         );
     }
 

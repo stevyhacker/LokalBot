@@ -251,7 +251,6 @@ extension RecallSearch {
             let dayIDs = Set(app.meetings.filter { dateScope.contains($0.startedAt) }.map(\.id))
             meetingIDs = meetingIDs.map { $0.intersection(dayIDs) } ?? dayIDs
         }
-        let scopedMeetingIDs = meetingIDs
         let interval = dateScope?.interval()
         var filter = ScreenSearchFilter(interval: interval, app: state.screenApp)
         filter.snapshotIDs = state.screenIDs
@@ -266,14 +265,20 @@ extension RecallSearch {
         let searchScreens = state.sources.contains(.screen) && (facet == .all || facet == .screen)
         let searchFiles = state.sources.contains(.files) && (facet == .all || facet == .files)
             && app.settings.fileSearchEnabled && app.fileSearch.isAvailable
+        let live = searchMeetings ? app.meetings.filter { meetingIDs?.contains($0.id) ?? true } : []
+        let plan = await Task.detached(priority: .userInitiated) {
+            searchMeetings ? MeetingRetrieval(query, meetings: live, databaseURL: url) : nil
+        }.value
+        let scopedMeetingIDs = plan?.allowed
+        let actionOnly = plan?.actionOnly == true
         let fileWords = searchFiles
             ? await app.fileSearch.search(query, queryVector: nil, interval: interval, limit: displayLimit + 1)
             : []
         var result = await ActivityStore.readInBackground(at: url) { store in
             var result = Result()
             if searchMeetings {
-                let hits = SearchIndex(databaseURL: url, readOnly: true)
-                    .search(query, kind: facet.kind, limit: 2_000, meetingIDs: scopedMeetingIDs)
+                let index = SearchIndex(databaseURL: url, readOnly: true)
+                let hits = index.meetingHits(query, kind: facet.kind, limit: 2_000, meetingIDs: scopedMeetingIDs, plan: plan)
                 result.setMeetings(groups(readable(hits, query: query), limit: displayLimit + 1))
             }
             if searchNotes {
@@ -302,8 +307,8 @@ extension RecallSearch {
         }
         guard !Task.isCancelled else { return Result() }
         guard app.settings.semanticSearchEnabled else { return result }
-        if searchMeetings, state.facet == .all, app.embeddingIndex.hasEmbeddings {
-            let semantic = await app.embeddingIndex.search(query, limit: 200, meetingIDs: meetingIDs,
+        if searchMeetings, !actionOnly, state.facet == .all, app.embeddingIndex.hasEmbeddings {
+            let semantic = await app.embeddingIndex.search(query, limit: 200, meetingIDs: scopedMeetingIDs,
                                                            priority: .interactive)
             guard !Task.isCancelled else { return Result() }
             let passages = await ActivityStore.readInBackground(at: url) { _ in
@@ -314,7 +319,9 @@ extension RecallSearch {
             }
             guard !Task.isCancelled else { return Result() }
             result.setMeetings(fusedMeetings(keyword: result.meetings.flatMap(\.matches), semantic: passages,
-                                             limit: displayLimit + 1))
+                                             limit: displayLimit + 1,
+                                             dates: Dictionary(live.map { ($0.id, $0.startedAt) }, uniquingKeysWith: max),
+                                             oldestFirst: plan?.oldestFirst ?? false, projects: plan?.projects ?? []))
         }
         if searchScreens {
             let meanings = await app.embeddingIndex.screenMeanings(query, filter: filter, priority: .interactive)

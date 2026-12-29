@@ -504,6 +504,27 @@ fn claim(kind: ClaimKind, text: &str, age: i64) -> Claim {
 }
 
 #[test]
+fn projection_keeps_fact_time_authority_and_decomposed_names() {
+    assert_eq!(
+        retrieval_words("Re\u{301}mi leads support"),
+        retrieval_words("Remi leads support")
+    );
+    let mut older = claim(ClaimKind::Fact, "Atlas launch is Monday", 3);
+    older.updated_at = now();
+    let mut newer = claim(ClaimKind::Fact, "Atlas launch is now Tuesday", 2);
+    let pair = [older.clone(), newer.clone()];
+    assert_eq!(ordered(&pair, "Atlas", &[]), vec![&pair[1]]);
+    older.authority = Authority::Confirmed;
+    newer.authority = Authority::Learned;
+    let mut projected = [
+        access::SharedClaim::from(&older),
+        access::SharedClaim::from(&newer),
+    ];
+    projected[0].source = "learned_from_meeting".into();
+    assert_eq!(ordered(&projected, "Atlas", &[]).len(), 2);
+}
+
+#[test]
 fn selection_orders_as_the_mac_does() {
     let mut always = claim(ClaimKind::Fact, "An old pinned note", 100);
     always.always_use = true;

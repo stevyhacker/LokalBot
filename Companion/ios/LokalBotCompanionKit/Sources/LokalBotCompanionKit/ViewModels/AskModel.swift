@@ -271,18 +271,12 @@ public final class AskModel {
 
     public func searchDevice(_ turnID: String, session: CompanionSession) async {
         guard let turn = turn(turnID) else { return }
-        let terms = Self.searchTerms(turn.request.question)
-        var hits = (try? await session.store.search(terms, limit: 30)) ?? []
-        if hits.isEmpty, terms.contains(" ") {
-            for term in terms.split(separator: " ") where hits.count < 30 {
-                hits += (try? await session.store.search(String(term), limit: 10)) ?? []
-            }
-        }
+        let hits = (try? await session.store.search(turn.request.question, limit: 30)) ?? []
         var seen = Set<String>()
         update(turnID) { $0.localResults = hits.filter { seen.insert($0.id).inserted } }
     }
 
-    static func searchTerms(_ question: String) -> String {
+    nonisolated static func searchTerms(_ question: String) -> String {
         let stopWords: Set<String> = [
             "what", "when", "where", "which", "who", "why", "how", "about", "this", "that", "with", "week",
             "have", "does", "did", "from", "were", "will", "the", "and", "for", "are", "was", "you", "your",

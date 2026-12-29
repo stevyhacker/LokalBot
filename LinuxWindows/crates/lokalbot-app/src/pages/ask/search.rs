@@ -7,6 +7,7 @@ use lokalbot_core::agent_notes::{NoteHit, NotesIndex};
 use lokalbot_core::embeddings::{MEETING_SIMILARITY_FLOOR, RRF_K};
 use lokalbot_core::files::FileHit;
 use lokalbot_core::files::search::{FileInterval, FileReader};
+use lokalbot_core::retrieval::MeetingRetrieval;
 use lokalbot_core::screen_search::{self, ScreenFilter};
 use lokalbot_core::search::{DocKind, SearchQuery};
 use lokalbot_core::{Library, Meeting, ScreenMoment};
@@ -319,7 +320,16 @@ pub fn run(library: &Library, meetings: &[Meeting], query: &Query) -> Results {
             until: query.until,
             limit: KEYWORD_ROWS,
         };
-        match library.search(&search) {
+        let scope = query.meeting_scope(meetings);
+        match MeetingRetrieval::new(
+            library,
+            text,
+            meetings
+                .iter()
+                .filter(|m| scope.as_ref().is_none_or(|ids| ids.contains(&m.id))),
+        )
+        .and_then(|plan| plan.search(library, &search))
+        {
             Ok(hits) => {
                 let mut order: Vec<Uuid> = Vec::new();
                 let mut seen: HashSet<Uuid> = HashSet::new();
@@ -473,13 +483,21 @@ pub fn fuse_meetings(
     }
     let text = query.text.trim();
     let scope = query.meeting_scope(meetings);
+    let Ok(plan) = MeetingRetrieval::new(
+        library,
+        text,
+        meetings
+            .iter()
+            .filter(|m| scope.as_ref().is_none_or(|ids| ids.contains(&m.id))),
+    ) else {
+        return;
+    };
+    if !plan.mixed && !plan.actions.is_empty() {
+        return;
+    }
+    let scope = Some(&plan.allowed);
     let found = library
-        .semantic_search_in(
-            vector,
-            SEMANTIC_PASSAGES,
-            MEETING_SIMILARITY_FLOOR,
-            scope.as_ref(),
-        )
+        .semantic_search_in(vector, SEMANTIC_PASSAGES, MEETING_SIMILARITY_FLOOR, scope)
         .unwrap_or_else(|err| {
             log::warn!("meeting meaning search failed: {err:#}");
             Vec::new()
@@ -510,7 +528,7 @@ pub fn fuse_meetings(
         usize::MAX
     };
     let keyword = std::mem::take(&mut results.meetings);
-    let (fused, truncated) = fused_meetings(keyword, semantic, meetings, limit);
+    let (fused, truncated) = fused_meetings(keyword, semantic, meetings, limit, &plan);
     results.meetings = fused;
     results.truncated |= truncated;
 }
@@ -525,6 +543,7 @@ fn fused_meetings(
     semantic: Vec<(Uuid, Hit)>,
     meetings: &[Meeting],
     limit: usize,
+    plan: &MeetingRetrieval,
 ) -> (Vec<MeetingGroup>, bool) {
     let known: HashMap<Uuid, &Meeting> = meetings.iter().map(|m| (m.id, m)).collect();
     let semantic: Vec<(Uuid, Hit)> = semantic
@@ -545,10 +564,23 @@ fn fused_meetings(
     let is_lexical: HashSet<Uuid> = lexical.iter().copied().collect();
     let mut order: Vec<Uuid> = scores.keys().copied().collect();
     order.sort_by(|a, b| {
-        scores[b]
-            .total_cmp(&scores[a])
+        plan.projects
+            .contains(b)
+            .cmp(&plan.projects.contains(a))
+            .then_with(|| scores[b].total_cmp(&scores[a]))
             .then_with(|| is_lexical.contains(b).cmp(&is_lexical.contains(a)))
             .then_with(|| first_ranks[a].cmp(&first_ranks[b]))
+            .then_with(|| {
+                let order = known
+                    .get(b)
+                    .map(|m| m.started_at)
+                    .cmp(&known.get(a).map(|m| m.started_at));
+                if plan.original {
+                    order.reverse()
+                } else {
+                    order
+                }
+            })
             .then_with(|| a.cmp(b))
     });
     let truncated = order.len() > limit;
@@ -777,7 +809,8 @@ mod tests {
             group(&meetings[2], vec![hit(DocKind::Summary, None, false)]),
         ];
         let semantic = vec![(meetings[3].id, hit(DocKind::Segment, Some(10.0), true))];
-        let (fused, truncated) = fused_meetings(keyword, semantic, &meetings, 40);
+        let (fused, truncated) =
+            fused_meetings(keyword, semantic, &meetings, 40, &Default::default());
         let order: Vec<Uuid> = fused.iter().map(|g| g.meeting.id).collect();
         assert_eq!(
             order,
@@ -809,7 +842,7 @@ mod tests {
             (meetings[1].id, hit(DocKind::Segment, Some(5.0), true)),
             (meetings[1].id, hit(DocKind::Segment, Some(90.0), true)),
         ];
-        let (fused, _) = fused_meetings(keyword, semantic, &meetings, 40);
+        let (fused, _) = fused_meetings(keyword, semantic, &meetings, 40, &Default::default());
         assert_eq!(fused[0].meeting.id, meetings[1].id);
         let hits = &fused[0].hits;
         assert_eq!(hits.len(), 3);
@@ -830,10 +863,17 @@ mod tests {
             (meetings[2].id, hit(DocKind::Summary, None, true)),
             (Uuid::from_u128(99), hit(DocKind::Summary, None, true)),
         ];
-        let (fused, truncated) = fused_meetings(Vec::new(), semantic.clone(), &meetings, 2);
+        let (fused, truncated) = fused_meetings(
+            Vec::new(),
+            semantic.clone(),
+            &meetings,
+            2,
+            &Default::default(),
+        );
         assert_eq!(fused.len(), 2);
         assert!(truncated);
-        let (fused, truncated) = fused_meetings(Vec::new(), semantic, &meetings, 3);
+        let (fused, truncated) =
+            fused_meetings(Vec::new(), semantic, &meetings, 3, &Default::default());
         assert_eq!(fused.len(), 3);
         assert!(!truncated);
     }

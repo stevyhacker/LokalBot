@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import LokalBotSync
 
 final class SearchIndex {
 
@@ -65,6 +66,8 @@ final class SearchIndex {
                 deleted_at REAL NOT NULL
             );
             """)
+        database.exec(meetingRetrievalSchema())
+        Self.scheduleBackfillIfNeeded("meeting-retrieval-v1", in: database)
         Self.backfillDocumentRowsIfNeeded(in: database)
         Self.scheduleNotesOutcomesBackfillIfNeeded(in: database)
         Self.scheduleBackfillIfNeeded(Self.radarFindingsMigration, in: database)
@@ -85,20 +88,23 @@ final class SearchIndex {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
               isDirectory.boolValue else { return }
-        let mtime = Self.latestMtime(in: folder)
-        if let indexed = indexedMtime(of: meeting.id), indexed >= mtime,
-           let database, (try? Self.hasRemovedSource(meetingID: meeting.id.uuidString,
-                                                     folder: folder, in: database)) == false {
+        let revision = Self.sourceRevision(in: folder)
+        let mtime = revision.latest
+        if let database, (try? Self.alreadyIndexed(meeting.id.uuidString, revision, in: database)) == true {
             return
         }
 
-        let title = (try? storage.savedMeeting(for: meeting))?.title ?? meeting.title
+        let saved = (try? storage.savedMeeting(for: meeting)) ?? meeting
+        let title = saved.title
+        var people = Set(saved.participantNameHints ?? [])
+        people.formUnion((saved.calendarParticipantIdentities ?? []).compactMap(\.name))
         var documents = [Document(text: "\(title) \(meeting.appName)",
                                   kind: .title, start: 0, speaker: "")]
 
         if let data = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),
            let transcript = try? JSONDecoder().decode(Transcript.self, from: data) {
             let roster = transcript.speakerRoster
+            people.formUnion(roster.values.map(\.name))
             for segment in transcript.segments {
                 documents.append(Document(
                     text: segment.text,
@@ -114,9 +120,7 @@ final class SearchIndex {
         if let notes = MeetingNotes.load(from: folder) {
             documents.append(Document(text: notes, kind: .notes, start: 0, speaker: ""))
         }
-        documents += Self.outcomeTexts(for: meeting, root: storage.rootURL).map {
-            Document(text: $0, kind: .outcome, start: 0, speaker: "")
-        }
+        documents += Self.outcomeDocuments(for: meeting, root: storage.rootURL)
         if let radar = MeetingRadarRecord.load(from: folder) {
             documents += radar.searchableFindings().map {
                 Document(text: $0.text, kind: .radar, start: $0.time, speaker: "")
@@ -125,7 +129,7 @@ final class SearchIndex {
         documents = documents.compactMap { document in
             let text = document.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? nil : Document(text: text, kind: document.kind,
-                                                 start: document.start, speaker: document.speaker)
+                                                 start: document.start, speaker: document.speaker, action: document.action)
         }
 
         guard !Task.isCancelled, let database else { return }
@@ -138,16 +142,20 @@ final class SearchIndex {
                     "SELECT 1 FROM deleted_meetings WHERE meeting_id = ?1",
                     bind: [meetingID]),
                       FileManager.default.fileExists(atPath: folder.path) else { return true }
-                if let indexed = try database.firstDoubleChecked(
-                    "SELECT source_mtime FROM indexed_meetings WHERE meeting_id = ?1",
-                    bind: [meetingID]), indexed >= mtime,
-                   try !Self.hasRemovedSource(meetingID: meetingID, folder: folder, in: database) {
+                if try Self.alreadyIndexed(meetingID, revision, in: database)
+                    || Self.sourceRevision(in: folder).stamp != revision.stamp {
                     return true
                 }
             } catch {
                 return false
             }
             guard Self.deleteDocuments(for: meetingID, in: database) else { return false }
+            let insertFacet = "INSERT OR IGNORE INTO meeting_retrieval(meeting_id, facet, value, doc_rowid) VALUES (?1, ?2, ?3, ?4)"
+            guard database.run("DELETE FROM meeting_retrieval WHERE meeting_id = ?1", bind: [meetingID]) else { return false }
+            guard database.run(insertFacet, bind: [meetingID, "revision", revision.stamp, 0]) else { return false }
+            for name in people where !name.isEmpty && !name.contains("@") {
+                guard database.run(insertFacet, bind: [meetingID, "person", name, 0]) else { return false }
+            }
             let inserted = database.withStatement(
                 "INSERT INTO docs (text, meeting_id, kind, start, speaker) VALUES (?1, ?2, ?3, ?4, ?5)"
             ) { documentStatement in
@@ -158,16 +166,21 @@ final class SearchIndex {
                         guard database.run(documentStatement, bind: [
                             document.text, meetingID, document.kind.rawValue,
                             document.start, document.speaker,
-                        ]), database.run(mappingStatement, bind: [
-                            database.lastInsertRowID(), meetingID,
                         ]) else { return false }
+                        let rowID = database.lastInsertRowID()
+                        guard database.run(mappingStatement, bind: [rowID, meetingID]) else { return false }
+                        if let action = document.action {
+                            guard database.run(insertFacet, bind: [
+                                meetingID, action.mine ? "mine" : "owner", action.owner, rowID,
+                            ]) else { return false }
+                        }
                     }
                     return true
                 } ?? false
             } ?? false
             guard inserted else { return false }
             return database.run(
-                "INSERT OR REPLACE INTO indexed_meetings (meeting_id, source_mtime) VALUES (?1, ?2)",
+                "INSERT INTO indexed_meetings (meeting_id, source_mtime) VALUES (?1, ?2) ON CONFLICT(meeting_id) DO UPDATE SET source_mtime=excluded.source_mtime",
                 bind: [meetingID, mtime])
         }
     }
@@ -286,6 +299,33 @@ final class SearchIndex {
         return substringSearch(query, kind: kind, limit: limit, matchAll: matchAll,
                                dropStopWords: dropStopWords, meetingIDs: meetingIDs,
                                cjkRowsOnly: true)
+    }
+
+    func actionHits(_ actions: [MeetingRetrieval.Action], limit: Int) -> [Hit] {
+        actions.prefix(limit).compactMap { action in
+            guard !isDeleted(meetingID: action.id) else { return nil }
+            return Hit(meetingID: action.id, kind: .outcome, start: 0, snippet: action.text, speaker: "", sourceText: action.text)
+        }
+    }
+
+    func meetingHits(_ query: String, kind: Kind? = nil, limit: Int, meetingIDs: Set<UUID>?, plan: MeetingRetrieval?) -> [Hit] {
+        let useActions = kind == nil || kind == .outcome
+        let actions = useActions ? actionHits(plan?.actions.filter { meetingIDs?.contains($0.id) ?? true } ?? [], limit: limit) : []
+        if useActions, plan?.actionOnly == true { return actions }
+        var hits = search(query, kind: kind, limit: limit, meetingIDs: meetingIDs)
+        if hits.isEmpty {
+            hits = search(query, kind: kind, limit: limit, matchAll: false, dropStopWords: true, meetingIDs: meetingIDs)
+        }
+        if let plan, !plan.projects.isEmpty {
+            let projects = meetingIDs.map { $0.intersection(plan.projects) } ?? plan.projects
+            if !hits.contains(where: { projects.contains($0.meetingID) }) {
+                let extra = search(plan.aliases.joined(separator: " "), kind: kind, limit: limit,
+                                   matchAll: false, dropStopWords: true, meetingIDs: projects)
+                hits = Array((extra + hits).prefix(limit))
+            }
+            hits.sort { projects.contains($0.meetingID) && !projects.contains($1.meetingID) }
+        }
+        return plan?.combined(actions, hits, limit: limit) ?? hits
     }
 
     private func ftsSearch(_ query: String, kind: Kind?, limit: Int, matchAll: Bool,
@@ -525,9 +565,7 @@ final class SearchIndex {
 
     static func ftsQuery(from raw: String, matchAll: Bool = true,
                          dropStopWords: Bool = false) -> String? {
-        var terms = raw.split(whereSeparator: \.isWhitespace)
-            .map { $0.replacingOccurrences(of: "\"", with: "") }
-            .filter { !$0.isEmpty }
+        var terms = meetingSearchTerms(raw: raw)
         if dropStopWords {
             let content = terms.filter { !stopWords.contains($0.lowercased()) }
             if !content.isEmpty { terms = content }
@@ -548,6 +586,7 @@ final class SearchIndex {
         let kind: Kind
         let start: TimeInterval
         let speaker: String
+        var action: (mine: Bool, owner: String)?
     }
 
     private static func backfillDocumentRowsIfNeeded(in database: SQLiteDatabase) {
@@ -568,10 +607,14 @@ final class SearchIndex {
     }
 
     static func outcomeTexts(for meeting: Meeting, root: URL) -> [String] {
+        outcomeDocuments(for: meeting, root: root).map(\.text)
+    }
+
+    private static func outcomeDocuments(for meeting: Meeting, root: URL) -> [Document] {
         guard let projection = MeetingOutcomeProjection.load(for: meeting, root: root),
               !projection.isArchived else { return [] }
-        let decisions = projection.outcomes.decisionRecords.map { "Decision: \($0.text)" }
-        let actions = projection.actionReferences.map { reference -> String in
+        let decisions = projection.outcomes.decisionRecords.map { Document(text: "Decision: \($0.text)", kind: .outcome, start: 0, speaker: "") }
+        let actions = projection.actionReferences.map { reference -> Document in
             var details: [String] = []
             if let owner = reference.owner?.trimmingCharacters(in: .whitespacesAndNewlines),
                !owner.isEmpty {
@@ -582,32 +625,11 @@ final class SearchIndex {
                 details.append("due \(due)")
             }
             let suffix = details.isEmpty ? "" : " (\(details.joined(separator: ", ")))"
-            return "Action: \(reference.text)\(suffix)"
+            return Document(text: "Action: \(reference.text)\(suffix)", kind: .outcome, start: 0, speaker: "",
+                            action: (reference.isForUser, reference.owner ?? ""))
         }
-        let questions = projection.outcomes.openQuestions.map { "Open question: \($0)" }
+        let questions = projection.outcomes.openQuestions.map { Document(text: "Open question: \($0)", kind: .outcome, start: 0, speaker: "") }
         return decisions + actions + questions
-    }
-
-    private static let documentSources: [(kind: Kind, fileName: String)] = [
-        (.segment, "transcript.json"), (.summary, "summary.md"),
-        (.notes, MeetingNotes.fileName), (.outcome, MeetingOutcomes.fileName),
-        (.radar, MeetingRadarRecord.fileName),
-    ]
-
-    static func hasRemovedSource(meetingID: String, folder: URL,
-                                 in database: SQLiteDatabase) throws -> Bool {
-        let indexedKinds: [String] = try database.queryChecked("""
-            SELECT DISTINCT docs.kind FROM search_document_rows AS source
-            JOIN docs ON docs.rowid = source.doc_rowid
-            WHERE source.meeting_id = ?1
-            """, bind: [meetingID]) { statement in
-            sqlite3_column_text(statement, 0).map { String(cString: $0) }
-        }
-        return documentSources.contains { source in
-            indexedKinds.contains(source.kind.rawValue)
-                && !FileManager.default.fileExists(
-                    atPath: folder.appendingPathComponent(source.fileName).path)
-        }
     }
 
     private static func scheduleNotesOutcomesBackfillIfNeeded(in database: SQLiteDatabase) {
@@ -639,17 +661,29 @@ final class SearchIndex {
                 bind: [meetingID])
     }
 
-    private func indexedMtime(of meetingID: UUID) -> TimeInterval? {
-        database?.firstDouble("SELECT source_mtime FROM indexed_meetings WHERE meeting_id = ?1",
-                              bind: [meetingID.uuidString])
+    private struct SourceRevision {
+        var latest: TimeInterval = 0
+        var stamp = ""
     }
 
-    private static func latestMtime(in folder: URL) -> TimeInterval {
-        sourceFileNames.compactMap { name -> TimeInterval? in
+    private static func alreadyIndexed(_ id: String, _ revision: SourceRevision, in database: SQLiteDatabase) throws -> Bool {
+        try database.hasRowChecked("""
+            SELECT 1 FROM indexed_meetings i JOIN meeting_retrieval r ON i.meeting_id = r.meeting_id
+            WHERE i.meeting_id = ?1 AND i.source_mtime = ?2 AND r.facet = 'revision' AND r.value = ?3
+            """, bind: [id, revision.latest, revision.stamp])
+    }
+
+    private static func sourceRevision(in folder: URL) -> SourceRevision {
+        var revision = SourceRevision()
+        for (index, name) in sourceFileNames.enumerated() {
             let url = folder.appendingPathComponent(name)
-            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-            return (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970
-        }.max() ?? 0
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let date = attrs[.modificationDate] as? Date else { continue }
+            let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+            let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+            revision.latest = max(revision.latest, date.timeIntervalSince1970)
+            revision.stamp += "\(index):\(inode):\(size):\(date.timeIntervalSince1970.bitPattern)|"
+        }
+        return revision
     }
-
 }

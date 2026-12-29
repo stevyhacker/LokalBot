@@ -1,4 +1,5 @@
 import Foundation
+import LokalBotSync
 
 enum MeetingChatFormat {
 
@@ -94,9 +95,10 @@ enum MeetingChatFormat {
 
     static func threadedOutcomes(
         _ projections: [MeetingOutcomeProjection],
-        statusFilter: ActionStatusFilter = .all
+        statusFilter: ActionStatusFilter = .all,
+        selectedThreads: [ActionThread]? = nil
     ) -> String {
-        let threads = ActionThreadClusterer.cluster(
+        let threads = selectedThreads ?? ActionThreadClusterer.cluster(
             projections.flatMap(\.actionReferences))
             .filter(statusFilter.includes)
         var sections: [String] = []
@@ -467,22 +469,30 @@ final class MeetingChatTools: ChatToolRunner {
         }
     }
 
+    func meetingPlan(_ question: String, ids: Set<UUID>?, day: String?) async -> MeetingRetrieval? {
+        let dateScope = day.flatMap(AskDateScope.init(storageKey:))
+        let live = meetingsProvider().filter { meeting in
+            (ids?.contains(meeting.id) ?? true) && (dateScope?.contains(meeting.startedAt) ?? (day == nil))
+        }
+        let url = activityStore.databaseURL
+        return await Task.detached(priority: .userInitiated) {
+            MeetingRetrieval(question, meetings: live, databaseURL: url)
+        }.value
+    }
+
     private func search(_ call: ChatToolCall) async -> ChatToolResult {
         guard let query = call.string("query") else {
             return ChatToolResult(text: "Provide a 'query' argument.", summary: "missing query")
         }
         let meetings = scopedMeetings(meetingsProvider(), call: call)
-        let hasDayScope = call.string("_lokalbot_day_scope") != nil
-        let allowedIDs: Set<UUID>? = hasDayScope || call.scope("_lokalbot_meeting_ids") != nil
-            ? Set(meetings.map(\.id)) : nil
-        var keyword = searchIndex.search(query, limit: 8, meetingIDs: allowedIDs)
-        if keyword.isEmpty {
-            keyword = searchIndex.search(
-                query, limit: 8, matchAll: false, dropStopWords: true,
-                meetingIDs: allowedIDs)
-        }
+        let url = activityStore.databaseURL
+        let plan = await Task.detached(priority: .userInitiated) {
+            MeetingRetrieval(query, meetings: meetings, databaseURL: url)
+        }.value
+        let allowedIDs = plan.scopedIDs
+        let keyword = searchIndex.meetingHits(query, limit: 8, meetingIDs: allowedIDs, plan: plan)
         var semantic: [EmbeddingIndex.Hit] = []
-        if settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
+        if !plan.actionOnly, settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
             let seen = Set(keyword.map { "\($0.meetingID)-\(Int($0.start))" })
             semantic = await embeddingIndex.search(query, limit: 5, meetingIDs: allowedIDs)
                 .filter {
@@ -582,9 +592,13 @@ final class MeetingChatTools: ChatToolRunner {
         let projections = scoped.compactMap { meeting in
             MeetingOutcomeProjection.load(for: meeting, storage: storage)
         }
-        let threads = ActionThreadClusterer.cluster(
-            projections.flatMap(\.actionReferences))
-            .filter(statusFilter.includes)
+        var threads = ActionThreadClusterer.cluster(projections.flatMap(\.actionReferences))
+        if let question = call.string("_lokalbot_action_question") {
+            let matches = matchingActionOwners(raw: question, owners: threads.map { $0.owner ?? "" },
+                                               mine: threads.map(\.isForUser))
+            threads = zip(threads, matches).compactMap { $1 ? $0 : nil }
+        }
+        threads = threads.filter(statusFilter.includes)
         let count = threads.count
         var evidence = ChatEvidence()
         for reference in threads.flatMap(\.references) { evidence.addMeeting(reference.meetingID) }
@@ -593,7 +607,7 @@ final class MeetingChatTools: ChatToolRunner {
             nonActions.actionItems = []
             if !nonActions.isEmpty { evidence.addMeeting(projection.meeting.id) }
         }
-        return ChatToolResult(text: MeetingChatFormat.threadedOutcomes(projections, statusFilter: statusFilter),
+        return ChatToolResult(text: MeetingChatFormat.threadedOutcomes(projections, statusFilter: statusFilter, selectedThreads: threads),
                               summary: "\(scopeLabel) — \(count) action item\(count == 1 ? "" : "s")", evidence: evidence)
     }
 

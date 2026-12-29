@@ -1019,15 +1019,17 @@ final class ChatViewModel: ObservableObject {
                 scopes: scopes,
                 dayScopeKey: dayScopeKey,
                 meetingIDs: meetingIDs, screenSnapshotIDs: screenSnapshotIDs)
+            await scopedTools.prepareMeetings(for: latest)
+            try Task.checkCancellation()
             var agent = ChatAgent(engine: engine, runner: scopedTools)
             agent.adaptLimits(to: engine)
             agent.initialEvidence = scopedTools.attachedScreenEvidence(ids: attachedScreenIDs, dayScopeKey: dayScopeKey)
-            if scopes == AskSourceScope.defaults, dayScopeKey == nil, meetingIDs == nil, screenSnapshotIDs == nil {
+            if !scopedTools.inferredDates && scopes == AskSourceScope.defaults, dayScopeKey == nil, meetingIDs == nil, screenSnapshotIDs == nil {
                 agent.workMemory = workMemory()
             }
             var usedClaimIDs: [UUID] = []
             if askMemoryEnabled(), let personalModel {
-                let unscoped = scopes == AskSourceScope.defaults && dayScopeKey == nil
+                let unscoped = !scopedTools.inferredDates && scopes == AskSourceScope.defaults && dayScopeKey == nil
                     && meetingIDs == nil && screenSnapshotIDs == nil
                 let recentUserTurns = history.filter { $0.role == .user }.suffix(2).map(\.text)
                 let selection = PersonalContextBuilder.select(

@@ -539,6 +539,9 @@ impl Library {
                 self.save_summary(meeting, &updated)?;
             }
         }
+        if changed_content {
+            self.reindex_meeting(meeting)?;
+        }
         Ok(())
     }
 }

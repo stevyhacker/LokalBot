@@ -41,14 +41,40 @@ enum LibrarySearch {
         limit: Int = defaultLimit,
         meetings: [Meeting]? = nil,
         transcriptHitsPerMeeting: Int? = maximumTranscriptHitsPerMeeting,
-        requireAllWords: Bool = true
+        requireAllWords: Bool = true,
+        plan suppliedPlan: MeetingRetrieval? = nil
     ) throws -> [SessionFormatter.SearchHit] {
+        guard limit > 0 else { return [] }
+        let all = try meetings ?? SessionLookup.loadAllMeetings()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let quoted = trimmed.count > 2 && trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"")
         let phrase = folded(quoted ? String(trimmed.dropFirst().dropLast()) : trimmed)
-        guard !phrase.isEmpty else { return [] }
-        let terms = quoted ? [phrase] : searchTerms(phrase)
-        let all = try meetings ?? SessionLookup.loadAllMeetings()
+        func search(_ text: String, in scoped: [Meeting], allWords: Bool) -> [SessionFormatter.SearchHit] {
+            guard !text.isEmpty else { return [] }
+            return textHits(phrase: text, terms: quoted ? [text] : searchTerms(text), limit: limit,
+                            meetings: scoped, transcriptHitsPerMeeting: transcriptHitsPerMeeting, requireAllWords: allWords)
+        }
+        if quoted { return search(phrase, in: all, allWords: requireAllWords) }
+        let url = SessionLookup.storageRootURL.appendingPathComponent("lokalbotv3.sqlite")
+        let plan = suppliedPlan ?? MeetingRetrieval(query, meetings: all, databaseURL: url)
+        let actions = plan.actionHits(in: all, limit: limit)
+        if plan.actionOnly { return actions }
+        let scoped = all.filter { plan.allowed.contains($0.id) }
+        var hits = search(phrase, in: scoped, allWords: requireAllWords)
+        if !plan.projects.isEmpty {
+            let projects = scoped.filter { plan.projects.contains($0.id) }
+            let ids = Set(projects.map { SessionLookup.shortID($0.id) })
+            if !hits.contains(where: { ids.contains($0.meeting_id) }) {
+                let aliases = folded(plan.aliases.joined(separator: " "))
+                hits.insert(contentsOf: search(aliases, in: projects, allWords: false), at: 0)
+            }
+            hits.sort { ids.contains($0.meeting_id) && !ids.contains($1.meeting_id) }
+        }
+        return plan.combined(actions, hits, limit: limit)
+    }
+
+    private static func textHits(phrase: String, terms: [String], limit: Int, meetings all: [Meeting],
+                                 transcriptHitsPerMeeting: Int?, requireAllWords: Bool) -> [SessionFormatter.SearchHit] {
         let root = SessionLookup.storageRootURL
         var prefilter = LibrarySearchPrefilter(terms: terms)
 

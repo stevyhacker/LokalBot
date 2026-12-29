@@ -105,6 +105,41 @@ final class ScopedToolScopeTests: XCTestCase {
         XCTAssertEqual(screen.evidence.screenIDs, Set(screens), screen.text)
     }
 
+    func testToolQueriesKeepTheUsersOwnerAndMeetingScope() async throws {
+        let storage = StorageManager(rootURL: root)
+        let folder = shared.folderURL(in: storage)
+        try MeetingOutcomes(actionItems: [
+            .init(text: "Revise budget", owner: "Me"),
+            .init(text: "Prepare deck", owner: "Ana"),
+        ]).write(to: folder)
+        let index = SearchIndex(databaseURL: root.appendingPathComponent("lokalbotv3.sqlite"))
+        index.reindex(shared, storage: storage)
+        let runner = ScopedChatToolRunner(base: tools, scopes: [.meetings], meetingIDs: [shared.id])
+        await runner.prepareMeetings(for: "Action items assigned to Ana")
+        for call in [("search_meetings", ["query": "budget"]), ("get_action_items", [:])] {
+            let result = await run(runner, call)
+            XCTAssertTrue(result.contains("Prepare deck"), result)
+            XCTAssertFalse(result.contains("Revise budget"), result)
+            for hidden in outsideTheScope { XCTAssertFalse(result.localizedCaseInsensitiveContains(hidden), result) }
+        }
+    }
+
+    func testMixedQuestionsKeepDecisionsFromOtherSelectedMeetings() async throws {
+        let storage = StorageManager(rootURL: root)
+        try MeetingOutcomes(actionItems: [.init(text: "Prepare deck", owner: "Me")])
+            .write(to: shared.folderURL(in: storage))
+        let index = SearchIndex(databaseURL: root.appendingPathComponent("lokalbotv3.sqlite"))
+        index.reindex(shared, storage: storage)
+        let runner = ScopedChatToolRunner(base: tools, scopes: [.meetings], meetingIDs: [shared.id, sample.id])
+        await runner.prepareMeetings(for: "My action items and decisions")
+        let search = await run(runner, ("search_meetings", ["query": "sample orchard"]))
+        XCTAssertTrue(search.contains("Sample walkthrough"), search)
+        XCTAssertFalse(search.contains("Live call"), search)
+        let actions = await run(runner, ("get_action_items", [:]))
+        XCTAssertTrue(actions.contains("Prepare deck"), actions)
+        XCTAssertFalse(actions.contains("Tidy the sample orchard"), actions)
+    }
+
     func testAnEmptyMeetingScopeReadsNoMeeting() async {
         let runner = ScopedChatToolRunner(base: tools, scopes: [.meetings, .today], meetingIDs: [])
         for call in meetingCalls {

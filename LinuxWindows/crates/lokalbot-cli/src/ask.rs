@@ -872,6 +872,22 @@ impl ContextWriter {
 }
 
 pub fn build_context(session: &Session, question: &str, meetings: &[Meeting]) -> ContextBundle {
+    let Ok(plan) =
+        lokalbot_core::retrieval::MeetingRetrieval::new(&session.library, question, meetings)
+    else {
+        return ContextBundle {
+            text: String::new(),
+            citations: vec![],
+            meeting_ids: vec![],
+        };
+    };
+    let allowed = plan.scoped_ids();
+    let filtered: Vec<_> = meetings
+        .iter()
+        .filter(|m| allowed.contains(&m.id))
+        .cloned()
+        .collect();
+    let meetings = filtered.as_slice();
     let by_short: std::collections::HashMap<String, &Meeting> =
         meetings.iter().map(|m| (short_id(m), m)).collect();
     let mut context = ContextWriter {
@@ -883,7 +899,9 @@ pub fn build_context(session: &Session, question: &str, meetings: &[Meeting]) ->
         .iter()
         .filter(|m| {
             let title = m.title.trim();
-            title.chars().count() >= 4 && lowered.contains(&title.to_lowercase())
+            (plan.mixed || plan.actions.is_empty())
+                && title.chars().count() >= 4
+                && lowered.contains(&title.to_lowercase())
         })
         .collect();
     title_matches.sort_by(|a, b| {
@@ -915,18 +933,15 @@ pub fn build_context(session: &Session, question: &str, meetings: &[Meeting]) ->
         }
     }
     let terms = search_terms(question);
-    let hits = if terms.is_empty() {
-        Vec::new()
-    } else {
-        search::hits(
-            session,
-            &terms.join(" "),
-            search::MAXIMUM_SEARCH_HITS,
-            meetings,
-            None,
-            false,
-        )
-    };
+    let hits = search::planned_hits(
+        session,
+        &terms.join(" "),
+        search::MAXIMUM_SEARCH_HITS,
+        meetings,
+        None,
+        false,
+        &plan,
+    );
     let mut seen = std::collections::HashSet::new();
     let mut per_meeting: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();

@@ -95,7 +95,21 @@ final class ScopedChatToolRunner: ChatToolRunner {
     private let base: ChatToolRunner
     private let scopes: Set<AskSourceScope>
     private let dayScopeKey: String?
-    private let meetingIDs: Set<UUID>?
+    private var meetingIDs: Set<UUID>?
+    private var actionQuestion: String?
+    private var actionOnly = false
+    private(set) var inferredDates = false
+
+    func prepareMeetings(for question: String) async {
+        guard scopes.contains(.meetings),
+              let plan = await base.meetingPlan(question, ids: meetingIDs, day: dayScopeKey) else { return }
+        inferredDates = plan.hasDates
+        actionOnly = plan.actionOnly
+        actionQuestion = plan.requestsActions ? question : nil
+        if plan.hasDates || plan.hasExclusions {
+            meetingIDs = plan.allowed
+        }
+    }
     private let meetingScope: String?
     private let namesMeetingLimit: Bool
     private let activityNotBefore: Date?
@@ -168,6 +182,11 @@ final class ScopedChatToolRunner: ChatToolRunner {
         }
         var scopedCall = call
         var arguments = call.arguments.filter { !$0.key.hasPrefix("_lokalbot_") }
+        if call.name == "search_meetings", actionOnly, let actionQuestion {
+            arguments["query"] = actionQuestion
+        } else if call.name == "get_action_items", let actionQuestion {
+            arguments["_lokalbot_action_question"] = actionQuestion
+        }
         if let meetingIDs {
             arguments["_lokalbot_meeting_ids"] = meetingIDs.map(\.uuidString).sorted().joined(separator: ",")
         }

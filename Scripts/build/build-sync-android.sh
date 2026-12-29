@@ -39,7 +39,7 @@ inputs_hash() {
   (
     cd "$ROOT"
     {
-      find "$CRATE/src" -type f -not -path "$CRATE/src/tests/*" -print0 || return 1
+      find "$CRATE/src" LinuxWindows/crates/lokalbot-retrieval -type f -not -path "$CRATE/src/tests/*" -print0 || return 1
       printf '%s\0' "$CRATE/Cargo.toml" "$CRATE/uniffi.toml" LinuxWindows/Cargo.toml \
         LinuxWindows/Cargo.lock LinuxWindows/rust-toolchain.toml Scripts/build/build-sync-android.sh
     } | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}"

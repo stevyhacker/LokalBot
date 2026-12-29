@@ -12,6 +12,7 @@ rust-version = "1.100"
 repository = "https://github.com/stevyhacker/lokalbot"
 
 [workspace.dependencies]
+lokalbot-retrieval = { path = "crates/lokalbot-retrieval" }
 lokalbot-core = { path = "crates/lokalbot-core" }
 lokalbot-cli = { path = "crates/lokalbot-cli" }
 lokalbot-ai = { path = "crates/lokalbot-ai" }

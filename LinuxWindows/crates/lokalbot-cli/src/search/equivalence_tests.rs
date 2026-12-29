@@ -445,6 +445,32 @@ fn hits_match_the_old_search_on_the_macos_fixture() {
 }
 
 #[test]
+fn project_alias_retrieves_the_canonical_name_in_a_read_only_session() -> anyhow::Result<()> {
+    use lokalbot_core::{Library, ProjectCuration, TrackedProject};
+    let dir = tempfile::tempdir()?;
+    let paths = LibraryPaths::new(dir.path());
+    let library = Library::open(paths.clone())?;
+    let date = Utc::now();
+    let meeting = library.create_meeting("Atlas review", "Zoom", date)?;
+    library.reindex_meeting(&meeting)?;
+    library.save_project_curation(&ProjectCuration {
+        tracked: vec![TrackedProject {
+            id: meeting.id,
+            name: "Atlas".into(),
+            other_names: vec!["Nimbus".into()],
+            created_at: date,
+        }],
+        ..Default::default()
+    })?;
+    let session = Session::open(paths)?;
+    let meetings = session.meetings()?;
+    let result = hits(&session, "Nimbus", 1, &meetings, None, true);
+    assert_eq!(result[0].meeting_id, short_id(&meeting));
+    assert!(hits(&session, "Nimbus", 1, &[], None, true).is_empty());
+    Ok(())
+}
+
+#[test]
 fn meetings_that_match_the_same_words_keep_recency_on_every_run() {
     let words = [
         "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",

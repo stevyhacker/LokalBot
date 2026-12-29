@@ -25,7 +25,7 @@ class NativeBuildInputsTests(unittest.TestCase):
                 crates = ["lokalbot-tinyasr-ffi"]
                 inputs.append(workspace / "crates/lokalbot-tinyasr-ffi/include/lokalbot_tinyasr.h")
             else:
-                crates = ["lokalbot-sync"]
+                crates = ["lokalbot-sync", "lokalbot-retrieval"]
                 inputs.append(workspace / "crates/lokalbot-sync/uniffi.toml")
             for crate in crates:
                 folder = workspace / "crates" / crate
