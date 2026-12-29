@@ -17,6 +17,7 @@ enum AskLibraryContext {
     struct ContextBundle: Equatable {
         var contextText: String
         var citations: [Citation]
+        var meetingIDs: [UUID] = []
     }
 
     static func searchTerms(from question: String) -> [String] {
@@ -106,20 +107,21 @@ enum AskLibraryContext {
         }
 
         var seenIDs: Set<String> = []
-        let citations = citedShortIDs
+        let citedMeetings = citedShortIDs
             .filter { seenIDs.insert($0).inserted }
             .compactMap { byShortID[$0] }
             .sorted { $0.startedAt > $1.startedAt }
-            .map {
-                Citation(
-                    meeting_id: SessionLookup.shortID($0.id),
-                    title: $0.title,
-                    date: dayString($0.startedAt))
-            }
+        let citations = citedMeetings.map {
+            Citation(
+                meeting_id: SessionLookup.shortID($0.id),
+                title: $0.title,
+                date: dayString($0.startedAt))
+        }
 
         return ContextBundle(
             contextText: context.text,
-            citations: citations)
+            citations: citations,
+            meetingIDs: citedMeetings.map(\.id))
     }
 
     static func spreadAcrossMeetings(_ hits: [SessionFormatter.SearchHit]) -> [SessionFormatter.SearchHit] {

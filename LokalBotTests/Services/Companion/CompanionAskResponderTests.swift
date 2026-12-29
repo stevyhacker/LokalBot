@@ -508,6 +508,55 @@ final class CompanionAskResponderTests: XCTestCase {
         await fulfillment(of: [secondOutput.finished], timeout: 2)
         XCTAssertEqual(secondOutput.failure, "Your Mac stopped answering this question.")
     }
+
+    func testMidAnswerSharingRevocationAndMeetingDeletionBlockDelivery() async throws {
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        let meeting = meeting
+        let shortID = SessionLookup.shortID(meeting.id)
+        var currentSettings = settings
+        var currentMeetings = [meeting]
+
+        let revokeEngine = CompanionScriptedEngine(["FINAL_ANSWER:\nLeaked response."])
+        var evidence = ChatEvidence()
+        evidence.addMeeting(meeting.id)
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { currentSettings },
+            makeEngine: {
+                currentSettings.companionSharingEnabled = false
+                return revokeEngine
+            },
+            tools: { CompanionFakeRunner(evidence: evidence) },
+            meetings: { currentMeetings }))
+        let revokedOutput = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-revoke", question: "What happened?")), output: revokedOutput)
+        await fulfillment(of: [revokedOutput.finished], timeout: 5)
+        XCTAssertEqual(revokedOutput.failure, "Your Mac stopped answering this question.")
+        XCTAssertNil(revokedOutput.result)
+
+        currentSettings = settings
+        let deleteEngine = CompanionScriptedEngine([
+            #"{"tool": "search_meetings", "arguments": {"query": "design"}}"#,
+            "FINAL_ANSWER:\nSecret plan [meeting:\(shortID)].",
+        ])
+        let deleteRunner = CompanionFakeRunner(evidence: evidence)
+        let deleteResponder = CompanionAskResponder(dependencies: .init(
+            settings: { currentSettings },
+            makeEngine: { deleteEngine },
+            tools: {
+                let runner = deleteRunner
+                currentMeetings = []
+                return runner
+            },
+            meetings: { currentMeetings }))
+        let deletedOutput = CompanionCollectingOutput()
+        deleteResponder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-delete", question: "What is the plan?")), output: deletedOutput)
+        await fulfillment(of: [deletedOutput.finished], timeout: 5)
+        XCTAssertEqual(deletedOutput.failure, "That meeting is no longer available.")
+        XCTAssertNil(deletedOutput.result)
+    }
 }
 
 private final class CompanionScriptedEngine: TextEngine {

@@ -2,6 +2,7 @@ import Foundation
 
 struct ChatEvidence: Sendable {
     var meetingIDs: Set<String> = []
+    var meetingUUIDs: Set<UUID> = []
     var meetingSeconds: [String: Set<Int>] = [:]
     var screenIDs: Set<Int64> = []
     var fileIDs: Set<Int64> = []
@@ -10,6 +11,7 @@ struct ChatEvidence: Sendable {
     mutating func addMeeting(_ id: UUID, seconds: TimeInterval? = nil) {
         let key = SessionLookup.shortID(id).lowercased()
         meetingIDs.insert(key)
+        meetingUUIDs.insert(id)
         if let seconds, seconds.isFinite, seconds >= 0,
            let stamp = Int(exactly: seconds.rounded(.towardZero)) {
             meetingSeconds[key, default: []].insert(stamp)
@@ -18,6 +20,7 @@ struct ChatEvidence: Sendable {
 
     mutating func merge(_ other: ChatEvidence) {
         meetingIDs.formUnion(other.meetingIDs)
+        meetingUUIDs.formUnion(other.meetingUUIDs)
         screenIDs.formUnion(other.screenIDs)
         fileIDs.formUnion(other.fileIDs)
         noteIDs.formUnion(other.noteIDs)

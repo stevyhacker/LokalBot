@@ -405,4 +405,41 @@ final class AskLibraryEngineTests: XCTestCase {
                 port: 17_872),
             [])
     }
+
+    func testWithholdsAnswerWhenMeetingDeletedDuringInference() async throws {
+        let client = MockChatClient(healthyScript: [true])
+        let meetingsRoot = root.appendingPathComponent("meetings", isDirectory: true)
+        client.onCompletion = {
+            try FileManager.default.removeItem(at: meetingsRoot)
+        }
+        let outcome = await makeEngine(client: client)
+            .answer("What did we decide about caching?")
+        guard case .notFound = outcome else {
+            return XCTFail("expected notFound after mid-inference deletion, got \(outcome)")
+        }
+        XCTAssertFalse(outcome.toolResult.text.contains("mock answer"))
+        XCTAssertFalse(outcome.toolResult.text.contains("Sources:"))
+    }
+
+    func testSkipsModelWhenMeetingTombstonedBeforeCompletion() async throws {
+        let sqliteURL = root.appendingPathComponent("lokalbotv3.sqlite")
+        let searchIndex = SearchIndex(databaseURL: sqliteURL)
+        let meetingID = UUID(uuidString: "AAAAAAAA-1111-4222-8333-444444444444")!
+        let client = MockChatClient(healthyScript: [true])
+        var engine = makeEngine(client: client)
+        var loadCalls = 0
+        engine.loadMeetings = {
+            loadCalls += 1
+            let meetings = try SessionLookup.loadAllMeetings(root: self.root)
+            if loadCalls == 1 {
+                _ = searchIndex.remove(meetingID)
+            }
+            return meetings
+        }
+        let outcome = await engine.answer("What did we decide about caching?")
+        guard case .notFound = outcome else {
+            return XCTFail("expected notFound when tombstoned before dispatch, got \(outcome)")
+        }
+        XCTAssertTrue(client.completedMessages.isEmpty)
+    }
 }

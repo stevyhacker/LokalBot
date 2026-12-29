@@ -898,6 +898,18 @@ pub(crate) fn assistant(text: String, activity: Vec<ChatActivity>) -> ChatMessag
     }
 }
 
+pub(crate) fn sources_invalidated(library: &Library, sources: &Sources) -> bool {
+    let meeting_ids: Vec<Uuid> = sources.meetings.iter().map(|(id, _)| *id).collect();
+    let screen_ids: Vec<i64> = sources.screens.iter().copied().collect();
+    library.has_deleted_meetings(&meeting_ids) || library.has_deleted_screenshots(&screen_ids)
+}
+
+pub(crate) fn sources_tombstoned(library: &Library, sources: &Sources) -> bool {
+    let meeting_ids: Vec<Uuid> = sources.meetings.iter().map(|(id, _)| *id).collect();
+    let screen_ids: Vec<i64> = sources.screens.iter().copied().collect();
+    library.any_meeting_tombstoned(&meeting_ids) || library.has_deleted_screenshots(&screen_ids)
+}
+
 pub fn answer(
     think: &ThinkClient,
     library: &Library,
@@ -908,7 +920,7 @@ pub fn answer(
     on_event: &mut dyn FnMut(AskEvent),
 ) -> Result<ChatMessage> {
     let mut activity = Vec::new();
-    let sources = gather(
+    let mut sources = gather(
         think,
         library,
         question,
@@ -917,6 +929,22 @@ pub fn answer(
         on_event,
         &mut activity,
     )?;
+    if sources_invalidated(library, &sources) {
+        activity.clear();
+        sources = gather(
+            think,
+            library,
+            question,
+            history,
+            scope,
+            on_event,
+            &mut activity,
+        )?;
+        if sources_invalidated(library, &sources) {
+            on_event(AskEvent::Answer(NOT_FOUND.into()));
+            return Ok(assistant(NOT_FOUND.into(), activity));
+        }
+    }
     if sources.text.trim().is_empty() {
         on_event(AskEvent::Delta(NOT_FOUND.into()));
         return Ok(assistant(NOT_FOUND.into(), activity));
@@ -956,9 +984,22 @@ pub fn answer(
         .max_tokens(1_024)
         .temperature(0.2)
         .keep_truncated();
+    let mut deleted = false;
     let completion = think.stream_full(&request, Some(cancel), &mut |delta| {
+        if deleted {
+            return;
+        }
+        if sources_tombstoned(library, &sources) {
+            deleted = true;
+            on_event(AskEvent::Answer(String::new()));
+            return;
+        }
         on_event(AskEvent::Delta(delta.to_string()))
     })?;
+    if deleted || sources_invalidated(library, &sources) {
+        on_event(AskEvent::Answer(NOT_FOUND.into()));
+        return Ok(assistant(NOT_FOUND.into(), activity));
+    }
     let mut text = verified(completion.text.trim(), &sources);
     if text.trim().is_empty() {
         text = if completion.cancelled {
@@ -1138,8 +1179,18 @@ pub fn ask_library(think: &ThinkClient, library: &Library, question: &str) -> Re
             cited.push(meeting.id);
         }
     }
+    let not_found_message = "I couldn't find anything in your meetings matching that question. Try search_meetings with a specific keyword.";
     if context.is_empty() {
-        return Ok("I couldn't find anything in your meetings matching that question. Try search_meetings with a specific keyword.".into());
+        return Ok(not_found_message.into());
+    }
+    let mut unique = Vec::new();
+    for id in cited {
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    if library.has_deleted_meetings(&unique) {
+        return Ok(not_found_message.into());
     }
     let today = Local::now().format("%A, %Y-%m-%d").to_string();
     let request = ChatRequest::new(
@@ -1151,11 +1202,8 @@ pub fn ask_library(think: &ThinkClient, library: &Library, question: &str) -> Re
     .reasoning(TaskReasoning::Off)
     .keep_truncated();
     let reply = think.complete(&request)?;
-    let mut unique = Vec::new();
-    for id in cited {
-        if !unique.contains(&id) {
-            unique.push(id);
-        }
+    if library.has_deleted_meetings(&unique) {
+        return Ok(not_found_message.into());
     }
     let mut used: Vec<&Meeting> = unique
         .iter()
@@ -1518,5 +1566,77 @@ mod tests {
         assert!(history_pos < clock_pos);
         assert!(clock_pos < personal_pos);
         assert!(personal_pos < question_pos);
+    }
+
+    #[test]
+    fn answer_and_ask_library_withhold_response_when_meeting_is_deleted_mid_inference() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let meeting = library
+            .create_meeting("Secret Rollout Sync", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "Secret token X9988 approved for launch.")
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+
+        let library_for_answer = library.clone();
+        let meeting_for_answer = meeting.clone();
+        let answer_server = StubServer::start(move |_| {
+            let _ = library_for_answer.delete_meeting(&meeting_for_answer);
+            sse(&format!(
+                "Secret token X9988 was approved [meeting:{}].",
+                ids::uuid_upper(&meeting_for_answer.id)
+            ))
+        });
+        let think = ThinkClient::llama_server(&answer_server.url("/v1"), "t", "m");
+        let mut events = Vec::new();
+        let reply = answer(
+            &think,
+            &library,
+            "What was approved for Secret Rollout Sync?",
+            &[],
+            &AskScope {
+                search_by_meaning: false,
+                ..AskScope::default()
+            },
+            &AtomicBool::new(false),
+            &mut |event| events.push(event),
+        )
+        .unwrap();
+        assert_eq!(reply.text, NOT_FOUND);
+        assert!(!reply.text.contains("X9988"));
+        assert!(!reply.text.contains("[meeting:"));
+        assert_eq!(events.last(), Some(&AskEvent::Answer(NOT_FOUND.into())));
+
+        let dir2 = tempfile::tempdir().unwrap();
+        let library2 = Library::open(lokalbot_core::LibraryPaths::new(dir2.path())).unwrap();
+        let meeting2 = library2
+            .create_meeting("Secret Rollout Sync", "Zoom", Utc::now())
+            .unwrap();
+        library2
+            .save_summary(&meeting2, "Secret token X9988 approved for launch.")
+            .unwrap();
+        library2.reindex_meeting(&meeting2).unwrap();
+
+        let library_for_ask = library2.clone();
+        let meeting_for_ask = meeting2.clone();
+        let ask_server = StubServer::start(move |_| {
+            let _ = library_for_ask.delete_meeting(&meeting_for_ask);
+            Reply::Json(
+                200,
+                json!({"choices": [{"message": {"content": "Secret token X9988 was approved."}, "finish_reason": "stop"}]}),
+            )
+        });
+        let think2 = ThinkClient::llama_server(&ask_server.url("/v1"), "t", "m");
+        let text = ask_library(
+            &think2,
+            &library2,
+            "What was approved for Secret Rollout Sync?",
+        )
+        .unwrap();
+        assert!(!text.contains("X9988"), "{text}");
+        assert!(!text.contains("Sources:"), "{text}");
+        assert!(text.contains("couldn't find"), "{text}");
     }
 }

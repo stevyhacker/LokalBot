@@ -242,21 +242,51 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         ]
     }
 
-    func call(name: String, arguments: JSONValue?) async -> ToolResult {
-        if Self.meetingToolNames.contains(name), !gate.isAuthorized() {
-            return .error(.accessDisabled, Self.accessDisabledMessage)
+    private static func screenScopeRank(_ scope: ScreenMemoryAccessProfile.Scope) -> Int {
+        switch scope {
+        case .today: 1
+        case .recentWeek: 2
+        case .retainedHistory: 3
         }
-        if Self.screenToolNames.contains(name), !screenGate.isAuthorized() {
-            return .error(.screenAccessDisabled, Self.screenAccessDisabledMessage)
+    }
+
+    func call(name: String, arguments: JSONValue?) async -> ToolResult {
+        await call(name: name, arguments: arguments, afterRead: {})
+    }
+
+    func call(name: String, arguments: JSONValue?, afterRead: () -> Void) async -> ToolResult {
+        let meetingGrant: String?
+        if Self.meetingToolNames.contains(name) {
+            guard let grant = gate.authorizationID() else {
+                return .error(.accessDisabled, Self.accessDisabledMessage)
+            }
+            meetingGrant = grant
+        } else {
+            meetingGrant = nil
         }
 
+        let screenScope: ScreenMemoryAccessProfile.Scope?
+        if Self.screenToolNames.contains(name) {
+            guard screenGate.isAuthorized() else {
+                return .error(.screenAccessDisabled, Self.screenAccessDisabledMessage)
+            }
+            screenScope = screenGate.profile.scope
+        } else {
+            screenScope = nil
+        }
+
+        let briefingGrants: (String?, ScreenMemoryAccessProfile.Scope?, Bool)? = name == Briefing.toolName
+            ? (gate.authorizationID(), screenGate.isAuthorized() ? screenGate.profile.scope : nil, personalGate.isEnabled)
+            : nil
+
+        let result: ToolResult
         switch name {
         case "list_meetings":
-            return listMeetings(arguments)
+            result = listMeetings(arguments)
         case "get_meeting":
-            return getMeeting(arguments)
+            result = getMeeting(arguments)
         case "search_meetings":
-            return searchMeetings(arguments)
+            result = searchMeetings(arguments)
         case "ask_library":
             guard let question = arguments?["question"]?.stringValue?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -265,36 +295,69 @@ struct FileLibraryToolProvider: LibraryToolProvider {
                     .invalidArguments,
                     "ask_library requires a non-empty \"question\" string.")
             }
-            return await ask(question)
+            result = await ask(question)
         case "get_action_items":
-            return getActionItems(arguments)
+            result = getActionItems(arguments)
         case "list_people":
-            return listPeople(arguments)
+            result = listPeople(arguments)
         case "get_person":
-            return getPerson(arguments)
+            result = getPerson(arguments)
         case "search_screen":
-            return searchScreen(arguments)
+            result = searchScreen(arguments)
         case "get_timeline":
-            return getTimeline(arguments)
+            result = getTimeline(arguments)
         case "get_recent_activity":
-            return getRecentActivity(arguments)
+            result = getRecentActivity(arguments)
         case "get_app_usage":
-            return getAppUsage(arguments)
+            result = getAppUsage(arguments)
         case "get_screenshot_detail":
-            return getScreenshotDetail(arguments)
+            result = getScreenshotDetail(arguments)
         case PersonalContextTool.name:
-            return getPersonalContext(arguments)
+            result = getPersonalContext(arguments)
         case FilesSearchTool.name:
-            return searchFiles(arguments)
+            result = searchFiles(arguments)
         case AgentNotesSearchTool.name:
-            return searchAgentNotes(arguments)
+            result = searchAgentNotes(arguments)
         case Briefing.toolName:
-            return .text(briefing())
+            result = .text(briefing())
         default:
             return .error(
                 .unknownTool,
                 "No tool named \"\(name)\". Available: \(tools.map(\.name).joined(separator: ", ")).")
         }
+
+        afterRead()
+        guard !result.isError else { return result }
+
+        if let expected = meetingGrant, gate.authorizationID() != expected {
+            return .error(.accessDisabled, Self.accessDisabledMessage)
+        }
+        if let expected = screenScope,
+           !screenGate.isAuthorized()
+            || Self.screenScopeRank(screenGate.profile.scope) < Self.screenScopeRank(expected) {
+            return .error(.screenAccessDisabled, Self.screenAccessDisabledMessage)
+        }
+        if name == PersonalContextTool.name, !personalGate.isEnabled {
+            return .error(.personalContextDisabled, PersonalContextTool.disabledMessage)
+        }
+        if name == FilesSearchTool.name, !filesGate.isAuthorized() {
+            return .error(.filesAccessDisabled, FilesSearchTool.disabledMessage)
+        }
+        if name == AgentNotesSearchTool.name, !agentNotesGate.isEnabled {
+            return .error(.agentNotesAccessDisabled, AgentNotesSearchTool.disabledMessage)
+        }
+        if let (entryMeeting, entryScreen, entryPersonal) = briefingGrants {
+            let meetingRevoked = entryMeeting != nil && gate.authorizationID() != entryMeeting
+            let screenNarrowed = entryScreen.map { expected in
+                !screenGate.isAuthorized()
+                    || Self.screenScopeRank(screenGate.profile.scope) < Self.screenScopeRank(expected)
+            } ?? false
+            let personalRevoked = entryPersonal && !personalGate.isEnabled
+            if meetingRevoked || screenNarrowed || personalRevoked {
+                return .text(briefing())
+            }
+        }
+        return result
     }
 
     private static let meetingToolNames: Set<String> = [

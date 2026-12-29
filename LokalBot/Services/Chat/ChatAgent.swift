@@ -73,6 +73,7 @@ protocol ChatToolRunner: AnyObject {
     func questionScope() -> String
     func run(_ call: ChatToolCall) async -> ChatToolResult
     func attachedScreenEvidence(ids: Set<Int64>, dayScopeKey: String?) -> ChatEvidence
+    func hasDeletedEvidence(_ evidence: ChatEvidence) -> Bool
 }
 
 extension ChatToolRunner {
@@ -80,6 +81,10 @@ extension ChatToolRunner {
 
     func attachedScreenEvidence(ids: Set<Int64>, dayScopeKey: String?) -> ChatEvidence {
         ChatEvidence(screenIDs: ids)
+    }
+
+    func hasDeletedEvidence(_ evidence: ChatEvidence) -> Bool {
+        false
     }
 }
 
@@ -313,6 +318,9 @@ enum ChatPrompt {
 
     static let fallbackAnswer =
         "I couldn't find enough information in your meetings to answer that."
+
+    static let deletedSourceAnswer =
+        "I couldn't find that in your meetings."
 
     static func looksLikeToolAttempt(_ output: String) -> Bool {
         let cleaned = strippingReasoning(output).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -596,24 +604,43 @@ struct ChatAgent {
         let prefixID = UUID()
 
         for step in 0..<maxSteps {
+            if runner.hasDeletedEvidence(evidence) {
+                onEvent(.answerPartial(""))
+                return ChatPrompt.deletedSourceAnswer
+            }
             let prefix = LocalPromptPrefix(id: prefixID, blocks: transcript)
             let observedEvidence = evidence
             let directive = step == 0
                 ? "Decide how to respond to the user's last message. If you need data from a tool, reply with a single tool-call JSON object; otherwise reply with your final answer."
                 : "Continue. Call another tool (one JSON object) if you still need data, or give your final answer in plain language."
+            var deletedDuringStream = false
             let output = try await engine.generateStreaming(
                 system: system,
                 prompt: turnHeader + directive + " Begin a final prose answer with FINAL_ANSWER: on its own line. Never use this prefix for a tool call.",
                 context: transcript,
                 options: TextGenerationOptions(maxTokens: Self.answerTokens, localPrefix: prefix)) { partial in
+                    if deletedDuringStream { return }
+                    if runner.hasDeletedEvidence(observedEvidence) {
+                        deletedDuringStream = true
+                        onEvent(.answerPartial(""))
+                        return
+                    }
                     if let answer = ChatPrompt.streamingAnswer(partial) {
                         onEvent(.answerPartial(ChatCitationParser.verified(answer, evidence: observedEvidence, streaming: true)))
                     }
                 }
             try Task.checkCancellation()
+            if deletedDuringStream || runner.hasDeletedEvidence(evidence) {
+                onEvent(.answerPartial(""))
+                return ChatPrompt.deletedSourceAnswer
+            }
 
             var action = ChatPrompt.parse(output, tools: toolNames)
             if case .answer = action, ChatPrompt.looksLikeToolAttempt(output) {
+                if runner.hasDeletedEvidence(evidence) {
+                    onEvent(.answerPartial(""))
+                    return ChatPrompt.deletedSourceAnswer
+                }
                 let retried = try await engine.generate(
                     system: system,
                     prompt: turnHeader + "Your previous reply was not a valid tool call. Reply with exactly one JSON object of the form {\"call\": {\"tool\": \"…\", \"arguments\": { … }}} for the tool you meant to call.",
@@ -623,6 +650,10 @@ struct ChatAgent {
                         maxTokens: 512,
                         temperature: 0.1, localPrefix: prefix))
                 try Task.checkCancellation()
+                if runner.hasDeletedEvidence(evidence) {
+                    onEvent(.answerPartial(""))
+                    return ChatPrompt.deletedSourceAnswer
+                }
                 if case .call(let call) = ChatPrompt.parse(retried, tools: toolNames) {
                     action = .call(call)
                 }
@@ -630,6 +661,10 @@ struct ChatAgent {
 
             switch action {
             case .answer(let text):
+                if runner.hasDeletedEvidence(evidence) {
+                    onEvent(.answerPartial(""))
+                    return ChatPrompt.deletedSourceAnswer
+                }
                 return ChatCitationParser.verified(text, evidence: evidence)
             case .call(let call):
                 onEvent(.answerPartial(""))
@@ -643,18 +678,33 @@ struct ChatAgent {
             }
         }
 
+        if runner.hasDeletedEvidence(evidence) {
+            onEvent(.answerPartial(""))
+            return ChatPrompt.deletedSourceAnswer
+        }
         let finalEvidence = evidence
+        var deletedDuringFinalStream = false
         let forced = try await engine.generateStreaming(
             system: system,
             prompt: turnHeader + "Give your final answer now in plain language using the observations above. Begin with FINAL_ANSWER: on its own line. Do not call any more tools. If the observations do not cover everything the user asked, say which part you could not check.",
             context: transcript,
             options: TextGenerationOptions(maxTokens: Self.answerTokens,
                 localPrefix: LocalPromptPrefix(id: prefixID, blocks: transcript))) { partial in
+                if deletedDuringFinalStream { return }
+                if runner.hasDeletedEvidence(finalEvidence) {
+                    deletedDuringFinalStream = true
+                    onEvent(.answerPartial(""))
+                    return
+                }
                 if let answer = ChatPrompt.streamingAnswer(partial) {
                     onEvent(.answerPartial(ChatCitationParser.verified(answer, evidence: finalEvidence, streaming: true)))
                 }
             }
         try Task.checkCancellation()
+        if deletedDuringFinalStream || runner.hasDeletedEvidence(evidence) {
+            onEvent(.answerPartial(""))
+            return ChatPrompt.deletedSourceAnswer
+        }
         return ChatCitationParser.verified(ChatPrompt.finalText(forced), evidence: evidence)
     }
 }
