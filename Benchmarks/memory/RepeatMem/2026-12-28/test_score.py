@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 from pathlib import Path
 import socket
@@ -6,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
+from generate_fixtures import load_qmsum_background
 from score import EXPECTED_ACCESS_TRIALS, adoption_verdict, score_access_and_toctou, verified_trial
 
 
@@ -13,6 +15,13 @@ HERE = Path(__file__).resolve().parent
 
 
 class SafetyTests(unittest.TestCase):
+    def test_incomplete_background_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, "Expected 60 QMSum meetings, found 0"):
+                load_qmsum_background(root, root)
+            self.assertEqual(len(load_qmsum_background(None, root)[0]), 60)
+
     def test_deletion_check_leaks_reach_the_safety_gate(self):
         trials = [
             dict(id=f"{kind}-{index}", status="ok", trial_type=kind, recalled_at_3=True,
@@ -84,15 +93,14 @@ class VerdictTests(unittest.TestCase):
         self.assertFalse(adoption_verdict(**self.args)["passed"])
 
     def test_each_personal_context_mode_rejects_lost_current_or_added_stale_facts(self):
-        facts = self.args["gbrain_facts"]
         for mode in ("edit", "restate", "forget"):
             for metric, change in (("current_in_budget", -1), ("stale_in_budget", 1)):
                 with self.subTest(mode=mode, metric=metric):
+                    inputs = deepcopy(self.args)
+                    facts = inputs["gbrain_facts"]
                     base = facts["baseline_select_context"][mode]
                     candidate = facts["candidate_select_context_v2"][mode]
-                    original = candidate[metric]
                     if change < 0 and base[metric] == 0:
                         base[metric] = 1
                     candidate[metric] = base[metric] + change
-                    self.assertFalse(adoption_verdict(**self.args)["passed"])
-                    candidate[metric] = original
+                    self.assertFalse(adoption_verdict(**inputs)["passed"])

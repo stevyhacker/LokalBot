@@ -18,6 +18,7 @@ GBRAIN_DIR = REPO_ROOT / "Benchmarks" / "memory" / "GBrain" / "2026-11-17"
 
 sys.path.insert(0, str(GBRAIN_DIR))
 from corrections_data import DISTRACTORS, FACTS, FILLER, PAIRS, check  # noqa: E402
+sys.path.pop(0)
 
 
 PROJECTS = [
@@ -172,7 +173,9 @@ def iso(t: dt.datetime) -> str:
 
 
 def load_qmsum_background(qmsum_dir: Path | None, work_dir: Path, limit: int = 60) -> tuple[list[dict], str, str | None]:
-    if qmsum_dir is not None and qmsum_dir.exists():
+    if qmsum_dir is not None:
+        if not qmsum_dir.is_dir():
+            raise ValueError(f"Missing QMSum directory {qmsum_dir}")
         prep_dir = work_dir / "qmsum_prepared"
         prep_dir.mkdir(parents=True, exist_ok=True)
         subprocess.run(
@@ -186,12 +189,14 @@ def load_qmsum_background(qmsum_dir: Path | None, work_dir: Path, limit: int = 6
                     break
                 if line.strip():
                     background.append(json.loads(line))
+        if len(background) != limit:
+            raise ValueError(f"Expected {limit} QMSum meetings, found {len(background)} in {qmsum_dir}")
         git_rev = subprocess.run(
             ["git", "-C", str(qmsum_dir), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
         )
-        return background, "qmsum_first_60", git_rev.stdout.strip() if git_rev.returncode == 0 else None
+        return background, f"qmsum_first_{limit}", git_rev.stdout.strip() if git_rev.returncode == 0 else None
 
     rng_bg = random.Random(2026)
     base_bg = dt.datetime(2026, 7, 1, 10, 0, tzinfo=dt.timezone.utc)

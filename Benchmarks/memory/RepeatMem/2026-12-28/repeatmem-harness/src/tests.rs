@@ -71,3 +71,43 @@ fn out_of_scope_matches_cannot_fill_the_fts_limit() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn out_of_scope_passages_cannot_fill_the_semantic_limit() -> Result<()> {
+    use lokalbot_core::embeddings::MODEL_ID;
+    let tmp = tempfile::tempdir()?;
+    let library = open_isolated_library(tmp.path())?;
+    let allowed = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let higher = (0..SEMANTIC_LIMIT)
+        .map(|i| (i as f64, "irrelevant".into(), vec![1.0, 0.0]))
+        .collect::<Vec<_>>();
+    library.store_meeting_embeddings(other, 1.0, MODEL_ID, &higher)?;
+    library.store_meeting_embeddings(
+        allowed,
+        1.0,
+        MODEL_ID,
+        &[(0.0, "relevant".into(), vec![0.8, 0.6])],
+    )?;
+    let query = [1.0, 0.0];
+    let hits = scoped_semantic_hits(&library, &query, &HashSet::from([allowed]))?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].meeting_id, allowed);
+    assert!(scoped_semantic_hits(&library, &query, &HashSet::new())?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn answer_replacements_cannot_hide_streamed_text() {
+    use lokalbot_ai::ask::AskEvent::{Answer, Delta};
+    let leaked = |events: &[lokalbot_ai::ask::AskEvent]| {
+        access_toctou::answer_leaked(events, "not found", "secret", "source-id")
+    };
+    assert!(leaked(&[
+        Delta("sec".into()),
+        Delta("ret".into()),
+        Answer(String::new())
+    ]));
+    assert!(leaked(&[Answer("source-id".into()), Answer(String::new())]));
+    assert!(!leaked(&[Delta("sec".into()), Answer("ret".into())]));
+}

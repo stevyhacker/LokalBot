@@ -56,8 +56,12 @@ GEN_ARGS=(--out "$WORK")
 [[ -n "$COGNOSCENTI_REPO" ]] && GEN_ARGS+=(--cognoscenti-repo "$COGNOSCENTI_REPO")
 python3 "$HERE/generate_fixtures.py" "${GEN_ARGS[@]}"
 
-cargo build --locked --release --manifest-path "$HERE/repeatmem-harness/Cargo.toml"
 TARGET_DIR="${CARGO_TARGET_DIR:-$HERE/repeatmem-harness/target}"
+[[ "$TARGET_DIR" = /* ]] || TARGET_DIR="$PWD/$TARGET_DIR"
+(
+  cd "$HERE/repeatmem-harness"
+  cargo build --locked --release --target-dir "$TARGET_DIR"
+)
 BIN="$TARGET_DIR/release/lokalbot-repeatmem-bench"
 
 SERVER_PID=""
@@ -123,7 +127,7 @@ fi
 
 COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 HOST_INFO="$(uname -srm)"
-RUSTC_VER="$(rustc --version 2>/dev/null || echo unknown)"
+RUSTC_VER="$(cd "$HERE/repeatmem-harness" && rustc --version)"
 CMD_STR="bash Benchmarks/memory/RepeatMem/2026-12-28/run.sh --work $WORK --out $OUT"
 [[ -n "$QMSUM" ]] && CMD_STR+=" --qmsum $QMSUM"
 [[ -n "$COGNOSCENTI_REPO" ]] && CMD_STR+=" --cognoscenti-repo $COGNOSCENTI_REPO"

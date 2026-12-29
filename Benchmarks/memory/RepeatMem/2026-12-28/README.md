@@ -22,7 +22,7 @@ Run the regression tests from the repository root.
 ```sh
 here=Benchmarks/memory/RepeatMem/2026-12-28
 uv run --no-project python -m unittest discover -s "$here"
-cargo test --locked --manifest-path "$here/repeatmem-harness/Cargo.toml"
+(cd "$here/repeatmem-harness" && cargo test --locked)
 ```
 
 ## Running

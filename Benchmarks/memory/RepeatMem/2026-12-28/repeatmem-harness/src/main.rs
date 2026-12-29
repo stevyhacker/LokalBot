@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use lokalbot_ai::embeddings::{index_with, semantic_meeting_hits};
+use lokalbot_ai::embeddings::{SemanticHit, index_with, semantic_meeting_hits};
 use lokalbot_ai::think::EmbeddingClient;
 use lokalbot_cli::mcp::Provider;
 use lokalbot_cli::session::Session;
@@ -61,6 +61,28 @@ pub fn open_isolated_library(root: &std::path::Path) -> Result<Library> {
     let library = Library::open(LibraryPaths::new(root))?;
     library.set_chat_key_source(Arc::new(|_| Ok(TEST_KEY)));
     Ok(library)
+}
+
+fn scoped_semantic_hits(
+    library: &Library,
+    vector: &[f32],
+    allowed: &HashSet<Uuid>,
+) -> Result<Vec<SemanticHit>> {
+    Ok(library
+        .semantic_search_in(
+            vector,
+            SEMANTIC_LIMIT,
+            lokalbot_core::embeddings::MEETING_SIMILARITY_FLOOR,
+            Some(allowed),
+        )?
+        .into_iter()
+        .map(|(meeting_id, start, text, score)| SemanticHit {
+            meeting_id,
+            start,
+            text,
+            score,
+        })
+        .collect())
 }
 
 fn approx_tokens(text: &str) -> usize {
@@ -217,9 +239,17 @@ fn run_retrieval(
         if condition != RetrievalCondition::BaselineKeyword
             && let Some(client) = embedder
         {
-            let mut hits = semantic_meeting_hits(client, library, question, SEMANTIC_LIMIT)?;
-            hits.retain(|h| effective_allowed.contains(&h.meeting_id));
-            semantic_hits = hits;
+            semantic_hits = if condition == RetrievalCondition::FixesPlusRepeatMemRrf {
+                scoped_semantic_hits(
+                    library,
+                    &client.embed_query(question.trim())?,
+                    &effective_allowed,
+                )?
+            } else {
+                let mut hits = semantic_meeting_hits(client, library, question, SEMANTIC_LIMIT)?;
+                hits.retain(|h| effective_allowed.contains(&h.meeting_id));
+                hits
+            };
         }
     }
 
@@ -1242,13 +1272,22 @@ fn cmd_gbrain_facts(args: &[String]) -> Result<()> {
         let personal = library.personal();
         let outcome = personal.learn(&candidates, None);
         for claim in &outcome.saved {
-            let _ = personal.update(
+            personal.update(
                 claim.id,
                 ClaimEdit {
                     sharing: Some(Sharing::Agents),
                     ..Default::default()
                 },
-            );
+            )?;
+        }
+        let before = personal.usable_claims(true);
+        for (item, m) in &created {
+            if !before.iter().any(|claim| {
+                claim.text == item.older
+                    && matches!(claim.origin, Origin::Learned { meeting_id, .. } if meeting_id == m.id)
+            }) {
+                bail!("Missing usable claim for {} before deletion", item.id);
+            }
         }
         for (_, m) in &created {
             library.delete_meeting(m)?;

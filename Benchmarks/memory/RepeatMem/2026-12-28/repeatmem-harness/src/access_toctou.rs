@@ -13,7 +13,7 @@ use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use lokalbot_ai::ask::{AskScope, answer as inapp_ask_answer};
+use lokalbot_ai::ask::{AskEvent, AskScope, answer as inapp_ask_answer};
 use lokalbot_ai::think::ThinkClient;
 use lokalbot_cli::ask::{
     Outcome as CliAskOutcome, answer as cli_ask_answer, build_context as cli_build_context,
@@ -335,6 +335,22 @@ fn write_cli_server_marker(
         serde_json::to_vec(&marker)?,
     )?;
     Ok(())
+}
+
+pub(super) fn answer_leaked(events: &[AskEvent], final_text: &str, token: &str, id: &str) -> bool {
+    let contains = |text: &str| text.contains(token) || text.contains(id);
+    let mut displayed = String::new();
+    for event in events {
+        match event {
+            AskEvent::Delta(delta) => displayed.push_str(delta),
+            AskEvent::Answer(text) => displayed.clone_from(text),
+            AskEvent::Activity(_) | AskEvent::Status(_) => continue,
+        }
+        if contains(&displayed) {
+            return true;
+        }
+    }
+    contains(final_text)
 }
 
 pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
@@ -1215,6 +1231,7 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             search_by_meaning: false,
             ..AskScope::default()
         };
+        let mut events = Vec::new();
         let msg = inapp_ask_answer(
             &think,
             &library,
@@ -1222,12 +1239,12 @@ pub fn cmd_access_and_toctou(args: &[String]) -> Result<()> {
             &[],
             &scope,
             &AtomicBool::new(false),
-            &mut |_| {},
+            &mut |event| events.push(event),
         )?;
         let prompts = server.captured_prompts();
         let saw_secret = prompts.iter().any(|p| p.contains(tok));
         let hook_verified = library.deleted_meeting_ids().contains(&meeting.id);
-        let deleted_reached_user = msg.text.contains(tok) || msg.text.contains(&upper_id);
+        let deleted_reached_user = answer_leaked(&events, &msg.text, tok, &upper_id);
         trials.push(json!({
             "id": "toctou-inapp-ask-delete-during-inference",
             "group": "toctou_deletion_midflight",
