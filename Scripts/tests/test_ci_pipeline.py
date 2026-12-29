@@ -124,6 +124,58 @@ class PublicationGateTests(unittest.TestCase):
             release.restore()
             run.assert_not_called()
 
+    def test_gates_include_linux_windows_and_ios_and_match_workflow_job_names(self):
+        self.assertEqual(release.GATES['linux-windows.yml'], ['Linux', 'Windows'])
+        self.assertEqual(release.GATES['companion-ios.yml'], ['Kit tests, app build and end-to-end test'])
+        for workflow, required in release.GATES.items():
+            text = (ROOT / '.github/workflows' / workflow).read_text()
+            for name in required:
+                with self.subTest(workflow=workflow, job=name):
+                    if workflow == 'ui-tests.yml' and name == 'XCUITest (macOS)':
+                        self.assertRegex(text, re.compile(r"^    name: .*\|\| 'XCUITest \(macOS\)'", re.M))
+                    else:
+                        self.assertIn(f'    name: {name}\n', text)
+
+    def test_missing_or_failed_linux_windows_or_ios_gate_blocks_release(self):
+        base_run = dict(id=1, head_sha='candidate', head_branch='master', event='push',
+                        status='completed', conclusion='success', run_number=3, run_attempt=1)
+        all_jobs = [dict(name=name, conclusion='success') for names in release.GATES.values() for name in names]
+
+        for failing_workflow, mode in [
+            ('linux-windows.yml', 'missing_run'),
+            ('linux-windows.yml', 'failed_run'),
+            ('linux-windows.yml', 'missing_windows'),
+            ('companion-ios.yml', 'missing_run'),
+            ('companion-ios.yml', 'failed_run'),
+            ('companion-ios.yml', 'skipped_job'),
+        ]:
+            with self.subTest(workflow=failing_workflow, mode=mode):
+                def api(path, failing_workflow=failing_workflow, mode=mode):
+                    if path == 'git/ref/heads/master':
+                        return {'object': {'sha': 'candidate'}}
+                    if path.startswith('actions/workflows/'):
+                        wf = path.split('/')[2]
+                        if wf == failing_workflow and mode == 'missing_run':
+                            return {'workflow_runs': []}
+                        conclusion = 'failure' if wf == failing_workflow and mode == 'failed_run' else 'success'
+                        run_id = 99 if wf == failing_workflow else 1
+                        return {'workflow_runs': [dict(base_run, id=run_id, conclusion=conclusion)]}
+                    if path.startswith('actions/runs/99/jobs'):
+                        if mode == 'missing_windows':
+                            return {'jobs': [dict(name='Linux', conclusion='success')]}
+                        if mode == 'skipped_job':
+                            return {'jobs': [dict(name='Kit tests, app build and end-to-end test', conclusion='skipped')]}
+                        return {'jobs': all_jobs}
+                    if path.startswith('actions/runs/'):
+                        return {'jobs': all_jobs}
+                    raise AssertionError(path)
+
+                with patch.object(release, 'command', return_value='candidate'), \
+                        patch.object(release, 'api', side_effect=api), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(ValueError):
+                        release.gates()
+
 
 class MergedPullRequestUITests(unittest.TestCase):
     """The release accepts the merged pull request's UI run only when that run
@@ -356,11 +408,31 @@ class LaterWebsiteCommitsTests(unittest.TestCase):
                 listed = [line.strip()[2:].strip('"') for line in push.splitlines() if line.strip().startswith('- ')]
                 self.assertEqual(sorted(listed), sorted(release.relevance.DOCS_ONLY))
                 self.assertNotIn('paths-ignore', text.split('\n  push:\n', 1)[0])
+        docs_samples = ['Website/public/index.html', 'Docs/plan.md', 'README.md',
+                        'Video/demo.mp4', 'Assets/icon.png', 'Distribution/npm/package.json', 'wrangler.jsonc']
+        for workflow, bump_paths in [
+            ('linux-windows.yml', ['LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock']),
+            ('companion-ios.yml', ['Companion/ios/project.yml', 'LinuxWindows/Cargo.lock']),
+        ]:
+            with self.subTest(workflow=workflow):
+                text = (ROOT / '.github/workflows' / workflow).read_text()
+                push = text.split('\n  push:\n', 1)[1].split('\n  pull_request:\n', 1)[0]
+                self.assertIn('\n    paths:\n', push)
+                self.assertNotIn('paths-ignore', push)
+                patterns = [line.strip()[2:].strip('"') for line in push.splitlines() if line.strip().startswith('- ')]
+                positive = [pattern for pattern in patterns if not pattern.startswith('!')]
+                for sample in docs_samples:
+                    self.assertFalse(any(release.relevance.ui.matches(sample, pattern) for pattern in positive), sample)
+                for path in bump_paths:
+                    self.assertTrue(any(release.relevance.ui.matches(path, pattern) for pattern in positive), path)
         lint = (ROOT / '.github/workflows/lint.yml').read_text()
         self.assertIn("group: lint-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}", lint)
         ui = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         self.assertNotIn('\n  push:', ui.split('\non:\n', 1)[1].split('\nconcurrency:', 1)[0])
-        self.assertEqual(set(release.GATES), {'build.yml', 'ci-helpers.yml', 'lint.yml', 'ui-tests.yml'})
+        self.assertEqual(
+            set(release.GATES),
+            {'build.yml', 'ci-helpers.yml', 'companion-ios.yml', 'lint.yml', 'linux-windows.yml', 'ui-tests.yml'},
+        )
 
 
 class CompleteCoverageTests(unittest.TestCase):

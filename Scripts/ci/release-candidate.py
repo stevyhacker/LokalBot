@@ -18,6 +18,8 @@ GATES = {
     'ui-tests.yml': ['XCUITest (macOS)'],
     'lint.yml': ['SwiftLint'],
     'ci-helpers.yml': ['CI helpers and release metadata'],
+    'linux-windows.yml': ['Linux', 'Windows'],
+    'companion-ios.yml': ['Kit tests, app build and end-to-end test'],
 }
 GATE_EVENTS = {'ui-tests.yml': ('push', 'workflow_dispatch')}
 PULL_REQUEST_UI_JOBS = ['UI build (macOS)']
