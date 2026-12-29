@@ -240,4 +240,41 @@ final class MuseLiveTextTests: XCTestCase {
         XCTAssertFalse(transcriber.deliversTurns)
         transcriber.stop()
     }
+
+    @MainActor
+    func testMuseReconnectLoopStopsWhenConsentOrToggleIsRevoked() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("muse-revoke-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeTrack(root.appendingPathComponent(AudioPreviewTee.micFileName), seconds: 5)
+
+        var settings = AppSettings()
+        settings.museLiveTextEnabled = true
+        settings.approvedRemoteInferenceOrigins = [MetaModelAPI.origin]
+        let connections = ConnectCount()
+        let transcriber = LiveMeetingTranscriber(
+            storageRoot: root,
+            timing: .init(idlePoll: .milliseconds(5), retryBaseSeconds: 0.005),
+            museTrack: { source in
+                MuseLiveTextTrack(source: source, tick: .milliseconds(10), connect: { _ in
+                    connections.increment()
+                    settings.approvedRemoteInferenceOrigins = []
+                    return FakeSocket(replies: [json(["sessionId": "s1"])], closeAfterReplies: .milliseconds(20))
+                })
+            },
+            museConnection: { config in
+                config.museLiveTextEnabled && config.metaModelAPIApproved ? ("test-key", []) : nil
+            },
+            settings: { settings })
+
+        transcriber.prepare(folder: root)
+        transcriber.activate()
+        let deadline = Date().addingTimeInterval(3)
+        while transcriber.state != .off, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(transcriber.state, .off)
+        XCTAssertFalse(transcriber.isRunning)
+        XCTAssertEqual(connections.count, 1)
+    }
 }

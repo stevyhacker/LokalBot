@@ -75,6 +75,25 @@ final class FileMomentTranscriberTests: XCTestCase {
         XCTAssertTrue(text.contains("matched by its sound or picture; no words transcribed"), text)
     }
 
+    func testLiveTranscriberRefusesRemoteTranscriptionServer() async throws {
+        let recording = try writeTone(seconds: 40)
+        var settings = AppSettings()
+        settings.transcriptionModel = .remoteServer
+        settings.remoteTranscriptionBaseURL = "https://transcribe.example.invalid/v1"
+        settings.approvedRemoteTranscriptionOrigins = ["https://transcribe.example.invalid"]
+        XCTAssertTrue(ModelReadinessSnapshot.transcriptionReady(settings))
+
+        let transcriber = FileMomentTranscriber.live(
+            settings: { settings },
+            isRecording: { false })
+        XCTAssertFalse(transcriber.isAvailable())
+
+        let moment = FileSearchHit(id: 9, path: recording.path, kind: .audio, seconds: 5,
+                                   excerpt: nil, modified: Date(), isSemantic: true)
+        let passage = await transcriber.passage(for: moment)
+        XCTAssertNil(passage)
+    }
+
     private func writeTone(seconds: Int) throws -> URL {
         let url = folder.appendingPathComponent("tone-\(seconds).wav")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))

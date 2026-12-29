@@ -1088,8 +1088,18 @@ test("Agent extension scrubs LOKALBOT_AGENT_CAPABILITY and scopes it to plain lo
 });
 
 test("Agent extension asks before reading private keys and credential files inside the workspace", async () => {
-  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env", "/tmp/ws")).toBe(false);
-  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env.local", "/tmp/ws")).toBe(false);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env.local", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/login.keychain-db", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.credentials.json", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.git-credentials", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.kube/config", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.docker/config.json", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_rsa_prod", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_ed25519_work", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_ecdsa_ci", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_dsa_legacy", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/secrets.d/token.txt", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_rsa", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/server.pem", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/credentials.json", "/tmp/ws")).toBe(true);
@@ -1101,20 +1111,23 @@ test("Agent extension asks before reading private keys and credential files insi
     await writeFile(join(workspace, "server.pem"), "PRIVATE KEY");
     await writeFile(join(workspace, "plain.txt"), "data");
     await symlink(join(workspace, "plain.txt"), join(workspace, "credentials.json"));
-    await call("read", { path: ".env" }, workspace);
+    await call("read", { path: "plain.txt" }, workspace);
     expect(approvals).toHaveLength(0);
-    await call("read", { path: "server.pem" }, workspace);
+    await call("read", { path: ".env" }, workspace);
     expect(approvals).toHaveLength(1);
     expect(approvals[0].tool).toBe("read");
-    await call("read", { path: "credentials.json" }, workspace);
+    await call("read", { path: "server.pem" }, workspace);
     expect(approvals).toHaveLength(2);
-    expect(approvals[1].path).toBe(join(workspace, "credentials.json"));
-    await call("write", { path: "credentials.json", content: "x" }, workspace);
+    expect(approvals[1].tool).toBe("read");
+    await call("read", { path: "credentials.json" }, workspace);
     expect(approvals).toHaveLength(3);
     expect(approvals[2].path).toBe(join(workspace, "credentials.json"));
-    await call("edit", { path: "credentials.json", edits: [{ oldText: "a", newText: "b" }] }, workspace);
+    await call("write", { path: "credentials.json", content: "x" }, workspace);
     expect(approvals).toHaveLength(4);
     expect(approvals[3].path).toBe(join(workspace, "credentials.json"));
+    await call("edit", { path: "credentials.json", edits: [{ oldText: "a", newText: "b" }] }, workspace);
+    expect(approvals).toHaveLength(5);
+    expect(approvals[4].path).toBe(join(workspace, "credentials.json"));
   });
 });
 

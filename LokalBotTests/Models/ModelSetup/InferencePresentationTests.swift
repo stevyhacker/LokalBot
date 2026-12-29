@@ -17,4 +17,46 @@ final class InferencePresentationTests: XCTestCase {
         settings.openAIBaseURL = "not a server"
         XCTAssertTrue(InferencePresentation(settings: settings).isBlocked)
     }
+
+    func testRemoteAIHostsIncludesMetaMuseWhenEnabledAndApproved() {
+        var settings = AppSettings()
+        XCTAssertEqual(settings.remoteAIHosts, [])
+
+        settings.museLiveTextEnabled = true
+        XCTAssertEqual(settings.remoteAIHosts, [])
+
+        settings.approvedRemoteInferenceOrigins = [MetaModelAPI.origin]
+        XCTAssertEqual(settings.remoteAIHosts, ["api.meta.ai"])
+
+        let status = SettingsStatus(.init(settings: settings))
+        XCTAssertFalse(status.everythingStaysHere)
+        XCTAssertEqual(status.remoteHosts, ["api.meta.ai"])
+
+        settings.museLiveTextEnabled = false
+        XCTAssertEqual(settings.remoteAIHosts, [])
+    }
+
+    @MainActor
+    func testCotypingLifecycleChangedIncludesRemoteAutocompleteSettings() {
+        let base = AppSettings()
+
+        var originChanged = base
+        originChanged.approvedRemoteAutocompleteOrigins = ["https://auto.example.test"]
+        XCTAssertTrue(AppState.cotypingLifecycleChanged(from: base, to: originChanged))
+
+        var backendChanged = base
+        backendChanged.cotypingBackend = .server
+        XCTAssertTrue(AppState.cotypingLifecycleChanged(from: base, to: backendChanged))
+
+        var urlChanged = base
+        urlChanged.cotypingServerBaseURL = "https://auto.example.test/v1"
+        XCTAssertTrue(AppState.cotypingLifecycleChanged(from: base, to: urlChanged))
+    }
+
+    @MainActor
+    func testEmailSettingsSummaryDoesNotClaimAskReadsGmail() {
+        let summary = AppState.SettingsTab.email.summary
+        XCTAssertFalse(summary.contains("Ask"))
+        XCTAssertEqual(summary, "Read-only Gmail, so briefs know the thread.")
+    }
 }

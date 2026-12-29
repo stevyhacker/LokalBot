@@ -171,6 +171,56 @@ final class RemoteInferenceGateTests: XCTestCase {
         XCTAssertEqual(calls.count, 1)
     }
 
+    func testRevokedOriginStopsExecutionAndRetriesImmediately() async throws {
+        let clock = VirtualClock()
+        let gate = RemoteInferenceGate(now: { clock.now }, sleep: { clock.advance($0) })
+        let origin = "https://openrouter.ai"
+        let consent = RemoteInferenceConsent.Box(state: .init(approvedOrigins: []))
+        let unapprovedCalls = CallCounter()
+        let unapproved = GatedTextEngine(
+            base: FlakyEngine(failures: 0, calls: unapprovedCalls),
+            origin: origin, priority: .pipeline, purpose: "meeting notes",
+            gate: gate, sleep: { clock.advance($0) },
+            stillAllowed: { try consent.check(origin: $0) })
+        do {
+            _ = try await unapproved.generate(system: "s", prompt: "p", context: [])
+            XCTFail("unapproved origin must not execute")
+        } catch InferenceEndpointPolicy.PolicyError.remoteApprovalRequired(let blocked) {
+            XCTAssertEqual(blocked, origin)
+        }
+        XCTAssertEqual(unapprovedCalls.count, 0)
+
+        consent.update(.init(approvedOrigins: [origin]))
+        let retryCalls = CallCounter()
+        let revoking = GatedTextEngine(
+            base: FlakyEngine(failures: 3, calls: retryCalls),
+            origin: origin, priority: .pipeline, purpose: "meeting notes",
+            gate: gate,
+            sleep: { seconds in
+                clock.advance(seconds)
+            },
+            stillAllowed: { checked in
+                try consent.check(origin: checked)
+                if retryCalls.count >= 1 {
+                    consent.update(.init(approvedOrigins: []))
+                    try consent.check(origin: checked)
+                }
+            })
+        do {
+            _ = try await revoking.generate(system: "s", prompt: "p", context: [])
+            XCTFail("revoking consent must stop retries")
+        } catch InferenceEndpointPolicy.PolicyError.remoteApprovalRequired(let blocked) {
+            XCTAssertEqual(blocked, origin)
+        }
+        XCTAssertEqual(retryCalls.count, 1)
+
+        let planConsent = RemoteInferenceConsent.Box(state: .init(approvedOrigins: []))
+        XCTAssertThrowsError(try planConsent.check(origin: SubscriptionPlan.chatGPT.consentKey)) { error in
+            XCTAssertEqual(error as? SubscriptionPlanError, .approvalRequired(.chatGPT))
+        }
+        XCTAssertNoThrow(try planConsent.check(origin: "http://127.0.0.1:11434"))
+    }
+
     private func waitUntil(_ condition: @escaping () async -> Bool) async throws {
         for _ in 0..<500 {
             if await condition() { return }

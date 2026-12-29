@@ -730,16 +730,33 @@ final class LiveMeetingTranscriber: ObservableObject {
         let stream = museTrack(folder.appendingPathComponent(tracks[index].fileName))
         let speaker = tracks[index].speaker
         while isCurrent(session) {
+            guard let connection = museConnection(settings()) else {
+                cancelWork()
+                state = .off
+                return
+            }
             tracks[index].museConnectedAt = nil
             do {
-                try await stream.run(key: key, keywords: keywords, resumeFrom: tracks[index].museCursor) { [weak self] output in
-                    guard let self, self.isCurrent(session) else { return }
+                try await stream.run(key: connection.key, keywords: connection.keywords, resumeFrom: tracks[index].museCursor) { [weak self] output in
+                    guard let self, self.isCurrent(session), self.museConnection(self.settings()) != nil else { return }
                     self.receive(output, track: index, speaker: speaker)
+                }
+                guard isCurrent(session), museConnection(settings()) != nil else {
+                    if isCurrent(session) {
+                        cancelWork()
+                        state = .off
+                    }
+                    return
                 }
                 try await Task.sleep(for: timing.idlePoll)
                 continue
             } catch {
                 guard isCurrent(session) else { return }
+                guard museConnection(settings()) != nil else {
+                    cancelWork()
+                    state = .off
+                    return
+                }
                 let ranFor = tracks[index].museConnectedAt.map { ContinuousClock.now - $0 } ?? .zero
                 partials.removeAll { $0.speaker == speaker }
                 if ranFor >= .seconds(30) {

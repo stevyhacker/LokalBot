@@ -176,12 +176,18 @@ struct AgentApprovalPolicy: Equatable {
     }
 
     private static let sensitiveReadNames: Set<String> = [
-        ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+        ".netrc", ".npmrc", ".pypirc", ".env", ".credentials.json", ".git-credentials",
+        "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
         "credentials", "token.json", "auth.json", "kubeconfig",
     ]
 
+    private static let sensitiveReadPrefixes = [
+        ".env.", "credentials.", ".credentials.", "secrets.", ".secrets.",
+        "id_rsa_", "id_ed25519_", "id_ecdsa_", "id_dsa_",
+    ]
+
     private static let sensitiveReadSuffixes = [
-        ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks", ".keystore",
+        ".pem", ".key", ".p12", ".pfx", ".keychain", ".keychain-db", ".kdbx", ".jks", ".keystore",
     ]
 
     private static let sensitiveReadDirectories: Set<String> = [
@@ -203,11 +209,21 @@ struct AgentApprovalPolicy: Equatable {
         let candidates = [rawURL, rawURL.standardizedFileURL, canonicalFileURL(rawURL)].compactMap { $0 }
         return candidates.contains { url in
             let lowered = url.pathComponents.map { $0.lowercased() }
-            if lowered.contains(where: sensitiveReadDirectories.contains) { return true }
-            guard let base = lowered.last else { return false }
-            if sensitiveReadNames.contains(base) { return true }
-            if base.hasPrefix("credentials.") || base.hasPrefix("secrets.") { return true }
-            return sensitiveReadSuffixes.contains { base.hasSuffix($0) }
+            for index in lowered.indices {
+                let component = lowered[index]
+                if sensitiveReadDirectories.contains(component) { return true }
+                if index + 1 < lowered.count {
+                    let next = lowered[index + 1]
+                    if (component == ".kube" && next == "config")
+                        || (component == ".docker" && next == "config.json") {
+                        return true
+                    }
+                }
+                if sensitiveReadNames.contains(component) { return true }
+                if sensitiveReadPrefixes.contains(where: { component.hasPrefix($0) }) { return true }
+                if sensitiveReadSuffixes.contains(where: { component.hasSuffix($0) }) { return true }
+            }
+            return false
         }
     }
 

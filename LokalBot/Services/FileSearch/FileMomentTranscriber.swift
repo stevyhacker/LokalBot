@@ -18,11 +18,27 @@ final class FileMomentTranscriber {
         self.transcribe = transcribe
     }
 
+    enum LocalOnlyError: LocalizedError {
+        case remoteTranscriptionNotAllowed
+
+        var errorDescription: String? {
+            "Files audio and video transcription runs only on this Mac."
+        }
+    }
+
     static func live(settings: @escaping () -> AppSettings, isRecording: @escaping () -> Bool) -> FileMomentTranscriber {
         FileMomentTranscriber(
-            isAvailable: { ModelReadinessSnapshot.transcriptionReady(settings()) && !isRecording() },
+            isAvailable: {
+                let configuration = settings()
+                return !configuration.transcriptionModel.isRemote
+                    && ModelReadinessSnapshot.transcriptionReady(configuration)
+                    && !isRecording()
+            },
             transcribe: { clip in
                 let configuration = settings()
+                guard !configuration.transcriptionModel.isRemote else {
+                    throw LocalOnlyError.remoteTranscriptionNotAllowed
+                }
                 let transcript = try await configuration.transcriptionEngine().transcribe(
                     audio: clip, language: configuration.transcriptionLanguage.code, prompt: nil)
                 return transcript.segments.map(\.text).joined(separator: " ")

@@ -44,11 +44,13 @@ final class MeetingReprocessFlowTests: XCTestCase {
         app.pipeline.setCaptureActive(true)
         gate = SettingsControlGate(root: app.storage.rootURL)
         try gate.enable()
+        app.agentAccess.setEnabled(true)
         handler = AppControlHandler(app: app, gate: gate)
     }
 
     override func tearDown() async throws {
         await app.pipeline.forget(meetingIDs: [transcribed.id, recordingOnly.id])
+        app.agentAccess.setEnabled(false)
         gate.disable()
         app.settings = AppSettings()
         handler = nil
@@ -124,6 +126,17 @@ final class MeetingReprocessFlowTests: XCTestCase {
         let response = await send(.meetingsReprocess, ["id": "fb709013"])
 
         XCTAssertEqual(response.error?.code, "settings_access_disabled")
+        XCTAssertNil(app.pipeline.stages[transcribed.id])
+    }
+
+    func testNeedsMeetingLibraryAccessForProcessingAndReprocess() async throws {
+        app.agentAccess.setEnabled(false)
+
+        let processing = await send(.meetingsProcessing, ["id": "latest"])
+        XCTAssertEqual(processing.error?.code, "access_disabled")
+
+        let reprocess = await send(.meetingsReprocess, ["id": "fb709013"])
+        XCTAssertEqual(reprocess.error?.code, "access_disabled")
         XCTAssertNil(app.pipeline.stages[transcribed.id])
     }
 }

@@ -233,4 +233,49 @@ final class AgentAccessManagerTests: XCTestCase {
         XCTAssertFalse(manager.isEnabled)
         XCTAssertFalse(gate.isEnabled)
     }
+
+    func testWakeHandledWithActiveCapabilityWhenGlobalAccessIsOff() async throws {
+        let woke = expectation(description: "engine started for capability")
+        let manager = makeManager { _, _ in
+            woke.fulfill()
+            return nil
+        }
+        manager.start()
+        XCTAssertFalse(manager.isEnabled)
+
+        let capability = try gate.issueScopedCapability(validFor: 3_600)
+        try gate.touchWake()
+        await fulfillment(of: [woke], timeout: 5)
+        try await waitUntil { !gate.pendingWake }
+        XCTAssertFalse(gate.pendingWake)
+        XCTAssertNil(gate.readWakeError())
+
+        gate.revoke(capability)
+        let denied = expectation(description: "engine must not start after revoke")
+        denied.isInverted = true
+        let afterRevoke = makeManager { _, _ in
+            denied.fulfill()
+            return nil
+        }
+        afterRevoke.start()
+        try gate.touchWake()
+        await fulfillment(of: [denied], timeout: 1)
+    }
+
+    func testDisableKeepsHandlingWakeWhileCapabilityIsActive() async throws {
+        let woke = expectation(description: "engine started while capability active")
+        let manager = makeManager { _, _ in
+            woke.fulfill()
+            return nil
+        }
+        let capability = try gate.issueScopedCapability(validFor: 3_600)
+        defer { gate.revoke(capability) }
+        manager.setEnabled(true)
+        manager.setEnabled(false)
+        XCTAssertFalse(manager.isEnabled)
+
+        try gate.touchWake()
+        await fulfillment(of: [woke], timeout: 5)
+        try await waitUntil { !gate.pendingWake }
+    }
 }

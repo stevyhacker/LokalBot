@@ -507,6 +507,15 @@ actor SearchIndexWorkQueue {
         return (searchClean, embeddingClean)
     }
 
+    func clearDeletion(_ meetingIDs: Set<Meeting.ID>) {
+        guard !meetingIDs.isEmpty else { return }
+        deleted.subtract(meetingIDs)
+        for id in meetingIDs {
+            searchIndex.noteRestoration(id)
+        }
+        _ = SearchIndex.clearStaleTombstones(liveMeetingIDs: meetingIDs, databaseURL: databaseURL)
+    }
+
     func restore(_ meeting: Meeting) throws -> Meeting {
         guard !stopped else { throw CancellationError() }
         let restored = try workerStorage.restoreMergedSource(meeting)

@@ -128,6 +128,7 @@ extension AppState {
             }
         }
         guard !Task.isCancelled else { return summary }
+        await restoreReimportedMeetings(Set(written.map(\.meeting.id)))
         appendImportedMeetings(written.map(\.meeting))
         for outcome in written {
             summary.imported.append(outcome.meeting.id)

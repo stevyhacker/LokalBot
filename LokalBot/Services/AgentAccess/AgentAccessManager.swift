@@ -15,7 +15,34 @@ final class AgentAccessManager: ObservableObject {
 
     static let agentLeaseTTL: TimeInterval = 600
 
-    private var watcher: DispatchSourceFileSystemObject?
+    private final class DirectoryWatcher: @unchecked Sendable {
+        let source: DispatchSourceFileSystemObject
+
+        init?(directory: URL, onChange: @escaping @MainActor () -> Void) {
+            let descriptor = open(directory.path, O_EVTONLY)
+            guard descriptor >= 0 else { return nil }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: descriptor,
+                eventMask: .write,
+                queue: .main)
+            source.setEventHandler {
+                Task { @MainActor in onChange() }
+            }
+            source.setCancelHandler { close(descriptor) }
+            source.resume()
+            self.source = source
+        }
+
+        deinit {
+            source.cancel()
+        }
+    }
+
+    private struct CapabilityExpiry: Decodable {
+        let expiresAt: Date
+    }
+
+    private var watcher: DirectoryWatcher?
     private var handlingWake = false
 
     init(
@@ -36,7 +63,7 @@ final class AgentAccessManager: ObservableObject {
 
     func start() {
         isEnabled = gate.isEnabled
-        if isEnabled { startWatcher() }
+        startWatcher()
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -50,39 +77,47 @@ final class AgentAccessManager: ObservableObject {
             isEnabled = true
             startWatcher()
         } else {
-            stopWatcher()
             gate.disable()
             isEnabled = false
-            releaseAgentLease()
+            if !hasActiveCapability() {
+                releaseAgentLease()
+            }
         }
+    }
+
+    private var canHandleWake: Bool {
+        isEnabled || hasActiveCapability()
+    }
+
+    private func hasActiveCapability(now: Date = Date()) -> Bool {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: gate.capabilityDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]) else { return false }
+        let decoder = JSONDecoder()
+        for file in files {
+            guard let data = try? Data(contentsOf: file),
+                  let record = try? decoder.decode(CapabilityExpiry.self, from: data),
+                  record.expiresAt > now else { continue }
+            return true
+        }
+        return false
     }
 
     private func startWatcher() {
-        guard watcher == nil else { return }
-        let descriptor = open(gate.controlDirectory.path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor,
-            eventMask: .write,
-            queue: .main)
-        source.setEventHandler { [weak self] in
-            Task { @MainActor in
-                self?.handleControlDirectoryChange()
-            }
+        guard watcher == nil else {
+            handleControlDirectoryChange()
+            return
         }
-        source.setCancelHandler { close(descriptor) }
-        source.resume()
-        watcher = source
+        try? PrivateFileWriter.ensurePrivateDirectory(at: gate.controlDirectory)
+        watcher = DirectoryWatcher(directory: gate.controlDirectory) { [weak self] in
+            self?.handleControlDirectoryChange()
+        }
         handleControlDirectoryChange()
     }
 
-    private func stopWatcher() {
-        watcher?.cancel()
-        watcher = nil
-    }
-
     private func handleControlDirectoryChange() {
-        guard !handlingWake, gate.consumeWake() else { return }
+        guard !handlingWake, canHandleWake, gate.consumeWake() else { return }
         handlingWake = true
         Task { @MainActor in
             let failure: String?
@@ -91,7 +126,7 @@ final class AgentAccessManager: ObservableObject {
             } else {
                 failure = await wakeMainLLM(settings: settings(), storage: storage)
             }
-            guard isEnabled else {
+            guard canHandleWake else {
                 releaseAgentLease()
                 handlingWake = false
                 return

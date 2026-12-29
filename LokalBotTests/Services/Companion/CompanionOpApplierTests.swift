@@ -94,7 +94,8 @@ final class CompanionOpApplierTests: XCTestCase {
     }
 
     func testSetStatusByID() throws {
-        let outcome = applier.apply(try op(actionID: "act-deck"))
+        let sharing = CompanionSharing(enabled: true)
+        let outcome = applier.apply(try op(actionID: "act-deck"), sharing: sharing)
         XCTAssertEqual(outcome.result.status, .applied)
         XCTAssertEqual(outcome.meetingID, fixture.designReview.id)
         XCTAssertEqual(savedStatus("act-deck"), .done)
@@ -103,40 +104,80 @@ final class CompanionOpApplierTests: XCTestCase {
     }
 
     func testSetStatusFallsBackToTheTextSnapshot() throws {
+        let sharing = CompanionSharing(enabled: true)
         let outcome = applier.apply(try op(actionID: "act-id-before-reprocessing",
-                                           text: "send the revised pricing deck to Maya!", status: "deferred"))
+                                           text: "send the revised pricing deck to Maya!", status: "deferred"),
+                                    sharing: sharing)
         XCTAssertEqual(outcome.result.status, .applied)
         XCTAssertEqual(savedStatus("act-deck"), .deferred)
     }
 
     func testUnknownActionIsUnmatchedAndChangesNothing() throws {
-        let outcome = applier.apply(try op(actionID: "act-gone", text: "Book the offsite venue"))
+        let sharing = CompanionSharing(enabled: true)
+        let outcome = applier.apply(try op(actionID: "act-gone", text: "Book the offsite venue"), sharing: sharing)
         XCTAssertEqual(outcome.result.status, .unmatched)
         XCTAssertNotNil(outcome.result.message)
         XCTAssertNil(savedStatus("act-deck"))
 
-        let missingMeeting = applier.apply(try op(actionID: "act-deck", meetingID: UUID()))
+        let missingMeeting = applier.apply(try op(actionID: "act-deck", meetingID: UUID()), sharing: sharing)
         XCTAssertEqual(missingMeeting.result.status, .unmatched)
     }
 
     func testDeviceCannotSubmitOrApproveDesktopCommands() throws {
+        let sharing = CompanionSharing(enabled: true)
         for type in ["shadow.run", "shadow.approve", "shadow.listen", "shadow.frame", "shadow.confirm"] {
             let operation = try op(actionID: "act-deck", text: "Click Bold", type: type)
-            XCTAssertEqual(applier.apply(operation).result.status, .rejected)
+            XCTAssertEqual(applier.apply(operation, sharing: sharing).result.status, .rejected)
             XCTAssertNil(savedStatus("act-deck"))
         }
     }
 
     func testMalformedOpsAreRejected() throws {
-        XCTAssertEqual(applier.apply("{").result.status, .rejected)
-        XCTAssertEqual(applier.apply(try op(actionID: "act-deck", status: "archived")).result.status, .rejected)
-        XCTAssertEqual(applier.apply(try op(actionID: "act-deck", type: "action.delete")).result.status, .rejected)
+        let sharing = CompanionSharing(enabled: true)
+        XCTAssertEqual(applier.apply("{", sharing: sharing).result.status, .rejected)
+        XCTAssertEqual(applier.apply(try op(actionID: "act-deck", status: "archived"), sharing: sharing).result.status, .rejected)
+        XCTAssertEqual(applier.apply(try op(actionID: "act-deck", type: "action.delete"), sharing: sharing).result.status, .rejected)
         XCTAssertNil(savedStatus("act-deck"))
     }
 
     func testSampleMeetingsCannotBeChangedFromADevice() throws {
-        let outcome = applier.apply(try op(actionID: "act-deck", meetingID: fixture.sampleMeeting.id))
+        let sharing = CompanionSharing(enabled: true)
+        let outcome = applier.apply(try op(actionID: "act-deck", meetingID: fixture.sampleMeeting.id), sharing: sharing)
         XCTAssertEqual(outcome.result.status, .unmatched)
+    }
+
+    func testSetStatusEnforcesSharingScopeMeetingsFlagHistoryAndFinishedMeetings() throws {
+        let request = try op(actionID: "act-deck")
+        XCTAssertEqual(applier.apply(request, sharing: nil).result.status, .rejected)
+        XCTAssertNil(savedStatus("act-deck"))
+
+        var sharing = CompanionSharing(enabled: false)
+        XCTAssertEqual(applier.apply(request, sharing: sharing).result.status, .rejected)
+        XCTAssertNil(savedStatus("act-deck"))
+
+        sharing.enabled = true
+        sharing.dataClasses.meetings = false
+        XCTAssertEqual(applier.apply(request, sharing: sharing).result.status, .rejected)
+        XCTAssertNil(savedStatus("act-deck"))
+
+        sharing.dataClasses.meetings = true
+        sharing.history = .days30
+        XCTAssertEqual(
+            applier.apply(try op(actionID: "act-deck", meetingID: fixture.olderMeeting.id), sharing: sharing).result.status,
+            .unmatched)
+
+        let ongoing = Meeting(
+            id: UUID(),
+            title: fixture.designReview.title,
+            appName: fixture.designReview.appName,
+            startedAt: fixture.designReview.startedAt,
+            endedAt: nil,
+            relativePath: fixture.designReview.relativePath)
+        meetings.append(ongoing)
+        XCTAssertEqual(
+            applier.apply(try op(actionID: "act-deck", meetingID: ongoing.id), sharing: sharing).result.status,
+            .unmatched)
+        XCTAssertNil(savedStatus("act-deck"))
     }
 
     func testMatcherNeedsAnUnambiguousText() {

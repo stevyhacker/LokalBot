@@ -339,12 +339,16 @@ struct CompanionRecordBuilder {
             let body = CompanionPersonBody(
                 id: person.id,
                 displayName: person.name,
-                lastMetAt: person.lastMetAt.map(CompanionJSON.instant),
-                openWork: openWork(person.theirActions, theirs: true) + openWork(person.myActions, theirs: false),
-                decisionsTogether: person.decisions.map {
-                    .init(meetingId: CompanionJSON.id($0.meetingID), text: $0.text)
-                },
-                meetingIds: person.meetings.map { CompanionJSON.id($0.id) })
+                lastMetAt: classes.meetings ? person.lastMetAt.map(CompanionJSON.instant) : nil,
+                openWork: classes.meetings
+                    ? openWork(person.theirActions, theirs: true) + openWork(person.myActions, theirs: false)
+                    : [],
+                decisionsTogether: classes.meetings
+                    ? person.decisions.map {
+                        .init(meetingId: CompanionJSON.id($0.meetingID), text: $0.text)
+                    }
+                    : [],
+                meetingIds: classes.meetings ? person.meetings.map { CompanionJSON.id($0.id) } : [])
             guard let json = try? CompanionJSON.encode(body) else { return nil }
             return CompanionRecord(kind: .person, key: person.id, bodyJSON: json)
         }
@@ -381,25 +385,31 @@ struct CompanionRecordBuilder {
                 id: key,
                 name: project.name,
                 whereItStands: library.projectSummaries[trackedID].flatMap { Self.whereItStands($0, classes: classes) },
-                yourActions: project.myActions.filter { $0.status == .open }.map { thread in
-                    let reference = thread.latestReference
-                    return .init(meetingId: CompanionJSON.id(reference.meetingID), actionId: reference.action.id,
-                                 text: thread.text,
-                                 dueDate: thread.resolvedDueDate.map { CompanionJSON.day($0, calendar: calendar) },
-                                 status: thread.status.rawValue)
-                },
-                waitingOnOthers: (project.othersActions + project.olderOthersActions)
-                    .filter { $0.status == .open }.map { thread in
+                yourActions: classes.meetings
+                    ? project.myActions.filter { $0.status == .open }.map { thread in
                         let reference = thread.latestReference
                         return .init(meetingId: CompanionJSON.id(reference.meetingID), actionId: reference.action.id,
                                      text: thread.text,
-                                     owner: thread.owner.map { SpeakerDisplayName.label($0) },
-                                     dueDate: thread.resolvedDueDate.map { CompanionJSON.day($0, calendar: calendar) })
-                    },
-                decisions: project.decisions.map { .init(meetingId: CompanionJSON.id($0.meetingID), text: $0.text) },
-                timeThisWeekSeconds: project.trackedSeconds,
+                                     dueDate: thread.resolvedDueDate.map { CompanionJSON.day($0, calendar: calendar) },
+                                     status: thread.status.rawValue)
+                    }
+                    : [],
+                waitingOnOthers: classes.meetings
+                    ? (project.othersActions + project.olderOthersActions)
+                        .filter { $0.status == .open }.map { thread in
+                            let reference = thread.latestReference
+                            return .init(meetingId: CompanionJSON.id(reference.meetingID), actionId: reference.action.id,
+                                         text: thread.text,
+                                         owner: thread.owner.map { SpeakerDisplayName.label($0) },
+                                         dueDate: thread.resolvedDueDate.map { CompanionJSON.day($0, calendar: calendar) })
+                        }
+                    : [],
+                decisions: classes.meetings
+                    ? project.decisions.map { .init(meetingId: CompanionJSON.id($0.meetingID), text: $0.text) }
+                    : [],
+                timeThisWeekSeconds: classes.timeline ? project.trackedSeconds : 0,
                 people: people,
-                meetingIds: project.meetings.map { CompanionJSON.id($0.id) },
+                meetingIds: classes.meetings ? project.meetings.map { CompanionJSON.id($0.id) } : [],
                 recentWork: recent.isEmpty ? nil : recent)
             guard let json = try? CompanionJSON.encode(body) else { return nil }
             return CompanionRecord(kind: .project, key: key, bodyJSON: json)
@@ -474,7 +484,7 @@ struct CompanionRecordBuilder {
     ) -> Bool {
         switch kind {
         case .meeting:
-            true
+            classes.meetings
         case .digest:
             classes.digests
         case .agent:

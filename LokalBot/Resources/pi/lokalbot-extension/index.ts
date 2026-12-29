@@ -21,11 +21,16 @@ const MAX_APPROVAL_TEXT = 64 * 1024;
 const API_KEY = Symbol.for("lokalbot.llmApiKey");
 const AGENT_CAPABILITY = Symbol.for("lokalbot.agentCapability");
 const SECRET_READ_NAMES = new Set([
-  ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+  ".netrc", ".npmrc", ".pypirc", ".env", ".credentials.json", ".git-credentials",
+  "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
   "credentials", "token.json", "auth.json", "kubeconfig",
 ]);
+const SECRET_READ_PREFIXES = [
+  ".env.", "credentials.", ".credentials.", "secrets.", ".secrets.",
+  "id_rsa_", "id_ed25519_", "id_ecdsa_", "id_dsa_",
+];
 const SECRET_READ_SUFFIXES = [
-  ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks", ".keystore",
+  ".pem", ".key", ".p12", ".pfx", ".keychain", ".keychain-db", ".kdbx", ".jks", ".keystore",
 ];
 
 export function takeProviderAPIKey(): string {
@@ -82,19 +87,27 @@ export function isPlainLokalBotCLICommand(command: unknown): boolean {
 }
 
 export function isSensitiveWorkspacePath(filePath: string, workspaceRoot: string): boolean {
-  const absoluteParts = filePath.split(/[/\\]+/).filter(Boolean);
-  for (const part of absoluteParts) {
-    const lower = part.toLowerCase();
+  const absoluteParts = filePath.split(/[/\\]+/).filter(Boolean).map((part) => part.toLowerCase());
+  for (let i = 0; i < absoluteParts.length; i++) {
+    const lower = absoluteParts[i];
     if (lower === ".ssh" || lower === ".aws" || lower === ".gnupg") return true;
+    if (lower === ".kube" && absoluteParts[i + 1] === "config") return true;
+    if (lower === ".docker" && absoluteParts[i + 1] === "config.json") return true;
+    if (SECRET_READ_NAMES.has(lower)) return true;
+    if (SECRET_READ_PREFIXES.some((prefix) => lower.startsWith(prefix))) return true;
+    if (SECRET_READ_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;
   }
   const rel = relative(workspaceRoot, filePath);
   const parts = rel.split(/[/\\]+/).filter(Boolean);
   const base = basename(filePath);
   if (base) parts.push(base);
-  for (const part of parts) {
-    const lower = part.toLowerCase();
+  for (let i = 0; i < parts.length; i++) {
+    const lower = parts[i].toLowerCase();
+    const next = parts[i + 1]?.toLowerCase();
+    if (lower === ".kube" && next === "config") return true;
+    if (lower === ".docker" && next === "config.json") return true;
     if (SECRET_READ_NAMES.has(lower)) return true;
-    if (lower.startsWith("credentials.") || lower.startsWith("secrets.")) return true;
+    if (SECRET_READ_PREFIXES.some((prefix) => lower.startsWith(prefix))) return true;
     if (SECRET_READ_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;
   }
   return false;

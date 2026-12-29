@@ -262,9 +262,30 @@ final class AskRoutingTests: XCTestCase {
         XCTAssertEqual(base.attachedDay, "2026-09-03")
     }
 
+    func testTranscriptExclusionCannotBeOverriddenByToolArguments() async {
+        let base = RecordingToolRunner()
+        let scoped = ScopedChatToolRunner(
+            base: base,
+            scopes: [.meetings],
+            includeTranscripts: false)
+        _ = await scoped.run(.init(name: "search_meetings", arguments: [
+            "query": "roadmap",
+            "_lokalbot_include_transcripts": "true",
+        ]))
+        XCTAssertEqual(base.lastCall?.string("_lokalbot_include_transcripts"), "false")
+
+        _ = await scoped.run(.init(name: "get_meeting", arguments: [
+            "id": "latest",
+            "include": "transcript",
+            "_lokalbot_include_transcripts": "true",
+        ]))
+        XCTAssertEqual(base.lastCall?.string("_lokalbot_include_transcripts"), "false")
+    }
+
     private final class RecordingToolRunner: ChatToolRunner {
         let specs = [
             ChatToolSpec(name: "search_meetings", summary: "meetings", arguments: []),
+            ChatToolSpec(name: "get_meeting", summary: "meeting", arguments: []),
             ChatToolSpec(name: "search_screen", summary: "screen", arguments: []),
             ChatToolSpec(name: "activity_summary", summary: "today", arguments: []),
         ]

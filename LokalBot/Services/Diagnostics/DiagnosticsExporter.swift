@@ -59,14 +59,17 @@ enum DiagnosticsExporter {
         defer { try? fileManager.removeItem(at: parent) }
         var missing: [String] = []
 
-        let copiedLogs = try copy(sources.logURLs.filter { fileManager.fileExists(atPath: $0.path) },
-                                  into: staging.appendingPathComponent("logs", isDirectory: true))
+        let copiedLogs = try exportSanitizedLogs(
+            sources.logURLs.filter { fileManager.fileExists(atPath: $0.path) },
+            into: staging.appendingPathComponent("logs", isDirectory: true))
         if copiedLogs == 0 { missing.append("logs") }
 
         let reports = files(in: sources.healthReportsDirectory, extensions: ["json", "md"])
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
             .prefix(maximumHealthReportDays * 2)
-        if try copy(Array(reports), into: staging.appendingPathComponent("health", isDirectory: true)) == 0 {
+        if try exportSanitizedHealthReports(
+            Array(reports),
+            into: staging.appendingPathComponent("health", isDirectory: true)) == 0 {
             missing.append("health reports")
         }
 
@@ -119,6 +122,105 @@ enum DiagnosticsExporter {
         let contents = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil)) ?? []
         return contents.filter { extensions.contains($0.pathExtension) }
+    }
+
+    private static let embeddedURLRegex = try? NSRegularExpression(
+        pattern: #"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>)\]]+"#)
+    private static let urlUserInfoRegex = try? NSRegularExpression(
+        pattern: #"://[^/\s@\"'<>]+@"#)
+    private static let querySecretRegex = try? NSRegularExpression(
+        pattern: #"([?&](?:key|api_key|apikey|token|access_token|secret|password|auth|sig|signature)=)[^&\s\"'<>)\]]+"#,
+        options: [.caseInsensitive])
+    private static let healthRecordingTitlesRegex = try? NSRegularExpression(
+        pattern: #"(\d+ finished recordings? have no transcript and no queued job): [^\r\n]*"#)
+
+    static func sanitizeText(_ text: String) -> String {
+        var sanitized = redactURLs(in: text)
+        if let regex = urlUserInfoRegex {
+            let range = NSRange(sanitized.startIndex..<sanitized.endIndex, in: sanitized)
+            sanitized = regex.stringByReplacingMatches(in: sanitized, range: range, withTemplate: "://[REDACTED]@")
+        }
+        if let regex = querySecretRegex {
+            let range = NSRange(sanitized.startIndex..<sanitized.endIndex, in: sanitized)
+            sanitized = regex.stringByReplacingMatches(in: sanitized, range: range, withTemplate: "$1[REDACTED]")
+        }
+        return ScreenContextPrivacy.redact(sanitized).text
+    }
+
+    private static func redactURLs(in text: String) -> String {
+        guard text.contains("://"), let regex = embeddedURLRegex else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, range: range)
+        guard !matches.isEmpty else { return text }
+        let trailingPunctuation = CharacterSet(charactersIn: ".,;:!?")
+        let result = NSMutableString(string: text)
+        for match in matches.reversed() {
+            guard let swiftRange = Range(match.range, in: text) else { continue }
+            var raw = String(text[swiftRange])
+            var suffix = ""
+            while let last = raw.unicodeScalars.last, trailingPunctuation.contains(last) {
+                suffix.insert(Character(last), at: suffix.startIndex)
+                raw.removeLast()
+            }
+            let redacted = DiagnosticsSettingsSanitizer.redactURL(raw) + suffix
+            result.replaceCharacters(in: match.range, with: redacted)
+        }
+        return result as String
+    }
+
+    static func stripMeetingTitlesFromHealthSummary(_ summary: String) -> String {
+        if let marker = summary.range(of: "have no transcript and no queued job:") {
+            return String(summary[..<marker.lowerBound]) + "have no transcript and no queued job."
+        }
+        guard let regex = healthRecordingTitlesRegex else { return summary }
+        let range = NSRange(summary.startIndex..<summary.endIndex, in: summary)
+        return regex.stringByReplacingMatches(in: summary, range: range, withTemplate: "$1.")
+    }
+
+    private static func exportSanitizedLogs(_ urls: [URL], into directory: URL) throws -> Int {
+        guard !urls.isEmpty else { return 0 }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for url in urls {
+            let data = try Data(contentsOf: url)
+            let sanitized = sanitizeText(String(decoding: data, as: UTF8.self))
+            try Data(sanitized.utf8).write(
+                to: directory.appendingPathComponent(url.lastPathComponent),
+                options: .atomic)
+        }
+        return urls.count
+    }
+
+    private static func exportSanitizedHealthReports(_ urls: [URL], into directory: URL) throws -> Int {
+        guard !urls.isEmpty else { return 0 }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        for url in urls {
+            let data = try Data(contentsOf: url)
+            let destination = directory.appendingPathComponent(url.lastPathComponent)
+            if url.pathExtension == "json",
+               var report = try? decoder.decode(LibraryHealthReport.self, from: data) {
+                for index in report.findings.indices {
+                    var summary = report.findings[index].summary
+                    if report.findings[index].check == .finishedRecordings {
+                        summary = stripMeetingTitlesFromHealthSummary(summary)
+                    }
+                    report.findings[index].summary = sanitizeText(summary)
+                }
+                try encoder.encode(report).write(to: destination, options: .atomic)
+            } else {
+                let raw = String(decoding: data, as: UTF8.self)
+                let lines = raw.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                let cleaned = lines.map { line in
+                    sanitizeText(stripMeetingTitlesFromHealthSummary(String(line)))
+                }.joined(separator: "\n")
+                try Data(cleaned.utf8).write(to: destination, options: .atomic)
+            }
+        }
+        return urls.count
     }
 
     private static func copy(_ urls: [URL], into directory: URL) throws -> Int {
