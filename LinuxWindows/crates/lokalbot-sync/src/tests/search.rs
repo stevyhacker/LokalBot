@@ -67,6 +67,29 @@ fn search_covers_titles_notes_decisions_and_questions() {
 }
 
 #[test]
+fn suggestion_search_keeps_the_topic_in_the_first_two_hits() {
+    let phone = Phone::sample();
+    for (question, title) in [
+        (
+            "What came up about onboarding?",
+            "Design review — onboarding",
+        ),
+        (
+            "What came up about onboarding",
+            "Design review — onboarding",
+        ),
+        ("What came up about pricing?", "Pricing workshop"),
+        ("What came up in the Northwind call?", "Call with Northwind"),
+    ] {
+        let hits = phone.client.search(question.into(), 2).unwrap();
+        assert!(
+            hits.iter().any(|hit| hit.title == title),
+            "{question}: {hits:?}"
+        );
+    }
+}
+
+#[test]
 fn cjk_text_is_found_by_substring() {
     let phone = Phone::sample();
     let meeting = json!([{

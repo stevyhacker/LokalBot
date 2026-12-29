@@ -240,6 +240,20 @@ class SampleLibraryTest {
     }
 
     @Test
+    fun `search keeps the suggested topic in the first two hits`() = runBlocking {
+        for ((question, title) in listOf(
+            "What came up about onboarding?" to "Design review — onboarding",
+            "What came up about onboarding" to "Design review — onboarding",
+            "What came up about pricing?" to "Pricing workshop",
+            "What came up in the Northwind call?" to "Call with Northwind",
+        )) {
+            val hits = repository.search(question, limit = 2)
+            assertThat(hits.size).isAtMost(2)
+            assertThat(hits.map { it.title }).contains(title)
+        }
+    }
+
+    @Test
     fun `the sync core's hit kinds map onto the same ones`() {
         assertThat(SearchHitKind.fromCore("meeting")).isEqualTo(SearchHitKind.Meeting)
         assertThat(SearchHitKind.fromCore("transcript")).isEqualTo(SearchHitKind.Transcript)
