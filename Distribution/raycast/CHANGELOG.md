@@ -4,7 +4,7 @@
 
 - Added Search Files to search indexed documents, PDFs, screenshots, images, and media filenames from folders chosen in LokalBot Settings → Files.
 - Supports filtering by file kind, passage preview, opening files, revealing them in Finder, and copying paths or passages.
-- Shows a Settings hint pointing to Settings → External Agents when file access is turned off (`[files_access_disabled]`).
+- Points to Settings → AI agents when file access is turned off (`[files_access_disabled]`).
 
 ## [Ask LokalBot and Draft Reply] - {PR_MERGE_DATE}
 
