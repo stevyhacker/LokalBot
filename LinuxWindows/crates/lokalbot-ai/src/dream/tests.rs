@@ -458,3 +458,23 @@ fn model_free_durations_use_the_note_language_units() {
     assert_eq!(super::localized_duration(0.0, "ru"), "0м");
     assert_eq!(super::localized_duration(7_800.0, "en"), "2h 10m");
 }
+
+#[test]
+fn synthesis_places_evidence_pack_in_context_with_shared_local_prefix() {
+    let (_dir, library) = library();
+    let day = yesterday();
+    seed_meeting(&library, day);
+    let evidence = compile(&library, day).unwrap();
+    let memory = DreamMemory::empty(Utc::now());
+    let (first, retry) = synthesis_requests(&evidence, &memory, &DailySummaryLanguage::default());
+    assert!(first.user.is_empty());
+    assert!(retry.user.is_empty());
+    assert_eq!(first.context, retry.context);
+    assert_eq!(first.context.len(), 3);
+    assert!(first.context.last().unwrap().starts_with(&format!(
+        "Conduct the retrospective of {}",
+        evidence.day_key
+    )));
+    assert!(first.local_prefix.is_some());
+    assert_eq!(first.local_prefix, retry.local_prefix);
+}

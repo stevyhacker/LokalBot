@@ -179,10 +179,10 @@ extension AgentApprovalMode {
 
     var confirmationAction: String {
         switch self {
-        case .askBeforeChanges: "Keep Asking"
-        case .approveReads: "Auto-approve Reads"
-        case .approveReadsAndEdits: "Auto-approve Reads & Edits"
-        case .fullAccess: "Give Full Access"
+        case .askBeforeChanges: "Keep asking"
+        case .approveReads: "Auto-approve reads"
+        case .approveReadsAndEdits: "Auto-approve reads & edits"
+        case .fullAccess: "Give full access"
         }
     }
 }

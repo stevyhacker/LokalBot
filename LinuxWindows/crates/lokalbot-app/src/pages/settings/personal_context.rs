@@ -20,6 +20,7 @@ use super::{Section, SettingsPage};
 use crate::i18n::h_flex;
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 
 const COLLAPSED_SUGGESTION_LIMIT: usize = 5;
@@ -71,7 +72,7 @@ fn agent_summary(shared: usize, access_enabled: bool) -> String {
     if access_enabled {
         return match shared {
             0 => lokalbot_i18n::tr(
-                "Personal context access is on, but nothing is shared yet. Choose Share with Agents on an item.",
+                "Personal context access is on, but nothing is shared yet. Choose Share with agents on an item.",
             )
             .to_string(),
             1 => lokalbot_i18n::tr(
@@ -246,7 +247,7 @@ impl SettingsPage {
                     .child(
                         Button::new(SharedString::from(format!("personal-keep-{id}")))
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Keep"))
                             .on_click(move |_, _, cx| {
                                 keep_page.update(cx, |page, cx| {
@@ -299,7 +300,7 @@ impl SettingsPage {
                                     let meeting = *meeting_id;
                                     let open_data = data.clone();
                                     menu = menu.item(
-                                        PopupMenuItem::new(lokalbot_i18n::tr("Open Meeting"))
+                                        PopupMenuItem::new(lokalbot_i18n::tr("Open meeting"))
                                             .on_click(move |_, _, cx| {
                                                 crate::ui::action_row::open_meeting(
                                                     &open_data, meeting, None, cx,
@@ -388,9 +389,9 @@ impl SettingsPage {
                         ));
                         menu = menu.item(
                             PopupMenuItem::new(if claim.always_use {
-                                lokalbot_i18n::tr("Stop Always Using")
+                                lokalbot_i18n::tr("Stop always using")
                             } else {
-                                lokalbot_i18n::tr("Always Use")
+                                lokalbot_i18n::tr("Always use")
                             })
                             .on_click(edit(
                                 &page,
@@ -403,9 +404,9 @@ impl SettingsPage {
                         let shared = claim.sharing == Sharing::Agents;
                         menu = menu.item(
                             PopupMenuItem::new(if shared {
-                                lokalbot_i18n::tr("Stop Sharing with Agents")
+                                lokalbot_i18n::tr("Stop sharing with agents")
                             } else {
-                                lokalbot_i18n::tr("Share with Agents")
+                                lokalbot_i18n::tr("Share with agents")
                             })
                             .on_click(edit(
                                 &page,
@@ -428,7 +429,7 @@ impl SettingsPage {
                                 let meeting = *meeting_id;
                                 let open_data = data.clone();
                                 menu = menu.item(
-                                    PopupMenuItem::new(lokalbot_i18n::tr("Open Meeting")).on_click(
+                                    PopupMenuItem::new(lokalbot_i18n::tr("Open meeting")).on_click(
                                         move |_, _, cx| {
                                             crate::ui::action_row::open_meeting(
                                                 &open_data, meeting, None, cx,
@@ -538,7 +539,7 @@ impl SettingsPage {
                                     Button::new("personal-dismiss-all-confirm")
                                         .danger()
                                         .small()
-                                        .label(lokalbot_i18n::tr("Dismiss All"))
+                                        .label(lokalbot_i18n::tr("Dismiss all"))
                                         .on_click(move |_, _, cx| {
                                             let ids = ids.clone();
                                             confirm_page.update(cx, |page, cx| {
@@ -553,7 +554,7 @@ impl SettingsPage {
                                 .child(
                                     Button::new("personal-dismiss-all-cancel")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(lokalbot_i18n::tr("Cancel"))
                                         .on_click(move |_, _, cx| {
                                             cancel_page.update(cx, |page, cx| {
@@ -570,8 +571,8 @@ impl SettingsPage {
                         .child(
                             Button::new("personal-keep-all")
                                 .outline()
-                                .small()
-                                .label(lokalbot_i18n::tr("Keep All"))
+                                .control_height()
+                                .label(lokalbot_i18n::tr("Keep all"))
                                 .on_click(move |_, _, cx| {
                                     let ids = keep_ids.clone();
                                     keep_page.update(cx, |page, cx| {
@@ -586,7 +587,7 @@ impl SettingsPage {
                             Button::new("personal-dismiss-all")
                                 .ghost()
                                 .small()
-                                .label(lokalbot_i18n::tr("Dismiss All"))
+                                .label(lokalbot_i18n::tr("Dismiss all"))
                                 .on_click(move |_, _, cx| {
                                     dismiss_page.update(cx, |page, cx| {
                                         page.personal.confirming_dismiss_all = true;
@@ -664,7 +665,7 @@ impl SettingsPage {
                 }),
                 Button::new("personal-add")
                     .outline()
-                    .small()
+                    .control_height()
                     .icon(Ico::Plus)
                     .label(lokalbot_i18n::tr("Add…"))
                     .disabled(unavailable)
@@ -780,7 +781,7 @@ impl SettingsPage {
                 "settings.personalContext.details",
                 lokalbot_i18n::tr("How LokalBot uses this"),
                 lokalbot_i18n::tr(
-                    "Items stay on this computer, encrypted with the same key as your Ask history. Each question gets the items marked Always use, your principles and preferences, and the facts and goals that share words with it, up to about 2,000 characters. If your Think model is a remote server you approved, they are sent there with the question. External agents (MCP clients and the CLI) read only items you mark Share with Agents, and only while the box above is on. Agent Mode, Autocomplete, exports, and diagnostics never get them. Turning this off stops saving and using them in Ask; forget them here to delete them. Learned items go when you delete or correct the meeting they came from, unless you keep them. Questions limited to some sources or days don't get learned items. A forgotten learned item isn't learned again.",
+                    "Items stay on this computer, encrypted with the same key as your Ask history. Each question gets the items marked Always use, your principles and preferences, and the facts and goals that share words with it, up to about 2,000 characters. If your Think model is a remote server you approved, they are sent there with the question. External agents (MCP clients and the CLI) read only items you mark Share with agents, and only while the box above is on. Agent Mode, Autocomplete, exports, and diagnostics never get them. Turning this off stops saving and using them in Ask; forget them here to delete them. Learned items go when you delete or correct the meeting they came from, unless you keep them. Questions limited to some sources or days don't get learned items. A forgotten learned item isn't learned again.",
                 ),
                 cx,
             ),
@@ -812,7 +813,7 @@ impl SettingsPage {
                 detail
                     .unwrap_or_else(|| {
                         lokalbot_i18n::tr(
-                            "MCP clients and the CLI can read items you mark Share with Agents while this is on. Off by default.",
+                            "MCP clients and the CLI can read items you mark Share with agents while this is on. Off by default.",
                         )
                         .to_string()
                     })
@@ -912,7 +913,7 @@ impl SettingsPage {
                     Button::new("personal-forget-all-confirm")
                         .danger()
                         .small()
-                        .label(lokalbot_i18n::tr("Forget Everything"))
+                        .label(lokalbot_i18n::tr("Forget everything"))
                         .on_click(move |_, _, cx| {
                             confirm_page.update(cx, |page, cx| {
                                 page.personal.confirming_forget_all = false;
@@ -933,7 +934,7 @@ impl SettingsPage {
                 .child(
                     Button::new("personal-forget-all-cancel")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Cancel"))
                         .on_click(move |_, _, cx| {
                             page.update(cx, |page, cx| {
@@ -1109,7 +1110,7 @@ impl Render for ClaimEditor {
                         },
                     ))
                     .child(settings_row::help(
-                        lokalbot_i18n::tr("Share with Agents"),
+                        lokalbot_i18n::tr("Share with agents"),
                         cx,
                     )),
             )

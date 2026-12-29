@@ -86,8 +86,8 @@ class PublicationGateTests(unittest.TestCase):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         self.assertIn('\n  push:\n    branches: [master, dev]', build)
         job = build.split('\n  build:\n', 1)[1].split('    steps:', 1)[0]
-        self.assertIn('needs: changes', job)
-        self.assertIn("if: needs.changes.outputs.relevant == 'true'", job)
+        self.assertIn('needs: [changes, pick]', job)
+        self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.relevant == 'true' }}", job)
 
     def test_new_failed_run_or_attempt_overrides_old_success(self):
         for newer in [dict(self.run, id=2, run_number=8, conclusion='failure'),
@@ -479,7 +479,7 @@ class CompleteCoverageTests(unittest.TestCase):
 
 
 class ParallelGateTests(unittest.TestCase):
-    def test_both_runners_depend_only_on_build(self):
+    def test_critical_job_and_matrix_depend_only_on_build(self):
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         for job in ['build-smoke', 'shards']:
             block = workflow.split(f'  {job}:\n', 1)[1].split('    steps:', 1)[0]
@@ -522,21 +522,30 @@ class ParallelGateTests(unittest.TestCase):
             with patch.object(shards, 'SMOKE', []):
                 plan = shards.plan()
         self.assertEqual(plan['background'], ['BackgroundFlowUITests/testA'])
-        self.assertNotIn('BackgroundFlowUITests/testA', plan['functional-1'] + plan['functional-2'])
+        for phase, tests in plan.items():
+            if phase != 'background':
+                self.assertNotIn('BackgroundFlowUITests/testA', tests)
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         self.assertIn('background', shards.GROUPS['runner-2'])
         self.assertIn('fetch-bun.sh', workflow.split('\n  shards:\n', 1)[1].split('\n  complete:\n', 1)[0])
 
-    def test_two_runners_run_every_planned_phase_once(self):
-        self.assertEqual(sorted(shards.grouped_phases()), sorted(shards.plan()))
-        self.assertEqual(len(shards.grouped_phases()), len(set(shards.grouped_phases())))
+    def test_four_runners_run_every_planned_phase_once(self):
+        for visual in (False, True):
+            self.assertCountEqual(shards.grouped_phases(visual), shards.plan(visual).keys())
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         first = workflow.split('\n  build-smoke:\n', 1)[1].split('\n  shards:\n', 1)[0]
-        second = workflow.split('\n  shards:\n', 1)[1].split('\n  complete:\n', 1)[0]
+        matrix = workflow.split('\n  shards:\n', 1)[1].split('\n  complete:\n', 1)[0]
         self.assertIn('python3 Scripts/ci/ui-shards.py run runner-1\n', first)
-        self.assertIn('python3 Scripts/ci/ui-shards.py run runner-2\n', second)
-        self.assertNotIn('matrix:', second)
-        self.assertEqual(sorted(shards.GROUPS), ['runner-1', 'runner-2'])
+        self.assertIn('fail-fast: false', matrix)
+        self.assertIn("if: github.event_name != 'workflow_dispatch' || inputs.filter == ''", matrix)
+        groups = re.search(r'group: \[([^]]+)\]', matrix).group(1).split(', ')
+        self.assertEqual(len(groups), 3)
+        self.assertCountEqual(['runner-1', *groups], shards.GROUPS.keys())
+        self.assertIn('python3 Scripts/ci/ui-shards.py run "${{ matrix.group }}"', matrix)
+        self.assertIn('name: ui-results-${{ matrix.group }}', matrix)
+        self.assertIn("if: matrix.group == 'runner-2'", matrix)
+        for group in groups:
+            self.assertEqual(sum(p.startswith('visual-') for p in shards.runner_phases(group, True)), 1)
 
     def test_a_group_runs_every_phase_after_a_failure_and_restores_each_phase(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -593,7 +602,7 @@ class NightlyTests(unittest.TestCase):
         nightly = (ROOT / '.github/workflows/nightly.yml').read_text()
         self.assertIn('products_only:', build.split('workflow_call:', 1)[1].split('pull_request:', 1)[0])
         tests = build.split('\n  tests:\n', 1)[1].split('    steps:', 1)[0]
-        self.assertIn('if: ${{ !inputs.products_only }}', tests)
+        self.assertIn("if: ${{ !cancelled() && needs.build.result == 'success' && !inputs.products_only }}", tests)
         report = build.split('\n  day-in-the-life:\n', 1)[1].split('    steps:', 1)[0]
         self.assertIn('needs: tests', report)
         self.assertIn("needs.tests.result != 'skipped'", report)
@@ -888,7 +897,7 @@ class TestArtifactTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertFalse(products.matches(built, dict(tested, **{key: 'changed'}), 'ui'))
 
-    def test_required_ui_gate_builds_on_macos_26_and_tests_on_macos_15(self):
+    def test_required_ui_gate_builds_and_tests_on_macos_26(self):
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         build = workflow.split('\n  build:\n', 1)[1].split('\n  build-smoke:\n', 1)[0]
         self.assertIn("runs-on: ${{ inputs.build_runner || 'macos-26' }}", build)
@@ -897,8 +906,13 @@ class TestArtifactTests(unittest.TestCase):
         for job in ['build-smoke', 'shards']:
             block = workflow.split(f'\n  {job}:\n', 1)[1].split('      - name: Verify and restore compiled UI tests', 1)[0]
             with self.subTest(job=job):
-                self.assertIn("runs-on: ${{ inputs.runner || 'macos-15' }}", block)
-                self.assertIn("xcode-version: ${{ inputs.xcode || '26.3' }}", block)
+                self.assertIn("runs-on: ${{ inputs.runner || 'macos-26' }}", block)
+                self.assertIn("xcode-version: ${{ inputs.xcode || '26.4.1' }}", block)
+        macos15 = (ROOT / '.github/workflows/ui-tests-macos15.yml').read_text()
+        self.assertIn('runner: macos-15', macos15)
+        self.assertIn('xcode: "26.3"', macos15)
+        self.assertIn('include_visual: ${{ inputs.include_visual }}', macos15)
+        self.assertFalse((ROOT / '.github/workflows/ui-tests-macos26.yml').exists())
 
     def test_tar_round_trip_preserves_executables_and_rejects_stale_or_tampered_products(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -932,7 +946,15 @@ class TestArtifactTests(unittest.TestCase):
                 self.assertTrue(os.access(restored / binary.relative_to(source), os.X_OK))
                 self.assertEqual(plistlib.loads((restored / 'Fixture.xctestrun').read_bytes())['path'],
                                  '__TESTROOT__/Debug/Runner.app/Contents/MacOS/Runner')
-                (consumer / '.build/transfer/unit.tar').write_bytes(b'tampered')
+                download = root / 'runner temp/test-products'
+                shutil.move(consumer / '.build/transfer', download)
+                with patch.object(products, 'identity', return_value=identity):
+                    products.transfer('unpack', 'unit', str(download))
+                    self.assertTrue(os.access(restored / binary.relative_to(source), os.X_OK))
+                    (download / 'unit.tar').write_bytes(b'tampered')
+                    with self.assertRaises(ValueError):
+                        products.transfer('unpack', 'unit', str(download))
+                shutil.move(download, consumer / '.build/transfer')
                 with patch.object(products, 'identity', return_value=identity):
                     with self.assertRaises(ValueError):
                         products.transfer('unpack', 'unit')

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Migrate to Obsidian &amp; LokalBot: Free Offline Meeting Converter</title>
-  <meta name="description" content="Migrate Granola, Otter, Fireflies, Fathom, Teams, Zoom, Screenpipe, and Wispr Flow exports to Obsidian Markdown offline in your browser. Zero uploads." />
+  <title>Migrate Granola, Otter and Fireflies notes to Obsidian</title>
+  <meta name="description" content="Migrate Granola CSV, Otter TXT and Fireflies JSON to dated Markdown notes for Obsidian. Try a sample offline in your browser. No account or uploads." />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#f4f7f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0b1119" media="(prefers-color-scheme: dark)" />
@@ -12,14 +12,14 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="LokalBot" />
   <meta property="og:url" content="https://www.lokalbot.com/migrate" />
-  <meta property="og:title" content="Migrate to Obsidian &amp; LokalBot: Free Offline Meeting Converter" />
+  <meta property="og:title" content="Migrate Granola, Otter and Fireflies notes to Obsidian" />
   <meta property="og:description" content="100% in-browser converter with zero uploads. Unpack ZIP, DOCX, CSV, JSON, VTT, SRT, and text meeting exports into LokalBot-ready Obsidian Markdown." />
   <meta property="og:image" content="https://www.lokalbot.com/assets/og-image.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="LokalBot offline meeting export converter for Obsidian Markdown." />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Migrate to Obsidian &amp; LokalBot: Free Offline Meeting Converter" />
+  <meta name="twitter:title" content="Migrate Granola, Otter and Fireflies notes to Obsidian" />
   <meta name="twitter:description" content="Drop ZIP, DOCX, CSV, JSON, VTT, or paste meeting transcripts in your browser to convert them into Obsidian Markdown with YAML frontmatter. Zero uploads." />
   <meta name="twitter:image" content="https://www.lokalbot.com/assets/og-image.png" />
   <meta name="twitter:image:alt" content="LokalBot offline meeting export converter for Obsidian Markdown." />
@@ -102,7 +102,24 @@
       flex-direction: column;
       gap: 12px;
     }
-    .migrate-paste-panel[hidden] { display: none; }
+    .migrate-page [hidden] { display: none; }
+    .migrate-page a:not(.btn) { color: var(--text); text-decoration: underline; text-decoration-color: var(--teal); text-underline-offset: 3px; }
+    .migrate-page [id] { scroll-margin-top: 100px; }
+    .migrate-page select { font: inherit; font-size: 0.9rem; padding: 9px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+    .migrate-page .migrate-modes { max-width: 100%; }
+    .migrate-page .migrator-item, .migrate-preview-head code { overflow-wrap: anywhere; }
+    .migrate-next { color: var(--text-dim); font-size: 0.95rem; line-height: 1.55; margin: 0 0 18px; }
+    @media (max-width: 560px) {
+      .nav { gap: 8px; padding: 0 10px; }
+      .nav__actions { gap: 6px; }
+      .nav__actions .btn { padding: 9px 11px; font-size: 0.8rem; }
+      .migrate-page { padding: 92px 16px 44px; }
+      .migrate-page .migrate-mode-btn { padding: 8px 12px; }
+      .migrate-page .migrate-preview-head { padding: 12px; }
+      .migrate-page .migrate-preview-head .btn { padding: 9px 10px; font-size: 0.8rem; }
+    }
+    @media (max-width: 410px) { .nav .brand__name { display: none; } }
+    @media (max-width: 360px) { .nav__actions a.icon-link { display: none; } }
     .migrate-paste-row {
       display: flex;
       flex-wrap: wrap;
@@ -281,7 +298,7 @@
       .migrate-pill, .migrate-modes { background: var(--surface-2); }
     }
   </style>
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://www.lokalbot.com/migrate#app","name":"Migrate to Obsidian & LokalBot: Free Offline Meeting Converter","url":"https://www.lokalbot.com/migrate","applicationCategory":"UtilitiesApplication","operatingSystem":"Any (runs locally in browser)","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://www.lokalbot.com/#organization"},"about":{"@id":"https://www.lokalbot.com/#software"}},{"@type":"WebPage","@id":"https://www.lokalbot.com/migrate#webpage","url":"https://www.lokalbot.com/migrate","name":"Migrate to Obsidian & LokalBot: Free Offline Meeting Converter","description":"Migrate Granola, Otter, Fireflies, Fathom, Teams, Zoom, Screenpipe, and Wispr Flow exports to Obsidian Markdown offline in your browser. Zero uploads.","datePublished":"2026-11-19","dateModified":"2026-11-26","isPartOf":{"@id":"https://www.lokalbot.com/#website"},"about":{"@id":"https://www.lokalbot.com/#software"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.lokalbot.com/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://www.lokalbot.com/guides"},{"@type":"ListItem","position":3,"name":"Migrate Meetings","item":"https://www.lokalbot.com/migrate"}]},{"@type":"FAQPage","@id":"https://www.lokalbot.com/migrate#faq","mainEntity":[{"@type":"Question","name":"Are my meeting files uploaded to a server?","acceptedAnswer":{"@type":"Answer","text":"No. Every file, including ZIP archives and Microsoft Teams DOCX transcripts, is unpacked, parsed, and packaged into Markdown or ZIP strictly inside your browser tab. You can turn off Wi-Fi or inspect the Network tab in DevTools to verify zero requests are made."}},{"@type":"Question","name":"Which meeting export formats work?","acceptedAnswer":{"@type":"Answer","text":"Bulk .zip archives, Microsoft Teams .docx and .vtt files, CSV (including Granola and Wispr Flow exports), JSON (Granola, Fireflies, Otter, Fathom, Screenpipe, Krisp, Tactiq, Wispr Flow), Markdown, SubRip (.srt), and plain text (.txt) or pasted transcripts. To import full audio and searchable history into LokalBot itself, open Import Meetings From under the Recording menu inside the app."}},{"@type":"Question","name":"Does the exported Markdown work with obsidian-lokalbot?","acceptedAnswer":{"@type":"Answer","text":"Yes. In Obsidian format, notes emit YAML frontmatter matching LokalBot's native exporter (people, projects, tags with lokalbot/meeting, and source: LokalBot) so the LokalBot Obsidian plugin recognizes migrated notes right away."}},{"@type":"Question","name":"How do I automate future calls straight into Obsidian?","acceptedAnswer":{"@type":"Answer","text":"Install LokalBot on macOS, Windows, or Linux, open Settings, go to Meetings, and turn on Meeting note export with format set to Obsidian. You can also install the LokalBot plugin for Obsidian to browse, search, sync, and ask your local meetings inside Obsidian."}}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://www.lokalbot.com/migrate#app","name":"Migrate Granola, Otter and Fireflies notes to Obsidian","url":"https://www.lokalbot.com/migrate","applicationCategory":"UtilitiesApplication","operatingSystem":"Any (runs locally in browser)","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://www.lokalbot.com/#organization"},"about":{"@id":"https://www.lokalbot.com/#software"}},{"@type":"WebPage","@id":"https://www.lokalbot.com/migrate#webpage","url":"https://www.lokalbot.com/migrate","name":"Migrate Granola, Otter and Fireflies notes to Obsidian","description":"Migrate Granola CSV, Otter TXT and Fireflies JSON to dated Markdown notes for Obsidian. Try a sample offline in your browser. No account or uploads.","datePublished":"2026-11-19","dateModified":"2026-12-14","isPartOf":{"@id":"https://www.lokalbot.com/#website"},"about":{"@id":"https://www.lokalbot.com/#software"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.lokalbot.com/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://www.lokalbot.com/guides"},{"@type":"ListItem","position":3,"name":"Migrate Meetings","item":"https://www.lokalbot.com/migrate"}]},{"@type":"FAQPage","@id":"https://www.lokalbot.com/migrate#faq","mainEntity":[{"@type":"Question","name":"Are my meeting files uploaded to a server?","acceptedAnswer":{"@type":"Answer","text":"No. Every file, including ZIP archives and Microsoft Teams DOCX transcripts, is unpacked, parsed, and packaged into Markdown or ZIP strictly inside your browser tab. You can turn off Wi-Fi or inspect the Network tab in DevTools to verify zero requests are made."}},{"@type":"Question","name":"Which meeting export formats work?","acceptedAnswer":{"@type":"Answer","text":"Bulk .zip archives, Microsoft Teams .docx and .vtt files, CSV (including Granola and Wispr Flow exports), JSON (Granola, Fireflies, Otter, Fathom, Screenpipe, Krisp, Tactiq, Wispr Flow), Markdown, SubRip (.srt), and plain text (.txt) or pasted transcripts. To import full audio and searchable history into LokalBot itself, open Import Meetings From under the Recording menu inside the app."}},{"@type":"Question","name":"Does the exported Markdown work with obsidian-lokalbot?","acceptedAnswer":{"@type":"Answer","text":"Yes. In Obsidian format, notes emit YAML frontmatter matching LokalBot's native exporter (people, projects, tags with lokalbot/meeting, and source: LokalBot) so the LokalBot Obsidian plugin recognizes migrated notes right away."}},{"@type":"Question","name":"How do I automate future calls straight into Obsidian?","acceptedAnswer":{"@type":"Answer","text":"Install LokalBot on macOS, Windows, or Linux, open Settings, go to Meetings, and turn on Meeting note export with format set to Obsidian. You can also install the LokalBot plugin for Obsidian to browse, search, sync, and ask your local meetings inside Obsidian."}}]}]}</script>
 </head>
 <body>
   <div class="bg-field" aria-hidden="true"></div>
@@ -304,9 +321,9 @@
       <nav class="breadcrumbs" aria-label="Breadcrumb">
         <a href="/">Home</a><span aria-hidden="true">/</span><a href="/guides">Guides</a><span aria-hidden="true">/</span><span>Migrate</span>
       </nav>
-      <p class="eyebrow">100% offline in your browser · Zero uploads · Updated November 26, 2026</p>
-      <h1>Migrate to Obsidian &amp; LokalBot: Free Offline Meeting Converter</h1>
-      <p class="migrate-hero__lead">Drop exports or paste transcripts from Granola, Otter.ai, Fireflies, Fathom, Microsoft Teams, Zoom, Screenpipe, Krisp, Tactiq, or Wispr Flow. Unpack bulk ZIP and DOCX files offline in your browser and export clean Obsidian Markdown with LokalBot-compatible YAML properties.</p>
+      <p class="eyebrow">100% offline in your browser · Zero uploads · Updated December 14, 2026</p>
+      <h1>Migrate Granola, Otter and Fireflies notes to Obsidian</h1>
+      <p class="migrate-hero__lead">Turn a meeting export into one Markdown file per call, with dates, speaker links and searchable transcripts. Try a fictional example first or <a href="#migrate-howto-title">find your export instructions</a>.</p>
       <div class="migrate-pills" aria-label="Supported formats">
         <span class="migrate-pill">Granola (.csv / .json / .md)</span>
         <span class="migrate-pill">Otter &amp; Zoom (.zip / .vtt / .txt / .srt)</span>
@@ -320,7 +337,7 @@
 
     <section aria-label="Offline converter">
       <div class="migrate-modes" role="tablist" aria-label="Input mode">
-        <button id="migrator-tab-files" type="button" role="tab" aria-selected="true" class="migrate-mode-btn is-active">Drop files (.zip, .docx, .csv, .json)</button>
+        <button id="migrator-tab-files" type="button" role="tab" aria-selected="true" class="migrate-mode-btn is-active">Drop files</button>
         <button id="migrator-tab-paste" type="button" role="tab" aria-selected="false" class="migrate-mode-btn">Paste text</button>
       </div>
 
@@ -339,9 +356,18 @@
       </div>
 
       <div class="migrate-toolbar">
-        <p id="migrator-status" class="migrate-status">Drop files above, paste text, or load sample exports to preview locally.</p>
+        <p id="migrator-status" class="migrate-status" role="status">Try a fictional example or use your own export.</p>
         <div class="migrate-toolbar__group">
-          <button id="migrator-sample-btn" type="button" class="btn btn--ghost btn--sm">Try sample exports</button>
+          <div id="migrator-samples" class="migrate-toolbar__group">
+            <select id="migrator-source" aria-label="Sample export format">
+              <option value="granola">Granola CSV</option>
+              <option value="otter">Otter TXT</option>
+              <option value="fireflies">Fireflies JSON</option>
+              <option value="wispr">Wispr Flow CSV</option>
+              <option value="teams">Teams VTT</option>
+            </select>
+            <button id="migrator-sample-btn" type="button" class="btn btn--ghost btn--sm">Try sample exports</button>
+          </div>
           <button id="migrator-clear-btn" type="button" class="btn btn--ghost btn--sm" hidden>Clear</button>
           <button id="migrator-download-all" type="button" class="btn btn--primary btn--sm" hidden>Download .zip</button>
         </div>
@@ -355,6 +381,7 @@
         <label><input id="opt-dateprefix" type="checkbox" checked /> Prefix filename with date</label>
       </div>
 
+      <p id="migrator-next" class="migrate-next" hidden>Save the Markdown files in a new folder in your vault. Unzip archives first. If your vault syncs, the files may leave this device. <a href="/meeting-transcripts-obsidian-markdown">Save future calls directly to Obsidian with LokalBot</a>.</p>
       <div id="migrator-workspace" class="migrate-workspace" hidden>
         <div id="migrator-list" class="migrate-list" aria-label="Converted meetings"></div>
         <div class="migrate-preview-card">
@@ -373,11 +400,11 @@
     <section class="migrate-howto" aria-labelledby="migrate-howto-title">
       <h2 id="migrate-howto-title">How to export from your current app</h2>
       <ul class="migrate-howto__grid">
-        <li><strong>Granola:</strong> Open Account Settings, choose Export Data (CSV or JSON), or copy any note transcript and use Paste text.</li>
-        <li><strong>Otter.ai:</strong> Open a conversation, choose Export, and save TXT, SRT, DOCX, or a bulk ZIP archive.</li>
-        <li><strong>Fireflies.ai:</strong> Open a meeting, select Download, and export JSON, DOCX, SRT, or CSV.</li>
+        <li><strong>Granola:</strong> In Settings, open Profile and choose <a href="https://docs.granola.ai/help-center/sharing/exporting-notes">Generate CSV</a>. Pick your workspaces and check your email. Even on Basic, the export can include notes older than 30 days if you own them and they have a summary. Deleted notes are excluded.</li>
+        <li><strong>Otter.ai:</strong> Open a conversation, choose <a href="https://help.otter.ai/hc/en-us/articles/360047733634-Export-conversations">Export</a> and select TXT. Include speaker names and timestamps if available. Basic supports TXT.</li>
+        <li><strong>Fireflies.ai:</strong> Open the meeting and <a href="https://guide.fireflies.ai/articles/3319752033">download the transcript</a> as JSON or SRT. Downloads require Pro or higher.</li>
         <li><strong>Fathom:</strong> Open a call summary, choose Export or Copy Transcript as Markdown, JSON, or TXT.</li>
-        <li><strong>Wispr Flow:</strong> Export your dictation log as CSV, JSON, or plain text from Wispr Flow settings.</li>
+        <li><strong>Wispr Flow:</strong> Use a CSV, JSON or text copy of your dictations. For dictionary words, use <a href="/lokalbot-vs-wispr-flow">LokalBot on Mac</a> instead. Keep the database on your Mac.</li>
         <li><strong>Screenpipe:</strong> Export audio transcripts from your local timeline or API as JSON or Markdown.</li>
         <li><strong>Microsoft Teams:</strong> Open the meeting Recap tab, open Transcript, and click Download as <code>.vtt</code> or <code>.docx</code>.</li>
         <li><strong>Zoom:</strong> Save the <code>.vtt</code>, <code>.txt</code>, or bulk <code>.zip</code> transcript from Cloud Recordings or your local Zoom folder.</li>
@@ -387,7 +414,7 @@
     <section class="migrate-bridge">
       <p class="eyebrow">Stop exporting by hand after every call</p>
       <h2>Record future calls locally with no bot, straight into Obsidian.</h2>
-      <p><strong>LokalBot</strong> is a free, open-source (GPLv3) desktop app for macOS, Windows, and Linux. It records both sides of Zoom, Teams, Meet, and Slack calls locally with no meeting bot, imports your existing Granola, Otter, Fireflies, Fathom, Zoom, Voice Memos, and MacWhisper history, and writes Markdown notes straight into your Obsidian vault. Pair it with the open-source <strong>LokalBot Obsidian plugin</strong> to search, sync, and ask your meetings inside Obsidian.</p>
+      <p><strong>LokalBot</strong> is a free, open-source (GPLv3) desktop app for macOS, Windows, and Linux. Windows and Linux are in alpha. To save new calls, open Settings, choose Meetings and turn on Meeting note export. Pick a vault folder and the Obsidian format. This writes notes for meetings recorded with LokalBot. CSV conversion is a one-time import. Pair it with the open-source <strong>LokalBot Obsidian plugin</strong> to search, sync, and ask your meetings inside Obsidian.</p>
       <div class="migrate-bridge__actions">
         <a class="btn btn--primary" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac" target="_blank" rel="noopener">Download LokalBot</a>
         <a class="btn btn--ghost" href="https://github.com/stevyhacker/obsidian-lokalbot" target="_blank" rel="noopener">LokalBot for Obsidian plugin</a>

@@ -154,6 +154,7 @@ enum CotypingSuggestionCacheFingerprint {
             selectedModel?.expectedSHA256 ?? "",
             selectedModel?.expectedSizeBytes.map(String.init) ?? "",
             settings.cotypingInProcessRuntime ? "local" : "http",
+            settings.unifiedInferenceEnabled ? "unified" : "legacy",
             settings.cotypingRouteFingerprint,
             settings.cotypingUseClipboard ? "clipboard:on" : "clipboard:off",
             settings.cotypingUseLocalLearning ? "learning:on" : "learning:off",

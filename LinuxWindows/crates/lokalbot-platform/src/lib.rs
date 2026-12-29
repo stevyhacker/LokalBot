@@ -38,7 +38,7 @@ pub use instance::{
     InstanceError, InstanceGuard, IpcCommand, IpcError, IpcServer, acquire_instance, listen, send,
 };
 pub use meeting::{CalendarHint, DetectedMeeting, DetectorEvent, MeetingDetector, meet_url};
-pub use notify::{NotificationHandle, notify, notify_with_timeout};
+pub use notify::{NotificationHandle, notify, notify_persistent, notify_with_timeout};
 pub use opener::{open_path, open_url, reveal_in_file_manager};
 pub use privacy::{PRIVATE_APP, SampleDisposition, disposition, redact};
 pub use selection::{SelectionCapture, SelectionIssue};

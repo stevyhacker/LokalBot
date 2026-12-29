@@ -24,6 +24,7 @@ public actor FixtureStore: CompanionStore {
     private var configuration: Configuration
     private var records: [String: [String: (version: Int, body: RecordBody)]] = [:]
     private var pendingActions: Set<String> = []
+    private var pendingTitles: Set<String> = []
     private var queue: [AskRequest] = []
     private var history: [AskExchange] = []
     private var syncStatus: SyncStatus
@@ -87,8 +88,9 @@ public actor FixtureStore: CompanionStore {
     }
 
     private func markingPending(_ meeting: Meeting) -> Meeting {
-        guard !pendingActions.isEmpty else { return meeting }
         var meeting = meeting
+        if pendingTitles.contains(meeting.id) { meeting.titlePending = true }
+        guard !pendingActions.isEmpty else { return meeting }
         for index in meeting.actions.indices where pendingActions.contains(Self.actionKey(meeting.id, meeting.actions[index].id)) {
             meeting.actions[index].pending = true
         }
@@ -210,11 +212,22 @@ public actor FixtureStore: CompanionStore {
             + (end < text.endIndex ? "…" : "")
     }
 
+    public func renameMeeting(meetingID: String, title: String) throws {
+        let kind = RecordKind.meeting.rawValue
+        guard let record = records[kind]?[meetingID], case .meeting(var meeting) = record.body,
+              meeting.mergedInto == nil else {
+            throw CompanionStoreError.failed(String(localized: "This meeting is no longer available."))
+        }
+        meeting.title = title
+        records[kind]?[meetingID] = (record.version, .meeting(meeting))
+        if configuration.keepsChangesPending { pendingTitles.insert(meetingID) }
+    }
+
     public func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) throws {
         guard case .meeting(var meeting)? = records[RecordKind.meeting.rawValue]?[meetingID]?.body,
               let index = meeting.actions.firstIndex(where: { $0.id == actionID }),
               let version = records[RecordKind.meeting.rawValue]?[meetingID]?.version else {
-            throw CompanionStoreError.failed("That action is no longer in this meeting.")
+            throw CompanionStoreError.failed(String(localized: "That action is no longer in this meeting."))
         }
         meeting.actions[index].status = status
         records[RecordKind.meeting.rawValue]?[meetingID] = (version, .meeting(meeting))
@@ -289,6 +302,10 @@ public actor FixtureStore: CompanionStore {
 
     public func askHistory(limit: Int) -> [AskExchange] { Array(history.prefix(limit)) }
 
+    public func askExchanges(requestIDs: [String]) -> [AskExchange] {
+        requestIDs.compactMap { id in history.first { $0.id == id } }
+    }
+
     public func pair(payload: String) throws -> PairedMac {
         _ = try PairingPayload.parse(payload)
         throw CompanionStoreError.pairingUnavailable
@@ -307,7 +324,8 @@ public actor FixtureStore: CompanionStore {
         }
         guard configuration.macReachable else { throw CompanionStoreError.unreachable }
         try await Task.sleep(for: .milliseconds(400))
-        let applied = pendingActions.count
+        let applied = pendingActions.count + pendingTitles.count
+        pendingTitles.removeAll()
         pendingActions.removeAll()
         syncStatus.lastSyncAt = configuration.now()
         syncStatus.pendingOps = 0
@@ -328,13 +346,13 @@ public actor FixtureStore: CompanionStore {
 
     public func finishRecording(id: String, durationSeconds: Double) throws -> RecordingItem {
         guard let index = recordingItems.firstIndex(where: { $0.id == id }) else {
-            throw CompanionStoreError.failed("There is no such recording.")
+            throw CompanionStoreError.failed(String(localized: "There is no such recording."))
         }
         let path = recordingItems[index].filePath
         let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
         guard size > 0 else {
             recordingItems.remove(at: index)
-            throw CompanionStoreError.failed("Nothing was recorded.")
+            throw CompanionStoreError.failed(String(localized: "Nothing was recorded."))
         }
         recordingItems[index].state = .waiting
         recordingItems[index].durationSeconds = durationSeconds
@@ -403,6 +421,7 @@ public actor FixtureStore: CompanionStore {
         }
         records = [:]
         pendingActions = []
+        pendingTitles = []
         queue = []
         history = []
         syncStatus = .unpaired
@@ -411,7 +430,7 @@ public actor FixtureStore: CompanionStore {
 
     public func status() -> SyncStatus {
         var status = syncStatus
-        status.pendingOps = pendingActions.count
+        status.pendingOps = pendingActions.count + pendingTitles.count
         return status
     }
 
@@ -427,7 +446,7 @@ public enum SampleLibrary {
     public static var url: URL? { Bundle.module.url(forResource: "sample-library", withExtension: "json") }
 
     public static func json() throws -> String {
-        guard let url else { throw CompanionStoreError.failed("The sample library is missing from this build.") }
+        guard let url else { throw CompanionStoreError.failed(String(localized: "The sample library is missing from this build.")) }
         return try String(contentsOf: url, encoding: .utf8)
     }
 

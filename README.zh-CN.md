@@ -59,7 +59,7 @@ npx lokalbot
 
 <sub>⭐ 如果 LokalBot 对你有用，请给仓库点个星。它由一位开发者独立打造，星标是其他人发现它的方式。</sub>
 
-[English](README.md) · **简体中文** · [Türkçe](README.tr.md)
+[English](README.md) · **简体中文** · [Türkçe](README.tr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md)
 
 [开发者与智能体](#developers) · [功能](#features) · [中文支持](#chinese) · [Windows 与 Linux](#windows-and-linux) · [iOS 与 Android](#on-your-phone) · [对比](#how-it-compares) · [性能](#performance) · [基准测试](https://www.lokalbot.com/benchmarks) · [硬件计算器](https://www.lokalbot.com/hardware) · [费用计算器](https://www.lokalbot.com/calculator) · [Agent Wrapped](https://www.lokalbot.com/wrapped) · [隐私](#privacy) · [快速开始](#get-started) · [模型](#models) · [讨论区](https://github.com/stevyhacker/lokalbot/discussions) · [中文主页](https://www.lokalbot.com/zh)
 
@@ -114,11 +114,11 @@ lokalbot-cli mcp
 <details>
 <summary><strong>开启访问、安装 CLI，以及每个工具返回什么</strong></summary>
 
-在 Mac 上，到 **Settings → External Agents** 开启 **Allow external agents to read your LokalBot data**，并勾选智能体可以读取的内容：Meetings、Screen memory、What I shared about myself、Files 或 Agent notes。在 Windows 和 Linux 上，每一项在 **Settings → Privacy & Data** 的 External agents 下都有单独的开关：会议记录库、文件、智能体笔记、屏幕记忆和 What I shared about myself。然后安装 CLI：Mac 上在 **Settings → External Agents → Agent CLI**，Windows 和 Linux 上在 **Settings → Advanced → Agent CLI**。
+在 Mac 上，到 **Settings → AI agents** 开启 **Allow external agents to read your LokalBot data**，并勾选智能体可以读取的内容：Meetings、Screen memory、What I shared about myself、Files 或 Agent notes。在 Windows 和 Linux 上，每一项都有单独的开关：会议记录库、文件、智能体笔记和屏幕记忆在 **Settings → AI agents**，What I shared about myself 在 **Settings → About you**。然后在 **Settings → AI agents → Agent CLI** 安装 CLI。
 
-在 Mac 上，没有安装到 PATH 时，可以直接使用 `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli`。在 Windows 和 Linux 上，**Settings → Advanced → Agent CLI** 同样会安装 CLI，安装位置和加入 PATH 的方法见[编程智能体（英文）](LinuxWindows/README.md#coding-agents)。各平台的命令和 MCP 工具完全相同。
+在 Mac 上，没有安装到 PATH 时，可以直接使用 `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli`。在 Windows 和 Linux 上，**Settings → AI agents → Agent CLI** 同样会安装 CLI，安装位置和加入 PATH 的方法见[编程智能体（英文）](LinuxWindows/README.md#coding-agents)。各平台的命令和 MCP 工具完全相同。
 
-屏幕记忆的 MCP 工具需要单独授权，范围可以是今天、最近七天或全部保留的历史。它们返回文字和元数据，不返回解密后的截图。`search_files` 按内容搜索你在 Files 中选择的文件夹，返回文件路径、摘录和匹配的段落；它需要开启 Files 访问，并且不会更改你的文件。开启 **Read coding agent notes**（Mac 上在 **Settings → Screen & Activity**，Windows 和 Linux 上在 **Settings → Day Memory**）并允许外部智能体访问 Agent notes 后，`search_agent_notes` 可以搜索 Claude Code 和 Codex 为自己之后的会话保存的笔记，这样一个智能体就能找到另一个智能体记下的内容。
+屏幕记忆的 MCP 工具需要单独授权，范围可以是今天、最近七天或全部保留的历史。它们返回文字和元数据，不返回解密后的截图。`search_files` 按内容搜索你在 Files 中选择的文件夹，返回文件路径、摘录和匹配的段落；它需要开启 Files 访问，并且不会更改你的文件。开启 **Read coding agent notes**（**Settings → Screen & activity**）并允许外部智能体访问 Agent notes 后，`search_agent_notes` 可以搜索 Claude Code 和 Codex 为自己之后的会话保存的笔记，这样一个智能体就能找到另一个智能体记下的内容。
 
 </details>
 
@@ -329,7 +329,7 @@ Mac 上全部角色的默认模型约占 8.8 GB 磁盘空间，Windows 和 Linux
 
 | 角色 | 默认模型 | 格式 | 模型文件约 |
 | --- | --- | --- | ---: |
-| 转写 | [Qwen3-ASR 1.7B (LokalBot v3)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2.52 GB |
+| 转写 | [Qwen3-ASR 1.7B (LokalBot v5)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2.52 GB |
 | 纪要与对话 | [Qwen3.5 4B (LokalBot v4)](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF) | `Q4_K_M` | 2.74 GB |
 | 自动补全 | [Gemma 4 E2B (LokalBot v4)](https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF) | `i1-Q5_K_M` | 3.02 GB |
 | 语义搜索 | EmbeddingGemma 2 | `Q8_0` | 0.31 GB |
@@ -459,7 +459,7 @@ LokalBot 是基于 [GPLv3](LICENSE) 协议的自由软件。自动补全引擎�
 
 免费代码签名由 [SignPath.io](https://signpath.io) 提供，证书由 [SignPath Foundation](https://signpath.org) 签发。
 
-- **范围：** 在本仓库 GitHub Actions 中构建的 Windows 发行版可执行文件（`lokalbot.exe`、`lokalbot-cli.exe`）以及 Inno Setup 安装程序（`LokalBot-<version>-windows-x86_64-setup.exe`）；上游第三方运行时 DLL 不会重新签名。
+- **范围：** 在本仓库 GitHub Actions 中构建的 Windows 发行版可执行文件（`lokalbot.exe`、`lokalbot-cli.exe`、`lokalbot-inferd.exe`）以及 Inno Setup 安装程序（`LokalBot-<version>-windows-x86_64-setup.exe`）。上游第三方运行时 DLL 不会重新签名。
 - **提交者与审核者：** `stevyhacker/LokalBot` 仓库维护者。
 - **批准者：** 仓库所有者（`@stevyhacker`），在 SignPath 中人工审核并批准正式版签名请求。
 - **隐私政策：** 除非用户或安装、操作本程序的人员明确请求，否则本程序不会向其他网络系统传输任何信息。详见 [PRIVACY.md](PRIVACY.md) 和 [lokalbot.com/privacy](https://www.lokalbot.com/privacy)。

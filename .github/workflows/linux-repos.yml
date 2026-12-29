@@ -88,8 +88,8 @@ jobs:
       # The same nfpm as linux-windows-release.yml.
       - name: Install nfpm
         env:
-          NFPM_VERSION: "2.47.0"
-          NFPM_SHA256: 0660ca602b2d2d2ae4781a06c692b3eeb9d437ffea05b831d76e41f4a3188783
+          NFPM_VERSION: "2.49.2"
+          NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
         run: |
           archive="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/$archive"

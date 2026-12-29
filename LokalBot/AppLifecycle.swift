@@ -64,6 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task.detached(priority: .utility) {
                 TranscriptionModelStore.removeRetiredModels(appSupport: AppDirectories.applicationSupport)
             }
+            if Self.appState?.settings.summarizerBackend == .claudePlan {
+                Task { await ClaudeCodeModelCatalog.shared.refreshIfNeeded() }
+            }
         }
         if lokalbotLaunchesMenuBarOnly() {
             if LaunchAtLogin.wasLaunchedAtLogin || AppControlProtocol.isBackgroundLaunch() || AgentSetup.isLaunch() {
@@ -344,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let delay = Double(env["LOKALBOT_CAPTURE_DELAY"] ?? "") ?? 5.0
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let window = self?.uiTestWindow else {
-                    NSApp.terminate(nil)
+                    PermissionManager.scheduleTermination(after: 0)
                     return
                 }
                 window.makeKeyAndOrderFront(nil)
@@ -355,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Self.raiseCaptureDensity(of: window)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     Self.writeWindowCapture(window, to: path)
-                    NSApp.terminate(nil)
+                    PermissionManager.scheduleTermination(after: 0)
                 }
             }
         }
@@ -367,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard Date() < deadline else {
             try? Data("Capture readiness timed out".utf8).write(
                 to: URL(fileURLWithPath: capturePath + ".error"), options: .atomic)
-            NSApp.terminate(nil)
+            PermissionManager.scheduleTermination(after: 0)
             return
         }
         if let window = uiTestWindow, !app.meetings.isEmpty {
@@ -390,7 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Self.raiseCaptureDensity(of: window)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     Self.writeWindowCapture(window, to: capturePath)
-                    NSApp.terminate(nil)
+                    PermissionManager.scheduleTermination(after: 0)
                 }
                 return
             }

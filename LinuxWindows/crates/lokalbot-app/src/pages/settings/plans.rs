@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, Entity, FontWeight, ParentElement as _, SharedString, Styled as _, Window,
@@ -10,7 +11,7 @@ use gpui_kit::{
 };
 use lokalbot_ai::plans::antigravity::{self, AuthStatus as AntigravityAuthStatus};
 use lokalbot_ai::plans::chatgpt::{self, PlanModel, PlanStatus};
-use lokalbot_ai::plans::claude::{self, AuthStatus};
+use lokalbot_ai::plans::claude::{self, AuthStatus, ModelEntry as ClaudeModelEntry};
 use lokalbot_ai::plans::gemini::{self, ModelEntry as GeminiModelEntry};
 use lokalbot_core::settings::{OpenRouterDataPolicy, SubscriptionPlan};
 
@@ -18,14 +19,6 @@ use super::SettingsPage;
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, ty};
 use crate::ui::{self, Ico, settings_row};
-
-const CLAUDE_CHOICES: [(&str, &str); 5] = [
-    ("", "Claude Code default"),
-    ("fable", "Fable"),
-    ("opus", "Opus"),
-    ("sonnet", "Sonnet"),
-    ("haiku", "Haiku"),
-];
 
 #[derive(Default)]
 pub struct PlansState {
@@ -41,6 +34,7 @@ pub struct PlansState {
     claude_executable: Option<PathBuf>,
     claude_version: Option<String>,
     claude_auth: Option<AuthStatus>,
+    claude_models: Vec<ClaudeModelEntry>,
     claude_error: Option<String>,
     antigravity_checking: bool,
     antigravity_checked: bool,
@@ -181,13 +175,17 @@ impl SettingsPage {
         plans.claude_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (executable, version, auth) = smol::unblock(move || {
+            let (executable, version, auth, models) = smol::unblock(move || {
                 let Some(executable) = claude::locate(refresh) else {
-                    return (None, None, None);
+                    return (None, None, None, None);
                 };
                 let version = claude::version(&executable);
                 let auth = claude::auth_status(&executable).map_err(|e| error_text(&e));
-                (Some(executable), version, Some(auth))
+                let models = match &auth {
+                    Ok(status) if status.logged_in => claude::models_live(&executable),
+                    _ => None,
+                };
+                (Some(executable), version, Some(auth), models)
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -196,6 +194,9 @@ impl SettingsPage {
                 plans.claude_checked = true;
                 plans.claude_executable = executable;
                 plans.claude_version = version;
+                if let Some(models) = models {
+                    plans.claude_models = models;
+                }
                 match auth {
                     Some(Ok(auth)) => plans.claude_auth = Some(auth),
                     Some(Err(err)) => {
@@ -343,7 +344,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("settings-chatgpt-sign-in")
                                     .primary()
-                                    .small()
+                                    .control_height()
                                     .label(if signing_in {
                                         lokalbot_i18n::tr("Waiting for your browser…")
                                     } else {
@@ -358,7 +359,7 @@ impl SettingsPage {
                                 this.child(
                                     Button::new("settings-chatgpt-cancel")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(lokalbot_i18n::tr("Cancel"))
                                         .on_click(move |_, _, cx| {
                                             cancel.update(cx, |page, cx| page.cancel_sign_in(cx))
@@ -461,7 +462,7 @@ impl SettingsPage {
                                 h_flex().child(
                                     Button::new("settings-chatgpt-allow-usage")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(if signing_in {
                                             lokalbot_i18n::tr("Waiting for your browser…")
                                         } else {
@@ -515,7 +516,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("settings-chatgpt-notice")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Got it"))
                                     .on_click(move |_, _, cx| {
                                         data.update(cx, |data, cx| {
@@ -609,7 +610,7 @@ impl SettingsPage {
         let check_again = |id: &'static str, page: Entity<SettingsPage>| {
             Button::new(id)
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Check again"))
                 .on_click(move |_, _, cx| page.update(cx, |page, cx| page.check_claude(true, cx)))
         };
@@ -745,20 +746,15 @@ impl SettingsPage {
             .claude_plan_model
             .trim()
             .to_string();
-        let mut choices: Vec<(String, String)> = CLAUDE_CHOICES
-            .iter()
-            .map(|(slug, name)| {
-                let name = if slug.is_empty() {
-                    lokalbot_i18n::tr(name).to_string()
-                } else {
-                    name.to_string()
-                };
-                (slug.to_string(), name)
-            })
-            .collect();
-        if !choices.iter().any(|(slug, _)| *slug == selection) {
-            choices.push((selection.clone(), selection.clone()));
-        }
+        let cached;
+        let models = if !self.models.plans.claude_models.is_empty() {
+            self.models.plans.claude_models.as_slice()
+        } else {
+            cached = claude::cached_models();
+            cached.as_slice()
+        };
+        let choices =
+            claude::picker_choices(models, &selection, lokalbot_i18n::tr("Claude Code default"));
         let current = choices
             .iter()
             .find(|(slug, _)| *slug == selection)
@@ -790,7 +786,7 @@ impl SettingsPage {
         let check_again = |id: &'static str, page: Entity<SettingsPage>| {
             Button::new(id)
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Check again"))
                 .on_click(move |_, _, cx| {
                     page.update(cx, |page, cx| page.check_antigravity(true, cx))
@@ -954,7 +950,7 @@ impl SettingsPage {
         let check_again = |id: &'static str, page: Entity<SettingsPage>| {
             Button::new(id)
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Check again"))
                 .on_click(move |_, _, cx| page.update(cx, |page, cx| page.check_gemini(true, cx)))
         };

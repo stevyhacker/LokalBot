@@ -3,6 +3,7 @@ import FluidAudio
 
 actor QwenASREngine: TranscriptionEngine {
     enum Variant: Sendable {
+        case accuracyLokalBotV5
         case accuracyLokalBotV3
         case accuracy
         case compactLokalBotV1
@@ -10,6 +11,7 @@ actor QwenASREngine: TranscriptionEngine {
 
         var weights: QwenLlamaASR.Weights {
             switch self {
+            case .accuracyLokalBotV5: QwenLlamaASR.accuracyLokalBotV5
             case .accuracyLokalBotV3: QwenLlamaASR.accuracyLokalBotV3
             case .accuracy: QwenLlamaASR.accuracy
             case .compactLokalBotV1: QwenLlamaASR.compactLokalBotV1
@@ -19,6 +21,7 @@ actor QwenASREngine: TranscriptionEngine {
 
         var displayName: String {
             switch self {
+            case .accuracyLokalBotV5: "Qwen3-ASR 1.7B (LokalBot v5)"
             case .accuracyLokalBotV3: "Qwen3-ASR 1.7B (LokalBot v3)"
             case .accuracy: "Qwen3-ASR 1.7B"
             case .compactLokalBotV1: "Qwen3-ASR 0.6B (LokalBot v1)"
@@ -28,6 +31,7 @@ actor QwenASREngine: TranscriptionEngine {
 
         var choice: TranscriptionModelChoice {
             switch self {
+            case .accuracyLokalBotV5: .qwenASR17BLokalBotV5
             case .accuracyLokalBotV3: .qwenASR17BLokalBotV3
             case .accuracy: .qwenASR17B
             case .compactLokalBotV1: .qwenASR06BLokalBotV1
@@ -384,6 +388,7 @@ actor QwenASREngine: TranscriptionEngine {
     private static let accuracyRuntime = TierRuntime<LlamaServer>.live()
     private static let compactRuntime = TierRuntime<LlamaServer>.live()
 
+    static let accuracyLokalBotV5 = QwenASREngine(variant: .accuracyLokalBotV5, runtime: accuracyRuntime)
     static let accuracyLokalBotV3 = QwenASREngine(variant: .accuracyLokalBotV3, runtime: accuracyRuntime)
     static let accuracy = QwenASREngine(variant: .accuracy, runtime: accuracyRuntime)
     static let compactLokalBotV1 = QwenASREngine(variant: .compactLokalBotV1, runtime: compactRuntime)
@@ -403,7 +408,8 @@ actor QwenASREngine: TranscriptionEngine {
 
     nonisolated static func wordAttributionWindows(for variant: Variant) -> WordAttributionWindows {
         switch variant {
-        case .accuracyLokalBotV3, .accuracy: .init(maxSeconds: QwenWordAligner.maxSegmentSeconds, maxGapSeconds: 5)
+        case .accuracyLokalBotV5, .accuracyLokalBotV3, .accuracy:
+            .init(maxSeconds: QwenWordAligner.maxSegmentSeconds, maxGapSeconds: 5)
         case .compactLokalBotV1, .compact: .init(maxSeconds: 15, maxGapSeconds: 5)
         }
     }

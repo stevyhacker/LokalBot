@@ -1,6 +1,7 @@
+use super::Rect;
 use super::policy::ReadPolicy;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Field {
     pub pid: u32,
     pub key: String,
@@ -8,9 +9,10 @@ pub struct Field {
     pub secure: bool,
     pub terminal: bool,
     pub selection: Option<(i32, i32)>,
+    pub rect: Option<Rect>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FieldRead {
     Silent,
     NoFocus,

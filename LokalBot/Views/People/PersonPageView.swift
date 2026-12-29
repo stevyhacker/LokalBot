@@ -175,7 +175,7 @@ struct PersonDetailView: View {
         if !series.isEmpty {
             let hidden = PeopleWording.hiddenCount(total: series.count, visible: PeopleWording.visibleSeries)
             let shown = showsAllSeries ? series : Array(series.prefix(PeopleWording.visibleSeries))
-            SideColumnBlock(title: "Meetings", count: person.meetingCount) {
+            SideColumnBlock(title: "Meetings") {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(shown) { item in
                         MeetingSeriesRow(series: item, locale: locale, localize: localize) { app.openMeeting($0) }
@@ -288,7 +288,7 @@ private struct NotePointRow: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             if let seek = point.seek {
-                MeetingPlayTimeButton(time: seek) { open(seek) }
+                EvidenceTimeButton(time: seek) { open(seek) }
             }
         }
     }

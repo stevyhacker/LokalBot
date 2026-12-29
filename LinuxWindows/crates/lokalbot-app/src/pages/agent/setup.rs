@@ -55,7 +55,7 @@ impl AgentPage {
             InstallPhase::Idle => Button::new("agent-install")
                 .primary()
                 .icon(Icon::new(Ico::Download))
-                .label(lokalbot_i18n::tr("Set Up Agent Mode"))
+                .label(lokalbot_i18n::tr("Set up Agent Mode"))
                 .font_weight(FontWeight::SEMIBOLD)
                 .on_click(cx.listener(|this, _, _, cx| this.install(false, cx)))
                 .into_any_element(),

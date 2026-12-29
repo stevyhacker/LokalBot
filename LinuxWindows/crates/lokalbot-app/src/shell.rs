@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Sizable as _, TitleBar, v_flex};
@@ -11,8 +12,9 @@ use gpui_kit::{
 };
 
 use crate::pages::{
-    Page, actions::ActionsPage, agent::AgentPage, ask::AskPage, meetings::MeetingsPage,
-    people::PeoplePage, projects::ProjectsPage, timeline::TimelinePage, today::TodayPage,
+    Page, actions::ActionsPage, agent::AgentPage, ask::AskPage, library_profiles::LibraryProfiles,
+    meetings::MeetingsPage, people::PeoplePage, projects::ProjectsPage, timeline::TimelinePage,
+    today::TodayPage,
 };
 use crate::state::{AppData, BackgroundItem, BackgroundKind, PrivacyLine, RecordingState, Section};
 use crate::theme::UiFont as _;
@@ -30,6 +32,8 @@ pub struct Workspace {
     ask: Entity<AskPage>,
     agent: Entity<AgentPage>,
     recording_elapsed_secs: Option<u64>,
+    handoff_revision: u64,
+    home_focus: ui::home_focus::HomeFocus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -41,6 +45,11 @@ impl Workspace {
             cx.observe(&data, |this, data, cx| {
                 if !data.read(cx).recording.is_active() {
                     this.recording_elapsed_secs = None;
+                }
+                let revision = data.read(cx).revision;
+                if this.handoff_revision != revision {
+                    this.handoff_revision = revision;
+                    crate::agent_handoff::refresh_in_background();
                 }
                 data.update(cx, |data, cx| data.refresh_open_action_count(cx));
                 cx.notify();
@@ -58,16 +67,20 @@ impl Workspace {
         ];
         data.update(cx, |data, cx| data.refresh_open_action_count(cx));
         crate::agent_handoff::refresh_in_background();
+        let profiles = cx.new(LibraryProfiles::new);
+        let handoff_revision = data.read(cx).revision;
         Self {
             today: cx.new(|cx| TodayPage::new(window, cx)),
             actions: cx.new(|cx| ActionsPage::new(window, cx)),
             meetings: cx.new(|cx| MeetingsPage::new(window, cx)),
             timeline: cx.new(|cx| TimelinePage::new(window, cx)),
-            people: cx.new(|cx| PeoplePage::new(window, cx)),
-            projects: cx.new(|cx| ProjectsPage::new(window, cx)),
+            people: cx.new(|cx| PeoplePage::new(profiles.clone(), window, cx)),
+            projects: cx.new(|cx| ProjectsPage::new(profiles, window, cx)),
             ask: cx.new(|cx| AskPage::new(window, cx)),
             agent: cx.new(|cx| AgentPage::new(window, cx)),
             recording_elapsed_secs: None,
+            handoff_revision,
+            home_focus: ui::home_focus::HomeFocus::new(window, cx),
             data,
             _subscriptions: subscriptions,
         }
@@ -268,12 +281,12 @@ impl Workspace {
                             div()
                                 .id("sidebar-live")
                                 .mt(px(6.))
-                                .cursor_pointer()
+                                .pressable()
                                 .text_size(ty::SECONDARY)
                                 .text_color(lb.recording_text)
                                 .hover(|s| s.underline())
                                 .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                                    "Live Meeting Notes",
+                                    "Live meeting notes",
                                 )))
                                 .on_click(move |_, _, cx| {
                                     data_entity.update(cx, |data, cx| {
@@ -450,8 +463,8 @@ fn sidebar_row(
         .gap(px(10.))
         .items_center()
         .rounded(metric::ROW_RADIUS)
-        .cursor_pointer()
-        .when(selected, |this| this.bg(lb.sidebar_selection))
+        .pressable()
+        .when(selected, |this| this.bg(lb.selection))
         .when(!selected, |this| this.hover(move |style| style.bg(hover)))
         .child(ui::icon(icon, px(16.), lb.accent_text))
         .child(
@@ -560,7 +573,7 @@ pub fn toast(data: &Entity<AppData>, cx: &App) -> Option<AnyElement> {
                     .child(
                         div()
                             .id("toast-dismiss")
-                            .cursor_pointer()
+                            .pressable()
                             .child(ui::icon(Ico::X, px(14.), lb.text_secondary))
                             .on_click(move |_, _, cx| {
                                 data.update(cx, |data, cx| data.dismiss_toast(cx))
@@ -583,6 +596,7 @@ impl Render for Workspace {
             .bg(lb.window)
             .text_color(lb.text)
             .ui_font()
+            .child(self.home_focus.anchor())
             .child(self.render_sidebar(section, cx))
             .child(
                 v_flex()
@@ -650,7 +664,7 @@ fn background_row(
         )
         .when_some(destination, |this, destination| {
             let hover = lb.hover;
-            this.cursor_pointer()
+            this.pressable()
                 .rounded(metric::ROW_RADIUS)
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {

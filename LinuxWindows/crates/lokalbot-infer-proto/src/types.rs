@@ -140,6 +140,10 @@ impl ThinkingMode {
     }
 }
 
+fn default_repeat_last_n() -> i32 {
+    64
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SamplingParams {
     pub temperature: f32,
@@ -147,6 +151,10 @@ pub struct SamplingParams {
     pub top_k: i32,
     pub min_p: f32,
     pub repeat_penalty: f32,
+    #[serde(default = "default_repeat_last_n")]
+    pub repeat_last_n: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
 }
 
 impl Default for SamplingParams {
@@ -157,6 +165,8 @@ impl Default for SamplingParams {
             top_k: 40,
             min_p: 0.05,
             repeat_penalty: 1.0,
+            repeat_last_n: default_repeat_last_n(),
+            seed: None,
         }
     }
 }
@@ -168,6 +178,11 @@ impl InferFlags {
     pub const STREAM_THINKING: u32 = 1 << 0;
     pub const RETURN_FIRST_WORD_CONFIDENCE: u32 = 1 << 1;
     pub const ENABLE_SPECULATIVE: u32 = 1 << 2;
+    pub const USER_PREFIX_BYTES: u32 = 1 << 3;
+
+    pub fn user_prefix_bytes(self) -> bool {
+        (self.0 & Self::USER_PREFIX_BYTES) != 0
+    }
 
     pub fn stream_thinking(self) -> bool {
         (self.0 & Self::STREAM_THINKING) != 0
@@ -213,6 +228,10 @@ pub struct InferRequest {
     pub model_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projector_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_model_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prompt_suffix_tokens: Vec<i32>,
@@ -227,6 +246,8 @@ pub struct InferRequest {
     #[serde(default)]
     pub grammar: GrammarSpec,
     pub max_answer_tokens: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_total_tokens: Option<u32>,
     pub thinking_mode: ThinkingMode,
     #[serde(default)]
     pub sampling: SamplingParams,
@@ -249,6 +270,8 @@ impl Default for InferRequest {
             model_id: String::new(),
             model_path: String::new(),
             projector_path: None,
+            draft_model_path: None,
+            reasoning_effort: None,
             prompt: String::new(),
             prompt_suffix_tokens: Vec::new(),
             messages: Vec::new(),
@@ -257,6 +280,7 @@ impl Default for InferRequest {
             shared_prefix_bytes: 0,
             grammar: GrammarSpec::default(),
             max_answer_tokens: 1_024,
+            max_total_tokens: None,
             thinking_mode: ThinkingMode::HardOff,
             sampling: SamplingParams::default(),
             flags: InferFlags::default(),

@@ -2,17 +2,18 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, App, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, px,
 };
 
 use super::status::{StatusAction, StatusLine, Tone};
 use crate::i18n::h_flex;
 use crate::state::{AppData, AppEvent, SettingsCategory};
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 use lokalbot_i18n::directional;
 
@@ -100,7 +101,7 @@ pub fn download_control(
         return Some(
             Button::new("settings-models-cancel-downloads")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Cancel"))
                 .tooltip(lokalbot_i18n::tr("Cancel the download"))
                 .on_click(move |_, _, cx| cancel_downloads(&data, cx))
@@ -111,17 +112,18 @@ pub fn download_control(
         return None;
     }
     let label = match status.bytes_to_download() {
-        Some(bytes) => lokalbot_i18n::fill(
-            lokalbot_i18n::tr("Download all · %@"),
-            &[&super::status::size(bytes)],
+        Some(bytes) => format!(
+            "{} · {}",
+            lokalbot_i18n::tr("Download"),
+            super::status::size(bytes)
         ),
-        None => lokalbot_i18n::tr("Download all").to_string(),
+        None => lokalbot_i18n::tr("Download").to_string(),
     };
     let data = data.clone();
     Some(
         Button::new("settings-models-download-all")
             .primary()
-            .small()
+            .control_height()
             .label(directional(label))
             .on_click(move |_, _, cx| start_downloads(&data, cx))
             .into_any_element(),
@@ -141,7 +143,6 @@ pub fn page_header(
 ) -> AnyElement {
     let lb = cx.lb().clone();
     let key = category.key();
-    let title = super::catalog::category_title(category);
     let mut top = h_flex()
         .w_full()
         .gap(px(12.))
@@ -150,28 +151,23 @@ pub fn page_header(
         .child(ui::icon_tile(
             super::category_icon(category),
             lb.accent_text,
-            px(38.),
+            px(32.),
         ))
         .child(
-            v_flex()
+            div()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(ty::COLUMN_TITLE + px(4.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(lb.text)
-                        .child(ui::text::paragraph(title)),
-                )
-                .child(settings_row::help(spec.summary.unwrap_or(summary), cx)),
+                .text_size(ty::BODY)
+                .line_height(px(20.))
+                .text_color(lb.text)
+                .child(ui::text::paragraph(spec.summary.unwrap_or(summary))),
         )
         .children(spec.accessory);
     if let Some(try_it) = spec.try_it {
         top = top.child(
             Button::new(SharedString::from(format!("settings-header-{key}-try")))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Try it…"))
                 .on_click(move |_, window, cx| try_it(window, cx)),
         );
@@ -199,8 +195,7 @@ pub fn page_header(
             .child(div().mt(px(8.)).mb(px(2.)).h(px(1.)).bg(lb.separator))
             .child(status_line(category, line, data, open.clone(), cx));
     }
-    ui::grouped_surface(cx)
-        .w_full()
+    ui::section_panel::panel_surface(cx)
         .px(px(14.))
         .py(px(10.))
         .child(card)
@@ -254,7 +249,7 @@ pub fn status_line(
             } else {
                 Button::new(id)
                     .outline()
-                    .small()
+                    .control_height()
                     .label(title)
                     .on_click(move |_, window, cx| run(window, cx))
                     .into_any_element()

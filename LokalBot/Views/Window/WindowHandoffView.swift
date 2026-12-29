@@ -255,14 +255,14 @@ private struct WindowHandoffContent: View {
                 Button("Skip", action: controller.skipBrief)
                     .help("Use a simple brief instead of waiting for the model")
             } else if controller.phase == .ready, controller.capture.hasContent {
-                Button("Write Again", action: controller.rewriteBrief)
+                Button("Write again", action: controller.rewriteBrief)
                     .help("Write the brief again with the model. Your edits are replaced.")
             }
             Spacer(minLength: 0)
             inferenceLabel
             Button("Cancel", action: controller.dismiss)
                 .keyboardShortcut(.cancelAction)
-            Button("Hand Off", action: controller.handOff)
+            Button("Hand off", action: controller.handOff)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!controller.canHandOff)
                 .accessibilityIdentifier("windowHandoff.handOff")

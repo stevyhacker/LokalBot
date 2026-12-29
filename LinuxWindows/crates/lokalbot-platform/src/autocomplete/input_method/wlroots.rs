@@ -318,6 +318,9 @@ impl Keymap {
     }
 
     pub(super) fn key(&self, scancode: u32) -> Option<InterceptedKey> {
+        if (2..=6).contains(&scancode) {
+            return Some(InterceptedKey::Digit((scancode - 1) as u8));
+        }
         let scancode = Some(scancode);
         if scancode == self.tab {
             Some(InterceptedKey::Tab)
@@ -338,6 +341,7 @@ impl Keymap {
             InterceptedKey::Escape => self.escape,
             InterceptedKey::RightArrow => self.right,
             InterceptedKey::Backtick => self.backtick,
+            InterceptedKey::Digit(d) => Some(u32::from(d.clamp(1, 5)) + 1),
         }
     }
 }

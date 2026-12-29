@@ -130,7 +130,7 @@ struct ModelSelectionPatch: Equatable {
                 == ModelCatalog.entry(id: id, custom: latest.customBuiltInModels) else { return false }
         }
         let target = applying(to: original)
-        if transcription == .appleSpeech,
+        if transcription == .appleSpeech || transcription == .tinyASR,
            original.transcriptionLanguage != latest.transcriptionLanguage { return false }
         if transcription == .graniteSpeech,
            original.graniteSpeechModel != latest.graniteSpeechModel { return false }
@@ -312,15 +312,19 @@ enum ModelSettingsPresentation {
 
     static func estimatedTranscriptionBytes(
         _ choice: TranscriptionModelChoice,
-        granite: GraniteSpeechModelConfiguration
+        granite: GraniteSpeechModelConfiguration,
+        language: String? = nil
     ) -> Int64? {
         switch choice {
-        case .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_000_000
+        case .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_000_000
         case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
         case .parakeetUltra: 630_000_000
-        case .cohere2Nano: 529_794_507
+        case .cohere2Nano: 509_944_000
+        case .peelListen1: OnnxTranscriptionEngine.Model.peelListen1.pinnedFiles.reduce(Int64(0)) { $0 + $1.bytes }
         case .parakeetV2, .parakeetV3: 600_000_000
         case .whisperLarge: 1_600_000_000
+        case .tinyASR:
+            TinyASRCatalog.requiredFiles(for: language).reduce(Int64(0)) { $0 + $1.bytes }
         case .graniteSpeech:
             safeCombinedBytes(granite.model.sizeBytes, granite.projector.sizeBytes)
         case .graniteSpeech5:
@@ -404,13 +408,16 @@ struct DefaultModelUpgradeOffer: Equatable {
         var patch = ModelSelectionPatch()
         var losesShadowImageSupport = false
 
-        if settings.transcriptionModel == .qwenASR17B || settings.transcriptionModel == .qwenASR06B {
-            let isAccuracy = settings.transcriptionModel == .qwenASR17B
-            let target: TranscriptionModelChoice = isAccuracy ? .qwenASR17BLokalBotV3 : .qwenASR06BLokalBotV1
+        if settings.transcriptionModel == .qwenASR17BLokalBotV3
+            || settings.transcriptionModel == .qwenASR17B
+            || settings.transcriptionModel == .qwenASR06B {
+            let isAccuracy = settings.transcriptionModel == .qwenASR17BLokalBotV3
+                || settings.transcriptionModel == .qwenASR17B
+            let target: TranscriptionModelChoice = isAccuracy ? .qwenASR17BLokalBotV5 : .qwenASR06BLokalBotV1
             let token = "transcribe:\(target.id)"
             if !dismissed.contains(token) {
                 let fallbackBytes = isAccuracy
-                    ? QwenLlamaASR.accuracyLokalBotV3.totalBytes
+                    ? QwenLlamaASR.accuracyLokalBotV5.totalBytes
                     : QwenLlamaASR.compactLokalBotV1.totalBytes
                 let bytes = availability.qwenASRUpgradeMissingBytes[target] ?? fallbackBytes
                 items.append(Item(role: .transcribe, token: token, targetName: target.displayName, downloadBytes: bytes))
@@ -442,7 +449,8 @@ struct DefaultModelUpgradeOffer: Equatable {
         }
 
         if settings.cotypingBackend == .onDevice,
-           settings.cotypingBuiltInModelID == ModelCatalog.previousQualityCotypingID,
+           settings.cotypingBuiltInModelID == ModelCatalog.previousQualityCotypingID
+            || settings.cotypingBuiltInModelID == ModelCatalog.previousV4QualityCotypingID,
            settings.cotypingEnabled || availability.hasLegacyAutocompleteModel,
            let nextAutocomplete = ModelCatalog.entry(id: ModelCatalog.qualityCotypingID) {
             let token = "autocomplete:\(nextAutocomplete.id)"

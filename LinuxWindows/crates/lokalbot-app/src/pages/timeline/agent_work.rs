@@ -10,6 +10,7 @@ use lokalbot_core::coding_agents::attribution::{AgentTask, DaySplit, Outcomes};
 use super::TimelinePage;
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::Pressable as _;
 use crate::ui::{self, Ico};
 
 pub(crate) fn counted(count: usize, one: &str, many: &str) -> String {
@@ -247,7 +248,7 @@ impl TimelinePage {
                                     .id(SharedString::from(format!(
                                         "agent-link-{index}-{link_index}"
                                     )))
-                                    .cursor_pointer()
+                                    .pressable()
                                     .text_size(ty::SECONDARY)
                                     .text_color(lb.accent_text)
                                     .child(label)

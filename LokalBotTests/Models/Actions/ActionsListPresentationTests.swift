@@ -290,6 +290,10 @@ final class ActionsListPresentationTests: XCTestCase {
         XCTAssertEqual(label("2026-11-05", status: .deferred), .init(text: "Due Thu, Nov 5", tone: .calm))
         XCTAssertEqual(label("2026-11-10", status: .done), .init(text: "Due today", tone: .calm))
 
+        let mentioned = thread("Wording for a due label", meeting: "Standup", daysAgo: 12, due: "2026-11-05")
+        XCTAssertEqual(ActionListWording.dueLabel(for: mentioned.latestReference, now: now, calendar: calendar, locale: locale),
+                       label("2026-11-05"), "a meeting and the Actions page word a date the same way")
+
         let translated = ActionListWording.dueLabel(
             for: thread("Wording in another language", meeting: "Standup", daysAgo: 12, due: "2026-11-05"),
             now: now, calendar: calendar, locale: locale,

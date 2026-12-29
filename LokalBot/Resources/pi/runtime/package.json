@@ -2,11 +2,15 @@
   "name": "lokalbot-agent-runtime",
   "private": true,
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.2"
+    "@earendil-works/pi-coding-agent": "1.10.0"
   },
   "overrides": {
-    "@earendil-works/pi-agent-core": "1.5.2",
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-tui": "1.5.2"
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "minimatch": "11.0.13",
+    "protobufjs": "7.6.6",
+    "semver": "7.8.6",
+    "ws": "8.23.0"
   }
 }

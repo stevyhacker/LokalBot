@@ -6,6 +6,7 @@ protocol CompanionServer: CompanionRecordSink, Sendable {
     func boundPort() -> Int
     func beginPairing(addresses: [String]) throws -> CompanionPairingOffer
     func cancelPairing()
+    func clearAnswers()
     func pairedDevices() throws -> [CompanionPairedDevice]
     func removeDevice(id: String) throws
     func connectedDeviceIDs() -> Set<String>
@@ -14,6 +15,7 @@ protocol CompanionServer: CompanionRecordSink, Sendable {
 protocol CompanionServerEvents: AnyObject {
     func approvePairing(deviceName: String, platform: String) -> Bool
     func applyOp(_ json: String) -> CompanionOpResult
+    func acceptsQuestions() -> Bool
     func ask(_ requestJSON: String, output: CompanionAskOutput)
     func devicesChanged()
     func acceptsRecordings() -> Bool

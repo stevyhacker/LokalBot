@@ -50,7 +50,7 @@ enum CompanionPairingPrompt {
             format: language.localized("This %@ scanned the code in Settings → Phones & tablets. It will receive an encrypted copy of what you share, over your local network or Tailscale. You can remove it at any time."),
             platform)
         alert.addButton(withTitle: language.localized("Allow"))
-        alert.addButton(withTitle: language.localized("Don't Allow"))
+        alert.addButton(withTitle: language.localized("Don't allow"))
         NSApp.activate(ignoringOtherApps: true)
         let expiry = Timer(timeInterval: timeout, repeats: false) { _ in
             NSApp.abortModal()

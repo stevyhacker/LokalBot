@@ -1,0 +1,21 @@
+[package]
+name = "lokalbot-tinyasr-ffi"
+description = "Stable C-ABI library (lokalbot_tinyasr.h) exposing TinyASR speech recognition and tinylid to macOS Swift."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "lokalbot_tinyasr_ffi"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[dependencies]
+tinyasr.workspace = true
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

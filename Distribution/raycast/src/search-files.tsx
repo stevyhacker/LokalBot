@@ -4,7 +4,7 @@ import { Action, ActionPanel, Icon, Keyboard, List } from "@raycast/api";
 import type { LaunchProps } from "@raycast/api";
 import { useEffect, useState } from "react";
 import {
-  APP_PATH,
+  appPath,
   CliErrorDescription,
   describeFilesError,
   runCliJson,
@@ -71,7 +71,7 @@ function cleanSnippet(snippet: string): string {
 }
 
 function escapeMarkdown(text: string): string {
-  return text.replace(/[\\`*_{}[\]()#+\-!<>|~]/g, "\\$&");
+  return text.replace(/[!-/:-@[-`{-~]/g, "\\$&");
 }
 
 function shortenPath(filePath: string): string {
@@ -292,7 +292,7 @@ export default function Command(
                 <Action.Open
                   title="Open LokalBot"
                   icon={Icon.AppWindow}
-                  target={APP_PATH}
+                  target={appPath()}
                 />
               ) : null}
               <Action

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SQLite3
 
 struct LocalLlamaServerMarker: Codable {
     var pid: pid_t
@@ -32,8 +33,8 @@ enum LocalLlamaServerAuthentication {
         path.hasSuffix("/llama-server") || path.hasSuffix("/lokalbot-inferd")
     }
 
-    static func validatedToken(port: Int) -> String? {
-        validatedToken(
+    static func validatedMarker(port: Int) -> LocalLlamaServerMarker? {
+        validatedMarker(
             marker: readMarker(port: port),
             port: port,
             processExists: { kill($0, 0) == 0 },
@@ -41,13 +42,13 @@ enum LocalLlamaServerAuthentication {
             listeningPIDs: listeningPIDs(onPort:))
     }
 
-    static func validatedToken(
+    static func validatedMarker(
         marker: LocalLlamaServerMarker?,
         port: Int,
         processExists: (pid_t) -> Bool,
         processPath: (pid_t) -> String?,
         listeningPIDs: (Int) -> [pid_t]
-    ) -> String? {
+    ) -> LocalLlamaServerMarker? {
         guard let marker,
               marker.port == port,
               marker.pid > 0,
@@ -57,7 +58,26 @@ enum LocalLlamaServerAuthentication {
               processPath(marker.pid) == marker.binaryPath,
               isSupportedServerBinaryPath(marker.binaryPath),
               listeningPIDs(port).contains(marker.pid) else { return nil }
-        return token
+        return marker
+    }
+
+    static func validatedToken(port: Int) -> String? {
+        validatedMarker(port: port)?.authenticationToken
+    }
+
+    static func validatedToken(
+        marker: LocalLlamaServerMarker?,
+        port: Int,
+        processExists: (pid_t) -> Bool,
+        processPath: (pid_t) -> String?,
+        listeningPIDs: (Int) -> [pid_t]
+    ) -> String? {
+        validatedMarker(
+            marker: marker,
+            port: port,
+            processExists: processExists,
+            processPath: processPath,
+            listeningPIDs: listeningPIDs)?.authenticationToken
     }
 
     static func apply(to request: inout URLRequest, token: String) {
@@ -72,19 +92,38 @@ enum LocalLlamaServerAuthentication {
         return result > 0 ? String(cString: buffer) : nil
     }
 
+    static func ipv4LoopbackListeningPIDs(fromLsofOutput output: String, port: Int) -> [pid_t] {
+        let expectedName = "127.0.0.1:\(port)"
+        var currentPID: pid_t?
+        var matched: [pid_t] = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let prefix = line.first else { continue }
+            let value = String(line.dropFirst())
+            switch prefix {
+            case "p":
+                currentPID = pid_t(value)
+            case "n":
+                if value == expectedName, let pid = currentPID, !matched.contains(pid) {
+                    matched.append(pid)
+                }
+            default:
+                break
+            }
+        }
+        return matched
+    }
+
     private static func listeningPIDs(onPort port: Int) -> [pid_t] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        process.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"]
+        process.arguments = ["-nP", "-i4TCP:\(port)", "-sTCP:LISTEN", "-F", "pn"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return [] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
-            .split(whereSeparator: { $0.isWhitespace })
-            .compactMap { pid_t($0) }
+        return ipv4LoopbackListeningPIDs(fromLsofOutput: String(decoding: data, as: UTF8.self), port: port)
     }
 }
 
@@ -94,28 +133,67 @@ protocol LlamaChatClient {
 }
 
 struct URLSessionLlamaChatClient: LlamaChatClient {
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    private static let noRedirectDelegate = NoRedirectDelegate()
+
+    static let loopbackSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        return URLSession(
+            configuration: configuration,
+            delegate: noRedirectDelegate,
+            delegateQueue: nil)
+    }()
+
     static var mainServerBaseURL: URL {
         URL(string: "http://127.0.0.1:\(LlamaServerRole.main.port)")!
     }
 
     var baseURL = URLSessionLlamaChatClient.mainServerBaseURL
-    var authenticationToken: () -> String? = {
-        LocalLlamaServerAuthentication.validatedToken(port: LlamaServerRole.main.port)
+    var session = URLSessionLlamaChatClient.loopbackSession
+    var validatedMarker: () -> LocalLlamaServerMarker? = {
+        LocalLlamaServerAuthentication.validatedMarker(port: LlamaServerRole.main.port)
+    }
+    var authenticationToken: (() -> String?)?
+
+    private func resolvedCredentials() -> (token: String, modelPath: String?)? {
+        if let authenticationToken {
+            guard let token = authenticationToken() else { return nil }
+            return (token, nil)
+        }
+        guard let marker = validatedMarker(), let token = marker.authenticationToken else {
+            return nil
+        }
+        return (token, marker.modelPath)
     }
 
     func healthy() async -> Bool {
-        guard let token = authenticationToken() else { return false }
+        guard let (token, _) = resolvedCredentials() else { return false }
         var request = URLRequest(url: baseURL.appendingPathComponent("health"))
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 2
-        guard let (_, response) = try? await URLSession.shared.data(for: request) else {
+        guard let (_, response) = try? await session.data(for: request) else {
             return false
         }
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
     func complete(messages: [[String: String]]) async throws -> String {
-        guard let token = authenticationToken() else {
+        guard let (token, modelPath) = resolvedCredentials() else {
             throw URLError(.userAuthenticationRequired)
         }
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
@@ -123,15 +201,14 @@ struct URLSessionLlamaChatClient: LlamaChatClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 300
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 1024,
-            "thinking_budget_tokens": 0,
-            "chat_template_kwargs": ["enable_thinking": false],
-        ] as [String: Any])
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: Self.body(messages: messages, modelPath: modelPath))
 
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = object["choices"] as? [[String: Any]],
               let message = choices.first?["message"] as? [String: Any],
@@ -139,6 +216,44 @@ struct URLSessionLlamaChatClient: LlamaChatClient {
             throw URLError(.cannotParseResponse)
         }
         return content
+    }
+
+    static func body(messages: [[String: String]], modelPath: String? = nil) -> [String: Any] {
+        let lowerModel = (modelPath ?? "").lowercased()
+        var payload: [String: Any]
+        if lowerModel.contains("muse-glimmer") {
+            payload = [
+                "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
+                "temperature": 0.2,
+                "max_tokens": 1536,
+                "thinking_budget_tokens": 512,
+                "chat_template_kwargs": ["reasoning_effort": "low"],
+            ]
+        } else if lowerModel.contains("inkling-2-mini") {
+            payload = [
+                "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
+                "temperature": 0.2,
+                "max_tokens": 1024,
+                "thinking_budget_tokens": 0,
+                "chat_template_kwargs": [
+                    "enable_thinking": false,
+                    "reasoning_effort": "none",
+                ],
+            ]
+        } else {
+            payload = [
+                "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
+                "temperature": 0.2,
+                "max_tokens": 1024,
+                "thinking_budget_tokens": 0,
+                "chat_template_kwargs": ["enable_thinking": false],
+            ]
+        }
+        if lowerModel.contains("qwen4-35b-a3b") {
+            payload["min_p"] = 0.0
+            payload["top_k"] = 20
+        }
+        return payload
     }
 }
 
@@ -249,9 +364,19 @@ struct AskLibraryEngine {
         guard !meetings.isEmpty else {
             return .notFound("The meeting library is empty — record a meeting in LokalBot first.")
         }
-        let bundle = AskLibraryContext.build(question: retrievalText, meetings: meetings)
+        var bundle = AskLibraryContext.build(question: retrievalText, meetings: meetings)
         guard !bundle.contextText.isEmpty else {
             return .notFound(notFound)
+        }
+        if hasDeletedMeetings(bundle.meetingIDs) {
+            let refreshed = (try? loadMeetings()) ?? []
+            guard !refreshed.isEmpty else {
+                return .notFound("The meeting library is empty — record a meeting in LokalBot first.")
+            }
+            bundle = AskLibraryContext.build(question: retrievalText, meetings: refreshed)
+            guard !bundle.contextText.isEmpty, !hasDeletedMeetings(bundle.meetingIDs) else {
+                return .notFound(notFound)
+            }
         }
 
         let answer: String
@@ -265,7 +390,42 @@ struct AskLibraryEngine {
                 "Lost the connection to LokalBot's model server mid-answer (\(error.localizedDescription)). Make sure the LokalBot app is running and try again.")
         }
         if let failure = authorizationFailure(authorization) { return failure }
+        if hasDeletedMeetings(bundle.meetingIDs) {
+            return .notFound(notFound)
+        }
         return .answered(answer, citations: bundle.citations)
+    }
+
+    private func hasDeletedMeetings(_ ids: [UUID]) -> Bool {
+        guard !ids.isEmpty else { return false }
+        let sqliteURL = gate.root.appendingPathComponent("lokalbotv3.sqlite")
+        if FileManager.default.fileExists(atPath: sqliteURL.path) {
+            var db: OpaquePointer?
+            if sqlite3_open_v2(sqliteURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+               let db {
+                defer { sqlite3_close(db) }
+                sqlite3_busy_timeout(db, 5_000)
+                var stmt: OpaquePointer?
+                let sql = "SELECT 1 FROM deleted_meetings WHERE meeting_id = ?1 LIMIT 1"
+                if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+                    defer { sqlite3_finalize(stmt) }
+                    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+                    for id in ids {
+                        sqlite3_reset(stmt)
+                        sqlite3_clear_bindings(stmt)
+                        _ = id.uuidString.withCString { pointer in
+                            sqlite3_bind_text(stmt, 1, pointer, -1, transient)
+                        }
+                        if sqlite3_step(stmt) == SQLITE_ROW {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        guard let live = try? loadMeetings() else { return true }
+        let liveIDs = Set(live.map(\.id))
+        return ids.contains { !liveIDs.contains($0) }
     }
 
     private func authorizationFailure(_ authorization: String) -> AskLibraryOutcome? {

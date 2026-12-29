@@ -49,7 +49,9 @@ enum CotypingTextColorCodec {
 
 enum CotypingGhostStyle {
     static let ghostOpacity: CGFloat = 0.4
+    static let midToneGhostOpacity: CGFloat = 0.55
     static let emphasisOpacity: CGFloat = 0.62
+    static let darkBackgroundMidpoint: CGFloat = 0.18
 
     static func ghostColor(from style: CotypingFieldStyle?) -> NSColor? {
         guard let style, let hex = style.colorHex,
@@ -57,9 +59,24 @@ enum CotypingGhostStyle {
         return host.withAlphaComponent(ghostOpacity)
     }
 
+    static func linearizeChannel(_ channel: CGFloat) -> CGFloat {
+        let clamped = max(0, min(1, channel))
+        return clamped <= 0.04045 ? clamped / 12.92 : pow((clamped + 0.055) / 1.055, 2.4)
+    }
+
+    static func relativeLuminance(red: CGFloat, green: CGFloat, blue: CGFloat) -> CGFloat {
+        0.2126 * linearizeChannel(red) + 0.7152 * linearizeChannel(green) + 0.0722 * linearizeChannel(blue)
+    }
+
     static func relativeLuminance(of color: NSColor) -> CGFloat {
         guard let srgb = color.usingColorSpace(.sRGB) else { return 0.5 }
-        return 0.299 * srgb.redComponent + 0.587 * srgb.greenComponent + 0.114 * srgb.blueComponent
+        return relativeLuminance(red: srgb.redComponent, green: srgb.greenComponent, blue: srgb.blueComponent)
+    }
+
+    static func compositedLuminance(foreground: NSColor, backgroundLuminance: CGFloat) -> CGFloat {
+        let alpha = max(0, min(1, foreground.alphaComponent))
+        let fgLuminance = relativeLuminance(of: foreground)
+        return fgLuminance * alpha + backgroundLuminance * (1 - alpha)
     }
 
     static func contrastRatio(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
@@ -72,31 +89,48 @@ enum CotypingGhostStyle {
 
     static let unreliableContrast: CGFloat = 2.0
 
-    static let minLegibleContrast: CGFloat = 3.0
+    static let minLegibleContrast: CGFloat = 2.1
 
-    static func dimHint(onDarkBackground dark: Bool) -> NSColor {
+    static func dimHint(onDarkBackground dark: Bool, opacity: CGFloat = ghostOpacity) -> NSColor {
         let channel: CGFloat = dark ? 1 : 0
-        return NSColor(srgbRed: channel, green: channel, blue: channel, alpha: ghostOpacity)
+        return NSColor(srgbRed: channel, green: channel, blue: channel, alpha: opacity)
     }
 
     static func resolvedGhostColor(from style: CotypingFieldStyle?, isDarkEnvironment: Bool,
                                    measuredLuminance: CGFloat? = nil) -> NSColor {
         if let measuredLuminance {
-            if let dimmedHost = ghostColor(from: style),
-               contrastRatio(relativeLuminance(of: dimmedHost), measuredLuminance) >= minLegibleContrast {
-                return dimmedHost
+            if let dimmedHost = ghostColor(from: style) {
+                let blended = compositedLuminance(foreground: dimmedHost, backgroundLuminance: measuredLuminance)
+                if contrastRatio(blended, measuredLuminance) >= minLegibleContrast {
+                    return dimmedHost
+                }
             }
-            return dimHint(onDarkBackground: measuredLuminance < 0.5)
+            let isMidTone = measuredLuminance >= 0.08 && measuredLuminance <= 0.45
+            return dimHint(
+                onDarkBackground: measuredLuminance < darkBackgroundMidpoint,
+                opacity: isMidTone ? midToneGhostOpacity : ghostOpacity)
         }
         let background = style.flatMap { CotypingTextColorCodec.nsColor(fromHex: $0.backgroundColorHex) }
         if let dimmedHost = ghostColor(from: style) {
-            if let background, contrastRatio(dimmedHost, background) < unreliableContrast {
-                return dimHint(onDarkBackground: relativeLuminance(of: background) < 0.5)
+            if let background {
+                let bgLum = relativeLuminance(of: background)
+                let blended = compositedLuminance(foreground: dimmedHost, backgroundLuminance: bgLum)
+                if contrastRatio(dimmedHost, background) < unreliableContrast
+                    || contrastRatio(blended, bgLum) < minLegibleContrast {
+                    let isMidTone = bgLum >= 0.08 && bgLum <= 0.45
+                    return dimHint(
+                        onDarkBackground: bgLum < darkBackgroundMidpoint,
+                        opacity: isMidTone ? midToneGhostOpacity : ghostOpacity)
+                }
             }
             return dimmedHost
         }
         if let background {
-            return dimHint(onDarkBackground: relativeLuminance(of: background) < 0.5)
+            let bgLum = relativeLuminance(of: background)
+            let isMidTone = bgLum >= 0.08 && bgLum <= 0.45
+            return dimHint(
+                onDarkBackground: bgLum < darkBackgroundMidpoint,
+                opacity: isMidTone ? midToneGhostOpacity : ghostOpacity)
         }
         return dimHint(onDarkBackground: isDarkEnvironment)
     }

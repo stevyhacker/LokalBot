@@ -20,12 +20,10 @@
 # remains a branch protection decision; the workflow itself does not mutate
 # repository state.
 #
-# The required gate tests on macos-15, the app's oldest supported macOS. Its
-# products are built on macos-26 with Xcode 26.4.1, like the shipped app:
-# MLX 0.32.3 and later need Swift 6.3, and the macos-15 image has no Xcode
-# newer than 26.3. ui-tests-macos26.yml calls this workflow with
-# `runner`/`xcode` to run the same suite on macOS 26 in a separate,
-# non-required run, weekly and on demand.
+# The required gate builds and tests on macos-26 with Xcode 26.4.1, matching
+# the shipped app toolchain (MLX 0.32.3 and later need Swift 6.3).
+# ui-tests-macos15.yml calls this workflow with `runner`/`xcode` to run the
+# same suite on macOS 15 on demand.
 
 name: UI Tests
 
@@ -59,16 +57,19 @@ on:
     inputs:
       runner:
         type: string
-        default: macos-15
+        default: macos-26
       xcode:
         type: string
-        default: "26.3"
+        default: "26.4.1"
       build_runner:
         type: string
         default: macos-26
       build_xcode:
         type: string
         default: "26.4.1"
+      include_visual:
+        type: boolean
+        default: false
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   schedule:
@@ -76,7 +77,7 @@ on:
 
 concurrency:
   # A called run uses the caller's workflow name, so it never cancels the
-  # required macOS 15 run of the same ref. The event keeps the weekly run and
+  # required macOS 26 run of the same ref. The event keeps the weekly run and
   # a release candidate's dispatch, both on master, from cancelling each other.
   group: ui-tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
@@ -99,6 +100,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Scripts/ci/build-relevance.py
+            /Scripts/ci/ui-relevance.py
+            /Scripts/build/build-infer-xcframework.sh
       - name: Decide whether the UI suite must run
         id: decide
         env:
@@ -124,7 +130,7 @@ jobs:
 
       - name: Bind manual dispatch to the requested candidate
         # In a called workflow github.event_name/github.workflow are the
-        # caller's, and a dispatch of ui-tests-macos26.yml has no candidate_sha.
+        # caller's, and a dispatch of ui-tests-macos15.yml has no candidate_sha.
         if: github.event_name == 'workflow_dispatch' && github.workflow == 'UI Tests'
         env:
           REQUESTED_SHA: ${{ inputs.candidate_sha }}
@@ -143,6 +149,14 @@ jobs:
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: ${{ inputs.build_xcode || '26.4.1' }}
+
+      - name: Cache Swift packages
+        id: swift-packages
+        background: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .build/SourcePackages
+          key: packages-${{ runner.os }}-${{ runner.arch }}-xcode${{ inputs.build_xcode || '26.4.1' }}-${{ hashFiles('**/Package.resolved') }}
 
       - name: Install build tools
         run: |
@@ -163,7 +177,17 @@ jobs:
         run: mkdir -p Vendor/llama-cpp Vendor/sherpa-onnx
 
       - name: Cache native vendors
+        id: runtimes
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            Vendor/llama-cpp
+            Vendor/sherpa-onnx
+          key: runtimes-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
+
+      - name: Seed native runtimes from the previous cache
+        if: steps.runtimes.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: Vendor
           key: vendor-${{ runner.os }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
@@ -172,9 +196,18 @@ jobs:
       # exist before generation and package resolution.
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
+        with:
+          cache-package: "true"
 
       - name: Build lokalbot-infer
         uses: ./.github/actions/lokalbot-infer
+        with:
+          cache-package: "true"
+
+      - name: Build lokalbot-tinyasr
+        uses: ./.github/actions/lokalbot-tinyasr
+        with:
+          cache-package: "true"
 
       - name: Generate project
         run: xcodegen generate
@@ -182,11 +215,8 @@ jobs:
       - name: Fetch llama.cpp vendor
         run: bash Scripts/build/fetch-llama.sh
 
-      - name: Cache Swift packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .build/SourcePackages
-          key: packages-${{ runner.os }}-${{ runner.arch }}-xcode${{ inputs.build_xcode || '26.4.1' }}-${{ hashFiles('**/Package.resolved') }}
+      - name: Wait for Swift packages
+        wait: swift-packages
 
       # Only the content-addressed compiler store is restored. Build products,
       # build databases and provenance always belong to this workflow attempt.
@@ -222,6 +252,7 @@ jobs:
         if: steps.compile.outputs.cache_save == 'true' && steps.compiler-restore.outputs.cache-hit != 'true'
         run: python3 Scripts/ci/compiler-cache.py seal
       - name: Save compiler cache
+        background: true
         timeout-minutes: 3
         continue-on-error: true
         if: steps.compiler-seal.outputs.save == 'true'
@@ -230,6 +261,7 @@ jobs:
           path: .build/compilation-cache
           key: ${{ steps.compiler-key.outputs.key }}
       - name: Save compiler evidence
+        background: true
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -261,6 +293,8 @@ jobs:
           name: ui-results-build
           path: .build/ui-results
           retention-days: 14
+      - name: Wait for the compiler cache and evidence
+        wait-all:
 
   build-smoke:
     # Preserve this check's name and build dependency for existing branch rules.
@@ -268,22 +302,26 @@ jobs:
     # runner; a focused dispatch runs only its requested test here.
     name: UI build and critical tests
     needs: build
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ui-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
-          xcode-version: ${{ inputs.xcode || '26.3' }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ui-products
-          path: .build/transfer
+          xcode-version: ${{ inputs.xcode || '26.4.1' }}
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled UI tests
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack ui
+        run: python3 Scripts/ci/test-products.py unpack ui "$RUNNER_TEMP/test-products"
       - name: Enable standard UI motion
         run: defaults write com.apple.universalaccess reduceMotion -bool false
       - name: Verify critical interactions, functional-1 and Reduce Motion
@@ -309,43 +347,50 @@ jobs:
           retention-days: 14
 
   shards:
-    # Scripts/ci/ui-shards.py GROUPS; a test keeps the two runners' commands
-    # equal to it. `visual` runs the three window sizes one after another.
-    name: UI functional-2, visual and background
+    name: UI tests (${{ matrix.group }})
     needs: build
     if: github.event_name != 'workflow_dispatch' || inputs.filter == ''
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [runner-2, runner-3, runner-4]
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ui-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
-          xcode-version: ${{ inputs.xcode || '26.3' }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ui-products
-          path: .build/transfer
+          xcode-version: ${{ inputs.xcode || '26.4.1' }}
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled UI tests
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack ui
+        run: python3 Scripts/ci/test-products.py unpack ui "$RUNNER_TEMP/test-products"
       - name: Enable standard UI motion
         run: defaults write com.apple.universalaccess reduceMotion -bool false
       - name: Fetch pinned Bun for the background shard's model stub
+        if: matrix.group == 'runner-2'
         run: echo "LOKALBOT_TEST_BUN=$(bash Scripts/ci/fetch-bun.sh | tail -1)" >> "$GITHUB_ENV"
       - name: Run shards
         env:
           CODE_SIGNING_ALLOWED: "NO"
           CAPTURE_MODE: ${{ inputs.capture_mode || 'ready' }}
           UI_INCLUDE_VISUAL: ${{ github.event_name == 'schedule' || inputs.include_visual == true }}
-        run: python3 Scripts/ci/ui-shards.py run runner-2
+        run: python3 Scripts/ci/ui-shards.py run "${{ matrix.group }}"
       - name: Save shard evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           overwrite: true # full reruns replace artifacts from earlier attempts
-          name: ui-results-runner-2
+          name: ui-results-${{ matrix.group }}
           path: .build/ui-results
           retention-days: 14
 
@@ -356,6 +401,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.changes.outputs.relevant == 'true'
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Scripts/ci/ui-shards.py
+            /Scripts/ci/ui-durations.json
+            /LokalBotUITests/
       - name: Require the relevance decision
         if: needs.changes.result != 'success'
         run: |
@@ -369,11 +421,11 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           FIRST_RESULT: ${{ needs.build-smoke.result }}
-          SECOND_RESULT: ${{ needs.shards.result }}
+          SHARDS_RESULT: ${{ needs.shards.result }}
           FILTER: ${{ inputs.filter || '' }}
           CAPTURE_MODE: ${{ inputs.capture_mode || 'ready' }}
         run: |
-          python3 Scripts/ci/ui-shards.py gate "$BUILD_RESULT" "$FIRST_RESULT" "$SECOND_RESULT" "$FILTER"
+          python3 Scripts/ci/ui-shards.py gate "$BUILD_RESULT" "$FIRST_RESULT" "$SHARDS_RESULT" "$FILTER"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: needs.changes.outputs.relevant == 'true' && inputs.filter == ''
         with:

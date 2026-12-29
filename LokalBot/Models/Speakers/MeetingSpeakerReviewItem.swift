@@ -1,5 +1,14 @@
 import Foundation
 
+extension Transcript.Segment {
+    var speakerExcerpt: Self? {
+        guard start.isFinite, end.isFinite, start >= 0, end > start else { return nil }
+        var sample = self
+        sample.text = displayText
+        return sample.text.isEmpty ? nil : sample
+    }
+}
+
 struct MeetingSpeakerReviewItem: Identifiable {
     let id: String
     let name: String
@@ -23,14 +32,11 @@ struct MeetingSpeakerReviewItem: Identifiable {
     }
 
     static func bestSample(in segments: [Transcript.Segment]) -> Transcript.Segment? {
-        let eligible = segments.filter {
-            $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start
-                && RecallPassage.isUseful($0.text)
-        }
-        return eligible.max {
+        let valid = segments.compactMap(\.speakerExcerpt)
+        return valid.filter { RecallPassage.isUseful($0.text) }.max {
             let left = sampleScore($0), right = sampleScore($1)
             return left == right ? $0.start > $1.start : left < right
-        }
+        } ?? valid.first
     }
 
     private static func sampleScore(_ segment: Transcript.Segment) -> Double {
@@ -65,9 +71,7 @@ struct MeetingSpeakerReviewItem: Identifiable {
         return transcript.segments.compactMap { segment in
             let key = Transcript.canonicalSpeakerKey(segment.speaker)
             guard seen.insert(key).inserted else { return nil }
-            let valid = (groups[key] ?? []).filter {
-                $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start
-            }
+            let turns = groups[key] ?? []
             let name = presentation.speaker(key, in: transcript)
             let anonymous = Transcript.isPlaceholderSpeakerName(name)
             return Self(
@@ -75,8 +79,8 @@ struct MeetingSpeakerReviewItem: Identifiable {
                 name: name,
                 isNamed: transcript.speakerAliases[key]?.isEmpty == false && !anonymous,
                 isUser: roster[key]?.identity == .user,
-                canConfirm: Transcript.canConfirmIdentity(in: groups[key] ?? []),
-                sample: bestSample(in: valid))
+                canConfirm: Transcript.canConfirmIdentity(in: turns),
+                sample: bestSample(in: turns))
         }
     }
 }

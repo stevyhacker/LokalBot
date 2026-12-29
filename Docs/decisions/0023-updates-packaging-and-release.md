@@ -11,7 +11,7 @@ This feature covers how LokalBot is built, signed, packaged, released and update
 
 ### Updates are found automatically but installed only when the person chooses
 
-While "Check for updates automatically" is on, the Windows and Linux app reads the latest release's feed shortly after launch and once a day, and "Check for Updates…" in Settings checks at any time. As with Sparkle's defaults, which the Mac app's `AppUpdateManager` gets from Sparkle's standard driver, nothing is downloaded or installed until the person chooses Install and Relaunch in Settings → General or the tray menu. A newly found version is announced once with a notification.
+While "Check for updates automatically" is on, the Windows and Linux app reads the latest release's feed shortly after launch and once a day, and "Check for updates…" in Settings checks at any time. As with Sparkle's defaults, which the Mac app's `AppUpdateManager` gets from Sparkle's standard driver, nothing is downloaded or installed until the person chooses Install and relaunch in Settings → General or the tray menu. A newly found version is announced once with a notification.
 
 Where: `LinuxWindows/crates/lokalbot-app/src/updates.rs`.
 
@@ -177,6 +177,14 @@ Where: `LinuxWindows/scripts/sync-localizations.py` (`INVISIBLE`).
 
 Where: `.github/workflows/windows-sign.yml`, `LinuxWindows/packaging/windows/signpath/windows-binaries.xml`, `LinuxWindows/packaging/aur/lokalbot-bin/PKGBUILD`, `LinuxWindows/scripts/ci/check-aur-package.sh`.
 
+### The Microsoft Store installs the same signed Win32 EXE as winget
+
+The per-user installer preserves shared library access for the CLI and coding agents, downloaded inference and agent runtimes, and in-place updates from the signed ZIP feed. MSIX would change those filesystem and update assumptions. The Store fetches the versioned installer itself, so re-running Release must never change stable installer bytes, even when Store publishing is later disabled. Production signing checks the existing signatures on the Visual C++ DLLs without sending them to SignPath.
+
+Release requires both opt-ins and successful signing and publication. The hosted Windows job checks the public download against GitHub's digest and verifies Authenticode and the signed product and version without running the installer. The MSI/EXE API's package PATCH preserves listing settings, languages and error mappings, whereas a full PUT replaces every package. The workflow serializes submissions for the single product, checks the resulting draft and digest, and distinguishes accepted submissions from confirmed publication. The first listing and age ratings stay manual.
+
+Where: [Microsoft Store runbook](../releasing/microsoft-store.md), `.github/workflows/microsoft-store.yml`, `Scripts/release/publish_microsoft_store.py`, `Scripts/tests/test_microsoft_store_release.py`.
+
 ## Phone apps
 
 ### One tag ships every platform, and the phone apps' build number is the Mac build number
@@ -211,9 +219,9 @@ Where: `Scripts/release/publish_app_store.py` (`format_whats_new`).
 
 ### A store workflow knows Release called it from an input, not the event name
 
-A called workflow's `github` context belongs to its caller, so `github.event_name` is `push` there and never `workflow_call`. Comparing against `workflow_call` would have skipped the Google Play upload job on every real release. Both store workflows declare a `from_release` input, on `workflow_call` only, that defaults to true.
+A called workflow's `github` context belongs to its caller, so `github.event_name` is `push` there and never `workflow_call`. Comparing against `workflow_call` would have skipped the Google Play upload job on every real release. All three store workflows declare a `from_release` input, on `workflow_call` only, that defaults to true.
 
-Where: `.github/workflows/google-play.yml`, `.github/workflows/app-store.yml`.
+Where: `.github/workflows/google-play.yml`, `.github/workflows/app-store.yml`, `.github/workflows/microsoft-store.yml`.
 
 ### The iOS app icon is flattened to opaque
 
@@ -247,9 +255,9 @@ UI products are built with the release toolchain on macOS 26 and run on the olde
 
 Where: `Scripts/ci/test-products.py` (`CROSS_TOOLCHAIN_KEYS`).
 
-### The UI suite runs as two shards, with Reduce Motion last
+### Reduce Motion runs last on the critical runner
 
-The complete suite runs on two macOS runners after the build, about 30 and 35 minutes each (2026-11-18 timings): every runner is another job GitHub can fail to place when hosted macOS capacity is short, and a failed-jobs-only rerun repeats one group, not the suite. Each phase still writes its own report for `verify()` to check. Reduce Motion runs last so its preference can't reach another phase even if restoring it fails.
+The [four-runner plan](0024-testing.md#balance-whole-ui-jobs-by-measured-test-duration) keeps a separate report per phase and a separate artifact per runner. Failed jobs can reuse passing results from the same run. Reduce Motion runs last on its runner so a failed preference reset cannot affect another phase.
 
 Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
@@ -259,11 +267,23 @@ Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
 Where: `Scripts/ci/compiler-cache.py` (`prepare`, `clean_products`).
 
+### Validation jobs cache each native Swift dependency separately
+
+The Rust sync and inference packages share a Cargo target directory. Restoring it once per package copied many of the same files twice and still required Cargo work. Build, UI Tests and Companion iOS can instead restore the generated package for the selected Xcode build, architecture, toolchain, workspace, crate and build script. They remove the copy from the broader vendor cache before lookup so a hit cannot mix two packages. On a miss they restore Cargo's build cache. In either case the package builder checks its source stamp and required files before XcodeGen runs.
+
+Build, UI Tests, Mac Release and the landing demo host share only `Vendor/llama-cpp` and `Vendor/sherpa-onnx`. Saving the whole directory after a validation job would copy the generated packages into a cache that release builds can read without checking which Xcode built them. On a runtime cache miss, only Build and UI Tests may read the previous whole-directory cache to avoid rebuilding llama.cpp. Both discard any generated packages before their separate lookups. No job writes the previous cache.
+
+Mac Release, the demo host and App Store leave package reuse disabled. App builds, test bundles and results stay outside these caches.
+
 ### A website push never cancels a release candidate's gate runs
 
 A new run cancels the same group's running one, so a website push must either start no run or land in a group of its own.
 
 Where: `Scripts/tests/test_ci_pipeline.py` (`test_a_website_push_starts_nothing_that_cancels_a_candidates_gates`).
+
+### Mac validation downloads products outside the checkout
+
+Unit, UI and nightly jobs can download the current run's products while Git checks out the source. They use the runner's temporary directory so checkout cleanup cannot remove a partial download. Each job waits for both operations and selects Xcode before validating the manifest and unpacking. The build jobs restore Swift packages to their own directory during native setup, using the checked-in dependency pins. Compiler cache and evidence uploads can finish alongside product packaging because they read different directories.
 
 ### Workflows learn whether a secret is set through env, not from an `if:`
 
@@ -300,6 +320,42 @@ Where: `Scripts/ci/ui-relevance.py`, `Scripts/build/build-infer-xcframework.sh`,
 CI jobs run code from pull requests, so the runner blocks the Tailscale network (the IPv4 CGNAT range and Tailscale's IPv6 prefix) and private networks (a home LAN, a hypervisor's NAT, Docker bridges, link-local). The block also stops DNS when `/etc/resolv.conf` names a private resolver (WSL's 10.255.255.254, a home router), and the runner would then never connect; a local stub such as systemd-resolved (127.0.0.53) works.
 
 Where: `LinuxWindows/scripts/ci/runners/setup-linux-runner.sh` (`DENY`).
+
+### Mac jobs run on the maintainer's Mac only inside a throwaway VM
+
+GitHub dropped 24 of 111 Mac jobs between 2026-12-20 and 2026-12-25 because no runner was free. The Mac that could take them is the maintainer's everyday laptop, so a runner installed on it directly would hand pull-request code their files, Keychain and Tailscale network. Each job gets its own copy of a Tart VM and a runner registered for that job only, and the copy is deleted afterwards. Build's compile and unit-test jobs and Companion iOS can use it. None needs a repository secret or produces release artifacts. UI tests, nightly runs and release jobs stay on GitHub.
+
+Build checks availability again after compilation because the laptop may have gone on battery or the maintainer may have stopped the service. A fresh VM takes about a minute to register, so after a VM build the picker retries six times at 15-second intervals before falling back to GitHub. Either runner verifies the same `unit-products` artifact against the commit, run, toolchain and digest before running the unit suite and synthetic workday.
+
+Where: `Scripts/ci/mac-vm/mac-vm.py`, `.github/workflows/pick-mac-runner.yml`, `Scripts/tests/test_mac_vm_runner.py`.
+
+### The Mac VM's network filter runs on the Mac, where a job cannot reach it
+
+A packet filter inside the VM holds only as long as macOS keeps a job from becoming root there. Softnet, Tart's filter outside the VM, needs root on the Mac. Tart's `--net-fd` needs neither: the VM's network card becomes one end of a socket pair, `vm_network.py` drops every frame that isn't TCP or UDP to a public IPv4 address, and gvproxy opens the remaining connections as an ordinary sandboxed program. IPv6, other protocols and headers with options are dropped rather than interpreted. gvproxy normally offers the VM a DNS server, a control API and an address that leads to the Mac's `localhost`; the filter blocks its gateway except for DHCP, and the configuration points that address nowhere.
+
+The filter also blocks the network's own public address. On the maintainer's home network the router answered on it from inside, on ports 80 and 443, so a filter of private ranges alone let a job reach the router. A VM doesn't start when that address can't be found.
+
+Where: `Scripts/ci/mac-vm/vm_network.py`, `Scripts/tests/test_mac_vm_runner.py` (`NetworkFilterTests`).
+
+### The Mac VM's jobs run as an account without administrator rights, behind a second filter
+
+The image ships an `admin` account with the password `admin` and passwordless `sudo`. Setup replaces that password with a random one and jobs run as `runner`, which is not an administrator, so a job can't change the runner, the scripts or the VM's own packet filter. That filter blocks the same networks as the Linux runner, as a second layer. Commands from the Mac reach the VM over a virtual socket that only the Mac can use, so it can block every incoming connection. `check-isolation.sh` proves the block as the job's account before each VM registers with GitHub, and `setup` proves it with the inner filter switched off.
+
+Where: `Scripts/ci/mac-vm/guest/pf.conf`, `Scripts/ci/mac-vm/guest/provision.sh`, `Scripts/ci/mac-vm/guest/check-isolation.sh`.
+
+### Self-hosted Macs read GitHub's caches but never write them
+
+`release.yml` restores the same `runtimes-`, `packages-` and `lokalbot-sync-`/`lokalbot-infer-` caches as Build, and their keys don't name the machine that built them. Anything saved from a self-hosted Mac could end up in a release, so those steps use `actions/cache/restore` there and `actions/cache` only when `runner.environment` is `github-hosted`. The generated Swift packages and the compiler cache, which only validation jobs restore, follow the same rule.
+
+Where: `.github/workflows/build.yml`, `.github/actions/lokalbot-sync/action.yml`, `.github/actions/lokalbot-infer/action.yml`.
+
+### A failed runner pick falls back to GitHub instead of skipping the check
+
+GitHub counts a skipped required check as passed. If the Build job simply needed the pick job, a pick that failed or was dropped would skip `xcodebuild (macOS)` and let a pull request merge without compiling. The job therefore runs unless cancelled, and uses `macos-26` when there is no pick.
+
+The unit job also runs when its picker fails, provided the build succeeded and the caller requested tests. A products-only caller skips both the second pick and the tests.
+
+Where: `.github/workflows/build.yml` (`build`, `pick-tests`, `tests`), `.github/workflows/companion-ios.yml` (`ios`).
 
 ## Plugin directories
 

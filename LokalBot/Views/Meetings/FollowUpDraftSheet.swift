@@ -45,10 +45,10 @@ struct FollowUpDraftSheet: View {
                     }
                     .disabled(writing)
                     .help("Rewrite this outline from the meeting's recap and outcomes with your on-device Think model")
-                    Button("Reset to Outline") { reset() }.disabled(writing)
+                    Button("Reset to outline") { reset() }.disabled(writing)
                     Spacer()
                     Button("Copy") { copy() }
-                    Button("Save Draft") { save() }.primaryActionButton()
+                    Button("Save draft") { save() }.primaryActionButton()
                 }
                 if let status { Text(status).workspaceTextRole(.supporting) }
                 if let error { Text(error).workspaceTextRole(.warning) }

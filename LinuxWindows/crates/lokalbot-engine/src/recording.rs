@@ -24,6 +24,40 @@ const SILENCE_ACTIVITY_WINDOW: Duration = Duration::from_secs(60);
 const SILENCE_MINIMUM_SOUND_SECONDS: f64 = 2.0;
 const SILENCE_LEVEL_THRESHOLD: f32 = 0.015;
 const SILENCE_TICK_SECONDS: f64 = 0.2;
+const SPEECH_REMINDER_QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+pub(crate) fn reminder_applies(id: Uuid, active: Option<Uuid>) -> bool {
+    active == Some(id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpeechReminderAction {
+    None,
+    Notify,
+    Dismiss,
+}
+
+#[derive(Default)]
+struct SpeechReminder {
+    active: bool,
+}
+
+impl SpeechReminder {
+    fn observe(&mut self, quiet: Duration) -> SpeechReminderAction {
+        if quiet < SPEECH_REMINDER_QUIET_LIMIT {
+            if self.active {
+                self.active = false;
+                return SpeechReminderAction::Dismiss;
+            }
+            return SpeechReminderAction::None;
+        }
+        if self.active {
+            return SpeechReminderAction::None;
+        }
+        self.active = true;
+        SpeechReminderAction::Notify
+    }
+}
 
 struct SilenceWatch {
     last_activity: Instant,
@@ -98,12 +132,13 @@ fn start_authorized(shared: &Shared, call_id: Option<Uuid>, source: StartSource)
         call.id == call_id
             && call.current
             && match source {
-                StartSource::Confirmed => mode != lokalbot_core::settings::AutoRecordMode::Manual,
+                StartSource::User | StartSource::Confirmed => {
+                    mode != lokalbot_core::settings::AutoRecordMode::Manual
+                }
                 StartSource::Detector | StartSource::CalendarHandoff => {
                     crate::detector::start_mode(mode, &call.meeting)
                         == lokalbot_core::settings::AutoRecordMode::Automatic
                 }
-                StartSource::User => false,
             }
     })
 }
@@ -229,6 +264,11 @@ impl Recording {
         }
         let root = self.shared.library.paths().root();
         if !start_authorized(&self.shared, request.call_id, request.source) {
+            if request.source == StartSource::User {
+                self.refuse(lokalbot_i18n::tr(
+                    "The detected call changed. Press Record again to start recording.",
+                ));
+            }
             return;
         }
         if let Some(advisory) = recording_advisory((self.free_bytes)(root)) {
@@ -315,6 +355,7 @@ impl Recording {
                 .name("lokalbot-recording-levels".into())
                 .spawn(move || {
                     let mut silence_watch = SilenceWatch::new(Instant::now());
+                    let mut reminder = SpeechReminder::default();
                     let mut silence_stop_sent = false;
                     while !stop.load(Ordering::Relaxed) {
                         let mut should_stop_for_silence = false;
@@ -338,6 +379,23 @@ impl Recording {
                             {
                                 silence_stop_sent = true;
                                 should_stop_for_silence = true;
+                            }
+                            if !silence_stop_sent {
+                                match reminder.observe(active.recorder.time_without_speech()) {
+                                    SpeechReminderAction::Notify => {
+                                        shared.emit(EngineEvent::Recording(
+                                            RecordingUpdate::SpeechReminder(watched_meeting_id),
+                                        ));
+                                    }
+                                    SpeechReminderAction::Dismiss => {
+                                        shared.emit(EngineEvent::Recording(
+                                            RecordingUpdate::SpeechReminderDismissed(
+                                                watched_meeting_id,
+                                            ),
+                                        ));
+                                    }
+                                    SpeechReminderAction::None => {}
+                                }
                             }
                             shared.emit(EngineEvent::Recording(RecordingUpdate::Levels {
                                 mic: levels.mic,
@@ -404,12 +462,23 @@ impl Recording {
         self.active
             .lock()
             .as_ref()
+            .is_some_and(|active| active.call_id == Some(call_id))
+    }
+
+    pub fn can_handoff(&self, call_id: Uuid) -> bool {
+        self.active
+            .lock()
+            .as_ref()
             .is_some_and(|active| active.automatic && active.call_id == Some(call_id))
     }
 
     pub fn call_ended(&self) {
-        let automatic = self.active.lock().as_ref().is_some_and(|a| a.automatic);
-        if automatic {
+        if self
+            .active
+            .lock()
+            .as_ref()
+            .is_some_and(|a| a.call_id.is_some())
+        {
             *self.last_stopped_event.lock() = None;
             self.finish(true);
         }
@@ -872,6 +941,56 @@ mod tests {
     }
 
     #[test]
+    fn reminder_stop_cannot_end_a_later_recording() {
+        let id = Uuid::new_v4();
+        assert!(reminder_applies(id, Some(id)));
+        assert!(!reminder_applies(id, Some(Uuid::new_v4())));
+        assert!(!reminder_applies(id, None));
+    }
+
+    #[test]
+    fn reminder_fires_once_per_quiet_stretch_and_rearms_after_sustained_speech() {
+        let mut reminder = SpeechReminder::default();
+        assert_eq!(
+            reminder.observe(Duration::from_secs(299)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(reminder.observe(Duration::ZERO), SpeechReminderAction::None);
+        assert_eq!(
+            reminder.observe(Duration::from_secs(299)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(300)),
+            SpeechReminderAction::Notify
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(301)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            reminder.observe(Duration::ZERO),
+            SpeechReminderAction::Dismiss
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(299)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(300)),
+            SpeechReminderAction::Notify
+        );
+        assert_eq!(
+            reminder.observe(Duration::from_secs(301)),
+            SpeechReminderAction::None
+        );
+        assert_eq!(
+            SpeechReminder::default().observe(Duration::from_secs(301)),
+            SpeechReminderAction::Notify
+        );
+    }
+
+    #[test]
     fn silence_still_ends_a_recording_after_fifteen_quiet_minutes() {
         let start = Instant::now();
         let mut quiet = SilenceWatch::new(start);
@@ -887,6 +1006,69 @@ mod tests {
         }
         assert!(!talking.observe(0.0, start + Duration::from_secs(15 * 60)));
         assert!(talking.observe(0.0, start + Duration::from_secs(15 * 60 + 12)));
+    }
+
+    #[test]
+    fn record_can_follow_only_the_current_call() {
+        let harness = Harness::new(Settings {
+            auto_record_mode: lokalbot_core::settings::AutoRecordMode::Ask,
+            ..Settings::default()
+        });
+        let id = Uuid::new_v4();
+        let allowed = || start_authorized(&harness.shared, Some(id), StartSource::User);
+        assert!(!allowed());
+        *harness.shared.detected_call.lock() = Some(published_call(id, true));
+        assert!(allowed());
+        *harness.shared.detected_call.lock() = Some(published_call(id, false));
+        assert!(!allowed());
+        *harness.shared.detected_call.lock() = Some(published_call(Uuid::new_v4(), true));
+        assert!(!allowed());
+    }
+
+    #[test]
+    fn record_uses_the_call_at_start_unless_independent_or_manual() {
+        use lokalbot_core::settings::AutoRecordMode;
+        for mode in [
+            AutoRecordMode::Ask,
+            AutoRecordMode::Automatic,
+            AutoRecordMode::Manual,
+        ] {
+            let harness = Harness::new(Settings {
+                auto_record_mode: mode,
+                ..Settings::default()
+            });
+            let start = |follow| crate::user_recording_start(&harness.shared, None, None, follow);
+            let before = start(true);
+            let id = Uuid::new_v4();
+            *harness.shared.detected_call.lock() = Some(published_call(id, true));
+            assert_eq!(before.call_id, None);
+            let restart = start(true);
+            assert_eq!(restart.source, StartSource::User);
+            assert_eq!(
+                restart.call_id,
+                (mode != AutoRecordMode::Manual).then_some(id)
+            );
+            assert_eq!(restart.app_name.as_deref(), Some("Teams"));
+            assert_eq!(start(false).call_id, None);
+            assert_eq!(
+                crate::user_recording_start(&harness.shared, None, Some("Zoom".into()), true)
+                    .call_id,
+                None
+            );
+            *harness.shared.detected_call.lock() = Some(published_call(id, false));
+            assert_eq!(start(true).call_id, None);
+        }
+    }
+
+    #[test]
+    fn stale_user_start_reports_why_recording_did_not_start() {
+        let harness = Harness::new(Settings::default());
+        harness.recording.start(RecordingStart {
+            call_id: Some(Uuid::new_v4()),
+            ..manual_start()
+        });
+        assert_eq!(harness.refusals().len(), 1);
+        assert!(harness.library().list_meetings().unwrap().is_empty());
     }
 
     #[test]

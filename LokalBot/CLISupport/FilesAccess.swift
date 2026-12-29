@@ -78,7 +78,7 @@ enum FilesSearchTool {
     static let passageCharacters = 1_500
 
     static let disabledMessage =
-        "File access is off. The user can turn it on in LokalBot → Settings → External Agents: "
+        "File access is off. The user can turn it on in LokalBot → Settings → AI agents: "
         + "\"Allow external agents to read your LokalBot data\", then tick Files."
     static let unavailableMessage =
         "File access is on, but Files is off in LokalBot or has no folder yet. The user can choose folders in "

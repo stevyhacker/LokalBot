@@ -18,6 +18,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 
 val LocalLokalBotPalette = staticCompositionLocalOf { LokalBotTokens.Light }
@@ -48,6 +49,7 @@ fun LokalBotTheme(
 ) {
     val palette = if (darkTheme) LokalBotTokens.Dark else LokalBotTokens.Light
     val context = LocalContext.current
+    val layoutDirection = LocalLayoutDirection.current
     val increasedContrast = remember(context) {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
             (context.getSystemService(UiModeManager::class.java)?.contrast ?: 0f) >= 0.5f
@@ -56,7 +58,7 @@ fun LokalBotTheme(
     val colorScheme = lokalBotColorScheme(palette, darkTheme)
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = LokalBotTypography,
+        typography = remember(layoutDirection) { lokalBotTypography(layoutDirection) },
         shapes = LokalBotShapes,
     ) {
         CompositionLocalProvider(
@@ -84,8 +86,8 @@ fun lokalBotColorScheme(palette: LokalBotPalette, dark: Boolean): ColorScheme {
     val outline = palette.textSupporting.copy(alpha = if (dark) 0.45f else 0.38f).over()
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
-        primary = palette.accentFill,
-        onPrimary = Color.White,
+        primary = palette.accentText,
+        onPrimary = if (dark) window else Color.White,
         primaryContainer = palette.accentFill.copy(alpha = 0.16f).over(),
         onPrimaryContainer = palette.accentText,
         inversePrimary = if (dark) LokalBotTokens.Light.accentText else LokalBotTokens.Dark.accentText,

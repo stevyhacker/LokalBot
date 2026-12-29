@@ -6,21 +6,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -33,9 +38,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.dotenv.lokalbot.companion.ui.common.BackButton
+import me.dotenv.lokalbot.companion.ui.common.IconButtonInset
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTokens
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
+
+val LocalBackToMore = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 fun Modifier.groupedSurface(
     tint: Color? = null,
@@ -70,20 +79,43 @@ fun WorkspaceSection(
     title: String,
     modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {},
-    contentPadding: Dp = LokalBotTokens.Spacing.cardPadding,
+    contentPadding: PaddingValues = PaddingValues(LokalBotTokens.Spacing.cardPadding),
+    spacing: Dp = 8.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LokalBotTokens.Spacing.headerToContent)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = LokalBotType.section, modifier = Modifier.weight(1f).semantics { heading() })
-            trailing()
+            Row(Modifier.offset(x = IconButtonInset), content = trailing)
         }
         Column(
             Modifier.fillMaxWidth().groupedSurface().padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing),
             content = content,
         )
     }
+}
+
+val RowsPadding = PaddingValues(vertical = 4.dp)
+val MeetingRowsPadding = PaddingValues(4.dp)
+
+@Composable
+fun accentButtonColors(): ButtonColors =
+    ButtonDefaults.buttonColors(containerColor = LokalBotTheme.palette.accentFill, contentColor = Color.White)
+
+@Composable
+fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+    TextButton(onClick = onClick, modifier = modifier.offset(x = -LinkButtonInset), contentPadding = PaddingValues(horizontal = LinkButtonInset)) {
+        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(16.dp))
+        Text(text, style = LokalBotType.secondary.copy(fontWeight = FontWeight.Medium))
+    }
+}
+
+private val LinkButtonInset = 10.dp
+
+@Composable
+fun SectionNote(text: String) {
+    Text(text, style = LokalBotType.secondary, color = LokalBotTheme.supportingText, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
 }
 
 @Composable
@@ -125,14 +157,16 @@ fun PageHeader(
     subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val backToMore = LocalBackToMore.current
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (backToMore != null) BackButton(backToMore)
         Column(Modifier.weight(1f)) {
             Text(title, style = LokalBotType.pageTitle, modifier = Modifier.semantics { heading() })
             if (subtitle != null) {
                 Text(subtitle, style = LokalBotType.secondary, color = LokalBotTheme.supportingText)
             }
         }
-        actions()
+        Row(Modifier.offset(x = IconButtonInset), content = actions)
     }
 }
 
@@ -162,7 +196,7 @@ fun EmptyState(
 @Composable
 fun LoadingStateLabel(text: String, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = LokalBotTheme.palette.accentText)
         Text(text, style = LokalBotType.secondary, color = LokalBotTheme.supportingText)
     }
 }

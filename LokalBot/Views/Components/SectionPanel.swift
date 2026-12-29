@@ -58,7 +58,7 @@ struct SectionPanel<Link: View, Content: View, Footer: View>: View {
         HStack(alignment: .center, spacing: 8) {
             Image(systemName: systemImage)
                 .font(AppFont.scaledSystem(size: 13, weight: .semibold))
-                .foregroundStyle(Brand.teal)
+                .workspaceSupportingForeground()
                 .frame(width: 18 * textScale)
                 .accessibilityHidden(true)
             titleText
@@ -131,7 +131,7 @@ struct SectionPanel<Link: View, Content: View, Footer: View>: View {
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: SectionPanelMetric.footerHeight * textScale, alignment: .leading)
             .background(
-                LBTokens.Palette.groupFill,
+                LBTokens.Palette.footerFill,
                 in: UnevenRoundedRectangle(
                     cornerRadii: .init(bottomLeading: radius, bottomTrailing: radius), style: .continuous))
     }
@@ -265,7 +265,7 @@ struct SectionPanelBand: View {
                 .lineLimit(1)
                 .padding(.horizontal, SectionPanelMetric.inset)
                 .frame(maxWidth: .infinity, minHeight: SectionPanelMetric.bandHeight * textScale, alignment: .leading)
-                .background(LBTokens.Palette.groupFill)
+                .background(LBTokens.Palette.footerFill)
             Divider()
         }
     }

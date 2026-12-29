@@ -82,7 +82,8 @@ final class ThinkExecution {
                 reasoningLevel: settings.thinkReasoningLevel,
                 reasoningSupport: support,
                 displayNameOverride: "Built-in — \(entry.displayName)",
-                visionSupported: projectorURL != nil)
+                visionSupported: projectorURL != nil,
+                localServer: server)
             guard let role = server.role.flatMap(InferenceRole.init(serverRole:)) else {
                 try await server.ensureRunning(modelAt: modelURL, projectorAt: projectorURL)
                 return engine
@@ -253,15 +254,17 @@ final class ThinkExecution {
             let lease = try await broker.lease(
                 .mainLLM,
                 model: modelURL,
+                requiresToolCalling: true,
                 priority: .interactive,
                 purpose: "agent session")
             let authenticationToken = includingCredentials ? await server.authenticationToken() : nil
             let endpoint = AgentLLMEndpoint(
                 baseURL: server.baseURL,
                 model: entry.id,
-                contextTokens: AgentLLMEndpoint.defaultContextTokens,
+                contextTokens: server.contextTokens,
                 apiKey: authenticationToken,
-                reasoningDialect: .llamaServer)
+                reasoningDialect: .llamaServer,
+                requestOverrides: MainLLMRuntimePolicy.numericRequestOverrides(for: entry.id))
             return AgentLLMConnection(endpoint: endpoint, lease: lease)
 
         case .unsupported(let reason):
@@ -351,13 +354,47 @@ final class ThinkExecution {
                     reason: "Set a model name for the OpenAI-compatible server under Settings → Models.")
             }
             let key = includingCredentials ? settings.openAIAPIKey : ""
+            let chatDialect = ChatCompletionDialect.inferred(from: base)
+            let dialect = AgentReasoningDialect(chatDialect)
+            let contextTokens = Self.agentContextTokens(
+                baseURL: base,
+                chatDialect: chatDialect,
+                model: settings.openAIModel)
+            let openRouterDataCollection = dialect == .openRouter
+                ? settings.openRouterDataPolicy.providerDataCollectionValue
+                : nil
             return .ready(AgentLLMEndpoint(
                 baseURL: AnthropicAPI.isAnthropic(base) ? AnthropicAPI.versionedRoot(base) : base,
                 model: settings.openAIModel,
-                contextTokens: AgentLLMEndpoint.defaultContextTokens,
+                contextTokens: contextTokens,
                 apiKey: key.isEmpty ? nil : key,
-                reasoningDialect: AgentReasoningDialect(.inferred(from: base))))
+                reasoningDialect: dialect,
+                openRouterDataCollection: openRouterDataCollection))
         }
+    }
+
+    private nonisolated static func agentContextTokens(
+        baseURL: URL,
+        chatDialect: ChatCompletionDialect,
+        model: String
+    ) -> Int {
+        let provider = ReasoningSupport.Provider(dialect: chatDialect, baseURL: baseURL)
+        if let documented = MeetingSummaryGenerator.documentedContextTokens(
+            provider: provider,
+            model: model) {
+            return documented
+        }
+        if chatDialect == .openRouter {
+            let lowered = model.lowercased()
+            if lowered.hasPrefix("anthropic/") {
+                let normalized = String(lowered.dropFirst("anthropic/".count))
+                    .replacingOccurrences(of: ".", with: "-")
+                if let tokens = AnthropicModelTraits(model: normalized).contextTokens {
+                    return tokens
+                }
+            }
+        }
+        return AgentLLMEndpoint.defaultContextTokens
     }
 
     private func builtInEntry(_ settings: AppSettings) throws -> ModelCatalog.Entry {

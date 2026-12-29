@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,25 +49,28 @@ import me.dotenv.lokalbot.companion.data.model.Project
 import me.dotenv.lokalbot.companion.data.model.ProjectWork
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.actions.ActionItemRow
 import me.dotenv.lokalbot.companion.ui.adaptive.ListDetailLayout
 import me.dotenv.lokalbot.companion.ui.adaptive.ListPaneState
 import me.dotenv.lokalbot.companion.ui.common.BackButton
 import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
 import me.dotenv.lokalbot.companion.ui.common.LibraryViewModel
+import me.dotenv.lokalbot.companion.ui.common.RowInset
+import me.dotenv.lokalbot.companion.ui.common.listPadding
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
-import me.dotenv.lokalbot.companion.ui.common.pagePadding
+import me.dotenv.lokalbot.companion.ui.components.ActionToggleSize
 import me.dotenv.lokalbot.companion.ui.components.EmptyState
 import me.dotenv.lokalbot.companion.ui.components.InitialsAvatar
 import me.dotenv.lokalbot.companion.ui.components.MarkdownText
+import me.dotenv.lokalbot.companion.ui.components.MeetingRowsPadding
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.ProjectMonogram
+import me.dotenv.lokalbot.companion.ui.components.RowDivider
+import me.dotenv.lokalbot.companion.ui.components.RowsPadding
 import me.dotenv.lokalbot.companion.ui.components.StatTile
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.chipChrome
 import me.dotenv.lokalbot.companion.ui.components.rowSelection
-import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.meetings.MeetingRow
 import me.dotenv.lokalbot.companion.ui.people.DecisionRow
 import me.dotenv.lokalbot.companion.ui.people.OpenWorkRow
@@ -110,7 +114,7 @@ fun ProjectsScreen(repository: CompanionRepository) {
 private fun projectSummary(project: Project): String = listOf(
     pluralStringResource(R.plurals.people_meetings, project.meetingIds.size, project.meetingIds.size),
     pluralStringResource(R.plurals.projects_yours, project.yourActions.size, project.yourActions.size),
-    stringResource(R.string.projects_this_week, Formats.duration(project.timeThisWeekSeconds)),
+    stringResource(R.string.projects_this_week, LocalFormats.current.duration(project.timeThisWeekSeconds)),
 ).joinToString(" · ")
 
 @Composable
@@ -118,13 +122,12 @@ private fun ProjectList(repository: CompanionRepository, pane: ListPaneState) {
     val viewModel = viewModel(key = "projects-${repository.id}") { ProjectsViewModel(repository) }
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val list = projects.orEmpty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pageContentPadding(horizontal = if (pane.twoPane) 12.dp else pagePadding())) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pageContentPadding(horizontal = listPadding(pane.twoPane))) {
         item(key = "header") {
             PageHeader(
                 title = stringResource(R.string.nav_projects),
                 subtitle = pluralStringResource(R.plurals.projects_count, list.size, list.size),
-                actions = { OverflowDestinationsButton() },
-                modifier = Modifier.padding(bottom = 12.dp),
+                modifier = Modifier.padding(start = RowInset, end = RowInset, bottom = 12.dp),
             )
         }
         if (projects != null && list.isEmpty()) {
@@ -187,11 +190,13 @@ private fun ProjectDetail(repository: CompanionRepository, id: String, onBack: (
                         }
                     }
                     if (project.yourActions.isNotEmpty()) {
-                        WorkspaceSection(stringResource(R.string.project_your_actions), contentPadding = 6.dp) {
-                            project.yourActions.forEach { item ->
+                        WorkspaceSection(stringResource(R.string.project_your_actions), contentPadding = RowsPadding, spacing = 0.dp) {
+                            project.yourActions.forEachIndexed { index, item ->
+                                if (index > 0) RowDivider(Modifier.padding(start = ActionToggleSize))
                                 ActionItemRow(
                                     action = MeetingAction(id = item.actionId, text = item.text, ownerIsUser = true, dueDate = item.dueDate, status = item.status),
                                     today = state.today,
+                                    showsYou = false,
                                     onToggle = { viewModel.setStatus(item.meetingId, item.actionId, it) },
                                     onClick = { navigator.openAction(item.meetingId, item.actionId) },
                                 )
@@ -217,7 +222,7 @@ private fun ProjectDetail(repository: CompanionRepository, id: String, onBack: (
                     }
                     if (project.recentWork.isNotEmpty()) {
                         val formats = LocalFormats.current
-                        WorkspaceSection(stringResource(R.string.project_recent_work), contentPadding = 6.dp) {
+                        WorkspaceSection(stringResource(R.string.project_recent_work), contentPadding = PaddingValues(6.dp)) {
                             project.recentWork.forEach { item ->
                                 RecentWorkRow(item, formats.dayLabel(item.day, state.today)) {
                                     navigator.openDay(item.day)
@@ -226,7 +231,7 @@ private fun ProjectDetail(repository: CompanionRepository, id: String, onBack: (
                         }
                     }
                     WorkspaceSection(stringResource(R.string.project_time_this_week)) {
-                        StatTile(Icons.Outlined.Schedule, Formats.duration(project.timeThisWeekSeconds), stringResource(R.string.stat_tracked))
+                        StatTile(Icons.Outlined.Schedule, LocalFormats.current.duration(project.timeThisWeekSeconds), stringResource(R.string.stat_tracked))
                     }
                     if (project.people.isNotEmpty()) {
                         WorkspaceSection(stringResource(R.string.project_people)) {
@@ -245,7 +250,7 @@ private fun ProjectDetail(repository: CompanionRepository, id: String, onBack: (
                         }
                     }
                     if (state.meetings.isNotEmpty()) {
-                        WorkspaceSection(stringResource(R.string.project_meetings), contentPadding = 4.dp) {
+                        WorkspaceSection(stringResource(R.string.project_meetings), contentPadding = MeetingRowsPadding, spacing = 0.dp) {
                             state.meetings.forEach { MeetingRow(it, onClick = { navigator.openMeeting(it.id) }) }
                         }
                     }
@@ -264,7 +269,7 @@ private fun RecentWorkRow(work: ProjectWork, dayLabel: String, onClick: () -> Un
     }
     val meta = listOfNotNull(
         work.detail?.takeIf { it.isNotBlank() },
-        work.seconds?.takeIf { it > 0.0 }?.let { Formats.duration(it) },
+        work.seconds?.takeIf { it > 0.0 }?.let { LocalFormats.current.duration(it) },
     ).joinToString(" · ")
     Row(
         Modifier

@@ -59,7 +59,7 @@ CI runs the same steps in `.github/workflows/companion-android.yml`.
 - `openjdk-21-jdk-headless` from apt;
 - `~/android-sdk` with:
   - cmdline-tools;
-  - platforms `android-36` and `android-37.0`;
+  - platforms `android-36` and `android-37.1`;
   - build-tools 36.0.0 and 36.1.0;
   - platform-tools;
   - NDK 29.0.14206865;

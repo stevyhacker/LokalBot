@@ -147,7 +147,7 @@ impl TimelinePage {
                     .child(
                         ui::controls::bordered(
                             "timeline-write-digest",
-                            lokalbot_i18n::tr("Write Digest"),
+                            lokalbot_i18n::tr("Write digest"),
                         )
                         .on_click(move |_, window, cx| write(window, cx)),
                     )

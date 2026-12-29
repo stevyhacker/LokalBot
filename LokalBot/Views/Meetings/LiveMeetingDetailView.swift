@@ -68,7 +68,7 @@ struct LiveMeetingDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { app.stopRecording() } label: {
-                    Label("Stop Recording", systemImage: "stop.circle.fill")
+                    Label("Stop recording", systemImage: "stop.circle.fill")
                         .labelStyle(.titleAndIcon)
                         .foregroundStyle(LBTokens.Palette.recordingText)
                 }
@@ -116,19 +116,19 @@ struct LiveMeetingDetailView: View {
             HStack {
                 switch transcriber.state {
                 case .running:
-                    Button("Pause Preview") { transcriber.pause() }
+                    Button("Pause preview") { transcriber.pause() }
                         .accessibilityIdentifier("live.pausePreview")
                 case .paused:
-                    Button("Resume Preview") { transcriber.activate() }
+                    Button("Resume preview") { transcriber.activate() }
                         .accessibilityIdentifier("live.resumePreview")
                 case .failed:
-                    Button("Retry Preview") { transcriber.activate() }
+                    Button("Retry preview") { transcriber.activate() }
                         .accessibilityIdentifier("live.retryPreview")
                 case .off:
-                    Button("Start Live Transcript Preview") { transcriber.activate() }
+                    Button("Start live transcript preview") { transcriber.activate() }
                         .accessibilityIdentifier("live.startPreview")
                     if !usesMuse {
-                        Button("From Beginning") { transcriber.activate(from: .beginning) }
+                        Button("From beginning") { transcriber.activate(from: .beginning) }
                             .accessibilityIdentifier("live.previewFromBeginning")
                     }
                 }
@@ -155,7 +155,7 @@ struct LiveMeetingDetailView: View {
 
     private var transcriptColumn: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Live Transcript").font(.scaled(.headline))
+            Text("Live transcript").font(.scaled(.headline))
             previewControls
             if let error = transcriber.errorMessage, !transcriber.lines.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -223,7 +223,7 @@ struct LiveMeetingDetailView: View {
                     }
                     .overlay(alignment: .bottomTrailing) {
                         if !followingLive {
-                            Button("Follow Live") {
+                            Button("Follow live") {
                                 followingLive = true
                                 if let last = transcriber.lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
                             }.buttonStyle(.bordered).padding(8)
@@ -263,7 +263,7 @@ struct LiveMeetingDetailView: View {
 
     private var notesColumn: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Meeting Notes").font(.scaled(.headline))
+            Text("Meeting notes").font(.scaled(.headline))
             TextEditor(text: $notes)
                 .font(.scaled(.callout))
                 .scrollContentBackground(.hidden)

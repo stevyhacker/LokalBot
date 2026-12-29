@@ -25,6 +25,7 @@ final class ModelStorageCopyTests: XCTestCase {
     func testTranscriptionSizesComeFromTheBlurb() {
         XCTAssertEqual(TranscriptionModelChoice.qwenASR17B.sizeLabel, "2.52 GB")
         XCTAssertEqual(TranscriptionModelChoice.parakeetV3.sizeLabel, "0.6 GB")
+        XCTAssertEqual(TranscriptionModelChoice.tinyASR.sizeLabel, "39 MB")
         XCTAssertNil(TranscriptionModelChoice.graniteSpeech.sizeLabel)
     }
 
@@ -37,6 +38,7 @@ final class ModelStorageCopyTests: XCTestCase {
             (.cohere2Nano, total([.catalog("cohere2Nano")])),
             (.parakeetV3, total([.catalog("parakeetV3")])),
             (.parakeetV2, total([.catalog("parakeetV2")])),
+            (.qwenASR17BLokalBotV5, QwenLlamaASR.accuracyLokalBotV5.totalBytes),
             (.qwenASR17BLokalBotV3, QwenLlamaASR.accuracyLokalBotV3.totalBytes),
             (.qwenASR17B, QwenLlamaASR.accuracy.totalBytes),
             (.qwenASR06BLokalBotV1, QwenLlamaASR.compactLokalBotV1.totalBytes),

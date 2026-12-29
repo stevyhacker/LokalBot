@@ -3,12 +3,12 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::error::Result;
 use crate::keys::KEY_LEN;
 use crate::messages::Envelope;
-use crate::records::{DAY, MEETING, TRANSCRIPT, str_field};
+use crate::records::{DAY, MEETING, TRANSCRIPT, holdings_digest, now_iso, str_field};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS records (
@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS ask_history (
     result TEXT NOT NULL,
     answered_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ask_history_request ON ask_history(request_id);
 CREATE TABLE IF NOT EXISTS recordings (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '',
@@ -87,6 +88,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(text, tokenize = 'unicode61 r
 ";
 
 const CURSOR: &str = "cursor";
+const RESUME: &str = "resume";
 const SAMPLE: &str = "sample";
 const PAIRING: &str = "pairing";
 const LAST_SYNC_AT: &str = "last_sync_at";
@@ -159,6 +161,16 @@ pub(crate) struct ActionState {
 pub(crate) struct Applied {
     pub received: u32,
     pub deleted: u32,
+    pub incomplete: bool,
+}
+
+pub(crate) enum Progress {
+    Unchanged,
+    Resumable(String),
+    CaughtUp {
+        last_seq: u64,
+        expected: Option<String>,
+    },
 }
 
 pub(crate) struct ClientStore {
@@ -193,11 +205,7 @@ impl ClientStore {
     }
 
     fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?;
-        Ok(())
+        put_meta(&self.db, key, value)
     }
 
     pub fn pairing(&self) -> Result<Option<Pairing>> {
@@ -217,8 +225,8 @@ impl ClientStore {
         Ok(self.meta(CURSOR)?.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
-    pub fn set_cursor(&self, cursor: u64) -> Result<()> {
-        self.set_meta(CURSOR, &cursor.to_string())
+    pub fn resume(&self) -> Result<Option<String>> {
+        self.meta(RESUME)
     }
 
     pub fn is_sample(&self) -> Result<bool> {
@@ -373,7 +381,8 @@ impl ClientStore {
         Ok(())
     }
 
-    pub fn apply(&mut self, items: &[Envelope]) -> Result<Applied> {
+    pub fn apply(&mut self, items: &[Envelope], progress: Progress) -> Result<Applied> {
+        let cursor = self.cursor()?;
         let tx = self.db.transaction()?;
         let mut applied = Applied::default();
         for envelope in items {
@@ -383,6 +392,20 @@ impl ClientStore {
                 } else {
                     applied.received += 1;
                 }
+            }
+        }
+        match progress {
+            Progress::Unchanged => {}
+            Progress::Resumable(token) => put_meta(&tx, RESUME, &token)?,
+            Progress::CaughtUp { last_seq, expected } => {
+                applied.incomplete = match expected {
+                    Some(expected) => expected != holdings(&tx, cursor)?,
+                    None => false,
+                };
+                if !applied.incomplete {
+                    put_meta(&tx, CURSOR, &cursor.max(last_seq).to_string())?;
+                }
+                tx.execute("DELETE FROM meta WHERE key = ?1", [RESUME])?;
             }
         }
         tx.commit()?;
@@ -411,6 +434,16 @@ impl ClientStore {
             )
             .optional()?;
         Ok(version.map(|v| v as u64))
+    }
+
+    pub fn keys(&self, kind: &str, order_by: &str, limit: u32) -> Result<Vec<String>> {
+        let mut statement = self.db.prepare(&format!(
+            "SELECT key FROM records WHERE kind = ?1 AND deleted = 0 ORDER BY {order_by} LIMIT ?2"
+        ))?;
+        let limit = if limit == 0 { -1 } else { i64::from(limit) };
+        Ok(statement
+            .query_map(params![kind, limit], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn bodies(&self, kind: &str, order_by: &str) -> Result<Vec<(String, Value)>> {
@@ -462,6 +495,42 @@ impl ClientStore {
         Ok(())
     }
 
+    pub fn rename_meeting(
+        &mut self,
+        id: &str,
+        mut meeting: Value,
+        title: String,
+        paired: bool,
+    ) -> Result<()> {
+        let tx = self.db.transaction()?;
+        if paired {
+            let op_id = uuid::Uuid::new_v4().to_string();
+            let now = now_iso();
+            let op = json!({
+                "type": "meeting.rename", "opId": op_id, "meetingId": id,
+                "title": title, "at": now,
+            });
+            tx.execute(
+                "DELETE FROM ops WHERE meeting_id = ?1 AND json_extract(body, '$.type') = 'meeting.rename' AND sent = 0",
+                [id],
+            )?;
+            tx.execute(
+                "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at)
+                 VALUES (?1, ?2, '', '', ?3, ?4)",
+                params![op_id, id, op.to_string(), now],
+            )?;
+            if meeting["titlePending"] != true {
+                meeting["titleBeforeRename"] = meeting["title"].clone();
+            }
+            meeting["titlePending"] = true.into();
+        }
+        meeting["title"] = title.into();
+        meeting["titleSyncFailed"] = false.into();
+        save_title(&tx, id, &meeting)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn queue_op(
         &mut self,
         meeting_id: &str,
@@ -473,7 +542,7 @@ impl ClientStore {
         let op_id = str_field(op, "opId").unwrap_or_default();
         let tx = self.db.transaction()?;
         tx.execute(
-            "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0",
+            "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND json_extract(body, '$.type') = 'action.setStatus' AND sent = 0",
             params![meeting_id, action_id],
         )?;
         tx.execute(
@@ -525,17 +594,36 @@ impl ClientStore {
         message: Option<&str>,
         now: &str,
     ) -> Result<()> {
-        let op: Option<(String, String, String)> = self
+        let op: Option<(String, String, String, String)> = self
             .db
             .query_row(
-                "SELECT meeting_id, action_id, status FROM ops WHERE op_id = ?1",
+                "SELECT meeting_id, action_id, status, json_extract(body, '$.type') FROM ops WHERE op_id = ?1",
                 [op_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((meeting_id, action_id, requested)) = op else {
+        let Some((meeting_id, action_id, requested, kind)) = op else {
             return Ok(());
         };
+        if kind == "meeting.rename" {
+            let meeting = self.body(MEETING, &meeting_id)?;
+            let tx = self.db.transaction()?;
+            tx.execute("DELETE FROM ops WHERE op_id = ?1", [op_id])?;
+            if let Some(Value::Object(mut meeting)) = meeting
+                && pending_title(&tx, &meeting_id)?.is_none()
+            {
+                let original = meeting.remove("titleBeforeRename");
+                let synced = meeting.remove("syncedTitle");
+                if let Some(title) = synced.or_else(|| original.filter(|_| result != "applied")) {
+                    meeting.insert("title".into(), title);
+                }
+                meeting.insert("titlePending".into(), false.into());
+                meeting.insert("titleSyncFailed".into(), (result != "applied").into());
+                save_title(&tx, &meeting_id, &Value::Object(meeting))?;
+            }
+            tx.commit()?;
+            return Ok(());
+        }
         let meeting_version = self.version(MEETING, &meeting_id)?.unwrap_or(0) as i64;
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM ops WHERE op_id = ?1", [op_id])?;
@@ -644,20 +732,66 @@ impl ClientStore {
         let mut statement = self
             .db
             .prepare("SELECT request, result FROM ask_history ORDER BY id DESC LIMIT ?1")?;
-        let rows = statement
-            .query_map([limit], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows
-            .into_iter()
-            .map(|(request, result)| {
-                let request: Value = serde_json::from_str(&request).unwrap_or(Value::Null);
-                let result: Value = serde_json::from_str(&result).unwrap_or(Value::Null);
-                serde_json::json!({ "request": request, "result": result }).to_string()
-            })
-            .collect())
+        Ok(statement
+            .query_map([limit], ask_exchange_row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
+
+    pub fn ask_exchanges(&self, request_ids: &[String]) -> Result<Vec<String>> {
+        let mut statement = self.db.prepare(
+            "SELECT request, result FROM ask_history WHERE request_id = ?1 ORDER BY id DESC LIMIT 1",
+        )?;
+        let mut exchanges = Vec::new();
+        for id in request_ids {
+            if let Some(exchange) = statement.query_row([id], ask_exchange_row).optional()? {
+                exchanges.push(exchange);
+            }
+        }
+        Ok(exchanges)
+    }
+}
+
+fn ask_exchange_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<String> {
+    let request: Value = serde_json::from_str(&row.get::<_, String>(0)?).unwrap_or(Value::Null);
+    let result: Value = serde_json::from_str(&row.get::<_, String>(1)?).unwrap_or(Value::Null);
+    Ok(json!({ "request": request, "result": result }).to_string())
+}
+
+fn holdings(db: &Connection, cursor: u64) -> Result<String> {
+    let mut statement = db.prepare("SELECT kind, key, seq FROM records WHERE seq > ?1")?;
+    let held = statement
+        .query_map([cursor as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(holdings_digest(held))
+}
+
+fn put_meta(db: &Connection, key: &str, value: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+fn pending_title(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT json_extract(body, '$.title') FROM ops WHERE meeting_id = ?1
+             AND json_extract(body, '$.type') = 'meeting.rename' ORDER BY id DESC LIMIT 1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn save_title(tx: &Transaction<'_>, id: &str, body: &Value) -> Result<()> {
+    tx.execute(
+        "UPDATE records SET body = ?2 WHERE kind = 'meeting' AND key = ?1 AND deleted = 0",
+        params![id, body.to_string()],
+    )?;
+    super::search::reindex(tx, MEETING, id, Some(body))
 }
 
 fn upsert(tx: &Transaction<'_>, envelope: &Envelope) -> Result<bool> {
@@ -671,11 +805,23 @@ fn upsert(tx: &Transaction<'_>, envelope: &Envelope) -> Result<bool> {
     if stored.is_some_and(|version| version as u64 >= envelope.version) {
         return Ok(false);
     }
-    let body = if envelope.deleted {
+    let mut body = if envelope.deleted {
         Value::Object(Default::default())
     } else {
         envelope.body.clone()
     };
+    if envelope.kind == MEETING {
+        if envelope.deleted {
+            tx.execute(
+                "DELETE FROM ops WHERE meeting_id = ?1 AND json_extract(body, '$.type') = 'meeting.rename'",
+                [&envelope.key],
+            )?;
+        } else if let Some(title) = pending_title(tx, &envelope.key)? {
+            body["syncedTitle"] = body["title"].clone();
+            body["titlePending"] = true.into();
+            body["title"] = title.into();
+        }
+    }
     tx.execute(
         "INSERT INTO records (kind, key, version, seq, deleted, sort_key, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
          ON CONFLICT(kind, key) DO UPDATE SET version = excluded.version, seq = excluded.seq, \

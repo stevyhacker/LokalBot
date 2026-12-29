@@ -54,6 +54,27 @@ struct ActionTests {
         #expect(await store.actions(.myOpen).count >= 2 && all.count == 10)
     }
 
+    @MainActor
+    @Test func aStatusChangeCanBeUndone() async throws {
+        let session = CompanionSession(store: try Self.store())
+        await session.start()
+        let row = try #require(try await session.store.actions(.myOpen).first)
+        try await session.setActionStatus(.done, meetingID: row.meetingId, actionID: row.action.id)
+        let change = try #require(session.actionChange)
+        #expect(change.from == .open && change.to == .done)
+        #expect(try await !session.store.actions(.myOpen).contains { $0.id == row.id })
+
+        try await session.undoActionChange()
+        #expect(session.actionChange == nil)
+        #expect(try await session.store.actions(.myOpen).contains { $0.id == row.id })
+
+        try await session.setActionStatus(.deferred, meetingID: row.meetingId, actionID: row.action.id)
+        session.dismissActionChange(change.id)
+        #expect(session.actionChange?.to == .deferred)
+        session.dismissActionChange(try #require(session.actionChange).id)
+        #expect(session.actionChange == nil)
+    }
+
     @Test func ownerScopesCoverEveryAction() async throws {
         let rows = try await Self.store().actions(.all)
         let counts = ActionOrdering.Owner.allCases.map { owner in rows.filter { owner.matches($0.action) }.count }

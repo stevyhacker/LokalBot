@@ -15,6 +15,12 @@ After the day's review, the overnight pass reads only the person's own words fro
 
 Where: `LokalBot/Services/PersonalModel/PersonalLearning.swift` (`PersonalLearning`), `LinuxWindows/crates/lokalbot-ai/src/personal_learning.rs`, `LinuxWindows/crates/lokalbot-core/src/personal/learning.rs`.
 
+### A relative year is counted from the reviewed day
+
+The prompt's example turns "next year" into a year. It names the year after the reviewed day, because a fixed year in the example was copied into claims once that year began.
+
+Where: `LokalBot/Services/PersonalModel/PersonalLearning.swift` (`nextYear`), `LinuxWindows/crates/lokalbot-ai/src/personal_learning.rs` (`next_year`).
+
 ### Principles are never learned
 
 Principles are the person's call and are never guessed: the overnight pass never proposes or saves one.
@@ -57,7 +63,7 @@ Where: `LokalBot/Services/PersonalModel/DictationLearningLog.swift` (`DictationL
 
 ### One controller owns the personal model and refuses every edit when the saved file can't be read
 
-The controller (`PersonalModelController` and `PersonalModelStore` on the Mac) is the only owner: Ask reads and adds claims through it, Settings → Personal Context edits them, and the overnight review adds learned ones. Nothing touches the credential store until first use. If the saved file can't be read, every edit is refused instead of overwriting it.
+The controller (`PersonalModelController` and `PersonalModelStore` on the Mac) is the only owner: Ask reads and adds claims through it, Settings → About you edits them, and the overnight review adds learned ones. Nothing touches the credential store until first use. If the saved file can't be read, every edit is refused instead of overwriting it.
 
 Where: `LinuxWindows/crates/lokalbot-core/src/personal/controller.rs`.
 
@@ -157,6 +163,16 @@ Each of the user's actions is shown once however many meetings it came up in. St
 
 Where: `LokalBot/Views/Actions/ActionsWorkspaceView.swift` (`ActionsWorkspaceView`), `LinuxWindows/crates/lokalbot-app/src/pages/actions/details.rs` (`ActionsPage.render_passages`).
 
+### The action index re-reads a meeting only when its files changed
+
+Deleting, merging, unmerging or clipping a meeting refreshes the whole index on the main thread, and checking generated outcomes means decoding, re-encoding and hashing the full transcript. A refresh therefore keeps a loaded meeting while its metadata and the device, inode, size, modification time and change time of `outcomes.json`, `transcript.json`, `outcome-state.json` and `follow-up-draft.json` are the same. The change time is what catches an edit of the same size whose modification time was put back, as a restore can do. Five cases always read the files again: a meeting whose saved state or follow-up draft exists but could not be read or decoded, because the empty state or fresh draft used in its place must not outlive a passing read failure; a file on anything but a local APFS or Mac OS Extended volume, because exFAT, FAT and network drives do not keep a dependable change time; a file that changed within about two seconds of being loaded, because a coarse file system clock could hide a second write; a meeting the app itself just edited; and a meeting that had no readable outcomes. The stamps live only in memory, so every launch verifies every transcript.
+
+Grouping remembers each action's canonical source text and each due date between rebuilds. A due date depends on the phrase, the date it was spoken or corrected, and the calendar with its time zone and first weekday, never on today, so those are its whole key and a changed calendar drops every remembered date. Entries the latest rebuild did not use are dropped, so text from a deleted meeting does not stay in memory. Marking several actions at once writes each one and regroups once.
+
+Windows and Linux compile the due-date patterns once and reload actions on a background thread, so they need neither.
+
+Where: `LokalBot/Services/Actions/OutcomeSourceStamp.swift` (`OutcomeSourceStamp`), `LokalBot/Services/Actions/OutcomeIndex.swift` (`OutcomeIndex.refresh`), `LokalBot/Models/Actions/ActionThreads.swift` (`ActionThreadMemo`).
+
 ### "Looks done?" hints are suggestions from consented text, read only when asked
 
 Completion hints are suggestions only. They read only text kept with consent, and only when asked to (`refreshActionCompletionHints`).
@@ -201,7 +217,7 @@ Tracked projects and Timeline share one attribution model (`TimelineProjectAttri
 
 Project aggregation reads meetings, overnight review notes, 7-day tracked time, 30-day Timeline work sessions, 30-day coding-agent sessions, 30-day Day Digests (matching project terms, rules, or overlapping an assigned interval, with `[screen:<id>]` markers stripped), saved screen moments, and (on desktop only) redacted screen-text excerpts matching project terms or assigned intervals. Gmail, coding-agent notes, Files, and Personal Context remain outside project aggregation per `PRIVACY.md`.
 
-Companion sync never reads screen OCR (`includeScreenText: false`) and never forwards overnight Dream review points (`review`) or screen-moment points (`moment`) in `whereItStands`. Timeline work-session points (`timeline`) require `windowTitles` sharing because desktop session evidence includes session titles. Each generated summary records `evidenceSources`, and Companion includes unlabelled `overview` and `openQuestions` prose only when every contributing source is permitted under the active sharing classes. `recentWork` on Companion project records includes coding-agent and work sessions only when Timeline sharing is enabled (falling back to app names when window titles are off) and Day Digest entries only when Day Digests are enabled.
+Companion sync never reads screen OCR (`includeScreenText: false`) and never forwards overnight Dream review points (`review`) or screen-moment points (`moment`) in `whereItStands`. Timeline work-session points (`timeline`) require `windowTitles` sharing because desktop session evidence includes session titles. Each generated summary records `evidenceSources`, and Companion includes unlabelled `overview` and `openQuestions` prose only when the source list is nonempty and every contributing source is permitted under the active sharing classes. Older notes can draw on overnight review text even when none of their points cite a review. With no source list, only individually permitted points can sync. The desktop keeps the complete note. `recentWork` on Companion project records includes coding-agent and work sessions only when Timeline sharing is enabled (falling back to app names when window titles are off) and Day Digest entries only when Day Digests are enabled.
 
 Where: `LokalBot/Models/Projects/ProjectCuration.swift`, `LokalBot/Models/Timeline/TimelineProjectAttribution.swift`, `LokalBot/Models/Projects/ProjectLinks.swift`, `LokalBot/Services/Projects/ProjectStatusGenerator.swift`, `LokalBot/Services/Companion/CompanionRecordBuilder.swift`, `LinuxWindows/crates/lokalbot-core/src/model/projects.rs`, `LinuxWindows/crates/lokalbot-core/src/coding_agents/attribution.rs`, `LinuxWindows/crates/lokalbot-core/src/projects.rs`, `LinuxWindows/crates/lokalbot-ai/src/project_status.rs`, `LinuxWindows/crates/lokalbot-engine/src/companion/builder.rs`.
 
@@ -228,6 +244,16 @@ Where: `LinuxWindows/crates/lokalbot-core/src/projects.rs` (`write_project_summa
 Lines like "**[00:13:21] Them 3:** text" from `transcript.md` are parsed by hand, because a Swift regex took 1.9 s over a 31,000-line library. Speaker labels are dropped because they are only meaningful inside one meeting.
 
 Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`ProjectLinks.transcriptLines(fromMarkdown:)`).
+
+### Project profiles share one week of attributed activity
+
+The first profile in a build clips the week's activity blocks and computes their project shares. All profiles use those shares, including their original order for projects with overlapping names. Work sessions still attribute their own day boundaries. An app name and window title form a pair because either field can contain a separator.
+
+Work sessions, agent work and suggestions reuse the same resolution of each distinct agent project name. Swift keys the names by UTF-8 bytes because an unmatched name must retain its original spelling even when two strings compare equal. Both tables live only for the build. The next build sees changed names, rules and assignments, and no transcript text is kept between phone publishes.
+
+On the Mac, each digest entry, agent session, action and window title is also reduced to its words once per build, before any project is matched, because redoing that for every project took most of the build. `WorkMemoryConnections` keeps prepared digests and summary lines between its own builds and reuses them only while the source text is unchanged.
+
+Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`AttributedActivity`), `LokalBot/Models/Timeline/TimelineProjectAttribution.swift` (`canonicalProject`), `LinuxWindows/crates/lokalbot-core/src/projects.rs` (`attributed_activity`), `LinuxWindows/crates/lokalbot-core/src/coding_agents/attribution.rs` (`canonical_project`).
 
 ## Memory routines
 

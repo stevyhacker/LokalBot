@@ -48,7 +48,7 @@ public actor UnpairedRecordingsVault {
     public func finish(id: String, durationSeconds: Double) throws -> RecordingItem {
         try ensureLoaded()
         guard let index = entries.firstIndex(where: { $0.id == id }) else {
-            throw CompanionStoreError.failed("There is no such recording.")
+            throw CompanionStoreError.failed(String(localized: "There is no such recording."))
         }
         let path = fileURL(for: id).path
         let size = try Self.fileSize(atPath: path)
@@ -56,7 +56,7 @@ public actor UnpairedRecordingsVault {
             entries.remove(at: index)
             try? FileManager.default.removeItem(atPath: path)
             try save()
-            throw CompanionStoreError.failed("Nothing was recorded.")
+            throw CompanionStoreError.failed(String(localized: "Nothing was recorded."))
         }
         if entries[index].state == .recording {
             entries[index].state = .waiting
@@ -196,7 +196,7 @@ public actor UnpairedRecordingsVault {
         guard FileManager.default.fileExists(atPath: path) else { return 0 }
         let attributes = try FileManager.default.attributesOfItem(atPath: path)
         guard let size = attributes[.size] as? NSNumber else {
-            throw CompanionStoreError.failed("The recording's size could not be read.")
+            throw CompanionStoreError.failed(String(localized: "The recording's size could not be read."))
         }
         return size.int64Value
     }

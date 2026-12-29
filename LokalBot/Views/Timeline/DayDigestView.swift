@@ -44,6 +44,8 @@ struct DayDigestView: View {
         var showsOtherActivity: Bool { self == .standalone }
     }
 
+    static let doneExpandedByDefault = true
+
     let presentation: DayDigestPresentation
     let mode: Mode
 
@@ -91,7 +93,7 @@ struct DayDigestView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "briefcase")
                             .accessibilityHidden(true)
-                        Text("Work Summary")
+                        Text("Work summary")
                             .font(DayDigestTaskType.sectionTitle)
                             .accessibilityIdentifier("dayDigest.tasks")
                     }
@@ -223,7 +225,7 @@ struct DayDigestView: View {
         let hasBlockers = !presentation.blockers.isEmpty
         let hasFollowUps = !presentation.followUps.isEmpty
         return SectionPanel(
-            title: Text("Work Summary"),
+            title: Text("Work summary"),
             systemImage: "list.bullet",
             count: presentation.focusBlocks.isEmpty ? nil : presentation.focusBlocks.count,
             identifier: "dayDigest.tasks"
@@ -546,9 +548,9 @@ private struct DayDigestTaskRow: View {
         case .blocked:
             statusSymbol("exclamationmark.circle.fill", LBTokens.Palette.attention, label: "Blocked")
         case nil:
-            Text("•")
+            Text(verbatim: "•")
                 .font(DayDigestTaskType.taskTitle)
-                .foregroundStyle(.tertiary)
+                .workspaceSupportingForeground()
                 .accessibilityHidden(true)
         }
     }
@@ -676,9 +678,9 @@ private struct DayDigestBriefTaskRow: View {
                 .foregroundStyle(LBTokens.Palette.success)
                 .accessibilityLabel("Done")
         } else {
-            Text("•")
+            Text(verbatim: "•")
                 .font(DayDigestTaskType.briefTitle)
-                .foregroundStyle(.tertiary)
+                .workspaceSupportingForeground()
                 .accessibilityHidden(true)
         }
     }
@@ -723,7 +725,7 @@ private struct DayDigestDoneSection: View {
     @Environment(\.appTextScale) private var textScale
     let blocks: [DayDigestPresentation.FocusBlock]
     let closesPanel: Bool
-    @State private var expanded = false
+    @State private var expanded = DayDigestView.doneExpandedByDefault
 
     private var preview: String {
         blocks.compactMap { block in

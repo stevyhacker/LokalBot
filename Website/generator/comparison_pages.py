@@ -104,7 +104,7 @@ PAGES = [
         ],
         "faq": [
             ("Isn't bot-free capture the differentiator?", "Not anymore: Granola and several others skip the meeting bot now. The differentiator is where processing happens. LokalBot transcribes and summarizes on your computer with its built-in default; if you opt into a remote inference server, it receives the request context."),
-            ("Can I bring my existing Granola notes with me?", 'Yes. LokalBot imports Granola exports directly into your local library, or you can convert Granola exports into clean Obsidian Markdown offline in your browser with the free <a href="/migrate">Meeting Migrator</a> (zero uploads).'),
+            ("Can I bring my existing Granola notes with me?", 'Yes. You can <a href="/migrate#try-granola">try three fictional Granola meetings</a> and convert your own export to Obsidian Markdown in your browser. Files stay on your device during conversion. For a direct import into your meeting library, use LokalBot on Mac.'),
             ("What does LokalBot send over the network?", "Model downloads, update checks, optional Agent Mode setup, and remote inference origins you explicitly approve. Audio stays on your computer; built-in inference keeps transcript and workday context there too."),
             ("Can I try LokalBot next to Granola?", "Yes. LokalBot is free: run it on your next few meetings and compare the notes. Neither app puts a bot in your call, so nobody on the call will notice either one."),
         ],
@@ -204,7 +204,7 @@ PAGES = [
         ],
         "faq": [
             ("Does LokalBot join my calls like Otter does?", "No. Nothing joins the call and nothing appears in the participant list. LokalBot records your microphone and your computer's system audio, so it works with Zoom, Teams, Meet, Slack huddles, or any app that plays sound. You're still responsible for telling participants you're recording."),
-            ("Can I move my existing Otter.ai transcripts out?", 'Yes. LokalBot imports Otter.ai exports directly, or you can convert Otter transcripts into Obsidian Markdown locally in your browser with the free <a href="/migrate">Meeting Migrator</a> without uploading anything.'),
+            ("Can I move my existing Otter.ai transcripts out?", 'Yes. You can <a href="/migrate#try-otter">try a sample Otter transcript</a> and convert your own export to Obsidian Markdown in your browser. Files stay on your device during conversion. For a direct import into your meeting library, use LokalBot on Mac.'),
             ("Is on-device transcription accurate enough?", 'For most meetings, yes: but test it on your own audio. LokalBot defaults to Qwen3-ASR and lets you switch to Parakeet or Whisper in Settings, or to Granite Speech on Mac. The <a href="/benchmarks">Local Desktop AI Leaderboard</a> shows measured speed and word error rates against cloud STT APIs.'),
             ("What does LokalBot cost after the free tier?", "There is no tier. LokalBot is free and open source under GPLv3, with no minute caps, no account, and no subscription."),
         ],
@@ -254,7 +254,7 @@ PAGES = [
         ],
         "faq": [
             ("Why not use Fireflies without the bot?", "You can capture without the bot through Fireflies' desktop app for Mac and Windows or its Chrome extension, but Fireflies still creates the transcript and summary and keeps them in its cloud, under your account. LokalBot keeps the audio, transcript, and summary on your computer."),
-            ("Can I migrate existing Fireflies transcripts?", 'Yes. LokalBot imports Fireflies exports into your local library, or you can convert them into plain Obsidian Markdown offline in your browser with the free <a href="/migrate">Meeting Migrator</a>.'),
+            ("Can I migrate existing Fireflies transcripts?", 'Yes. You can <a href="/migrate#try-fireflies">try a sample Fireflies JSON export</a> and convert your own export to Obsidian Markdown in your browser. Files stay on your device during conversion. For a direct import into your meeting library, use LokalBot on Mac.'),
             ("Can LokalBot push notes into my CRM?", "Not directly. LokalBot exposes a read-only CLI and MCP server so local tools and agents can read your library, and it also exports meetings as Markdown and can write a daily memory note to a folder. Anything beyond that is up to you."),
             ("Will people on the call know LokalBot is recording?", "No: nothing appears in the call, which is why you need to tell participants yourself. On a fresh install, LokalBot asks through a notification before it records a detected meeting."),
         ],
@@ -1085,7 +1085,7 @@ PAGES = [
         "faq": [
             ("Isn't Screenpipe open source?", "It used to be MIT-licensed. Current versions are source-available under the Screenpipe Commercial License: free for personal, non-profit, educational, and research use, while business use needs a paid license. LokalBot is GPLv3, so anyone can use it at work, study it, and share changes."),
             ("Does LokalBot record my screen all the time?", "No. Out of the box it saves the app name and window title. Visible text and encrypted screenshots are separate opt-ins (on a Mac, they need Accessibility and Screen Recording permission), and captures are deleted after 14 days by default."),
-            ("Can AI agents read my LokalBot history?", "Yes, if you allow it. The bundled CLI and MCP server are read-only and stay off until you allow them in Settings > External Agents on a Mac, or Settings > Privacy & Data on Windows and Linux."),
+            ("Can AI agents read my LokalBot history?", "Yes, if you allow it. The bundled CLI and MCP server are read-only and stay off until you allow them in Settings > AI agents."),
         ],
         "cta_title": "Remember your day, on your terms.",
         "disclaimer": "Screenpipe is a trademark of its owner; LokalBot is not affiliated with or endorsed by it. Details are based on its public site, pricing, and repository",

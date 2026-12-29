@@ -91,7 +91,7 @@ final class AudioRecorderCapture: NSObject, AudioCapture {
         case wontStart
 
         var errorDescription: String? {
-            "The microphone can't record right now. Another app may be using it."
+            String(localized: "The microphone can't record right now. Another app may be using it.")
         }
     }
 }

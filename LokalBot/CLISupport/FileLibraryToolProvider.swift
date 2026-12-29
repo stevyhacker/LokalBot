@@ -192,14 +192,18 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             ToolDefinition(
                 name: "get_timeline",
                 description: "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. "
-                    + "A list cut at the limit sets activity_truncated or screenshots_truncated; call again with after set to its last ended_at or captured_at to continue. "
+                    + "A long day comes in pages: next_after means more follows, so call again with the same day and after set to it. "
+                    + "A block that spans two pages is split between them, so durations still add up. "
+                    + "Today's block in progress may be missing until it ends. "
+                    + "To find a topic use search_screen, and for time per app use get_app_usage. "
                     + "Requires the separate screen-memory permission.",
                 inputSchema: [
                     "type": "object",
                     "properties": [
                         "day": ["type": "string", "description": "Local calendar day (YYYY-MM-DD); defaults to today."],
                         "after": ["type": "string", "description": "Optional ISO 8601 time; return only what follows it within the day."],
-                        "limit": ["type": "integer", "description": "Maximum activity blocks and screenshots (default 200, maximum 500)."],
+                        "limit": ["type": "integer", "description": "Maximum activity blocks, and maximum screenshots, per page (default 200, maximum 500)."],
+                        "max_characters": ["type": "integer", "description": "Characters per page (default 40,000, maximum 200,000)."],
                     ],
                 ]),
             ToolDefinition(
@@ -238,21 +242,51 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         ]
     }
 
-    func call(name: String, arguments: JSONValue?) async -> ToolResult {
-        if Self.meetingToolNames.contains(name), !gate.isAuthorized() {
-            return .error(.accessDisabled, Self.accessDisabledMessage)
+    private static func screenScopeRank(_ scope: ScreenMemoryAccessProfile.Scope) -> Int {
+        switch scope {
+        case .today: 1
+        case .recentWeek: 2
+        case .retainedHistory: 3
         }
-        if Self.screenToolNames.contains(name), !screenGate.isAuthorized() {
-            return .error(.screenAccessDisabled, Self.screenAccessDisabledMessage)
+    }
+
+    func call(name: String, arguments: JSONValue?) async -> ToolResult {
+        await call(name: name, arguments: arguments, afterRead: {})
+    }
+
+    func call(name: String, arguments: JSONValue?, afterRead: () -> Void) async -> ToolResult {
+        let meetingGrant: String?
+        if Self.meetingToolNames.contains(name) {
+            guard let grant = gate.authorizationID() else {
+                return .error(.accessDisabled, Self.accessDisabledMessage)
+            }
+            meetingGrant = grant
+        } else {
+            meetingGrant = nil
         }
 
+        let screenScope: ScreenMemoryAccessProfile.Scope?
+        if Self.screenToolNames.contains(name) {
+            guard screenGate.isAuthorized() else {
+                return .error(.screenAccessDisabled, Self.screenAccessDisabledMessage)
+            }
+            screenScope = screenGate.profile.scope
+        } else {
+            screenScope = nil
+        }
+
+        let briefingGrants: (String?, ScreenMemoryAccessProfile.Scope?, Bool)? = name == Briefing.toolName
+            ? (gate.authorizationID(), screenGate.isAuthorized() ? screenGate.profile.scope : nil, personalGate.isEnabled)
+            : nil
+
+        let result: ToolResult
         switch name {
         case "list_meetings":
-            return listMeetings(arguments)
+            result = listMeetings(arguments)
         case "get_meeting":
-            return getMeeting(arguments)
+            result = getMeeting(arguments)
         case "search_meetings":
-            return searchMeetings(arguments)
+            result = searchMeetings(arguments)
         case "ask_library":
             guard let question = arguments?["question"]?.stringValue?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -261,36 +295,69 @@ struct FileLibraryToolProvider: LibraryToolProvider {
                     .invalidArguments,
                     "ask_library requires a non-empty \"question\" string.")
             }
-            return await ask(question)
+            result = await ask(question)
         case "get_action_items":
-            return getActionItems(arguments)
+            result = getActionItems(arguments)
         case "list_people":
-            return listPeople(arguments)
+            result = listPeople(arguments)
         case "get_person":
-            return getPerson(arguments)
+            result = getPerson(arguments)
         case "search_screen":
-            return searchScreen(arguments)
+            result = searchScreen(arguments)
         case "get_timeline":
-            return getTimeline(arguments)
+            result = getTimeline(arguments)
         case "get_recent_activity":
-            return getRecentActivity(arguments)
+            result = getRecentActivity(arguments)
         case "get_app_usage":
-            return getAppUsage(arguments)
+            result = getAppUsage(arguments)
         case "get_screenshot_detail":
-            return getScreenshotDetail(arguments)
+            result = getScreenshotDetail(arguments)
         case PersonalContextTool.name:
-            return getPersonalContext(arguments)
+            result = getPersonalContext(arguments)
         case FilesSearchTool.name:
-            return searchFiles(arguments)
+            result = searchFiles(arguments)
         case AgentNotesSearchTool.name:
-            return searchAgentNotes(arguments)
+            result = searchAgentNotes(arguments)
         case Briefing.toolName:
-            return .text(briefing())
+            result = .text(briefing())
         default:
             return .error(
                 .unknownTool,
                 "No tool named \"\(name)\". Available: \(tools.map(\.name).joined(separator: ", ")).")
         }
+
+        afterRead()
+        guard !result.isError else { return result }
+
+        if let expected = meetingGrant, gate.authorizationID() != expected {
+            return .error(.accessDisabled, Self.accessDisabledMessage)
+        }
+        if let expected = screenScope,
+           !screenGate.isAuthorized()
+            || Self.screenScopeRank(screenGate.profile.scope) < Self.screenScopeRank(expected) {
+            return .error(.screenAccessDisabled, Self.screenAccessDisabledMessage)
+        }
+        if name == PersonalContextTool.name, !personalGate.isEnabled {
+            return .error(.personalContextDisabled, PersonalContextTool.disabledMessage)
+        }
+        if name == FilesSearchTool.name, !filesGate.isAuthorized() {
+            return .error(.filesAccessDisabled, FilesSearchTool.disabledMessage)
+        }
+        if name == AgentNotesSearchTool.name, !agentNotesGate.isEnabled {
+            return .error(.agentNotesAccessDisabled, AgentNotesSearchTool.disabledMessage)
+        }
+        if let (entryMeeting, entryScreen, entryPersonal) = briefingGrants {
+            let meetingRevoked = entryMeeting != nil && gate.authorizationID() != entryMeeting
+            let screenNarrowed = entryScreen.map { expected in
+                !screenGate.isAuthorized()
+                    || Self.screenScopeRank(screenGate.profile.scope) < Self.screenScopeRank(expected)
+            } ?? false
+            let personalRevoked = entryPersonal && !personalGate.isEnabled
+            if meetingRevoked || screenNarrowed || personalRevoked {
+                return .text(briefing())
+            }
+        }
+        return result
     }
 
     private static let meetingToolNames: Set<String> = [
@@ -722,6 +789,11 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         case .success(let value): limit = value
         case .failure(let result): return result
         }
+        let maxCharacters: Int
+        switch boundedInteger(arguments?["max_characters"], name: "max_characters", default: 40_000, maximum: 200_000) {
+        case .success(let value): maxCharacters = value
+        case .failure(let result): return result
+        }
         var after: Date?
         if let raw = arguments?["after"] {
             guard let text = raw.stringValue, let value = ISO8601DateFormatter().date(from: text) else {
@@ -733,13 +805,32 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             guard let scoped = scopedInterval(interval), scoped.end > (after ?? scoped.start) else {
                 return .text(encodeScreenMemory(ScreenMemoryTimeline(
                     start: interval.start, end: interval.end,
-                    activity: [], screenshots: [])))
+                    activity: [], screenshots: []), pretty: false))
             }
-            return .text(encodeScreenMemory(try screenReader.timeline(
-                from: max(scoped.start, after ?? scoped.start), to: scoped.end, limit: limit)))
+            let start = max(scoped.start, after ?? scoped.start)
+            return .text(encodeScreenMemory(
+                try timelinePage(from: start, to: scoped.end, limit: limit, maxCharacters: maxCharacters),
+                pretty: false))
         } catch {
             return screenMemoryFailure(error)
         }
+    }
+
+    private func timelinePage(from start: Date, to end: Date, limit: Int,
+                              maxCharacters: Int) throws -> ScreenMemoryTimeline {
+        let fetched = try screenReader.timeline(from: start, to: end, limit: limit + 1)
+        if let page = fetched.firstPage(limit: limit, fits: {
+            encodeScreenMemory($0, pretty: false).unicodeScalars.count <= maxCharacters
+        }) {
+            return page
+        }
+        let nextSecond = ScreenMemoryTimeline.wholeSecond(start).addingTimeInterval(1)
+        let crowded = try screenReader.timeline(
+            from: start, to: min(nextSecond, end), limit: Int(Int32.max))
+        return ScreenMemoryTimeline(
+            start: start, end: end,
+            activity: crowded.activity, screenshots: crowded.screenshots,
+            nextAfter: nextSecond < end ? nextSecond : nil)
     }
 
     private func getRecentActivity(_ arguments: JSONValue?) -> ToolResult {
@@ -816,10 +907,11 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             "Could not read local screen memory: \(error.localizedDescription)")
     }
 
-    private func encodeScreenMemory<T: Encodable>(_ value: T) -> String {
+    private func encodeScreenMemory<T: Encodable>(_ value: T, pretty: Bool = true) -> String {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        if pretty { encoder.outputFormatting.insert(.prettyPrinted) }
         guard let data = try? encoder.encode(value) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }

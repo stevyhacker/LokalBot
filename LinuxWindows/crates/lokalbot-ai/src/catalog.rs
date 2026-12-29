@@ -13,10 +13,66 @@ pub enum ModelKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftSpecKind {
+    DFlash2,
+    Mtp,
+}
+
+impl DraftSpecKind {
+    pub const fn spec_type(self) -> &'static str {
+        match self {
+            Self::DFlash2 => "draft-dflash2",
+            Self::Mtp => "draft-mtp",
+        }
+    }
+
+    pub const fn default_n_max(self) -> u32 {
+        match self {
+            Self::DFlash2 => 15,
+            Self::Mtp => 3,
+        }
+    }
+
+    pub const fn supports_unified_inferd(self) -> bool {
+        match self {
+            Self::DFlash2 => true,
+            Self::Mtp => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelShard {
     pub file: &'static str,
     pub size_bytes: u64,
     pub sha256: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OptionalModelFile {
+    pub repo: &'static str,
+    pub revision: &'static str,
+    pub file: &'static str,
+    pub size_bytes: u64,
+    pub sha256: &'static str,
+}
+
+impl OptionalModelFile {
+    pub fn url(&self) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repo, self.revision, self.file
+        )
+    }
+
+    pub fn download_spec(&self, paths: &LibraryPaths) -> DownloadSpec {
+        DownloadSpec {
+            url: self.url(),
+            sha256: self.sha256.to_string(),
+            size: self.size_bytes,
+            dest: paths.models_dir().join(self.file),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +86,9 @@ pub struct ModelEntry {
     pub size_bytes: u64,
     pub sha256: &'static str,
     pub additional_shards: &'static [ModelShard],
+    pub draft_file: Option<&'static str>,
+    pub draft_spec_kind: Option<DraftSpecKind>,
+    pub optional_draft_file: Option<OptionalModelFile>,
     pub blurb: &'static str,
     pub kind: ModelKind,
     pub think: bool,
@@ -87,6 +146,19 @@ impl ModelEntry {
         }
         specs
     }
+
+    pub fn all_managed_specs(&self, paths: &LibraryPaths) -> Vec<DownloadSpec> {
+        let mut specs = self.download_specs(paths);
+        if let Some(optional) = self.optional_draft_file {
+            specs.push(optional.download_spec(paths));
+        }
+        specs
+    }
+
+    pub fn effective_draft_spec_kind(&self) -> Option<DraftSpecKind> {
+        self.draft_spec_kind
+            .or_else(|| self.draft_file.map(|_| DraftSpecKind::DFlash2))
+    }
 }
 
 pub const PREVIOUS_COMPACT_FALLBACK_ID: &str = "qwen3.5-0.8b";
@@ -128,6 +200,9 @@ const fn text(
         size_bytes,
         sha256,
         additional_shards: &[],
+        draft_file: None,
+        draft_spec_kind: None,
+        optional_draft_file: None,
         blurb,
         kind: ModelKind::Text,
         think,
@@ -141,10 +216,19 @@ const fn text(
     }
 }
 
-static CATALOG: [ModelEntry; 21] = [
+static CATALOG: [ModelEntry; 22] = [
     ModelEntry {
         license: Some("Apache 2.0"),
         default_thinking_off: true,
+        draft_file: Some("mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"),
+        draft_spec_kind: Some(DraftSpecKind::Mtp),
+        optional_draft_file: Some(OptionalModelFile {
+            repo: "stevyhacker/Qwen3.5-4B-LokalBot-GGUF",
+            revision: "785b4d5d8f97943c28411eb706a49321d5b9dd9a",
+            file: "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+            size_bytes: 607_067_488,
+            sha256: "8aaa0659add1fbcf8f58cda5c237e03058b04b80270dba8ceb781bd5155dfd63",
+        }),
         ..text(
             DEFAULT_THINK_ID,
             "Qwen3.5 4B (LokalBot v4)",
@@ -214,6 +298,29 @@ static CATALOG: [ModelEntry; 21] = [
             32_897_838_496,
             "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
             "High-performance local option; ~3B active, ~23 GB in VRAM (lazy PLE on disk). Needs a 24-32 GB GPU or 32 GB+ RAM.",
+            true,
+            false,
+        )
+    },
+    ModelEntry {
+        license: Some("Apache 2.0"),
+        additional_shards: &[ModelShard {
+            file: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+            size_bytes: 1_883_980_192,
+            sha256: "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+        }],
+        draft_file: Some("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"),
+        draft_spec_kind: Some(DraftSpecKind::DFlash2),
+        ..text(
+            "muse-glimmer-1.5-30b",
+            "Muse Glimmer 1.5 30B",
+            "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+            "916bf4e6737f6e99751310a7d4c569f21da516aa",
+            "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+            "INT4-Q4_K",
+            17_570_253_632,
+            "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+            "30B dense model with DFlash-2 speculative drafter (~19 GB VRAM). Strong real-meeting notes. Needs a 24 GB GPU or 32 GB+ RAM.",
             true,
             false,
         )
@@ -595,6 +702,9 @@ fn custom_entry(stored: StoredEntry) -> Option<ModelEntry> {
         size_bytes,
         sha256: leaked(&sha256),
         additional_shards: &[],
+        draft_file: None,
+        draft_spec_kind: None,
+        optional_draft_file: None,
         blurb: leaked(&stored.blurb),
         kind: ModelKind::Text,
         think: true,
@@ -671,7 +781,7 @@ pub fn custom_removal_blocker(
             roles.join(", ")
         ));
     }
-    downloaded.then(|| "Remove its download in Model Storage first.".to_string())
+    downloaded.then(|| "Remove its download in Model storage first.".to_string())
 }
 
 pub fn adopt_default_autocomplete(settings: &mut lokalbot_core::Settings) -> bool {
@@ -756,6 +866,89 @@ pub fn model_path(paths: &LibraryPaths, entry: &ModelEntry) -> PathBuf {
     paths.models_dir().join(entry.file)
 }
 
+pub fn draft_model_path(model_path: &Path, model_id: &str) -> Option<PathBuf> {
+    let matched = entry(model_id).or_else(|| {
+        let name = model_path.file_name()?.to_str()?;
+        CATALOG.iter().find(|e| e.file == name)
+    })?;
+    let draft_file = matched.draft_file?;
+    let candidate = model_path.parent()?.join(draft_file);
+    if !candidate.is_file() {
+        return None;
+    }
+    if let Some(optional) = matched.optional_draft_file
+        && optional.file == draft_file
+        && !verify_optional_draft(&candidate, optional.size_bytes, optional.sha256)
+    {
+        log::warn!(
+            "ignoring invalid optional draft {} for {}",
+            optional.file,
+            matched.id
+        );
+        return None;
+    }
+    Some(candidate)
+}
+
+pub fn is_optional_draft(model_path: &Path, model_id: &str, draft_path: &Path) -> bool {
+    let Some(name) = draft_path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let matched = entry(model_id).or_else(|| {
+        let file = model_path.file_name()?.to_str()?;
+        CATALOG.iter().find(|e| e.file == file)
+    });
+    matched
+        .and_then(|e| e.optional_draft_file)
+        .is_some_and(|opt| opt.file == name)
+}
+
+pub fn verify_optional_draft(path: &Path, size_bytes: u64, expected_sha256: &str) -> bool {
+    if size_bytes == 0 || !has_size_and_magic(path, size_bytes) {
+        return false;
+    }
+    let sidecar = download::sidecar_path(path);
+    if let Some(digest) = download::read_sidecar(path) {
+        if !digest.eq_ignore_ascii_case(expected_sha256) {
+            return false;
+        }
+        if let (Ok(draft_mtime), Ok(sidecar_mtime)) = (
+            std::fs::metadata(path).and_then(|m| m.modified()),
+            std::fs::metadata(&sidecar).and_then(|m| m.modified()),
+        ) && draft_mtime < sidecar_mtime
+        {
+            return true;
+        }
+    }
+    let Ok(digest) = download::sha256_file(path, None) else {
+        return false;
+    };
+    if !digest.eq_ignore_ascii_case(expected_sha256) {
+        let _ = std::fs::remove_file(&sidecar);
+        return false;
+    }
+    let _ = download::write_sidecar(path, &digest);
+    true
+}
+
+pub fn draft_spec_kind(model_id: &str, draft_model_path: Option<&Path>) -> Option<DraftSpecKind> {
+    let draft_path = draft_model_path?;
+    if let Some(found) = entry(model_id)
+        && let Some(kind) = found.effective_draft_spec_kind()
+    {
+        return Some(kind);
+    }
+    if let Some(name) = draft_path.file_name().and_then(|n| n.to_str()) {
+        if let Some(matched) = CATALOG.iter().find(|e| e.draft_file == Some(name)) {
+            return matched.effective_draft_spec_kind();
+        }
+        if name.to_ascii_lowercase().starts_with("mtp-") {
+            return Some(DraftSpecKind::Mtp);
+        }
+    }
+    Some(DraftSpecKind::DFlash2)
+}
+
 pub fn is_downloaded(paths: &LibraryPaths, entry: &ModelEntry) -> bool {
     entry.download_specs(paths).iter().all(|spec| {
         if !has_size_and_magic(&spec.dest, spec.size) {
@@ -788,9 +981,21 @@ pub fn verify_downloaded(paths: &LibraryPaths, entry: &ModelEntry) -> anyhow::Re
     Ok(true)
 }
 
+pub fn has_any_local_files(paths: &LibraryPaths, entry: &ModelEntry) -> bool {
+    entry
+        .all_managed_specs(paths)
+        .iter()
+        .any(|spec| spec.dest.exists() || download::with_suffix(&spec.dest, ".part").exists())
+}
+
 pub fn delete_model(paths: &LibraryPaths, entry: &ModelEntry) -> std::io::Result<()> {
-    for spec in entry.download_specs(paths) {
-        for file in [spec.dest.clone(), download::sidecar_path(&spec.dest)] {
+    for spec in entry.all_managed_specs(paths) {
+        for file in [
+            spec.dest.clone(),
+            download::sidecar_path(&spec.dest),
+            download::with_suffix(&spec.dest, ".part"),
+            download::with_suffix(&spec.dest, ".part.json"),
+        ] {
             match std::fs::remove_file(&file) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
                 _ => {}
@@ -815,11 +1020,12 @@ pub fn looks_like_gguf(path: &Path) -> bool {
         && &magic == b"GGUF"
 }
 
-pub const DEFAULT_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b-lokalbot-v3";
+pub const DEFAULT_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b-lokalbot-v5";
 pub const LIGHTWEIGHT_TRANSCRIBE_ID: &str = "qwen3-asr-0.6b-lokalbot-v1";
+pub const PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b-lokalbot-v3";
 pub const PREVIOUS_ACCURACY_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b";
 pub const PREVIOUS_COMPACT_TRANSCRIBE_ID: &str = "qwen3-asr-0.6b";
-const DEFAULT_TRANSCRIBE_BYTES: u64 = 2_520_744_416;
+const DEFAULT_TRANSCRIBE_BYTES: u64 = 2_520_744_608;
 const LIGHTWEIGHT_TRANSCRIBE_BYTES: u64 = 1_019_141_824;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -934,9 +1140,9 @@ impl DefaultModelUpgradeOffer {
         let mut items = Vec::new();
 
         let transcribe_upgrade = match settings.transcription_model.as_str() {
-            PREVIOUS_ACCURACY_TRANSCRIBE_ID => Some((
+            PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIBE_ID | PREVIOUS_ACCURACY_TRANSCRIBE_ID => Some((
                 DEFAULT_TRANSCRIBE_ID,
-                "Qwen3-ASR 1.7B (LokalBot v3)",
+                "Qwen3-ASR 1.7B (LokalBot v5)",
                 DEFAULT_TRANSCRIBE_BYTES,
             )),
             PREVIOUS_COMPACT_TRANSCRIBE_ID => Some((
@@ -993,11 +1199,12 @@ impl DefaultModelUpgradeOffer {
             }
         }
 
-        let has_legacy_autocomplete = installed
-            .iter()
-            .any(|id| id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID);
+        let has_legacy_autocomplete = installed.iter().any(|id| {
+            id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID || id == PREVIOUS_V4_QUALITY_AUTOCOMPLETE_ID
+        });
         if settings.cotyping_backend == CotypingBackend::OnDevice
-            && settings.cotyping_built_in_model_id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID
+            && (settings.cotyping_built_in_model_id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID
+                || settings.cotyping_built_in_model_id == PREVIOUS_V4_QUALITY_AUTOCOMPLETE_ID)
             && (settings.cotyping_enabled || has_legacy_autocomplete)
             && let Some(next_autocomplete) = entry(QUALITY_AUTOCOMPLETE_ID)
         {
@@ -1147,6 +1354,34 @@ mod tests {
                 sum += shard.size_bytes;
             }
             assert_eq!(sum, e.size_bytes, "{}", e.id);
+            if let Some(optional) = e.optional_draft_file {
+                assert_eq!(optional.revision.len(), 40, "{}/{}", e.id, optional.file);
+                assert!(
+                    optional.revision.chars().all(|c| c.is_ascii_hexdigit()),
+                    "{}/{}",
+                    e.id,
+                    optional.file
+                );
+                assert_eq!(optional.sha256.len(), 64, "{}/{}", e.id, optional.file);
+                assert!(
+                    optional.url().starts_with("https://huggingface.co/"),
+                    "{}/{}",
+                    e.id,
+                    optional.file
+                );
+                assert!(
+                    optional.file.ends_with(".gguf"),
+                    "{}/{}",
+                    e.id,
+                    optional.file
+                );
+                assert!(optional.size_bytes > 0, "{}/{}", e.id, optional.file);
+                assert!(
+                    files.insert(optional.file),
+                    "duplicate optional draft {}",
+                    optional.file
+                );
+            }
         }
         let ids: std::collections::HashSet<_> = catalog().iter().map(|e| e.id).collect();
         assert_eq!(ids.len(), catalog().len());
@@ -1188,6 +1423,7 @@ mod tests {
                 "qwen3.5-2b-lokalbot-v4",
                 "gemma4-12b",
                 "qwen4-35b-a3b",
+                "muse-glimmer-1.5-30b",
                 "inkling-2-mini",
             ]
         );
@@ -1323,6 +1559,139 @@ mod tests {
     }
 
     #[test]
+    fn muse_glimmer_is_pinned_with_dflash2_sidecar_and_opt_in_only() {
+        let glimmer = entry("muse-glimmer-1.5-30b").unwrap();
+        assert_eq!(glimmer.display_name, "Muse Glimmer 1.5 30B");
+        assert_eq!(glimmer.size_bytes, 17_570_253_632);
+        assert_eq!(glimmer.primary_size_bytes(), 15_686_273_440);
+        assert_eq!(glimmer.additional_shards.len(), 1);
+        assert_eq!(
+            glimmer.draft_file,
+            Some("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        );
+        assert_eq!(glimmer.draft_spec_kind, Some(DraftSpecKind::DFlash2));
+        assert_eq!(glimmer.license, Some("Apache 2.0"));
+        assert!(glimmer.think && !glimmer.autocomplete && !glimmer.legacy);
+        assert!(think_entries().any(|e| e.id == glimmer.id));
+        assert!(!autocomplete_entries(None).any(|e| e.id == glimmer.id));
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let specs = download_specs(&paths, glimmer);
+        assert_eq!(specs.len(), 2);
+        let model_file = &specs[0].dest;
+        let draft_file = &specs[1].dest;
+        std::fs::create_dir_all(model_file.parent().unwrap()).unwrap();
+        std::fs::write(model_file, b"GGUF").unwrap();
+        assert_eq!(draft_model_path(model_file, glimmer.id), None);
+        std::fs::write(draft_file, b"DFLASH").unwrap();
+        assert_eq!(
+            draft_model_path(model_file, glimmer.id),
+            Some(draft_file.clone())
+        );
+        assert_eq!(
+            draft_spec_kind(glimmer.id, Some(draft_file.as_path())),
+            Some(DraftSpecKind::DFlash2)
+        );
+    }
+
+    #[test]
+    fn qwen35_4b_lokalbot_v4_wires_optional_mtp_draft_without_requiring_it() {
+        let qwen = entry(DEFAULT_THINK_ID).unwrap();
+        assert_eq!(qwen.size_bytes, 2_741_241_952);
+        assert_eq!(qwen.primary_size_bytes(), 2_741_241_952);
+        assert!(qwen.additional_shards.is_empty());
+        assert_eq!(
+            qwen.draft_file,
+            Some("mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        );
+        assert_eq!(qwen.draft_spec_kind, Some(DraftSpecKind::Mtp));
+        let optional = qwen.optional_draft_file.unwrap();
+        assert_eq!(optional.file, "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf");
+        assert_eq!(optional.size_bytes, 607_067_488);
+        assert_eq!(
+            optional.sha256,
+            "8aaa0659add1fbcf8f58cda5c237e03058b04b80270dba8ceb781bd5155dfd63"
+        );
+        assert_eq!(
+            optional.url(),
+            "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/785b4d5d8f97943c28411eb706a49321d5b9dd9a/mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        assert_eq!(download_specs(&paths, qwen).len(), 1);
+        assert_eq!(qwen.all_managed_specs(&paths).len(), 2);
+
+        let synthetic = ModelEntry {
+            size_bytes: 8,
+            ..qwen.clone()
+        };
+        let model_file = model_path(&paths, &synthetic);
+        let mtp_file = paths.models_dir().join(optional.file);
+        std::fs::create_dir_all(paths.models_dir()).unwrap();
+        std::fs::write(&model_file, b"GGUFxxxx").unwrap();
+        assert!(is_downloaded(&paths, &synthetic));
+        assert_eq!(draft_model_path(&model_file, synthetic.id), None);
+
+        std::fs::write(&mtp_file, b"GGUF-MTP").unwrap();
+        assert!(is_downloaded(&paths, &synthetic));
+        assert_eq!(draft_model_path(&model_file, synthetic.id), None);
+        assert_eq!(
+            draft_spec_kind(synthetic.id, Some(mtp_file.as_path())),
+            Some(DraftSpecKind::Mtp)
+        );
+        assert!(!DraftSpecKind::Mtp.supports_unified_inferd());
+        assert!(DraftSpecKind::DFlash2.supports_unified_inferd());
+
+        let valid_bytes = b"GGUF-MTP-valid";
+        std::fs::write(&mtp_file, valid_bytes).unwrap();
+        let valid_digest = download::sha256_file(&mtp_file, None).unwrap();
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64 + 1,
+            &valid_digest
+        ));
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64,
+            &"0".repeat(64)
+        ));
+        assert!(!download::sidecar_path(&mtp_file).exists());
+        assert!(verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64,
+            &valid_digest
+        ));
+        assert_eq!(
+            download::read_sidecar(&mtp_file).as_deref(),
+            Some(valid_digest.as_str())
+        );
+
+        download::write_sidecar(&mtp_file, &"0".repeat(64)).unwrap();
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            valid_bytes.len() as u64,
+            &valid_digest
+        ));
+
+        let bad_magic = b"NOPE-MTP-valid";
+        std::fs::write(&mtp_file, bad_magic).unwrap();
+        let bad_digest = download::sha256_file(&mtp_file, None).unwrap();
+        download::write_sidecar(&mtp_file, &bad_digest).unwrap();
+        assert!(!verify_optional_draft(
+            &mtp_file,
+            bad_magic.len() as u64,
+            &bad_digest
+        ));
+
+        delete_model(&paths, &synthetic).unwrap();
+        assert!(!model_file.exists());
+        assert!(!mtp_file.exists());
+        assert!(!download::sidecar_path(&mtp_file).exists());
+    }
+
+    #[test]
     fn autocomplete_defaults_to_gemma_e2b_as_on_macos() {
         let settings = lokalbot_core::Settings::default();
         assert_eq!(settings.built_in_model_id, DEFAULT_THINK_ID);
@@ -1421,6 +1790,14 @@ mod tests {
             LIGHTWEIGHT_TRANSCRIBE_BYTES
         );
 
+        let v3_17b = lokalbot_core::Settings {
+            transcription_model: PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIBE_ID.into(),
+            ..Default::default()
+        };
+        let offer_v3 = DefaultModelUpgradeOffer::current(&v3_17b, &[]).unwrap();
+        assert_eq!(offer_v3.transcribe_target(), Some(DEFAULT_TRANSCRIBE_ID));
+        assert_eq!(offer_v3.total_download_bytes(), DEFAULT_TRANSCRIBE_BYTES);
+
         let stock_17b = lokalbot_core::Settings {
             transcription_model: PREVIOUS_ACCURACY_TRANSCRIBE_ID.into(),
             ..Default::default()
@@ -1514,5 +1891,54 @@ mod tests {
         assert!(!is_downloaded(&paths, &entry));
         delete_model(&paths, &entry).unwrap();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn delete_model_removes_partial_shards_and_resume_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let entry = entry(RECOMMENDED_SUMMARIZATION_ID).unwrap();
+        let specs = entry.download_specs(&paths);
+        assert!(specs.len() >= 3);
+        std::fs::create_dir_all(paths.models_dir()).unwrap();
+
+        let first = &specs[0].dest;
+        let second_part = download::with_suffix(&specs[1].dest, ".part");
+        let second_manifest = download::with_suffix(&specs[1].dest, ".part.json");
+        std::fs::write(first, b"GGUFxxxx").unwrap();
+        download::write_sidecar(first, &"a".repeat(64)).unwrap();
+        std::fs::write(&second_part, b"partial").unwrap();
+        std::fs::write(&second_manifest, b"{}").unwrap();
+
+        assert!(!is_downloaded(&paths, entry));
+        assert!(has_any_local_files(&paths, entry));
+
+        delete_model(&paths, entry).unwrap();
+
+        assert!(!first.exists());
+        assert!(!download::sidecar_path(first).exists());
+        assert!(!second_part.exists());
+        assert!(!second_manifest.exists());
+        assert!(!has_any_local_files(&paths, entry));
+    }
+
+    #[test]
+    fn optional_draft_rejects_same_size_post_header_corruption_with_stale_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = dir.path().join("mtp-stale.gguf");
+        let valid = b"GGUF-original-body";
+        std::fs::write(&draft, valid).unwrap();
+        let digest = download::sha256_file(&draft, None).unwrap();
+        let sidecar = download::sidecar_path(&draft);
+
+        assert!(verify_optional_draft(&draft, valid.len() as u64, &digest));
+        assert!(sidecar.is_file());
+
+        let corrupted = b"GGUF-corrupted-bdy";
+        assert_eq!(corrupted.len(), valid.len());
+        std::fs::write(&draft, corrupted).unwrap();
+
+        assert!(!verify_optional_draft(&draft, valid.len() as u64, &digest));
+        assert!(!sidecar.exists());
     }
 }

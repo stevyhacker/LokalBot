@@ -52,7 +52,9 @@ impl WindowCapture for Grim {
             Command::new(&self.program).args(["-g", &geometry, "-t", "ppm", "-"]),
             GRIM_TIMEOUT,
         )?;
-        parse_ppm(&output)
+        let mut image = parse_ppm(&output)?;
+        image.rect = Some(rect);
+        Ok(image)
     }
 
     fn name(&self) -> &'static str {
@@ -144,6 +146,7 @@ fn parse_ppm(bytes: &[u8]) -> anyhow::Result<CapturedImage> {
         width,
         height,
         rgba,
+        rect: None,
     })
 }
 
@@ -392,6 +395,7 @@ fn decode_png(bytes: &[u8]) -> anyhow::Result<CapturedImage> {
         width: info.width,
         height: info.height,
         rgba,
+        rect: None,
     })
 }
 

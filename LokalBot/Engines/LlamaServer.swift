@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import os
 
 enum MainLLMRuntimePolicy {
     struct LargeMoEProfile: Equatable {
@@ -42,24 +43,139 @@ enum MainLLMRuntimePolicy {
         return ModelCatalog.entries.first(where: { $0.fileName == name })?.id
     }
 
+    static func draftModelURL(forModelURL url: URL) -> URL? {
+        let name = url.lastPathComponent
+        guard let entry = ModelCatalog.entries.first(where: { $0.fileName == name }),
+              let draftFileName = entry.draftFileName else {
+            return nil
+        }
+        let candidate = url.deletingLastPathComponent().appendingPathComponent(draftFileName)
+        guard FileManager.default.fileExists(atPath: candidate.path) else {
+            return nil
+        }
+        if let optionalDraft = entry.optionalDraftFile,
+           optionalDraft.fileName == draftFileName,
+           !verifyOptionalDraft(
+               at: candidate,
+               expectedBytes: optionalDraft.sizeBytes,
+               expectedSHA256: optionalDraft.sha256) {
+            lokalbotLog(
+                "llama-server: ignoring invalid optional draft \(optionalDraft.fileName) for \(entry.id)")
+            return nil
+        }
+        return candidate
+    }
+
+    static func isOptionalDraft(forModelURL url: URL, draftURL: URL) -> Bool {
+        let name = url.lastPathComponent
+        guard let entry = ModelCatalog.entries.first(where: { $0.fileName == name }),
+              let optionalDraft = entry.optionalDraftFile else {
+            return false
+        }
+        return optionalDraft.fileName == draftURL.lastPathComponent
+    }
+
+    static func resolvedDraft(forModelURL url: URL) -> (url: URL, isOptional: Bool)? {
+        guard let draftURL = draftModelURL(forModelURL: url) else { return nil }
+        return (draftURL, isOptionalDraft(forModelURL: url, draftURL: draftURL))
+    }
+
+    static func verifyOptionalDraft(
+        at url: URL,
+        expectedBytes: Int64,
+        expectedSHA256: String
+    ) -> Bool {
+        guard expectedBytes > 0,
+              ModelFileValidator.looksLikeGGUF(url),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attributes[.size] as? NSNumber)?.int64Value == expectedBytes else {
+            return false
+        }
+        let expected = expectedSHA256.lowercased()
+        let sidecarURL = url.appendingPathExtension("sha256")
+        if let sidecar = try? String(contentsOf: sidecarURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard sidecar.lowercased() == expected else { return false }
+            if let draftModified = attributes[.modificationDate] as? Date,
+               let sidecarAttributes = try? FileManager.default.attributesOfItem(atPath: sidecarURL.path),
+               let sidecarModified = sidecarAttributes[.modificationDate] as? Date,
+               draftModified < sidecarModified {
+                return true
+            }
+        }
+        guard let digest = try? SHA256Verifier.hexDigest(of: url),
+              digest.lowercased() == expected else {
+            try? FileManager.default.removeItem(at: sidecarURL)
+            return false
+        }
+        try? expected.write(to: sidecarURL, atomically: true, encoding: .utf8)
+        return true
+    }
+
     static func moeCacheMiB(
         forModelID modelID: String,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> Int? {
         guard let profile = largeMoEProfile(forModelID: modelID) else { return nil }
         let wiredBudgetMiB = Int((physicalMemoryBytes * macOSWiredMemoryPercent / 100) / 1_048_576)
-        guard wiredBudgetMiB < profile.fullOffloadMiB else { return nil }
-        let availableMiB = max(minimumMoECacheMiB, wiredBudgetMiB - profile.baseResidentMiB)
+        guard wiredBudgetMiB < profile.fullOffloadMiB,
+              wiredBudgetMiB >= profile.baseResidentMiB + minimumMoECacheMiB else { return nil }
+        let availableMiB = wiredBudgetMiB - profile.baseResidentMiB
         let aligned = (availableMiB / moeCacheGranularityMiB) * moeCacheGranularityMiB
         return max(minimumMoECacheMiB, aligned)
     }
 
+    static func draftSpecKind(forModelID modelID: String) -> ModelCatalog.DraftSpecKind? {
+        ModelCatalog.entry(id: modelID)?.effectiveDraftSpecKind
+    }
+
+    static func draftSpecKind(
+        forModelID modelID: String?,
+        draftModelURL: URL?
+    ) -> ModelCatalog.DraftSpecKind? {
+        guard let draftModelURL else { return nil }
+        if let modelID, let kind = draftSpecKind(forModelID: modelID) {
+            return kind
+        }
+        let draftName = draftModelURL.lastPathComponent
+        if let matched = ModelCatalog.entries.first(where: { $0.draftFileName == draftName }) {
+            return matched.effectiveDraftSpecKind
+        }
+        if draftName.lowercased().hasPrefix("mtp-") {
+            return .mtp
+        }
+        return .dflash2
+    }
+
+    static func draftExtraArguments(
+        draftModelURL: URL,
+        kind: ModelCatalog.DraftSpecKind = .dflash2,
+        nMax: Int? = nil
+    ) -> [String] {
+        [
+            "--model-draft", draftModelURL.path,
+            "--spec-type", kind.specType,
+            "--spec-draft-n-max", String(nMax ?? kind.defaultNMax),
+            "-ngld", "999",
+        ]
+    }
+
+    static func dflash2ExtraArguments(draftModelURL: URL) -> [String] {
+        draftExtraArguments(draftModelURL: draftModelURL, kind: .dflash2)
+    }
+
     static func modelExtraArguments(
         forModelID modelID: String,
+        draftModelURL: URL? = nil,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> [String] {
-        guard largeMoEProfile(forModelID: modelID) != nil else { return [] }
-        var args = ["--spec-type", "ngram-mod"]
+        var args: [String] = []
+        if let draftModelURL,
+           let kind = draftSpecKind(forModelID: modelID, draftModelURL: draftModelURL) {
+            args.append(contentsOf: draftExtraArguments(draftModelURL: draftModelURL, kind: kind))
+        } else if largeMoEProfile(forModelID: modelID) != nil {
+            args.append(contentsOf: ["--spec-type", "ngram-mod"])
+        }
         if let cacheMiB = moeCacheMiB(forModelID: modelID, physicalMemoryBytes: physicalMemoryBytes) {
             args.append(contentsOf: ["--cpu-moe", "--moe-cache-mib", String(cacheMiB)])
         }
@@ -68,10 +184,20 @@ enum MainLLMRuntimePolicy {
 
     static func modelExtraArguments(
         forModelURL url: URL,
+        draftModelURL: URL? = nil,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> [String] {
-        guard let modelID = catalogModelID(forModelURL: url) else { return [] }
-        return modelExtraArguments(forModelID: modelID, physicalMemoryBytes: physicalMemoryBytes)
+        if let modelID = catalogModelID(forModelURL: url) {
+            return modelExtraArguments(
+                forModelID: modelID,
+                draftModelURL: draftModelURL,
+                physicalMemoryBytes: physicalMemoryBytes)
+        }
+        if let draftModelURL,
+           let kind = draftSpecKind(forModelID: nil, draftModelURL: draftModelURL) {
+            return draftExtraArguments(draftModelURL: draftModelURL, kind: kind)
+        }
+        return []
     }
 
     static func requestOverrides(for modelID: String) -> [String: Any] {
@@ -93,10 +219,23 @@ enum MainLLMRuntimePolicy {
             return [:]
         }
     }
+
+    static func numericRequestOverrides(for modelID: String) -> [String: Double] {
+        var overrides: [String: Double] = [:]
+        for (key, value) in requestOverrides(for: modelID) {
+            if let number = value as? Double {
+                overrides[key] = number
+            } else if let number = value as? Int {
+                overrides[key] = Double(number)
+            }
+        }
+        return overrides
+    }
 }
 
 actor LlamaServer {
 
+    @TaskLocal static var requiresToolCallingContext = false
     static let lowMemoryThresholdBytes: UInt64 = 16 * 1_073_741_824
 
     struct MainRuntimeConfiguration: Equatable {
@@ -105,8 +244,25 @@ actor LlamaServer {
         let runtimeAllowanceBytes: Int64
     }
 
-    static func mainRuntimeConfiguration(
+    static func mainRuntimeAllowanceBytes(
+        forModelBytes weightBytes: Int64,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> Int64 {
+        if physicalMemoryBytes < lowMemoryThresholdBytes {
+            return 1_536 * 1_048_576
+        }
+        if weightBytes <= 4_000_000_000 {
+            return 1_536 * 1_048_576
+        }
+        if weightBytes <= 10_000_000_000 {
+            return 2_304 * 1_048_576
+        }
+        return 3 * 1_073_741_824
+    }
+
+    static func mainRuntimeConfiguration(
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        modelBytes: Int64? = nil
     ) -> MainRuntimeConfiguration {
         if physicalMemoryBytes < lowMemoryThresholdBytes {
             return MainRuntimeConfiguration(
@@ -123,10 +279,13 @@ actor LlamaServer {
                 ],
                 runtimeAllowanceBytes: 1_536 * 1_048_576)
         }
+        let allowance = modelBytes.map {
+            mainRuntimeAllowanceBytes(forModelBytes: $0, physicalMemoryBytes: physicalMemoryBytes)
+        } ?? 3 * 1_073_741_824
         return MainRuntimeConfiguration(
             contextTokens: MainLLMRuntimePolicy.contextTokens,
             extraArgs: MainLLMRuntimePolicy.serverExtraArguments,
-            runtimeAllowanceBytes: 3 * 1_073_741_824)
+            runtimeAllowanceBytes: allowance)
     }
 
     static let shared: LlamaServer = {
@@ -156,6 +315,7 @@ actor LlamaServer {
     private let unifiedSettingLoader: @Sendable () -> Bool
     private let binaryProvider: (@Sendable () throws -> URL)?
     private let processPathResolver: @Sendable (pid_t) -> String?
+    private let draftResolver: @Sendable (URL) -> (url: URL, isOptional: Bool)?
     nonisolated var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/v1")! }
 
     init(role: LlamaServerRole, contextTokens: Int, extraArgs: [String],
@@ -164,37 +324,31 @@ actor LlamaServer {
          physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
          unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
          binaryProvider: (@Sendable () throws -> URL)? = nil,
-         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
-        self.init(port: role.port, role: role, contextTokens: contextTokens,
-                  extraArgs: extraArgs, environment: environment,
+         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:),
+         draftResolver: @escaping @Sendable (URL) -> (url: URL, isOptional: Bool)? = {
+             MainLLMRuntimePolicy.resolvedDraft(forModelURL: $0)
+         }) {
+        self.init(port: role.port, contextTokens: contextTokens,
+                  extraArgs: extraArgs, role: role, environment: environment,
                   runtimeAllowanceBytes: runtimeAllowanceBytes,
                   physicalMemoryBytes: physicalMemoryBytes,
                   unifiedSettingLoader: unifiedSettingLoader,
                   binaryProvider: binaryProvider,
-                  processPathResolver: processPathResolver)
+                  processPathResolver: processPathResolver,
+                  draftResolver: draftResolver)
     }
 
     init(port: Int, contextTokens: Int, extraArgs: [String],
+         role: LlamaServerRole? = nil,
+         environment: [String: String] = [:],
          runtimeAllowanceBytes: Int64 = 512 * 1_048_576,
          physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
          unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
          binaryProvider: (@Sendable () throws -> URL)? = nil,
-         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
-        self.init(port: port, role: nil, contextTokens: contextTokens,
-                  extraArgs: extraArgs, environment: [:],
-                  runtimeAllowanceBytes: runtimeAllowanceBytes,
-                  physicalMemoryBytes: physicalMemoryBytes,
-                  unifiedSettingLoader: unifiedSettingLoader,
-                  binaryProvider: binaryProvider,
-                  processPathResolver: processPathResolver)
-    }
-
-    private init(port: Int, role: LlamaServerRole?, contextTokens: Int, extraArgs: [String],
-                 environment: [String: String], runtimeAllowanceBytes: Int64,
-                 physicalMemoryBytes: UInt64,
-                 unifiedSettingLoader: @escaping @Sendable () -> Bool,
-                 binaryProvider: (@Sendable () throws -> URL)?,
-                 processPathResolver: @escaping @Sendable (pid_t) -> String?) {
+         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:),
+         draftResolver: @escaping @Sendable (URL) -> (url: URL, isOptional: Bool)? = {
+             MainLLMRuntimePolicy.resolvedDraft(forModelURL: $0)
+         }) {
         self.port = port
         self.role = role
         self.contextTokens = contextTokens
@@ -205,6 +359,7 @@ actor LlamaServer {
         self.unifiedSettingLoader = unifiedSettingLoader
         self.binaryProvider = binaryProvider
         self.processPathResolver = processPathResolver
+        self.draftResolver = draftResolver
         self.sessionAuthenticationToken = Self.makeAuthenticationToken()
     }
 
@@ -215,7 +370,18 @@ actor LlamaServer {
     private var loadedAuthenticationToken: String?
     private let sessionAuthenticationToken: String
     private var launchAuthenticationTokenURL: URL?
-    private var loadedUnifiedMode: Bool?
+    private enum LoadedRuntime: Sendable {
+        case unified, legacyText, projector
+    }
+
+    private nonisolated let loadedRuntime = OSAllocatedUnfairLock<LoadedRuntime?>(initialState: nil)
+    private var failedUnified: (modelPath: String, retryAt: ContinuousClock.Instant)?
+    private var disabledOptionalDraftPaths: Set<String> = []
+    var usesUnifiedRuntime: Bool { loadedRuntime.withLock { $0 == .unified } }
+    nonisolated var usesLegacyTextRuntime: Bool { loadedRuntime.withLock { $0 == .legacyText } }
+    nonisolated var supportsToolCallingRuntime: Bool {
+        loadedRuntime.withLock { $0 == .legacyText || $0 == .projector }
+    }
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
     private let startup = AsyncSingleFlight()
@@ -261,14 +427,20 @@ actor LlamaServer {
 
 
     func ensureRunning(modelAt url: URL) async throws {
-        try await ensureRunning(modelAt: url, projectorAt: nil)
+        try await ensureRunning(modelAt: url, projectorAt: nil, requiresToolCalling: false)
     }
 
-    func ensureRunning(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
+    func ensureRunning(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        requiresToolCalling: Bool = false
+    ) async throws {
+        let needsToolCalling = requiresToolCalling || Self.requiresToolCallingContext
         while true {
             if let process, process.isRunning,
                loadedModelPath == url.path,
                loadedProjectorPath == projectorURL?.path,
+               !(needsToolCalling && usesUnifiedRuntime),
                await healthy(),
                await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
                 await registerResidency(modelAt: url, projectorAt: projectorURL)
@@ -278,30 +450,85 @@ actor LlamaServer {
                 guard let self else {
                     throw ServerError.failedToStart("server was released during startup")
                 }
-                try await self.ensureRunningOnce(modelAt: url, projectorAt: projectorURL)
+                try await self.ensureRunningOnce(
+                    modelAt: url,
+                    projectorAt: projectorURL,
+                    requiresToolCalling: needsToolCalling)
             }
-            guard loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path else { continue }
+            guard loadedModelPath == url.path,
+                  loadedProjectorPath == projectorURL?.path,
+                  !(needsToolCalling && usesUnifiedRuntime) else { continue }
             await registerResidency(modelAt: url, projectorAt: projectorURL)
             return
         }
     }
 
-    private func ensureRunningOnce(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
+    private func ensureRunningOnce(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        requiresToolCalling: Bool
+    ) async throws {
         if let process, process.isRunning,
            loadedModelPath == url.path,
            loadedProjectorPath == projectorURL?.path,
+           !(requiresToolCalling && usesUnifiedRuntime),
            await healthy(),
            await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
             return
         }
-        try await start(modelAt: url, projectorAt: projectorURL)
+        try Task.checkCancellation()
+        let switchingForToolCalling = requiresToolCalling && usesUnifiedRuntime
+        if !switchingForToolCalling, usesUnifiedRuntime,
+           loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path {
+            recordUnifiedFailure(modelPath: url.path)
+        }
+        if let failure = failedUnified,
+           failure.modelPath != url.path || projectorURL != nil || failure.retryAt <= .now {
+            failedUnified = nil
+        }
+        do {
+            try await start(
+                modelAt: url,
+                projectorAt: projectorURL,
+                preferUnified: !requiresToolCalling && failedUnified == nil)
+        } catch {
+            if !Task.isCancelled && !requiresToolCalling { failedUnified = nil }
+            throw error
+        }
     }
 
-    private func effectiveExtraArgs(modelAt url: URL, projectorAt projectorURL: URL?) -> [String] {
+    private func recordUnifiedFailure(modelPath: String) {
+        failedUnified = (modelPath, .now.advanced(by: .seconds(3_600)))
+    }
+
+    private func activeDraft(forModelURL url: URL) -> (url: URL, isOptional: Bool)? {
+        guard role == .main, let draft = draftResolver(url) else { return nil }
+        if draft.isOptional,
+           disabledOptionalDraftPaths.contains(draft.url.standardizedFileURL.path) {
+            return nil
+        }
+        return draft
+    }
+
+    private func effectiveExtraArgs(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        draftAt draftModelURL: URL? = nil
+    ) -> [String] {
+        let resolvedDraft = role == .main ? (draftModelURL ?? activeDraft(forModelURL: url)?.url) : nil
+        return serverExtraArgs(modelAt: url, projectorAt: projectorURL, resolvedDraft: resolvedDraft)
+    }
+
+    private func serverExtraArgs(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        resolvedDraft: URL?
+    ) -> [String] {
         var args = extraArgs
         if role == .main {
             args.append(contentsOf: MainLLMRuntimePolicy.modelExtraArguments(
                 forModelURL: url,
+                draftModelURL: resolvedDraft,
                 physicalMemoryBytes: physicalMemoryBytes))
         }
         if let projectorURL, !args.contains("--mmproj") {
@@ -349,7 +576,7 @@ actor LlamaServer {
         return usage.identity
     }
 
-    private func start(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
+    private func start(modelAt url: URL, projectorAt projectorURL: URL?, preferUnified: Bool) async throws {
         await stop()
         do {
             try Self.ensurePrivateRuntimeDirectory()
@@ -373,36 +600,40 @@ actor LlamaServer {
             throw ServerError.failedToStart(
                 "port \(port) is already in use. Close the other LokalBot instance or local server and try again")
         }
-        let launchExtraArgs = effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)
+        let activeDraft = activeDraft(forModelURL: url)
+        let launchExtraArgs = serverExtraArgs(
+            modelAt: url,
+            projectorAt: projectorURL,
+            resolvedDraft: activeDraft?.url)
         let loadReservation = await ModelResidency.shared.willLoad(
             id: residencyID,
             bytes: estimatedResidentBytes(modelAt: url, projectorAt: projectorURL),
             currentReservedBytes: { Int64(clamping: ModelRuntimeRegistry.shared.totalEstimatedBytes) })
+        var attemptedUnified = false
         do {
             try Task.checkCancellation()
             let authenticationToken = sessionAuthenticationToken
             let authenticationTokenURL = try writeAuthenticationTokenFile(authenticationToken)
-            let unifiedSetting = unifiedSettingLoader()
-            let unifiedPlan = UnifiedInferMode.launchPlan(
+            let launchEnvironment = ProcessInfo.processInfo.environment.merging(environment) { _, added in added }
+            let unifiedPlan = preferUnified ? UnifiedInferMode.launchPlan(
                 role: role,
                 llamaServerBinary: binary,
                 modelURL: url,
                 modelID: MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
                 projectorURL: projectorURL,
+                draftModelURL: activeDraft?.url,
                 port: port,
                 contextTokens: contextTokens,
                 authenticationTokenFileURL: authenticationTokenURL,
                 physicalMemoryBytes: physicalMemoryBytes,
-                settingEnabled: unifiedSetting)
+                environment: launchEnvironment,
+                settingEnabled: unifiedSettingLoader()) : nil
             let launchedBinary = unifiedPlan?.executableURL ?? binary
             let process = Process()
             process.executableURL = launchedBinary
             if let unifiedPlan {
                 process.arguments = unifiedPlan.arguments
-                var merged = ProcessInfo.processInfo.environment
-                merged.merge(environment) { _, added in added }
-                merged.merge(unifiedPlan.environmentAdditions) { _, added in added }
-                process.environment = merged
+                process.environment = launchEnvironment.merging(unifiedPlan.environmentAdditions) { _, added in added }
                 lokalbotLog("lokalbot-inferd unified mode enabled port=\(port) model=\(url.lastPathComponent)")
             } else {
                 process.arguments = Self.serverArguments(
@@ -412,8 +643,7 @@ actor LlamaServer {
                     apiKeyFileURL: authenticationTokenURL,
                     extraArgs: launchExtraArgs)
                 if !environment.isEmpty {
-                    process.environment = ProcessInfo.processInfo.environment
-                        .merging(environment) { _, added in added }
+                    process.environment = launchEnvironment
                 }
             }
             process.standardOutput = FileHandle.nullDevice
@@ -432,6 +662,7 @@ actor LlamaServer {
                         reason: reason)
                 }
             }
+            attemptedUnified = unifiedPlan != nil
             try process.run()
             self.process = process
             outputTail = output
@@ -439,7 +670,9 @@ actor LlamaServer {
             loadedModelPath = url.path
             loadedProjectorPath = projectorURL?.path
             loadedAuthenticationToken = authenticationToken
-            loadedUnifiedMode = unifiedPlan != nil
+            loadedRuntime.withLock {
+                $0 = unifiedPlan != nil ? .unified : (projectorURL == nil ? .legacyText : .projector)
+            }
             writePidMarker(LocalLlamaServerMarker(
                 pid: process.processIdentifier,
                 port: port,
@@ -470,11 +703,25 @@ actor LlamaServer {
         } catch {
             await ModelResidency.shared.cancelLoad(loadReservation)
             await stop()
+            guard !Task.isCancelled, !(error is CancellationError) else { throw error }
+            if attemptedUnified {
+                lokalbotLog("lokalbot-inferd startup failed port=\(port), retrying with local llama-server")
+                recordUnifiedFailure(modelPath: url.path)
+                try await start(modelAt: url, projectorAt: projectorURL, preferUnified: false)
+                return
+            }
+            if let activeDraft, activeDraft.isOptional {
+                lokalbotLog(
+                    "llama-server startup failed with optional draft \(activeDraft.url.lastPathComponent) port=\(port), retrying without draft")
+                disabledOptionalDraftPaths.insert(activeDraft.url.standardizedFileURL.path)
+                try await start(modelAt: url, projectorAt: projectorURL, preferUnified: preferUnified)
+                return
+            }
             throw error
         }
     }
 
-    private func estimatedResidentBytes(modelAt url: URL, projectorAt projectorURL: URL?) -> Int64 {
+    func estimatedResidentBytes(modelAt url: URL, projectorAt projectorURL: URL? = nil) -> Int64 {
         let launchExtraArgs = effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)
         var projectorBytes: Int64 = 0
         if let projectorFlag = launchExtraArgs.firstIndex(of: "--mmproj"),
@@ -482,6 +729,18 @@ actor LlamaServer {
             projectorBytes = ModelResidency.weightBytes(
                 at: URL(fileURLWithPath: launchExtraArgs[projectorFlag + 1]))
         }
+        let catalogCoversDraft = ModelCatalog.entries
+            .first(where: { $0.fileName == url.lastPathComponent })?
+            .residentSizeGB
+            .map { $0.isFinite && $0 > 0 } ?? false
+        var draftBytes: Int64 = 0
+        if !catalogCoversDraft,
+           let draftFlag = launchExtraArgs.firstIndex(of: "--model-draft"),
+           launchExtraArgs.indices.contains(draftFlag + 1) {
+            draftBytes = ModelResidency.weightBytes(
+                at: URL(fileURLWithPath: launchExtraArgs[draftFlag + 1]))
+        }
+        let sidecarBytes = Self.saturatingAdd(projectorBytes, draftBytes)
         if role == .main,
            let modelID = MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
            let profile = MainLLMRuntimePolicy.largeMoEProfile(forModelID: modelID),
@@ -489,10 +748,21 @@ actor LlamaServer {
                forModelID: modelID,
                physicalMemoryBytes: physicalMemoryBytes) {
             let cachedTotal = Int64(profile.baseResidentMiB + cacheMiB) * 1_048_576
-            return Self.saturatingAdd(cachedTotal, projectorBytes)
+            return Self.saturatingAdd(cachedTotal, sidecarBytes)
         }
-        let total = Self.saturatingAdd(ModelResidency.weightBytes(at: url), projectorBytes)
-        return Self.saturatingAdd(total, max(0, runtimeAllowanceBytes))
+        let weightBytes = ModelResidency.weightBytes(at: url)
+        let total = Self.saturatingAdd(weightBytes, sidecarBytes)
+        let allowance: Int64
+        if role == .main {
+            allowance = min(
+                max(0, runtimeAllowanceBytes),
+                Self.mainRuntimeAllowanceBytes(
+                    forModelBytes: weightBytes,
+                    physicalMemoryBytes: physicalMemoryBytes))
+        } else {
+            allowance = max(0, runtimeAllowanceBytes)
+        }
+        return Self.saturatingAdd(total, allowance)
     }
 
     private func startupFailure(_ summary: String, output: LlamaServerOutputTail) async -> String {
@@ -510,9 +780,38 @@ actor LlamaServer {
     }
 
     static func restartAllLocalInferenceServers() async {
-        await shared.stop()
-        await embedder.stop()
-        await cotyping.stop()
+        await shared.resetRuntimePreference()
+        await embedder.resetRuntimePreference()
+        await cotyping.resetRuntimePreference()
+    }
+
+    func resetRuntimePreference() async {
+        failedUnified = nil
+        disabledOptionalDraftPaths.removeAll()
+        await stop()
+    }
+
+    func isOptionalDraftDisabled(at url: URL) -> Bool {
+        disabledOptionalDraftPaths.contains(url.standardizedFileURL.path)
+    }
+
+    static func stopServersUsing(paths: Set<String>) async {
+        guard !paths.isEmpty else { return }
+        await shared.stopIfLoaded(paths: paths)
+        await embedder.stopIfLoaded(paths: paths)
+        await cotyping.stopIfLoaded(paths: paths)
+    }
+
+    func stopIfLoaded(paths: Set<String>) async {
+        for path in paths {
+            disabledOptionalDraftPaths.remove(path)
+            disabledOptionalDraftPaths.remove(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }
+        let loaded = [loadedModelPath, loadedProjectorPath].compactMap { $0 }
+        guard loaded.contains(where: { path in
+            paths.contains(path) || paths.contains(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }) else { return }
+        await stop()
     }
 
     func stop() async {
@@ -523,7 +822,7 @@ actor LlamaServer {
         loadedModelPath = nil
         loadedProjectorPath = nil
         loadedAuthenticationToken = nil
-        loadedUnifiedMode = nil
+        loadedRuntime.withLock { $0 = nil }
         residencyGeneration = nil
         outputTail = nil
         removeAuthenticationTokenFile()
@@ -556,6 +855,13 @@ actor LlamaServer {
         reason: String
     ) async {
         guard process?.processIdentifier == processIdentifier else { return }
+        if outputTail?.isReady == true, let loadedModelPath {
+            if usesUnifiedRuntime {
+                recordUnifiedFailure(modelPath: loadedModelPath)
+            } else {
+                failedUnified = nil
+            }
+        }
         let uptime = processStartedAt.map { Date().timeIntervalSince($0) }
         let model = loadedModelPath.map {
             URL(fileURLWithPath: $0).lastPathComponent
@@ -571,7 +877,7 @@ actor LlamaServer {
         loadedModelPath = nil
         loadedProjectorPath = nil
         loadedAuthenticationToken = nil
-        loadedUnifiedMode = nil
+        loadedRuntime.withLock { $0 = nil }
         residencyGeneration = nil
         ownershipLock = nil
         removeAuthenticationTokenFile()
@@ -719,6 +1025,18 @@ actor LlamaServer {
         try? FileManager.default.removeItem(at: url)
     }
 
+    @discardableResult
+    func warmAutocomplete() async -> Bool {
+        guard role == .cotyping, usesUnifiedRuntime, let token = loadedAuthenticationToken else { return false }
+        var request = URLRequest(url: baseURL.appendingPathComponent("autocomplete/warm"))
+        LocalLlamaServerAuthentication.apply(to: &request, token: token)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 2
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        return (try? JSONDecoder().decode([String: Bool].self, from: data))?["warmed"] == true
+    }
+
     private func healthy() async -> Bool {
         guard let token = loadedAuthenticationToken else { return false }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
@@ -739,7 +1057,7 @@ actor LlamaServer {
     }
 
     private func healthyServingExpectedConfiguration(modelAt url: URL, projectorAt projectorURL: URL?) async -> Bool {
-        guard loadedUnifiedMode != nil,
+        guard loadedRuntime.withLock({ $0 != nil }),
               await healthyServing(modelAt: url),
               let marker = readPidMarker(),
               marker.ownerID == ownerID,

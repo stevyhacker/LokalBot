@@ -33,9 +33,9 @@ enum MeetingSpeakerNaming {
     ) -> (voices: [MeetingSpeakerNamingVoice], known: [MeetingSpeakerNamingKnown]) {
         let byID = Dictionary(speakers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let voices = reviewItems.compactMap { item -> MeetingSpeakerNamingVoice? in
-            guard let speaker = byID[item.id], speaker.needsName else { return nil }
+            guard let speaker = byID[item.id], speaker.needsName, let sample = item.sample else { return nil }
             return MeetingSpeakerNamingVoice(
-                id: item.id, label: speaker.name, colorIndex: speaker.colorIndex, sample: item.sample,
+                id: item.id, label: speaker.name, colorIndex: speaker.colorIndex, sample: sample,
                 speechSeconds: speechSeconds[item.id] ?? 0, actionCount: item.actionCount,
                 recognizedName: recognized[item.id])
         }

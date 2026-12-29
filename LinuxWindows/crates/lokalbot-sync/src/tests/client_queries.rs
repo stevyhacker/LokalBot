@@ -141,6 +141,46 @@ fn days_newest_first() {
     assert!(phone.client.day("2026-01-01".into()).unwrap().is_none());
 }
 
+fn alter_records(phone: &Phone, statement: &str, key: &str) {
+    let conn = rusqlite::Connection::open(phone.dir.path().join("companion.sqlite")).unwrap();
+    assert_eq!(conn.execute(statement, [key]).unwrap(), 1);
+}
+
+#[test]
+fn days_leave_out_deleted_records_before_the_limit() {
+    let phone = Phone::sample();
+    let days = fixture_days();
+    alter_records(
+        &phone,
+        "UPDATE records SET deleted = 1 WHERE kind = 'day' AND key = ?1",
+        &days[1],
+    );
+    let left = [days[0].clone(), days[2].clone(), days[3].clone()];
+    assert_eq!(phone.client.days(0).unwrap(), left);
+    assert_eq!(phone.client.days(2).unwrap(), left[..2]);
+    assert_eq!(phone.client.days(3650).unwrap(), left);
+}
+
+#[test]
+fn days_are_listed_without_reading_their_bodies() {
+    let phone = Phone::sample();
+    let days = fixture_days();
+    alter_records(
+        &phone,
+        "UPDATE records SET body = '{' WHERE kind = 'day' AND key = ?1",
+        &days[1],
+    );
+    assert_eq!(phone.client.days(0).unwrap(), days);
+    assert!(phone.client.day(days[1].clone()).unwrap().is_none());
+    alter_records(
+        &phone,
+        "UPDATE records SET body = x'ff' WHERE kind = 'day' AND key = ?1",
+        &days[2],
+    );
+    assert_eq!(phone.client.days(0).unwrap(), days);
+    assert_eq!(phone.client.days(2).unwrap(), days[..2]);
+}
+
 #[test]
 fn actions_sort_overdue_first_then_by_due_date() {
     let phone = Phone::sample();
@@ -490,6 +530,35 @@ fn a_record_keeps_its_highest_version() {
         .apply_batch(&[envelope(4, "Fourth", false)], None)
         .unwrap();
     assert_eq!(title(&phone).as_deref(), Some("Fourth"));
+}
+
+#[test]
+fn active_ask_exchanges_are_looked_up_beyond_the_page_and_disappear_on_removal() {
+    let phone = Phone::new();
+    let db = rusqlite::Connection::open(phone.dir.path().join("companion.sqlite")).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 501)
+         INSERT INTO ask_history (request_id, request, result, answered_at)
+         SELECT 'q' || n, json_object('requestId', 'q' || n), json_object('answer', n), '' FROM ids;",
+    )
+    .unwrap();
+    let page = phone.client.ask_history(500).unwrap();
+    assert_eq!(page.len(), 500);
+    let ids = vec!["q1".into(), "absent".into(), "q501".into()];
+    let saved = phone.client.ask_exchanges(ids.clone()).unwrap();
+    assert_eq!(saved.len(), 2);
+    let original: Value = serde_json::from_str(&saved[0]).unwrap();
+    assert_eq!(original["result"]["answer"], 1);
+    assert!(!page.contains(&saved[0]));
+    assert_eq!(saved[1], page[0]);
+    db.execute("DELETE FROM ask_history WHERE request_id = 'q1'", [])
+        .unwrap();
+    assert_eq!(
+        phone.client.ask_exchanges(ids.clone()).unwrap(),
+        [page[0].clone()]
+    );
+    phone.client.unpair().unwrap();
+    assert!(phone.client.ask_exchanges(ids).unwrap().is_empty());
 }
 
 #[test]

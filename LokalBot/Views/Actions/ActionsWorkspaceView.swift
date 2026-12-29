@@ -188,21 +188,18 @@ private struct ActionsWorkspace: View {
     }
 
     private func applyStatus(_ status: OutcomeStatus, to threads: [ActionThread]) {
-        var failed: [String] = []
-        var reason: String?
+        var failures: [ActionThread.ID: String] = [:]
         kept.formUnion(threads.map(\.id))
         withAnimation(WorkspaceMotion.animation(.selection, reduceMotion: reduceMotion)) {
-            for thread in threads where !app.outcomeIndex.setStatus(status, thread: thread) {
-                failed.append(thread.text)
-                reason = reason ?? app.outcomeIndex.lastError
-            }
+            failures = app.outcomeIndex.setStatus(status, threads: threads)
         }
+        let failed = threads.filter { failures[$0.id] != nil }
         if failed.isEmpty {
             app.lastError = nil
         } else if threads.count == 1 {
-            app.lastError = "Could not update this action thread. " + (reason ?? "The action is no longer available.")
+            app.lastError = "Could not update this action thread. " + (failed.first.flatMap { failures[$0.id] } ?? "The action is no longer available.")
         } else {
-            app.lastError = "Could not update: " + failed.joined(separator: "; ")
+            app.lastError = "Could not update: " + failed.map(\.text).joined(separator: "; ")
         }
     }
 

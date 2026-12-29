@@ -247,11 +247,11 @@ enum AgentNotesSearchTool {
     static let agents = ["claude-code", "codex"]
 
     static let disabledMessage =
-        "Agent-notes access is off. The user can turn it on in LokalBot → Settings → External Agents: "
+        "Agent-notes access is off. The user can turn it on in LokalBot → Settings → AI agents: "
         + "\"Allow external agents to read your LokalBot data\", then tick Agent notes."
     static let unavailableMessage =
         "Agent-notes access is on, but \"Read coding agent notes\" is off in LokalBot or nothing has been read "
-        + "yet. The user can turn it on in LokalBot → Settings → Screen & Activity."
+        + "yet. The user can turn it on in LokalBot → Settings → Screen & activity."
     static let note =
         "Notes the user's coding agents (Claude Code, Codex) wrote for their own later sessions, found by "
         + "their words. A note is what an agent recorded at the time, not a verified fact: check it against "

@@ -23,18 +23,18 @@ final class UnifiedInferClientTests: XCTestCase {
         ], settingEnabled: true))
     }
 
-    func testAppSettingsPersistsUnifiedInferenceToggleAndDefaultsOff() throws {
-        XCTAssertFalse(AppSettings().unifiedInferenceEnabled)
+    func testAppSettingsPersistsUnifiedInferenceToggleAndDefaultsOn() throws {
+        XCTAssertTrue(AppSettings().unifiedInferenceEnabled)
         var settings = AppSettings()
-        settings.unifiedInferenceEnabled = true
+        settings.unifiedInferenceEnabled = false
         let encoded = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
-        XCTAssertTrue(decoded.unifiedInferenceEnabled)
+        XCTAssertFalse(decoded.unifiedInferenceEnabled)
         let legacyDecoded = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
-        XCTAssertFalse(legacyDecoded.unifiedInferenceEnabled)
+        XCTAssertTrue(legacyDecoded.unifiedInferenceEnabled)
     }
 
-    func testLaunchPlanRequiresUnifiedOptInMainRoleAndExecutables() throws {
+    func testLaunchPlanHonorsPreferenceRoleAndExecutables() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("unified-plan-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -135,6 +135,8 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertTrue(plan.arguments.contains("--token-file"))
         XCTAssertTrue(plan.arguments.contains(tokenFile.path))
         XCTAssertFalse(plan.arguments.contains("--token"))
+        let buildFlagIdx = try XCTUnwrap(plan.arguments.firstIndex(of: "--llama-build"))
+        XCTAssertEqual(plan.arguments[buildFlagIdx + 1], UnifiedInferMode.expectedLlamaBuild)
         XCTAssertEqual(plan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)
 
         let customModel = dir.appendingPathComponent("custom-local-model.gguf")
@@ -164,6 +166,13 @@ final class UnifiedInferClientTests: XCTestCase {
             bundleHelpersURL: nil,
             supportDirectory: dir))
         XCTAssertTrue(autoPlan.arguments.contains("autocomplete"))
+        #if arch(arm64)
+        XCTAssertEqual(autoPlan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"], "1")
+        #else
+        XCTAssertNil(autoPlan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"])
+        #endif
+        XCTAssertEqual(autoPlan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)
+        XCTAssertNil(plan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"])
 
         let embPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
             role: .embedder,
@@ -177,6 +186,7 @@ final class UnifiedInferClientTests: XCTestCase {
             bundleHelpersURL: nil,
             supportDirectory: dir))
         XCTAssertTrue(embPlan.arguments.contains("embedder"))
+        XCTAssertNil(embPlan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"])
 
         let qwen4Shard = dir.appendingPathComponent("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf")
         try Data("#!/bin/sh\n".utf8).write(to: qwen4Shard)
@@ -194,6 +204,86 @@ final class UnifiedInferClientTests: XCTestCase {
             supportDirectory: dir))
         XCTAssertTrue(qwen4Plan.arguments.contains("qwen4-35b-a3b"))
         XCTAssertFalse(qwen4Plan.arguments.contains("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"))
+
+        let draftURL = dir.appendingPathComponent("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        let dflashPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: customModel,
+            modelID: "muse-glimmer-1.5-30b",
+            projectorURL: nil,
+            draftModelURL: draftURL,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 48 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        let draftFlagIdx = try XCTUnwrap(dflashPlan.arguments.firstIndex(of: "--draft-model"))
+        XCTAssertEqual(dflashPlan.arguments[draftFlagIdx + 1], draftURL.path)
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(forModelURL: customModel, draftModelURL: draftURL),
+            [
+                "--model-draft", draftURL.path,
+                "--spec-type", "draft-dflash2",
+                "--spec-draft-n-max", "15",
+                "-ngld", "999",
+            ])
+
+        let qwen35V4 = dir.appendingPathComponent("Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        let mtpDraft = dir.appendingPathComponent("mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        try Data("#!/bin/sh\n".utf8).write(to: qwen35V4)
+        let qwen35UnifiedPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: qwen35V4,
+            modelID: "qwen3.5-4b-lokalbot-v4",
+            projectorURL: nil,
+            draftModelURL: nil,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 16 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertFalse(qwen35UnifiedPlan.arguments.contains("--draft-model"))
+        XCTAssertNil(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: qwen35V4,
+            modelID: "qwen3.5-4b-lokalbot-v4",
+            projectorURL: nil,
+            draftModelURL: mtpDraft,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 16 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertNil(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: customModel,
+            projectorURL: nil,
+            draftModelURL: mtpDraft,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 16 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(forModelURL: qwen35V4, draftModelURL: mtpDraft),
+            [
+                "--model-draft", mtpDraft.path,
+                "--spec-type", "draft-mtp",
+                "--spec-draft-n-max", "3",
+                "-ngld", "999",
+            ])
     }
 
     func testIsUnifiedEnabledSkipsSettingEvaluationWhenEnvironmentDecides() {

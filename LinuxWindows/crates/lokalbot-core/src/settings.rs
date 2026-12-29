@@ -119,6 +119,7 @@ pub struct Settings {
     pub cotyping_user_name: String,
     pub cotyping_style_note: String,
     pub cotyping_max_words: u32,
+    pub cotyping_current_word_only: bool,
     pub cotyping_debounce_ms: u32,
     pub cotyping_multi_line: bool,
     pub cotyping_accept_granularity: AcceptGranularity,
@@ -126,6 +127,7 @@ pub struct Settings {
     pub cotyping_built_in_model_id: String,
     pub cotyping_excluded_apps: String,
     pub cotyping_excluded_domains: String,
+    pub cotyping_app_overrides: Vec<CotypingAppOverride>,
     pub cotyping_use_visible_context: bool,
     pub cotyping_use_meeting_memory: bool,
 
@@ -215,6 +217,10 @@ pub struct Settings {
     pub cotyping_autocorrect: bool,
     pub cotyping_emoji: bool,
     pub cotyping_macros: bool,
+    pub cotyping_selection_synonyms: bool,
+    pub cotyping_selection_synonyms_delay_ms: u32,
+    pub cotyping_force_activate_enabled: bool,
+    pub cotyping_force_activate_shortcut: String,
 
     pub dictation_live_preview: bool,
     pub dictation_use_screen_context: bool,
@@ -291,7 +297,7 @@ impl Default for Settings {
             approved_remote_transcription_origins: Vec::new(),
             approved_remote_autocomplete_origins: Vec::new(),
 
-            transcription_model: "qwen3-asr-1.7b-lokalbot-v3".into(),
+            transcription_model: "qwen3-asr-1.7b-lokalbot-v5".into(),
             transcription_language: "auto".into(),
             transcription_prompt: String::new(),
             auto_transcription_vocabulary: true,
@@ -311,7 +317,7 @@ impl Default for Settings {
             agent_reasoning_level: None,
             semantic_search_enabled: true,
             llama_backend: "auto".into(),
-            unified_inference_enabled: false,
+            unified_inference_enabled: true,
 
             dictation_enabled: false,
             dictation_intent: DictationIntent::Transcribe,
@@ -327,12 +333,14 @@ impl Default for Settings {
             cotyping_user_name: String::new(),
             cotyping_style_note: String::new(),
             cotyping_max_words: 4,
+            cotyping_current_word_only: false,
             cotyping_debounce_ms: 160,
             cotyping_multi_line: false,
             cotyping_accept_granularity: AcceptGranularity::Word,
             cotyping_built_in_model_id: "gemma4-e2b-lokalbot-v4-q5".into(),
             cotyping_excluded_apps: "1Password, Bitwarden, KeePassXC, KeePass, Proton Pass, Dashlane, Ghostty, Warp, WezTerm, Alacritty, Kitty".into(),
             cotyping_excluded_domains: String::new(),
+            cotyping_app_overrides: Vec::new(),
             cotyping_use_visible_context: true,
             cotyping_use_meeting_memory: false,
 
@@ -413,6 +421,10 @@ impl Default for Settings {
             cotyping_autocorrect: true,
             cotyping_emoji: true,
             cotyping_macros: true,
+            cotyping_selection_synonyms: false,
+            cotyping_selection_synonyms_delay_ms: 600,
+            cotyping_force_activate_enabled: false,
+            cotyping_force_activate_shortcut: "Ctrl+Shift+Tab".into(),
             dictation_live_preview: true,
             dictation_use_screen_context: false,
             dictation_use_visible_context: false,
@@ -506,6 +518,9 @@ impl Settings {
         };
         settings.screenshot_interval_minutes =
             settings.screenshot_interval_minutes.clamp(0.5, 60.0);
+        settings.cotyping_selection_synonyms_delay_ms = settings
+            .cotyping_selection_synonyms_delay_ms
+            .clamp(200, 2_000);
         settings
     }
 
@@ -1252,6 +1267,61 @@ pub enum CotypingEscapeBehavior {
     PassThrough,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CotypingAppMode {
+    #[default]
+    Default,
+    Enabled,
+    Disabled,
+}
+
+impl CotypingAppMode {
+    pub const ALL: [CotypingAppMode; 3] = [Self::Default, Self::Enabled, Self::Disabled];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Enabled => "Enabled",
+            Self::Disabled => "Disabled",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CotypingAppOverride {
+    pub app_identifier: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub mode: CotypingAppMode,
+    #[serde(default)]
+    pub complete_in_code_editors: bool,
+    #[serde(default)]
+    pub complete_in_terminal: bool,
+}
+
+impl CotypingAppOverride {
+    pub fn matches(&self, app_name: &str, app_id: &str) -> bool {
+        let needle = self.app_identifier.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return false;
+        }
+        let id = app_id.trim().to_ascii_lowercase();
+        if !id.is_empty()
+            && (id == needle
+                || id.starts_with(&format!("{needle}."))
+                || normalized_executable_name(&id) == normalized_executable_name(&needle))
+        {
+            return true;
+        }
+        let name = app_name.trim().to_ascii_lowercase();
+        !name.is_empty()
+            && (name == needle
+                || normalized_executable_name(&name) == normalized_executable_name(&needle))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1351,22 +1421,22 @@ mod tests {
         assert_eq!(back, Settings::default());
         assert!(json.contains("\"autoRecordMode\":\"Ask via notification\""));
         assert!(json.contains("\"builtInModelID\":\"qwen3.5-4b-lokalbot-v4\""));
-        assert!(json.contains("\"unifiedInferenceEnabled\":false"));
+        assert!(json.contains("\"unifiedInferenceEnabled\":true"));
     }
 
     #[test]
-    fn unified_inference_defaults_off_and_round_trips_with_the_mac_key() {
+    fn unified_inference_defaults_on_and_preserves_opt_out_with_the_mac_key() {
         let older: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!older.unified_inference_enabled);
-
-        let enabled = Settings {
-            unified_inference_enabled: true,
-            ..Settings::default()
-        };
-        let json = serde_json::to_value(&enabled).unwrap();
-        assert_eq!(json["unifiedInferenceEnabled"], true);
-        let back: Settings = serde_json::from_value(json).unwrap();
-        assert!(back.unified_inference_enabled);
+        assert!(older.unified_inference_enabled);
+        for saved in [false, true] {
+            let json = serde_json::json!({"unifiedInferenceEnabled": saved});
+            let settings: Settings = serde_json::from_value(json).unwrap();
+            assert_eq!(settings.unified_inference_enabled, saved);
+            assert_eq!(
+                serde_json::to_value(&settings).unwrap()["unifiedInferenceEnabled"],
+                saved
+            );
+        }
     }
 
     #[test]

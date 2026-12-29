@@ -353,7 +353,7 @@ fn fixture() -> Fixture {
                     source_title: None,
                 },
             ],
-            open_questions: Vec::new(),
+            open_questions: vec![format!("What about {REVIEW_NOTE_SECRET}?")],
             meeting_ids: vec![lokalbot_core::ids::uuid_upper(&design.id)],
             source_day_keys: Vec::new(),
             evidence_sources: Vec::new(),
@@ -868,9 +868,7 @@ fn people_and_projects_carry_names_work_and_meetings() {
     let project = body(&records, RecordKind::Project, PROJECT_ID);
     assert_eq!(project["name"], "Onboarding");
     let stands = project["whereItStands"].as_str().unwrap();
-    assert!(stands.contains("Onboarding is on track."));
-    assert!(stands.contains("Three steps agreed."));
-    assert!(!stands.contains(REVIEW_NOTE_SECRET));
+    assert_eq!(stands, "- Three steps agreed.");
     assert!(
         project["meetingIds"]
             .as_array()
@@ -889,6 +887,26 @@ fn people_and_projects_carry_names_work_and_meetings() {
         PROJECT_ID,
     );
     assert!(restricted.get("recentWork").is_none());
+}
+
+#[test]
+fn legacy_project_summary_without_citations_keeps_its_prose_off_devices() {
+    let summary: ProjectSummary = serde_json::from_value(json!({
+        "projectID": "tracked:7A1D0C55-2B8F-4F3A-A6C4-5E6F7A8B9C01",
+        "overview": "Private overnight review",
+        "points": [],
+        "openQuestions": ["Private review question?"],
+        "meetingIDs": [],
+        "evidenceFingerprint": "legacy",
+        "generatedAt": "2026-12-10T12:00:00Z",
+        "engineName": "Fixture",
+        "location": "this computer"
+    }))
+    .unwrap();
+    assert_eq!(
+        builder::where_it_stands_for(&summary, sharing().data_classes),
+        None
+    );
 }
 
 #[test]
@@ -1119,6 +1137,9 @@ impl ServerDelegate for RefuseEverything {
             message: None,
         }
     }
+    fn accepts_questions(&self) -> bool {
+        false
+    }
     fn ask(&self, _: String, sink: Arc<lokalbot_sync::AskSink>) {
         sink.failed("no".into());
     }
@@ -1195,11 +1216,47 @@ fn action_status(library: &Library, meeting: &Meeting, id: &str) -> &'static str
 }
 
 #[test]
+fn rename_only_accepts_shared_completed_meetings() {
+    let fixture = fixture();
+    let rename = |meeting: &Meeting, chosen: &Sharing, title: &str| {
+        ops::apply(
+            &fixture.library,
+            chosen,
+            &json!({
+                "type": "meeting.rename", "meetingId": key(meeting), "title": title
+            })
+            .to_string(),
+        )
+        .result
+        .status
+    };
+    let mut chosen = sharing();
+    for meeting in [&fixture.sample, &fixture.live, &fixture.merged_source] {
+        assert_eq!(rename(meeting, &chosen, "Updated"), "unmatched");
+    }
+    chosen.history = HistoryWindow::Days30;
+    assert_eq!(rename(&fixture.older, &chosen, "Updated"), "unmatched");
+    let meeting = &fixture.design_review;
+    chosen.data_classes.meetings = false;
+    assert_eq!(rename(meeting, &chosen, "Updated"), "rejected");
+    chosen.data_classes.meetings = true;
+    chosen.enabled = false;
+    assert_eq!(rename(meeting, &chosen, "Updated"), "rejected");
+    chosen.enabled = true;
+    assert_eq!(rename(meeting, &chosen, "   "), "rejected");
+    assert_eq!(
+        fixture.library.meeting(meeting.id).unwrap().unwrap().title,
+        meeting.title
+    );
+}
+
+#[test]
 fn set_status_by_id() {
     let fixture = fixture();
     let meeting = &fixture.design_review;
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(meeting, "act-deck", None, "done"),
     );
     assert_eq!(outcome.result.status, "applied");
@@ -1225,6 +1282,7 @@ fn set_status_falls_back_to_the_text_snapshot() {
     let meeting = &fixture.design_review;
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(
             meeting,
             "act-gone",
@@ -1245,6 +1303,7 @@ fn unknown_action_is_unmatched_and_changes_nothing() {
     let meeting = &fixture.design_review;
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(meeting, "act-gone", Some("Something else"), "done"),
     );
     assert_eq!(outcome.result.status, "unmatched");
@@ -1261,7 +1320,7 @@ fn malformed_ops_are_rejected() {
         set_status(meeting, "act-deck", None, "archived"),
         json!({"type": "action.setStatus", "meetingId": "nope", "actionId": "a", "status": "done"}).to_string(),
     ] {
-        assert_eq!(ops::apply(&fixture.library, &op).result.status, "rejected", "{op}");
+        assert_eq!(ops::apply(&fixture.library, &sharing(), &op).result.status, "rejected", "{op}");
     }
 }
 
@@ -1270,6 +1329,7 @@ fn sample_meetings_cannot_be_changed_from_a_device() {
     let fixture = fixture();
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(&fixture.sample, "act", None, "done"),
     );
     assert_eq!(outcome.result.status, "unmatched");
@@ -1363,14 +1423,63 @@ fn stream_sends_only_new_numbered_text() {
     assert_eq!(stream.next("Hello"), None);
     assert_eq!(
         stream.next("Hello [meeting:abc"),
-        Some(" ".to_string()),
-        "held until it closes"
+        None,
+        "trailing whitespace and partial citation stay held until closed"
     );
     assert_eq!(
         stream.next("Hello [meeting:abc@1:05] there"),
-        Some("[1] there".to_string())
+        Some(" [1] there".to_string())
     );
     assert_eq!(stream.next("Restarted"), None, "not an extension");
+}
+
+#[test]
+fn stream_does_not_stall_on_whitespace_around_citations_and_punctuation() {
+    let mut stream = ask::AnswerStream::default();
+    let mut streamed = String::new();
+    for partial in [
+        "We agreed ",
+        "We agreed [meeting:",
+        "We agreed [meeting:abc123]",
+        "We agreed [meeting:abc123].",
+        "We agreed [meeting:abc123]. Next ",
+        "We agreed [meeting:abc123]. Next  step [meeting:def456] .",
+    ] {
+        if let Some(delta) = stream.next(partial) {
+            streamed.push_str(&delta);
+        }
+    }
+    assert_eq!(streamed, "We agreed [1]. Next step [2].");
+}
+
+#[test]
+fn host_apply_cancels_active_questions_when_permissions_narrow() {
+    let base = sharing();
+    assert!(!host::should_cancel_active_questions(base, base));
+
+    let mut no_ask = base;
+    no_ask.answers_questions = false;
+    assert!(host::should_cancel_active_questions(base, no_ask));
+
+    let mut no_meetings = base;
+    no_meetings.data_classes.meetings = false;
+    assert!(host::should_cancel_active_questions(base, no_meetings));
+
+    let mut no_titles = base;
+    no_titles.data_classes.window_titles = false;
+    assert!(host::should_cancel_active_questions(base, no_titles));
+
+    let mut narrowed_history = base;
+    narrowed_history.history = HistoryWindow::Days30;
+    assert!(host::should_cancel_active_questions(base, narrowed_history));
+    assert!(!host::should_cancel_active_questions(
+        narrowed_history,
+        base
+    ));
+
+    let mut recordings_off = base;
+    recordings_off.accepts_recordings = false;
+    assert!(!host::should_cancel_active_questions(base, recordings_off));
 }
 
 #[test]
@@ -1659,6 +1768,283 @@ fn turning_sharing_off_cancels_an_answer() {
     assert!(output.wait().unwrap_err().contains("stopped answering"));
 }
 
+#[test]
+fn disabling_meetings_keeps_meeting_ids_out_of_ask_and_rejects_meeting_scope() {
+    let fixture = fixture();
+    let upper = lokalbot_core::ids::uuid_upper(&fixture.design_review.id);
+    let engine = Arc::new(FakeEngine::default());
+    *engine.reply.lock() = format!("Timeline answer [meeting:{upper}].");
+    let mut timeline_only = sharing();
+    timeline_only.data_classes.meetings = false;
+    timeline_only.data_classes.timeline = true;
+    timeline_only.data_classes.window_titles = true;
+
+    let refused = Arc::new(RecordingOutput::default());
+    let meeting_scoped = json!({"scope": {"meetingId": key(&fixture.design_review)}});
+    asking(&fixture, engine.clone()).answer(
+        &question(meeting_scoped),
+        timeline_only,
+        refused.clone(),
+    );
+    assert!(refused.wait().unwrap_err().contains("not shared"));
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 0);
+
+    let output = Arc::new(RecordingOutput::default());
+    let day_scoped = json!({"scope": {"day": fixture.day_key()}});
+    asking(&fixture, engine.clone()).answer(&question(day_scoped), timeline_only, output.clone());
+    let result: Value = serde_json::from_str(&output.wait().unwrap()).unwrap();
+    let scope = engine.scope.lock().clone().unwrap();
+    assert!(!scope.include_meetings);
+    assert!(scope.include_activity);
+    assert_eq!(scope.meeting_ids, [Uuid::nil()]);
+    assert!(scope.focus.unwrap().meeting_ids.is_empty());
+    assert_eq!(result["citations"][0]["meetingId"], Value::Null);
+    assert_eq!(result["citations"][0]["label"], "Meeting");
+}
+
+#[test]
+fn cancellation_during_scope_read_and_streaming_suppresses_deltas_and_done() {
+    let fixture = fixture();
+    let engine = Arc::new(FakeEngine::default());
+    let responder = Arc::new(asking(&fixture, engine.clone()));
+    let output = Arc::new(RecordingOutput::default());
+    let responder_ref = Arc::clone(&responder);
+    let calls = AtomicUsize::new(0);
+    responder.answer_with_sharing(
+        &question(json!({})),
+        move || {
+            let count = calls.fetch_add(1, Ordering::SeqCst);
+            if count == 0 {
+                responder_ref.cancel_all();
+            }
+            Some(sharing())
+        },
+        output.clone(),
+    );
+    assert!(output.wait().unwrap_err().contains("stopped answering"));
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 0);
+
+    struct CancellingStreamEngine;
+    impl AskEngine for CancellingStreamEngine {
+        fn answer(
+            &self,
+            _: &str,
+            _: &[ChatMessage],
+            _: &AskScope,
+            cancel: &AtomicBool,
+            on_text: &mut dyn FnMut(&str),
+        ) -> Result<EngineAnswer> {
+            on_text("First ");
+            cancel.store(true, Ordering::Relaxed);
+            on_text("First leaked second");
+            Ok(EngineAnswer {
+                text: "First leaked second".into(),
+                engine_label: "Fixture Model".into(),
+                is_local: true,
+            })
+        }
+    }
+
+    let output = Arc::new(RecordingOutput::default());
+    AskResponder::new(fixture.library.clone(), Arc::new(CancellingStreamEngine)).answer(
+        &question(json!({})),
+        sharing(),
+        output.clone(),
+    );
+    assert!(output.wait().unwrap_err().contains("stopped answering"));
+    assert_eq!(output.deltas.lock().join(""), "First");
+}
+
+#[test]
+fn mid_answer_sharing_revocation_and_meeting_deletion_block_companion_delivery() {
+    let fixture = fixture();
+    let meeting = fixture.design_review.clone();
+
+    struct SharingRevokingEngine {
+        allowed: Arc<AtomicBool>,
+    }
+    impl AskEngine for SharingRevokingEngine {
+        fn answer(
+            &self,
+            _: &str,
+            _: &[ChatMessage],
+            _: &AskScope,
+            _: &AtomicBool,
+            on_text: &mut dyn FnMut(&str),
+        ) -> Result<EngineAnswer> {
+            self.allowed.store(false, Ordering::SeqCst);
+            on_text("Leaked text");
+            Ok(EngineAnswer {
+                text: "Leaked text".into(),
+                engine_label: "Fixture Model".into(),
+                is_local: true,
+            })
+        }
+    }
+
+    let allowed = Arc::new(AtomicBool::new(true));
+    let allowed_ref = Arc::clone(&allowed);
+    let output = Arc::new(RecordingOutput::default());
+    AskResponder::new(
+        fixture.library.clone(),
+        Arc::new(SharingRevokingEngine { allowed }),
+    )
+    .answer_with_sharing(
+        &question(json!({})),
+        move || allowed_ref.load(Ordering::SeqCst).then(sharing),
+        output.clone(),
+    );
+    assert!(output.wait().unwrap_err().contains("stopped answering"));
+    assert!(output.deltas.lock().is_empty());
+
+    struct DeletingEngine {
+        library: Library,
+        meeting: Meeting,
+    }
+    impl AskEngine for DeletingEngine {
+        fn answer(
+            &self,
+            _: &str,
+            _: &[ChatMessage],
+            _: &AskScope,
+            _: &AtomicBool,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<EngineAnswer> {
+            self.library.delete_meeting(&self.meeting).unwrap();
+            Ok(EngineAnswer {
+                text: format!("Private note [meeting:{}].", self.meeting.short_id()),
+                engine_label: "Fixture Model".into(),
+                is_local: true,
+            })
+        }
+    }
+
+    let output2 = Arc::new(RecordingOutput::default());
+    AskResponder::new(
+        fixture.library.clone(),
+        Arc::new(DeletingEngine {
+            library: fixture.library.clone(),
+            meeting,
+        }),
+    )
+    .answer(&question(json!({})), sharing(), output2.clone());
+    assert!(output2.wait().unwrap_err().contains("no longer available"));
+}
+
+#[test]
+fn answer_stream_handles_grapheme_extension_without_stalling() {
+    let mut stream = ask::AnswerStream::default();
+    let mut streamed = String::new();
+    for partial in ["Done 👍", "Done 👍🏽", "Done 👍🏽 here [meeting:abc123]."] {
+        if let Some(delta) = stream.next(partial) {
+            streamed.push_str(&delta);
+        }
+    }
+    assert_eq!(streamed, "Done 👍🏽 here [1].");
+}
+
+#[test]
+fn revoking_ask_or_narrowing_sharing_clears_cached_answers_on_host() {
+    let mut harness = Harness::start();
+    harness.apply(sharing());
+    let port = harness.listening_port();
+    let phone = harness.phone("pixel");
+    harness.pair(&phone, true).unwrap();
+
+    *harness.engine.reply.lock() = "Cached secret answer.".into();
+    let request = json!({
+        "requestId": "req-cached",
+        "conversationId": "conv-cached",
+        "question": "What happened?",
+        "history": [],
+    })
+    .to_string();
+    let ask_once = || {
+        let streamed = Arc::new(Mutex::new(String::new()));
+        phone.ask(
+            request.clone(),
+            vec![address(port)],
+            Box::new(PrintNothing(streamed)),
+        )
+    };
+    let first: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+    assert_eq!(first["answer"], "Cached secret answer.");
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 1);
+
+    harness
+        .environment
+        .settings
+        .lock()
+        .companion_answers_questions = false;
+    let mut ask_off = sharing();
+    ask_off.answers_questions = false;
+    harness.apply(ask_off);
+    let refused = ask_once();
+    assert!(
+        matches!(refused, Err(SyncError::Protocol(ref msg)) if msg.contains("turned off")),
+        "{refused:?}"
+    );
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 1);
+
+    harness
+        .environment
+        .settings
+        .lock()
+        .companion_answers_questions = true;
+    harness.apply(sharing());
+    *harness.engine.reply.lock() = "Fresh after restore.".into();
+    let second: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+    assert_eq!(second["answer"], "Fresh after restore.");
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 2);
+
+    harness.environment.settings.lock().companion_history = 30;
+    let mut narrowed = sharing();
+    narrowed.history = HistoryWindow::Days30;
+    harness.apply(narrowed);
+    *harness.engine.reply.lock() = "Narrowed answer.".into();
+    let third: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+    assert_eq!(third["answer"], "Narrowed answer.");
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 3);
+
+    {
+        let mut settings = harness.environment.settings.lock();
+        settings.companion_share_meetings = false;
+        settings.companion_share_timeline = true;
+        settings.companion_share_window_titles = true;
+    }
+    let mut no_meetings = narrowed;
+    no_meetings.data_classes.meetings = false;
+    no_meetings.data_classes.timeline = true;
+    no_meetings.data_classes.window_titles = true;
+    harness.apply(no_meetings);
+    *harness.engine.reply.lock() = "Timeline-only answer.".into();
+    let fourth: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+    assert_eq!(fourth["answer"], "Timeline-only answer.");
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 4);
+    harness.finish();
+}
+
+#[test]
+fn stale_queued_generation_cannot_overwrite_newer_narrowed_policy() {
+    let fixture = fixture();
+    let engine = Arc::new(FakeEngine::default());
+    let responder = Arc::new(asking(&fixture, engine));
+    let control = host::ActiveAskControl::new(responder);
+
+    let wide = sharing();
+    let gen_wide = control.apply_now(wide);
+
+    let mut narrowed = wide;
+    narrowed.history = HistoryWindow::Days30;
+    let gen_narrowed = control.apply_now(narrowed);
+    assert!(gen_narrowed > gen_wide);
+
+    assert!(!control.update_policy_if_generation(wide, Some(gen_wide)));
+    assert_eq!(control.current_policy(), Some(narrowed));
+    assert!(control.update_policy_if_generation(narrowed, Some(gen_narrowed)));
+    assert_eq!(control.current_policy(), Some(narrowed));
+}
+
 #[derive(Default)]
 struct MemorySink {
     records: Mutex<HashMap<(String, String), String>>,
@@ -1892,6 +2278,7 @@ fn status_change_is_republished_before_returning() {
     publisher.flush();
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(&fixture.design_review, "act-deck", None, "done"),
     );
     assert_eq!(outcome.result.status, "applied");
@@ -2134,6 +2521,8 @@ impl Environment for TestEnvironment {
     fn recording_stored(&self, meeting_id: Uuid) {
         self.recordings_stored.lock().push(meeting_id);
     }
+
+    fn library_changed(&self) {}
 }
 
 struct Harness {
@@ -2141,6 +2530,7 @@ struct Harness {
     environment: Arc<TestEnvironment>,
     engine: Arc<FakeEngine>,
     host: Sender<HostMessage>,
+    control: Arc<host::ActiveAskControl>,
     snapshots: Receiver<CompanionSnapshot>,
     latest: CompanionSnapshot,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -2164,12 +2554,14 @@ impl Harness {
                 let _ = snapshots_in.send(snapshot);
             }),
         );
+        let control = running.control();
         let thread = std::thread::spawn(move || running.run(messages));
         Self {
             fixture,
             environment,
             engine,
             host,
+            control,
             snapshots,
             latest: CompanionSnapshot::default(),
             thread: Some(thread),
@@ -2179,7 +2571,13 @@ impl Harness {
     }
 
     fn apply(&self, chosen: Sharing) {
-        self.host.send(HostMessage::Apply(chosen)).unwrap();
+        let generation = self.control.apply_now(chosen);
+        self.host
+            .send(HostMessage::ApplyQueued {
+                sharing: chosen,
+                generation,
+            })
+            .unwrap();
     }
 
     fn send(&self, command: CompanionCommand) {
@@ -2341,6 +2739,26 @@ fn a_phone_pairs_syncs_changes_status_asks_and_is_removed() {
         .clone();
     assert_eq!(deck["status"], "done");
 
+    phone
+        .rename_meeting(design.clone(), "Meeting about Zircon".into())
+        .unwrap();
+    assert_eq!(phone.sync(vec![address(port)]).unwrap().ops_applied, 1);
+    let saved = harness
+        .fixture
+        .library
+        .meeting(harness.fixture.design_review.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.display_title(), "Meeting about Zircon");
+    let renamed: Value =
+        serde_json::from_str(&phone.meeting(design.clone()).unwrap().unwrap()).unwrap();
+    assert_eq!(renamed["title"], "Meeting about Zircon");
+    assert_eq!(renamed["titlePending"], false);
+    assert_eq!(
+        phone.search("Zircon".into(), 5).unwrap()[0].title,
+        "Meeting about Zircon"
+    );
+
     let upper = lokalbot_core::ids::uuid_upper(&harness.fixture.design_review.id);
     *harness.engine.reply.lock() = format!("Three steps [meeting:{upper}@00:12:04].");
     let streamed = Arc::new(Mutex::new(String::new()));
@@ -2368,7 +2786,14 @@ fn a_phone_pairs_syncs_changes_status_asks_and_is_removed() {
         matches!(refused, Err(SyncError::Revoked { .. })),
         "{refused:?}"
     );
-    assert!(phone.meeting(design).unwrap().is_none());
+    assert!(phone.meeting(design.clone()).unwrap().is_none());
+
+    let tablet = harness.phone("tablet");
+    harness.pair(&tablet, true).unwrap();
+    tablet.sync(vec![address(port)]).unwrap();
+    let received: Value = serde_json::from_str(&tablet.meeting(design).unwrap().unwrap()).unwrap();
+    assert_eq!(received["title"], "Meeting about Zircon");
+    assert!(received.get("titlePending").is_none());
 
     let mut off = chosen;
     off.enabled = false;

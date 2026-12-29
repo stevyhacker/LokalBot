@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import me.dotenv.lokalbot.companion.R
@@ -31,6 +32,7 @@ import me.dotenv.lokalbot.companion.data.model.SyncNote
 import me.dotenv.lokalbot.companion.ui.LocalFormats
 import me.dotenv.lokalbot.companion.ui.components.ActionToggle
 import me.dotenv.lokalbot.companion.ui.components.rowSelection
+import me.dotenv.lokalbot.companion.ui.components.undoableStatusChange
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 
@@ -44,6 +46,7 @@ fun ActionItemRow(
     pending: Boolean = false,
     note: SyncNote? = null,
     selected: Boolean = false,
+    showsYou: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
 ) {
@@ -56,29 +59,29 @@ fun ActionItemRow(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         verticalAlignment = Alignment.Top,
     ) {
-        ActionToggle(action.status, onToggle)
-        Column(Modifier.weight(1f).padding(top = 9.dp, bottom = 6.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        ActionToggle(action.status, undoableStatusChange(action.status, onToggle))
+        Column(Modifier.weight(1f).padding(top = 12.dp, bottom = 10.dp, end = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 action.text,
                 style = LokalBotType.body,
                 color = if (done) LokalBotTheme.supportingText else Color.Unspecified,
                 textDecoration = if (action.status == ActionStatus.Done) TextDecoration.LineThrough else null,
             )
-            ActionMetaLine(action, today, meetingTitle, pending, note)
+            ActionMetaLine(action, today, meetingTitle, pending, note, showsYou)
         }
         trailing()
     }
 }
 
 @Composable
-fun ActionMetaLine(action: MeetingAction, today: LocalDate, meetingTitle: String?, pending: Boolean, note: SyncNote? = null) {
+fun ActionMetaLine(action: MeetingAction, today: LocalDate, meetingTitle: String?, pending: Boolean, note: SyncNote? = null, showsYou: Boolean = true) {
     val formats = LocalFormats.current
     val palette = LokalBotTheme.palette
     val supporting = LokalBotTheme.supportingText
     val overdue = ActionOrdering.isOverdue(action, today)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val owner = when {
-            action.ownerIsUser -> null
+            action.ownerIsUser -> stringResource(R.string.action_owner_you).takeIf { showsYou }
             action.ownerUnclear -> stringResource(R.string.action_owner_unclear)
             else -> action.owner
         }
@@ -91,7 +94,7 @@ fun ActionMetaLine(action: MeetingAction, today: LocalDate, meetingTitle: String
             Text(label, style = LokalBotType.secondary, color = if (overdue) palette.recordingText else supporting)
         }
         if (meetingTitle != null) {
-            Text(meetingTitle, style = LokalBotType.secondary, color = palette.accentText, maxLines = 1)
+            Text(meetingTitle, style = LokalBotType.secondary, color = supporting, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (pending) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {

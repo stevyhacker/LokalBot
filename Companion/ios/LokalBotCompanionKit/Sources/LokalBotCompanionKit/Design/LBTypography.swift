@@ -3,6 +3,7 @@ import SwiftUI
 extension LBTokens {
     public enum Typography {
         public static var pageTitle: Font { .largeTitle.bold() }
+        public static var detailTitle: Font { .title2.bold() }
         public static var question: Font { .title3.weight(.semibold) }
         public static var columnTitle: Font { .title3.bold() }
         public static var section: Font { .headline }

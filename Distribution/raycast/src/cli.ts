@@ -4,8 +4,16 @@ import { Toast, getPreferenceValues, open, showToast } from "@raycast/api";
 
 const execFileAsync = promisify(execFile);
 
-export const APP_PATH = "/Applications/LokalBot.app";
-export const FALLBACK_CLI = `${APP_PATH}/Contents/Helpers/lokalbot-cli`;
+const APP_PATH = "/Applications/LokalBot.app";
+const HELPER_PATH = "/Contents/Helpers/lokalbot-cli";
+export const FALLBACK_CLI = APP_PATH + HELPER_PATH;
+
+export function appPath(): string {
+  const { cliPath } = getPreferenceValues<Preferences>();
+  return cliPath?.startsWith("/") && cliPath.endsWith(`.app${HELPER_PATH}`)
+    ? cliPath.slice(0, -HELPER_PATH.length)
+    : APP_PATH;
+}
 
 export class CliMissingError extends Error {}
 
@@ -153,7 +161,7 @@ export function describeAskError(outcome: AskOutcome): CliErrorDescription {
       return {
         title: "Turn on meeting library access",
         message:
-          "In LokalBot, open Settings → External Agents (Privacy → External agents in earlier versions), turn on “Allow external agents to read your LokalBot data”, and tick Meetings.",
+          "In LokalBot, open Settings → AI agents (External Agents, or Privacy → External agents, in earlier versions), turn on “Allow external agents to read your LokalBot data”, and tick Meetings.",
       };
     case "app_not_running":
       return {
@@ -191,7 +199,7 @@ export function describeFilesError(error: unknown): CliErrorDescription {
     return {
       title: "Turn on Files access",
       message:
-        "In LokalBot, open Settings → External Agents, turn on “Allow external agents to read your LokalBot data”, and tick Files.",
+        "In LokalBot, open Settings → AI agents, turn on “Allow external agents to read your LokalBot data”, and tick Files.",
       openApp: true,
     };
   }

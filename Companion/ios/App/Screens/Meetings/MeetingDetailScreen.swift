@@ -1,4 +1,5 @@
 import LokalBotCompanionKit
+import LokalBotSync
 import SwiftUI
 
 struct MeetingDetailScreen: View {
@@ -13,6 +14,10 @@ struct MeetingDetailScreen: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: MeetingDetailModel
     @State private var appliedFocus = false
+    @State private var renaming = false
+    @State private var sharing = false
+    @State private var titleDraft = ""
+    @State private var headerScrolledAway = false
 
     init(meetingID: String, focus: Double?) {
         self.meetingID = meetingID
@@ -43,6 +48,9 @@ struct MeetingDetailScreen: View {
                         .padding(.top, 80)
                 }
             }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 48 } action: { _, away in
+                headerScrolledAway = away
+            }
             .task(id: model.focusedSegment) {
                 guard let index = model.focusedSegment else { return }
                 try? await Task.sleep(for: .milliseconds(80))
@@ -51,12 +59,39 @@ struct MeetingDetailScreen: View {
                 }
             }
         }
+        .navigationTitle(headerScrolledAway ? model.meeting?.title ?? "" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
-        .refreshable { await session.syncNow() }
+        .alert("Rename meeting", isPresented: $renaming) {
+            TextField("Title", text: $titleDraft)
+            Button("Save") {
+                let title = titleDraft
+                Task {
+                    do {
+                        try await session.renameMeeting(meetingID, to: title)
+                    } catch {
+                        session.notice = error.localizedDescription
+                    }
+                }
+            }
+            .disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || titleDraft == model.meeting?.title)
+            Button("Cancel", role: .cancel) {}
+        }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) {
             await model.load(session)
             applyFocusOnce()
+        }
+        .sheet(isPresented: $sharing) {
+            if let meeting = model.meeting, meeting.id == meetingID {
+                let source = meeting.shareInput(transcript: model.transcript)
+                MeetingShareSheet(source: source)
+                    .id(source)
+                    .presentationDragIndicator(.visible)
+            }
+        }
+        .onChange(of: model.meeting?.id) {
+            if model.meeting?.id != meetingID { sharing = false }
         }
         .sheet(item: $model.focusedExcerpt) { citation in
             ExcerptSheet(citation: citation, meeting: model.meeting)
@@ -73,7 +108,7 @@ struct MeetingDetailScreen: View {
                     .first { $0.start == focus }
             })
         }
-        if let tab = navigator.demoMeetingTab.flatMap({ MeetingDetailModel.Tab(rawValue: $0.capitalized) }) {
+        if let tab = navigator.demoMeetingTab.flatMap({ MeetingDetailModel.Tab(rawValue: $0.lowercased()) }) {
             model.tab = tab
             navigator.demoMeetingTab = nil
         }
@@ -82,7 +117,7 @@ struct MeetingDetailScreen: View {
     private var tabs: some View {
         @Bindable var model = model
         return ToolbarTabs(label: "Meeting content", tabs: MeetingDetailModel.Tab.allCases,
-                           selection: $model.tab, title: \.rawValue)
+                           selection: $model.tab, title: \.title)
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -90,17 +125,33 @@ struct MeetingDetailScreen: View {
             ToolbarItem(placement: .principal) { tabs.fixedSize() }
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            if let meeting = model.meeting {
+                Button {
+                    titleDraft = meeting.title
+                    renaming = true
+                } label: {
+                    Label("Rename meeting", systemImage: "pencil")
+                }
+                .accessibilityIdentifier("meeting.rename")
+                Button {
+                    sharing = true
+                } label: {
+                    Label("Share meeting", systemImage: "square.and.arrow.up")
+                }
+                .disabled(!meeting.canShare(transcript: model.transcript))
+                .accessibilityIdentifier("meeting.share")
+            }
             if supportsMultipleWindows {
                 Button {
                     openWindow(id: MeetingWindow.id, value: meetingID)
                 } label: {
-                    Label("Open in New Window", systemImage: "macwindow.badge.plus")
+                    Label("Open in new window", systemImage: "macwindow.badge.plus")
                 }
             }
             Button {
                 navigator.ask(about: .init(meetingId: meetingID))
             } label: {
-                Label("Ask About This Meeting", systemImage: "sparkle.magnifyingglass")
+                Label("Ask about this meeting", systemImage: "sparkle.magnifyingglass")
             }
         }
     }
@@ -108,11 +159,11 @@ struct MeetingDetailScreen: View {
     @ViewBuilder private func summary(_ meeting: Meeting) -> some View {
         VStack(alignment: .leading, spacing: LBTokens.Spacing.sectionSpacing) {
             if let recap = SummaryPresentation.recap(meeting.summaryMarkdown) {
-                WorkspaceSection("Recap", icon: "text.alignleft") {
+                WorkspaceSection("Recap") {
                     MarkdownText(recap).padding(.vertical, 6)
                 }
             }
-            WorkspaceSection("Action Items", icon: "checklist") {
+            WorkspaceSection("Action items") {
                 if meeting.actions.isEmpty {
                     EmptyWorkspaceRow("No action items were extracted from this meeting.")
                 } else {
@@ -133,12 +184,12 @@ struct MeetingDetailScreen: View {
                 }
             }
             if !meeting.decisions.isEmpty {
-                WorkspaceSection("Decisions", icon: "checkmark.seal") {
+                WorkspaceSection("Decisions") {
                     outcomes(meeting.decisions, icon: "checkmark.circle", tint: LBTokens.Palette.successText)
                 }
             }
             if !meeting.openQuestions.isEmpty {
-                WorkspaceSection("Open Questions", icon: "questionmark.circle") {
+                WorkspaceSection("Open questions") {
                     outcomes(meeting.openQuestions, icon: "questionmark.circle", tint: LBTokens.Palette.attentionText)
                 }
             }
@@ -169,7 +220,7 @@ struct MeetingDetailScreen: View {
         if let transcript = model.transcript, !transcript.segments.isEmpty {
             TranscriptList(transcript: transcript, focused: model.focusedSegment)
         } else {
-            WorkspaceSection("Transcript", icon: "text.quote") {
+            WorkspaceSection("Transcript") {
                 EmptyWorkspaceRow(model.meeting?.hasTranscript == true
                                   ? "The transcript hasn't synced yet."
                                   : "This meeting's transcript isn't shared with this device.")
@@ -178,7 +229,7 @@ struct MeetingDetailScreen: View {
     }
 
     @ViewBuilder private func notes(_ meeting: Meeting) -> some View {
-        WorkspaceSection("Your Notes", icon: "note.text") {
+        WorkspaceSection("Your notes") {
             if let notes = meeting.notesMarkdown, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 MarkdownText(notes).padding(.vertical, 6)
             } else {
@@ -193,29 +244,33 @@ struct MeetingHeader: View {
 
     var body: some View {
         let format = LBFormat.current
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(meeting.title)
-                .font(LBTokens.Typography.pageTitle)
+                .font(LBTokens.Typography.detailTitle)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            FlowLayout(spacing: 7, lineSpacing: 7) {
-                BrandChip(icon: "calendar", format.meetingDate(meeting))
-                BrandChip(icon: "clock", LBFormat.meetingDuration(meeting.durationSeconds))
-                if let app = meeting.appName { BrandChip(icon: "video", app) }
-                ForEach(meeting.people) { person in
-                    NavigationLink(value: PersonRoute(id: person.id)) {
-                        BrandChip(icon: "person", person.displayName)
+            Text([format.meetingDate(meeting), LBFormat.meetingDuration(meeting.durationSeconds), meeting.appName]
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(LBTokens.Typography.secondary)
+                .workspaceSupportingForeground()
+            if meeting.titlePending == true {
+                Label("Waiting for your computer", systemImage: "clock")
+                    .font(LBTokens.Typography.secondary)
+            } else if meeting.titleSyncFailed == true {
+                Text("Your computer couldn’t save the new title. Try renaming the meeting again.")
+                    .workspaceTextRole(.warning)
+            }
+            if !meeting.people.isEmpty || !meeting.projects.isEmpty {
+                FlowLayout(spacing: 8, lineSpacing: 12) {
+                    ForEach(meeting.people) { person in
+                        NavigationLink(value: PersonRoute(id: person.id)) { SubjectChip(person.displayName, kind: .person) }
                     }
-                    .buttonStyle(.plain)
-                    .lbHoverEffect()
-                }
-                ForEach(meeting.projects) { project in
-                    NavigationLink(value: ProjectRoute(id: project.id)) {
-                        BrandChip(icon: "folder", project.name, tint: Brand.teal)
+                    ForEach(meeting.projects) { project in
+                        NavigationLink(value: ProjectRoute(id: project.id)) { SubjectChip(project.name, kind: .project) }
                     }
-                    .buttonStyle(.plain)
-                    .lbHoverEffect()
                 }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
             }
         }
     }
@@ -225,7 +280,12 @@ struct TranscriptList: View {
     let transcript: Transcript
     let focused: Int?
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @ScaledMetric(relativeTo: .subheadline) private var stampWidth: CGFloat = 70
+    @ScaledMetric(relativeTo: .subheadline) private var shortStampWidth: CGFloat = 44
+    @ScaledMetric(relativeTo: .subheadline) private var longStampWidth: CGFloat = 60
+
+    private var stampWidth: CGFloat {
+        (transcript.segments.last?.start ?? 0) >= 3600 ? longStampWidth : shortStampWidth
+    }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 2) {
@@ -241,7 +301,7 @@ struct TranscriptList: View {
                     }
                     .id(MeetingDetailScreen.segmentID(index))
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(segment.speaker), \(LBFormat.stamp(segment.start)): \(segment.text)")
+                    .accessibilityLabel(Text(verbatim: "\(segment.speaker), \(LBFormat.stamp(segment.start)): \(segment.text)"))
             }
         }
     }
@@ -270,7 +330,9 @@ struct TranscriptList: View {
     private func stamp(_ segment: TranscriptSegment) -> some View {
         Text(LBFormat.stamp(segment.start))
             .font(LBTokens.Typography.timestamp)
-            .foregroundStyle(LBTokens.Palette.accentText)
+            .workspaceSupportingForeground()
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
             .frame(width: stampWidth, alignment: .trailing)
     }
 
@@ -324,5 +386,39 @@ struct ExcerptSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+}
+
+extension Meeting {
+    func canShare(transcript: Transcript?) -> Bool {
+        let hasText = [summaryMarkdown, notesMarkdown].contains {
+            $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+        return hasText || !actions.isEmpty || !decisions.isEmpty || !openQuestions.isEmpty
+            || (hasTranscript && transcript?.meetingId == id && transcript?.segments.isEmpty == false)
+    }
+
+    func shareInput(transcript: Transcript?) -> MeetingShare {
+        let turns = hasTranscript && transcript?.meetingId == id ? transcript?.segments ?? [] : []
+        return MeetingShare(
+            title: title,
+            date: LBFormat.current.meetingDate(self),
+            duration: LBFormat.meetingDuration(durationSeconds),
+            appName: appName,
+            summary: summaryMarkdown,
+            decisions: decisions.map(\.text),
+            actions: actions.map { action in
+                let status: ShareStatus = switch action.status {
+                case .open: .open
+                case .done: .done
+                case .deferred: .deferred
+                }
+                let owner = action.ownerUnclear ? nil : action.owner
+                return ShareAction(text: action.text, owner: action.ownerIsUser ? "Me" : owner,
+                                   due: action.dueDate ?? action.dueText, status: status)
+            },
+            openQuestions: openQuestions.map(\.text),
+            notes: notesMarkdown,
+            transcript: turns.map { ShareTurn(start: $0.start, speaker: $0.speaker, text: $0.text) })
     }
 }

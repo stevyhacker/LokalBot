@@ -436,6 +436,23 @@ final class MeetingChatTools: ChatToolRunner {
         MeetingChatFormat.libraryOverview(meetingsProvider(), limit: 12)
     }
 
+    func hasDeletedEvidence(_ evidence: ChatEvidence) -> Bool {
+        if !evidence.meetingUUIDs.isEmpty {
+            let liveIDs = Set(meetingsProvider().map(\.id))
+            for id in evidence.meetingUUIDs {
+                if searchIndex.isDeleted(meetingID: id) || !liveIDs.contains(id) {
+                    return true
+                }
+            }
+        }
+        if !evidence.screenIDs.isEmpty {
+            for id in evidence.screenIDs where activityStore.screenshot(id: id) == nil {
+                return true
+            }
+        }
+        return false
+    }
+
     func run(_ call: ChatToolCall) async -> ChatToolResult {
         switch call.name {
         case "search_meetings": return await search(call)

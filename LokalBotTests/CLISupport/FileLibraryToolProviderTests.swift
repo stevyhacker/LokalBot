@@ -625,4 +625,35 @@ final class FileLibraryToolProviderTests: XCTestCase {
         let result = await provider.call(name: "delete_everything", arguments: nil)
         XCTAssertTrue(result.text.hasPrefix("[unknown_tool]"))
     }
+
+    func testCallRechecksGrantsBeforeReturningResults() async throws {
+        try screenGate.enable(profile: ScreenMemoryAccessProfile(scope: .retainedHistory))
+
+        let revokedMeeting = await provider.call(name: "list_meetings", arguments: nil) {
+            self.gate.disable()
+        }
+        XCTAssertTrue(revokedMeeting.isError)
+        XCTAssertTrue(revokedMeeting.text.hasPrefix("[access_disabled]"))
+
+        try gate.enable()
+        let rotatedMeeting = await provider.call(name: "list_meetings", arguments: nil) {
+            self.gate.disable()
+            try? self.gate.enable()
+        }
+        XCTAssertTrue(rotatedMeeting.isError)
+        XCTAssertTrue(rotatedMeeting.text.hasPrefix("[access_disabled]"))
+
+        let narrowedScreen = await provider.call(name: "get_recent_activity", arguments: nil) {
+            try? self.screenGate.enable(profile: ScreenMemoryAccessProfile(scope: .today))
+        }
+        XCTAssertTrue(narrowedScreen.isError)
+        XCTAssertTrue(narrowedScreen.text.hasPrefix("[screen_access_disabled]"))
+
+        try gate.enable()
+        let briefingAfterRevoke = await provider.call(name: Briefing.toolName, arguments: nil) {
+            self.gate.disable()
+        }
+        XCTAssertFalse(briefingAfterRevoke.isError)
+        XCTAssertFalse(briefingAfterRevoke.text.contains("Cache planning"))
+    }
 }

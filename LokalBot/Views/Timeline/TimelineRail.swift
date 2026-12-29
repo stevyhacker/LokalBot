@@ -393,11 +393,10 @@ enum TimelineListStyle {
     static var detail: AppFont { AppFont.scaledSystem(size: 12) }
     static var heading: AppFont { AppFont.scaledSystem(size: 11, weight: .bold) }
     static let inset: CGFloat = SectionPanelMetric.inset
-    static let selection = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
 
     static func rowBackground(selected: Bool, hovering: Bool = false) -> some View {
         RoundedRectangle(cornerRadius: Brand.Radius.row, style: .continuous)
-            .fill(selected ? selection : hovering ? Color.primary.opacity(0.04) : .clear)
+            .fill(selected ? LBTokens.Palette.selection : hovering ? Color.primary.opacity(0.04) : .clear)
     }
 }
 
@@ -499,7 +498,7 @@ private struct TimelineListRow: View {
     }
 
     @ViewBuilder private var marker: some View {
-        let ground = isSelected ? AnyShapeStyle(TimelineListStyle.selection) : AnyShapeStyle(.background)
+        let ground = isSelected ? AnyShapeStyle(LBTokens.Palette.selection) : AnyShapeStyle(.background)
         if row.isMeeting {
             Image(systemName: "waveform")
                 .font(.system(size: 11, weight: .semibold))

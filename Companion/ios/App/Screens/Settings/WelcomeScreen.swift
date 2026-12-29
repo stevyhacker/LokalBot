@@ -37,7 +37,7 @@ struct WelcomeScreen: View {
                     Button {
                         Task { await recording.begin() }
                     } label: {
-                        Label(recording.isActive ? "Return to Recording" : "Record a Meeting",
+                        Label(recording.isActive ? "Return to recording" : "Record a meeting",
                               systemImage: recording.isActive ? "record.circle.fill" : "mic")
                             .frame(maxWidth: .infinity)
                     }
@@ -46,7 +46,7 @@ struct WelcomeScreen: View {
                     Button {
                         showingPairing = true
                     } label: {
-                        Label("Pair with Your Computer", systemImage: "qrcode.viewfinder")
+                        Label("Pair with your computer", systemImage: "qrcode.viewfinder")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -60,7 +60,7 @@ struct WelcomeScreen: View {
                             }
                         }
                     } label: {
-                        Text("Try It Without a Computer").frame(maxWidth: .infinity)
+                        Text("Try it without a computer").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
@@ -68,7 +68,7 @@ struct WelcomeScreen: View {
                         Text(error).workspaceTextRole(.warning)
                     }
                 }
-                Text("On Mac, Windows, or Linux, open LokalBot Settings > Phones & tablets > Add a Device to show the pairing code.")
+                Text("On Mac, Windows, or Linux, open LokalBot Settings > Phones & tablets > Add a device to show the pairing code.")
                     .font(LBTokens.Typography.caption)
                     .workspaceSupportingForeground()
             }
@@ -81,7 +81,7 @@ struct WelcomeScreen: View {
         .task(id: navigator.demoPairingLink) { if navigator.demoPairingLink != nil { showingPairing = true } }
     }
 
-    private func point(_ icon: String, _ title: String, _ detail: String) -> some View {
+    private func point(_ icon: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(systemImage: icon, size: 34)
             VStack(alignment: .leading, spacing: 2) {

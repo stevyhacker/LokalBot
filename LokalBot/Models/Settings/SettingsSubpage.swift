@@ -29,8 +29,8 @@ enum SettingsSubpage: String, CaseIterable, Identifiable, Sendable {
             ["settings.cotypingUserName", "settings.cotypingStyleNote", "settings.cotypingLanguages",
              "settings.cotypingUseLocalLearning"]
         case .autocompleteExclusions:
-            ["settings.cotypingExcludedApps", "settings.cotypingExcludedDomains",
-             "settings.cotypingSuggestInIntegratedTerminals"]
+            ["settings.cotypingAppOverrides", "settings.cotypingExcludedApps",
+             "settings.cotypingExcludedDomains", "settings.cotypingSuggestInIntegratedTerminals"]
         case .autocompleteUsage:
             ["settings.autocompleteStatistics"]
         case .autocompleteAdvanced:

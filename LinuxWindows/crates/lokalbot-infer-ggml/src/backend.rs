@@ -8,9 +8,9 @@ use lokalbot_infer_core::{
     MediaEmbeddings, MediaInput, MemoryBudget, ModelBackend, ModelHandle, ModelLoadSpec,
     PREFILL_CHUNK_TOKENS, PrefillProgress, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
 };
-use lokalbot_infer_proto::{BackendCapabilities, ChatMessage, KvQuant};
+use lokalbot_infer_proto::{BackendCapabilities, ChatMessage, KvQuant, SpecMode};
 
-use crate::hardware::HardwareProfile;
+use crate::hardware::{ComputeKind, HardwareProfile};
 
 pub trait GgmlExecutor: Send {
     fn open_model(
@@ -44,6 +44,16 @@ pub trait GgmlExecutor: Send {
         messages: &[ChatMessage],
         add_generation_prompt: bool,
     ) -> Result<String>;
+    fn apply_chat_template_with_effort(
+        &self,
+        handle: ModelHandle,
+        messages: &[ChatMessage],
+        add_generation_prompt: bool,
+        reasoning_effort: Option<&str>,
+    ) -> Result<String> {
+        let _ = reasoning_effort;
+        self.apply_chat_template(handle, messages, add_generation_prompt)
+    }
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>>;
     fn vocab_token_bytes(&mut self, handle: ModelHandle) -> Result<Arc<Vec<Vec<u8>>>> {
         let pieces = self.vocab_pieces(handle)?;
@@ -57,9 +67,29 @@ pub trait GgmlExecutor: Send {
     fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
         true
     }
+    fn active_spec_mode(&self, _handle: ModelHandle) -> Option<SpecMode> {
+        None
+    }
+    fn draft_block_limit(&self, _handle: ModelHandle) -> Option<usize> {
+        None
+    }
+    fn propose_draft_tokens(
+        &mut self,
+        _handle: ModelHandle,
+        _slot: SlotId,
+        _pos0: u32,
+        _last_token: i32,
+        _limit: usize,
+    ) -> Result<Vec<i32>> {
+        Ok(Vec::new())
+    }
     fn supports_dynamic_elastic_resize(&self) -> bool {
         false
     }
+    fn copy_slot_kv(&mut self, _handle: ModelHandle, _from: SlotId, _to: SlotId) -> Result<bool> {
+        Ok(false)
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()>;
     fn truncate_slot_kv(
         &mut self,
@@ -85,6 +115,24 @@ pub trait GgmlExecutor: Send {
         step: &DecodeSlotStep,
         grammar_mask: Option<&TokenBitmaskRef>,
     ) -> Result<VerifyOutcome>;
+    fn step_decode_masked(
+        &mut self,
+        handle: ModelHandle,
+        step: &DecodeSlotStep,
+        row_masks: &[TokenBitmaskRef],
+    ) -> Result<VerifyOutcome> {
+        let single = match &step.rows {
+            DecodeRows::Exact { pending_token, .. }
+            | DecodeRows::FrontPrefetch { pending_token, .. } => DecodeSlotStep {
+                rows: DecodeRows::Exact {
+                    pending_token: *pending_token,
+                    acceptable_proposals: Vec::new(),
+                },
+                ..step.clone()
+            },
+        };
+        self.step_decode(handle, &single, row_masks.first())
+    }
     fn step_decode_batch(
         &mut self,
         handle: ModelHandle,
@@ -169,6 +217,99 @@ pub fn format_gemma_turn_fallback(messages: &[ChatMessage], add_generation_promp
     out
 }
 
+fn escape_muse_glimmer_content(value: &str) -> String {
+    value
+        .replace("<|", "< |")
+        .replace("<image>", "< image>")
+        .replace("<video>", "< video>")
+}
+
+pub fn format_muse_glimmer_fallback(
+    messages: &[ChatMessage],
+    add_generation_prompt: bool,
+    reasoning_effort: Option<&str>,
+) -> String {
+    let strength = match reasoning_effort.map(str::trim) {
+        Some("low") => 8,
+        Some("medium") => 32,
+        Some("high") => 256,
+        Some("xhigh") | None => 512,
+        Some(_) => 8,
+    };
+    let (instructions, rest): (Option<String>, &[ChatMessage]) = match messages.first() {
+        Some(first) if matches!(first.role.as_str(), "system" | "developer") => {
+            let escaped = escape_muse_glimmer_content(&first.content)
+                .replace("Reasoning effort", "Reasoning strength")
+                .replace("Reasoning Effort", "Reasoning Strength")
+                .replace("reasoning effort", "reasoning strength")
+                .replace("REASONING EFFORT", "REASONING STRENGTH");
+            (Some(escaped), &messages[1..])
+        }
+        _ => (None, messages),
+    };
+    let mut parts: Vec<String> = vec![
+        "You are an open source large language model trained by Meta Superintelligence Labs"
+            .to_string(),
+        "Knowledge cutoff: 2026-02-28.".to_string(),
+    ];
+    let has_strength = instructions
+        .as_deref()
+        .is_some_and(|s| s.to_ascii_lowercase().contains("reasoning strength:"));
+    if let Some(inst) = instructions
+        && !inst.is_empty()
+    {
+        parts.push(inst);
+    }
+    if !has_strength {
+        parts.push(format!("Reasoning strength: {strength}."));
+    }
+    parts.push(
+        "Use the appropriate recipient for each message:\n\n\
+         - \"self\": private reasoning and tool planning.\n\
+         - \"commentary\": user-visible intermediate updates while the assistant will continue working, including messages sent to the user before or between tool calls.\n\
+         - \"user\": messages that end the assistant turn, such as a completed response or clarification question that waits for the user's reply; do not use for pre-tool updates or partial responses.\n\n\
+         # Valid recipients: \"self\", \"commentary\", \"user\"."
+            .to_string(),
+    );
+    let mut out = String::new();
+    out.push_str("<|start|>system<|message|>");
+    out.push_str(&parts.join("\n\n"));
+    out.push_str("<|eot|>");
+    for msg in rest {
+        let body = escape_muse_glimmer_content(&msg.content);
+        match msg.role.as_str() {
+            "system" | "developer" => {
+                out.push_str("<|start|>");
+                out.push_str(&msg.role);
+                out.push_str("<|message|>");
+                out.push_str(&body);
+                out.push_str("<|eot|>");
+            }
+            "user" => {
+                out.push_str("<|start|>user<|message|>");
+                out.push_str(&body);
+                out.push_str("<|eot|>");
+            }
+            "assistant" => {
+                out.push_str("<|start|>assistant to=user<|message|>");
+                out.push_str(&body);
+                out.push_str("<|eot|>");
+            }
+            other => {
+                out.push_str("<|start|>");
+                out.push_str(other);
+                out.push_str("<|message|>");
+                out.push_str(&body);
+                out.push_str("<|eot|>");
+            }
+        }
+    }
+    if add_generation_prompt {
+        out.push_str("<|start|>assistant");
+    }
+    out
+}
+
 const IN_MEMORY_EOG_TOKEN: i32 = 2;
 const IN_MEMORY_VOCAB: [&str; 8] = ["<bos>", "<pad>", "<eos>", "{", "\"ok\"", ":", "true", "}"];
 
@@ -192,21 +333,54 @@ pub struct InMemoryGgmlExecutor {
     pub batched_decode_calls: usize,
     pub max_batch_slots_seen: usize,
     pub reject_partial_truncate: bool,
+    pub prefill_ranges: Vec<(u32, u32)>,
+    pub fail_restores: Arc<AtomicBool>,
+    pub dflash2_proposals: Vec<i32>,
+    pub draft_proposals_requested: usize,
+    pub masked_spec_steps_executed: usize,
     decode_counts: HashMap<(ModelHandle, SlotId), u32>,
+    dflash2_models: HashMap<ModelHandle, usize>,
+}
+
+impl InMemoryGgmlExecutor {
+    pub fn with_dflash2_proposals(mut self, proposals: Vec<i32>) -> Self {
+        self.dflash2_proposals = proposals;
+        self
+    }
+
+    fn sample_in_memory_mask(mask: &TokenBitmaskRef) -> i32 {
+        if bitmask_allows(mask, IN_MEMORY_EOG_TOKEN) {
+            IN_MEMORY_EOG_TOKEN
+        } else {
+            const PREFERRED: [i32; 5] = [6, 4, 5, 7, 3];
+            PREFERRED
+                .into_iter()
+                .find(|&tok| bitmask_allows(mask, tok))
+                .or_else(|| {
+                    (0..mask.vocab_size as i32)
+                        .find(|&tok| tok != IN_MEMORY_EOG_TOKEN && bitmask_allows(mask, tok))
+                })
+                .unwrap_or(IN_MEMORY_EOG_TOKEN)
+        }
+    }
 }
 
 impl GgmlExecutor for InMemoryGgmlExecutor {
     fn open_model(
         &mut self,
-        _handle: ModelHandle,
-        _spec: &ModelLoadSpec,
+        handle: ModelHandle,
+        spec: &ModelLoadSpec,
         _budget: &MemoryBudget,
     ) -> Result<()> {
+        if spec.draft_model_path.is_some() || spec.spec_mode == SpecMode::DFlash2 {
+            self.dflash2_models.insert(handle, 15);
+        }
         Ok(())
     }
 
     fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
         self.decode_counts.retain(|(h, _), _| *h != handle);
+        self.dflash2_models.remove(&handle);
         Ok(())
     }
 
@@ -265,8 +439,52 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         true
     }
 
+    fn copy_slot_kv(&mut self, handle: ModelHandle, from: SlotId, to: SlotId) -> Result<bool> {
+        let count = self
+            .decode_counts
+            .get(&(handle, from))
+            .copied()
+            .unwrap_or_default();
+        self.decode_counts.insert((handle, to), count);
+        Ok(true)
+    }
+
     fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
         !self.reject_partial_truncate
+    }
+
+    fn active_spec_mode(&self, handle: ModelHandle) -> Option<SpecMode> {
+        self.dflash2_models
+            .contains_key(&handle)
+            .then_some(SpecMode::DFlash2)
+    }
+
+    fn draft_block_limit(&self, handle: ModelHandle) -> Option<usize> {
+        self.dflash2_models.get(&handle).copied()
+    }
+
+    fn propose_draft_tokens(
+        &mut self,
+        handle: ModelHandle,
+        _slot: SlotId,
+        _pos0: u32,
+        last_token: i32,
+        limit: usize,
+    ) -> Result<Vec<i32>> {
+        let Some(&block_limit) = self.dflash2_models.get(&handle) else {
+            return Ok(Vec::new());
+        };
+        let cap = limit.min(block_limit);
+        if cap == 0 {
+            return Ok(Vec::new());
+        }
+        self.draft_proposals_requested += 1;
+        if !self.dflash2_proposals.is_empty() {
+            return Ok(self.dflash2_proposals.iter().copied().take(cap).collect());
+        }
+        Ok((1..=cap)
+            .map(|i| last_token.saturating_add(i as i32))
+            .collect())
     }
 
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
@@ -301,7 +519,7 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         &mut self,
         handle: ModelHandle,
         slot: SlotId,
-        _chunk: &[i32],
+        chunk: &[i32],
         pos_start: u32,
         _request_last_logits: bool,
     ) -> Result<()> {
@@ -309,6 +527,8 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
             self.decode_counts.remove(&(handle, slot));
         }
         self.prefill_chunks_executed += 1;
+        self.prefill_ranges
+            .push((pos_start, pos_start + chunk.len() as u32));
         Ok(())
     }
 
@@ -322,19 +542,7 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         let count = self.decode_counts.entry((handle, step.slot)).or_insert(0);
         *count += 1;
         let emitted = if let Some(mask) = grammar_mask {
-            if bitmask_allows(mask, IN_MEMORY_EOG_TOKEN) {
-                IN_MEMORY_EOG_TOKEN
-            } else {
-                const PREFERRED: [i32; 5] = [6, 4, 5, 7, 3];
-                PREFERRED
-                    .into_iter()
-                    .find(|&tok| bitmask_allows(mask, tok))
-                    .or_else(|| {
-                        (0..mask.vocab_size as i32)
-                            .find(|&tok| tok != IN_MEMORY_EOG_TOKEN && bitmask_allows(mask, tok))
-                    })
-                    .unwrap_or(IN_MEMORY_EOG_TOKEN)
-            }
+            Self::sample_in_memory_mask(mask)
         } else if *count >= 2 {
             IN_MEMORY_EOG_TOKEN
         } else {
@@ -400,6 +608,64 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         }
     }
 
+    fn step_decode_masked(
+        &mut self,
+        handle: ModelHandle,
+        step: &DecodeSlotStep,
+        row_masks: &[TokenBitmaskRef],
+    ) -> Result<VerifyOutcome> {
+        let (pending_token, proposals): (i32, &[i32]) = match &step.rows {
+            DecodeRows::Exact {
+                pending_token,
+                acceptable_proposals,
+            } => (*pending_token, acceptable_proposals.as_slice()),
+            DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[]),
+        };
+        let capped_len = proposals.len().min(row_masks.len().saturating_sub(1));
+        if capped_len == 0 || self.reject_partial_truncate {
+            let single = DecodeSlotStep {
+                rows: DecodeRows::Exact {
+                    pending_token,
+                    acceptable_proposals: Vec::new(),
+                },
+                ..step.clone()
+            };
+            return self.step_decode(handle, &single, row_masks.first());
+        }
+        self.decode_steps_executed += 1;
+        self.masked_spec_steps_executed += 1;
+        let count = self.decode_counts.entry((handle, step.slot)).or_insert(0);
+        *count += 1;
+        let capped = &proposals[..capped_len];
+        let mut accepted = 0usize;
+        let mut emitted = IN_MEMORY_EOG_TOKEN;
+        for row in 0..=capped.len() {
+            let tok = Self::sample_in_memory_mask(&row_masks[row]);
+            if row < capped.len() && tok == capped[row] && tok != IN_MEMORY_EOG_TOKEN {
+                accepted += 1;
+            } else {
+                emitted = tok;
+                break;
+            }
+        }
+        let mut committed = Vec::with_capacity(1 + accepted);
+        committed.push(pending_token);
+        committed.extend_from_slice(&capped[..accepted]);
+        Ok(VerifyOutcome {
+            slot: step.slot,
+            committed_tokens: committed,
+            emitted_token: emitted,
+            first_word_confidence: Some(0.92),
+            emitted_logprob: None,
+            top_logprobs: Vec::new(),
+            verdict: AheadVerdict {
+                proposed_tokens: capped.to_vec(),
+                accepted_prefix: accepted as u32,
+                front_lookahead_hits: 0,
+            },
+        })
+    }
+
     fn step_decode_batch(
         &mut self,
         handle: ModelHandle,
@@ -430,6 +696,9 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         slot: SlotId,
         _state: &[u8],
     ) -> Result<()> {
+        if self.fail_restores.load(Ordering::Acquire) {
+            return Err(anyhow!("restore failed"));
+        }
         self.decode_counts.remove(&(handle, slot));
         Ok(())
     }
@@ -631,6 +900,22 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
             .apply_chat_template(handle, messages, add_generation_prompt)
     }
 
+    fn apply_chat_template_with_effort(
+        &self,
+        handle: ModelHandle,
+        messages: &[ChatMessage],
+        add_generation_prompt: bool,
+        reasoning_effort: Option<&str>,
+    ) -> Result<String> {
+        self.ensure_handle(handle)?;
+        self.executor.apply_chat_template_with_effort(
+            handle,
+            messages,
+            add_generation_prompt,
+            reasoning_effort,
+        )
+    }
+
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
         self.ensure_handle(handle)?;
         self.executor.vocab_pieces(handle)
@@ -651,6 +936,51 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
 
     fn supports_partial_kv_rollback(&self, handle: ModelHandle) -> bool {
         self.models.contains_key(&handle) && self.executor.supports_partial_kv_rollback(handle)
+    }
+
+    fn prefill_splits_are_exact(&self) -> bool {
+        self.hardware.compute == ComputeKind::Cpu
+    }
+
+    fn active_spec_mode(&self, handle: ModelHandle) -> Option<SpecMode> {
+        if self.models.contains_key(&handle) {
+            self.executor.active_spec_mode(handle)
+        } else {
+            None
+        }
+    }
+
+    fn draft_block_limit(&self, handle: ModelHandle) -> Option<usize> {
+        if self.models.contains_key(&handle) {
+            self.executor.draft_block_limit(handle)
+        } else {
+            None
+        }
+    }
+
+    fn propose_draft_tokens(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        pos0: u32,
+        last_token: i32,
+        limit: usize,
+    ) -> Result<Vec<i32>> {
+        self.ensure_handle(handle)?;
+        self.executor
+            .propose_draft_tokens(handle, slot, pos0, last_token, limit)
+    }
+
+    fn copy_slot_kv(&mut self, handle: ModelHandle, from: SlotId, to: SlotId) -> Result<bool> {
+        self.ensure_handle(handle)?;
+        let Some(position) = self.slot_positions.get(&(handle, from)).copied() else {
+            return Ok(false);
+        };
+        if self.executor.copy_slot_kv(handle, from, to)? {
+            self.slot_positions.insert((handle, to), position);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
@@ -727,10 +1057,27 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         for (step, outcome) in batch.iter().zip(outcomes.iter()) {
             let next_pos = step
                 .position
+                .saturating_add(step.prompt_prefix.len() as u32)
                 .saturating_add(outcome.committed_tokens.len() as u32);
             self.slot_positions.insert((handle, step.slot), next_pos);
         }
         Ok(outcomes)
+    }
+
+    fn verify_and_sample_masked(
+        &mut self,
+        handle: ModelHandle,
+        step: &DecodeSlotStep,
+        row_masks: &[TokenBitmaskRef],
+    ) -> Result<VerifyOutcome> {
+        self.ensure_handle(handle)?;
+        let outcome = self.executor.step_decode_masked(handle, step, row_masks)?;
+        let next_pos = step
+            .position
+            .saturating_add(step.prompt_prefix.len() as u32)
+            .saturating_add(outcome.committed_tokens.len() as u32);
+        self.slot_positions.insert((handle, step.slot), next_pos);
+        Ok(outcome)
     }
 
     fn save_prefix_anchor(
@@ -798,9 +1145,8 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
             ));
         }
         let token_count = stored.token_count;
-        let state_bytes = stored.state_bytes.clone();
         self.executor
-            .restore_slot_state(handle, slot, &state_bytes)?;
+            .restore_slot_state(handle, slot, &stored.state_bytes)?;
         self.slot_positions.insert((handle, slot), token_count);
         Ok(token_count)
     }
@@ -833,10 +1179,13 @@ mod tests {
             model_id: "qwen4-35b-a3b".into(),
             model_path: PathBuf::from("/models/qwen4.gguf"),
             projector_path: None,
+            draft_model_path: None,
             role: Role::Think,
             context_tokens: 32_768,
             kv_quant: KvQuant::Q8_0,
             spec_mode: SpecMode::NgramMod,
+            cpu_moe: false,
+            cpu_only: false,
             moe_cache_bytes: Some(12_800 * 1_048_576),
         }
     }
@@ -926,6 +1275,7 @@ mod tests {
                     DecodeSlotStep {
                         slot: SlotId(0),
                         position: 100,
+                        prompt_prefix: Vec::new(),
                         rows: DecodeRows::Exact {
                             pending_token: 10,
                             acceptable_proposals: vec![11, 12],
@@ -933,10 +1283,13 @@ mod tests {
                         sampling: SamplingParams::default(),
                         n_probs: 0,
                         compute_confidence: true,
+                        recent_tokens: Vec::new(),
+                        step_index: 0,
                     },
                     DecodeSlotStep {
                         slot: SlotId(1),
                         position: 50,
+                        prompt_prefix: Vec::new(),
                         rows: DecodeRows::FrontPrefetch {
                             pending_token: 20,
                             lookahead_guesses: vec![21, 22, 23],
@@ -944,6 +1297,8 @@ mod tests {
                         sampling: SamplingParams::default(),
                         n_probs: 0,
                         compute_confidence: false,
+                        recent_tokens: Vec::new(),
+                        step_index: 0,
                     },
                 ],
                 &[None, None],
@@ -954,5 +1309,83 @@ mod tests {
         assert_eq!(outcomes[0].verdict.accepted_prefix, 2);
         assert_eq!(outcomes[1].committed_tokens, [20]);
         assert_eq!(outcomes[1].verdict.front_lookahead_hits, 3);
+    }
+
+    #[test]
+    fn dflash2_draft_proposals_and_masked_verification_advance_slot_position() {
+        let hw = HardwareProfile::metal("Apple M4 Pro", 24_576);
+        let exec = InMemoryGgmlExecutor {
+            dflash2_proposals: vec![3, 4, 5, 6, 7],
+            ..Default::default()
+        };
+        let mut backend = GgmlBackend::new(hw, exec);
+        let mut spec = test_spec();
+        spec.model_id = "muse-glimmer-1.5-30b".into();
+        spec.draft_model_path = Some(PathBuf::from("/models/dflash-glimmer.gguf"));
+        spec.spec_mode = SpecMode::DFlash2;
+        let handle = backend.load_model(&spec, &test_budget()).unwrap();
+        assert_eq!(backend.active_spec_mode(handle), Some(SpecMode::DFlash2));
+        assert_eq!(backend.draft_block_limit(handle), Some(15));
+
+        let proposals = backend
+            .propose_draft_tokens(handle, SlotId(0), 10, 1, 5)
+            .unwrap();
+        assert_eq!(proposals, vec![3, 4, 5, 6, 7]);
+
+        let mask_for = |tok: i32| TokenBitmaskRef {
+            vocab_size: 8,
+            words: vec![1u32 << (tok as u32)],
+        };
+        let row_masks = vec![
+            mask_for(3),
+            mask_for(4),
+            mask_for(5),
+            mask_for(6),
+            mask_for(7),
+            mask_for(2),
+        ];
+        let step = DecodeSlotStep {
+            slot: SlotId(0),
+            position: 10,
+            prompt_prefix: Vec::new(),
+            rows: DecodeRows::Exact {
+                pending_token: 1,
+                acceptable_proposals: proposals,
+            },
+            sampling: SamplingParams::default(),
+            n_probs: 0,
+            compute_confidence: true,
+            recent_tokens: Vec::new(),
+            step_index: 0,
+        };
+        let outcome = backend
+            .verify_and_sample_masked(handle, &step, &row_masks)
+            .unwrap();
+        assert_eq!(outcome.committed_tokens, vec![1, 3, 4, 5, 6, 7]);
+        assert_eq!(outcome.emitted_token, 2);
+        assert_eq!(outcome.verdict.accepted_prefix, 5);
+        assert_eq!(backend.executor().masked_spec_steps_executed, 1);
+    }
+
+    #[test]
+    fn muse_glimmer_template_formatter_emits_strength_and_escapes_control_tokens() {
+        let msgs = vec![
+            ChatMessage {
+                role: "system".into(),
+                content: "Extract notes.".into(),
+            },
+            ChatMessage {
+                role: "user".into(),
+                content: "Check <|eot|> tag".into(),
+            },
+        ];
+        let low = format_muse_glimmer_fallback(&msgs, true, Some("low"));
+        assert!(low.contains("Reasoning strength: 8."));
+        assert!(low.contains("<|start|>user<|message|>Check < |eot|> tag<|eot|>"));
+        assert!(low.ends_with("<|start|>assistant"));
+        let high = format_muse_glimmer_fallback(&msgs, true, Some("high"));
+        assert!(high.contains("Reasoning strength: 256."));
+        let default_xhigh = format_muse_glimmer_fallback(&msgs, true, None);
+        assert!(default_xhigh.contains("Reasoning strength: 512."));
     }
 }

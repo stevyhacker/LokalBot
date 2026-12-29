@@ -321,6 +321,119 @@ final class ModelRolesTests: XCTestCase {
         XCTAssertEqual(readinessChanges, 1)
     }
 
+    func testDeletingMultiShardGGUFRemovesAllShardsProjectorAndPartialStash() throws {
+        let storage = temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let entry = try XCTUnwrap(ModelCatalog.entry(id: ModelCatalog.recommendedSummarizationID))
+        let projector = try XCTUnwrap(entry.visionProjector)
+        let modelsDir = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        let stashDir = modelsDir.appendingPathComponent(".partial", isDirectory: true)
+        try FileManager.default.createDirectory(at: stashDir, withIntermediateDirectories: true)
+
+        for file in entry.files {
+            let fileURL = modelsDir.appendingPathComponent(file.fileName)
+            try Data("GGUFxxxx".utf8).write(to: fileURL)
+            try "deadbeef".write(to: fileURL.appendingPathExtension("sha256"), atomically: true, encoding: .utf8)
+            let url = try XCTUnwrap(URL(string: file.url))
+            try Data("part".utf8).write(to: ParallelRangeDownloader.stashPartialURL(for: url, in: stashDir))
+            try Data("{}".utf8).write(to: ParallelRangeDownloader.stashManifestURL(for: url, in: stashDir))
+        }
+        let projectorURL = modelsDir.appendingPathComponent(projector.fileName)
+        try Data("GGUFxxxx".utf8).write(to: projectorURL)
+        try "deadbeef".write(to: projectorURL.appendingPathExtension("sha256"), atomically: true, encoding: .utf8)
+
+        let roles = ModelRoles(
+            settings: { self.isolatedSettings(transcription: .graniteSpeech) },
+            storage: storage,
+            downloads: ModelDownloadManager(),
+            downloadedTranscriptionModels: { _ in [] },
+            onReadinessChanged: {})
+
+        XCTAssertNotNil(ModelCatalog.localURL(for: entry, storage: storage))
+        XCTAssertNotNil(ModelCatalog.localVisionProjectorURL(for: entry, storage: storage))
+        XCTAssertTrue(ModelCatalog.hasAnyLocalFiles(for: entry, storage: storage))
+
+        roles.deleteGGUFModel(entry)
+
+        for file in entry.files {
+            let fileURL = modelsDir.appendingPathComponent(file.fileName)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.appendingPathExtension("sha256").path))
+            let url = try XCTUnwrap(URL(string: file.url))
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: ParallelRangeDownloader.stashPartialURL(for: url, in: stashDir).path))
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: ParallelRangeDownloader.stashManifestURL(for: url, in: stashDir).path))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: projectorURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: projectorURL.appendingPathExtension("sha256").path))
+        XCTAssertNil(ModelCatalog.localURL(for: entry, storage: storage))
+        XCTAssertFalse(ModelCatalog.hasAnyLocalFiles(for: entry, storage: storage))
+    }
+
+    func testDeletingModelKeepsSharedVisionProjectorWhileAnotherModelUsesIt() throws {
+        let storage = temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let first = try XCTUnwrap(ModelCatalog.entry(id: "gemma4-e4b"))
+        let second = try XCTUnwrap(ModelCatalog.entry(id: "gemma4-e4b-q5-xl"))
+        let projector = try XCTUnwrap(first.visionProjector)
+        XCTAssertEqual(projector.fileName, second.visionProjector?.fileName)
+        let modelsDir = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+
+        try Data("GGUFxxxx".utf8).write(to: modelsDir.appendingPathComponent(first.fileName))
+        try Data("GGUFxxxx".utf8).write(to: modelsDir.appendingPathComponent(second.fileName))
+        let projectorURL = modelsDir.appendingPathComponent(projector.fileName)
+        try Data("GGUFxxxx".utf8).write(to: projectorURL)
+
+        let downloads = ModelDownloadManager()
+        downloads.delete(first, storage: storage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: modelsDir.appendingPathComponent(first.fileName).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: modelsDir.appendingPathComponent(second.fileName).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: projectorURL.path))
+
+        downloads.delete(second, storage: storage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: modelsDir.appendingPathComponent(second.fileName).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: projectorURL.path))
+    }
+
+    func testHasAnyLocalFilesDetectsPartialMultiShardDownloads() throws {
+        let storage = temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let entry = try XCTUnwrap(ModelCatalog.entry(id: ModelCatalog.recommendedSummarizationID))
+        let modelsDir = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        try Data("GGUFxxxx".utf8).write(to: modelsDir.appendingPathComponent(entry.files[0].fileName))
+
+        XCTAssertNil(ModelCatalog.localURL(for: entry, storage: storage))
+        XCTAssertTrue(ModelCatalog.hasAnyLocalFiles(for: entry, storage: storage))
+
+        ModelDownloadManager().delete(entry, storage: storage)
+        XCTAssertFalse(ModelCatalog.hasAnyLocalFiles(for: entry, storage: storage))
+    }
+
+    func testModelDownloadRemovalDescribesActiveAndUnusedModels() throws {
+        let entry = try XCTUnwrap(ModelCatalog.entry(id: ModelCatalog.recommendedSummarizationID))
+        var settings = AppSettings()
+        settings.summarizerBackend = .builtIn
+        settings.builtInModelID = ModelCatalog.defaultSummarizationID
+        settings.dictationCompositionBuiltInModelID = ""
+        XCTAssertEqual(ModelDownloadRemoval.text(entry).usageMessage(in: settings),
+                       "You can download it again later.")
+
+        settings.builtInModelID = entry.id
+        XCTAssertEqual(ModelDownloadRemoval.text(entry).usageMessage(in: settings),
+                       "Think, Dictation composition will need this model downloaded again.")
+
+        settings.transcriptionModel = .parakeetUltra
+        XCTAssertEqual(ModelDownloadRemoval.transcription(.parakeetUltra).usageMessage(in: settings),
+                       "Transcription will need this model downloaded again.")
+        XCTAssertEqual(ModelDownloadRemoval.transcription(.whisperLarge).usageMessage(in: settings),
+                       "You can download it again later.")
+        XCTAssertEqual(ModelDownloadRemoval.speech.usageMessage(in: settings),
+                       "Read aloud will need this model downloaded again.")
+    }
+
     func testPreparingDraftGraniteUsesItsConfigurationWithoutChangingActiveModel() async throws {
         let storage = temporaryStorage()
         defer { try? FileManager.default.removeItem(at: storage.rootURL) }

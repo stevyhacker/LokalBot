@@ -89,13 +89,10 @@ pub(crate) fn is_url_domain_or_file(token: &str) -> bool {
     if lower.contains("://") || lower.contains('@') || lower.contains('/') {
         return true;
     }
-    if lower != token {
+    let Some(suffix) = token.split('.').rfind(|part| !part.is_empty()) else {
         return false;
-    }
-    lower
-        .split('.')
-        .rfind(|part| !part.is_empty())
-        .is_some_and(|suffix| DOMAIN_OR_FILE_SUFFIXES.contains(&suffix))
+    };
+    suffix == suffix.to_lowercase() && DOMAIN_OR_FILE_SUFFIXES.contains(&suffix)
 }
 
 pub(crate) fn trailing_letters(text: &str, end: usize) -> &str {
@@ -169,6 +166,8 @@ mod tests {
     fn domains_and_files_are_recognized() {
         assert!(is_url_domain_or_file("example.com"));
         assert!(is_url_domain_or_file("main.rs"));
+        assert!(is_url_domain_or_file("CotypingEngine.swift"));
+        assert!(is_url_domain_or_file("README.md"));
         assert!(is_url_domain_or_file("https://x.y"));
         assert!(!is_url_domain_or_file("done.Next"));
         assert!(!is_url_domain_or_file("word"));

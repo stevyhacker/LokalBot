@@ -6,6 +6,7 @@ struct ModelPickerSheet: View {
     @ObservedObject private var roles: ModelRoles
     @ObservedObject private var downloads = ModelDownloadManager.shared
     @ObservedObject private var setup: ModelSetupController
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @Environment(\.dismiss) private var dismiss
     let role: ModelPickerRole
     let openConnections: () -> Void
@@ -43,6 +44,7 @@ struct ModelPickerSheet: View {
     @State private var showingImport = false
     @State private var showingGranite = false
     @State private var showingTranscriptionOptions = false
+    @State private var removal: ModelDownloadRemoval?
 
     init(app: AppState, role: ModelPickerRole, openConnections: @escaping () -> Void,
          chatGPTAccount: ChatGPTPlanAccount = .shared) {
@@ -177,7 +179,11 @@ struct ModelPickerSheet: View {
             if transcription == .funASRNano || transcription == .remoteServer || transcription.isBuiltInSystem {
                 return false
             }
-            return !TranscriptionModelStore.isDownloaded(transcription, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory)
+            return !TranscriptionModelStore.isDownloaded(
+                transcription,
+                graniteConfiguration: granite,
+                funASRNanoDirectory: funASRNanoDirectory,
+                tinyASRLanguage: app.settings.transcriptionLanguage.code)
         }
         return patch.localModelIDs(in: app.settings).contains { id in
             guard let entry = ModelCatalog.entry(id: id, custom: app.settings.customBuiltInModels) else { return true }
@@ -187,6 +193,47 @@ struct ModelPickerSheet: View {
 
     private func isDownloaded(_ entry: ModelCatalog.Entry) -> Bool {
         ModelCatalog.localURL(for: entry, storage: app.storage) != nil
+    }
+
+    private func hasRemovableLocalFiles(_ entry: ModelCatalog.Entry) -> Bool {
+        ModelCatalog.hasAnyLocalFiles(for: entry, storage: app.storage)
+            && downloads.progress[entry.id] == nil
+    }
+
+    private func canRemoveTranscription(_ choice: TranscriptionModelChoice) -> Bool {
+        guard !choice.isRemote, !choice.isBuiltInSystem, choice != .funASRNano else { return false }
+        let downloaded = TranscriptionModelStore.isDownloaded(
+            choice,
+            graniteConfiguration: app.settings.graniteSpeechModel,
+            funASRNanoDirectory: funASRNanoDirectory)
+        return downloaded && !roles.transcriptionStatus(for: choice).isWorking
+    }
+
+    private var selectedRemovable: ModelDownloadRemoval? {
+        if role == .transcription {
+            guard transcriptionChoices.contains(transcription),
+                  canRemoveTranscription(transcription) else { return nil }
+            return .transcription(transcription)
+        }
+        guard let entry = selectedEntry,
+              entries.contains(where: { $0.id == entry.id }),
+              hasRemovableLocalFiles(entry) else { return nil }
+        return .text(entry)
+    }
+
+    private func handleModelRemoved(_ removed: ModelDownloadRemoval) {
+        guard selectedID == removed.id else { return }
+        if role == .transcription {
+            if !transcriptionChoices.contains(where: { $0.id == selectedID }) {
+                selectedID = transcriptionChoices.first?.id ?? app.settings.transcriptionModel.id
+            }
+        } else if !entries.contains(where: { $0.id == selectedID }) {
+            if role == .dictation, query.isEmpty {
+                selectedID = ""
+            } else {
+                selectedID = entries.first?.id ?? Self.assignedID(for: role, in: app.settings)
+            }
+        }
     }
 
     private func downloadBlocker(_ entry: ModelCatalog.Entry) -> String? {
@@ -387,6 +434,9 @@ struct ModelPickerSheet: View {
             }))
         }
         .sheet(isPresented: $showingTranscriptionOptions) { ModelTranscriptionOptionsSheet(app: app) }
+        .modelRemovalAlert(app: app, removal: $removal) { removed in
+            handleModelRemoved(removed)
+        }
     }
 
     private var catalog: some View {
@@ -416,13 +466,22 @@ struct ModelPickerSheet: View {
                             detail: transcriptionSize(choice),
                             inUse: choice == app.settings.transcriptionModel,
                             available: choice == .appleSpeech ? appleAvailable : TranscriptionModelStore.isDownloaded(
-                                choice, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory),
+                                choice,
+                                graniteConfiguration: granite,
+                                funASRNanoDirectory: funASRNanoDirectory,
+                                tinyASRLanguage: app.settings.transcriptionLanguage.code),
                             progress: status.progress,
                             blocked: choice == .appleSpeech && !appleAvailable,
                             builtInSystem: choice.isBuiltInSystem,
                             unavailableText: "Unavailable",
                             language: app.settings.appLanguage)
                         .tag(choice.id)
+                        .contextMenu {
+                            if canRemoveTranscription(choice) {
+                                Button("Remove download", role: .destructive) { removal = .transcription(choice) }
+                                    .disabled(setup.pending != nil)
+                            }
+                        }
                     }
                 } else {
                     ForEach(entries) { entry in
@@ -436,6 +495,12 @@ struct ModelPickerSheet: View {
                             blocked: downloadBlocker(entry) != nil,
                             language: app.settings.appLanguage)
                         .tag(entry.id)
+                        .contextMenu {
+                            if hasRemovableLocalFiles(entry) {
+                                Button("Remove download", role: .destructive) { removal = .text(entry) }
+                                    .disabled(setup.pending != nil)
+                            }
+                        }
                     }
                 }
             }
@@ -493,7 +558,11 @@ struct ModelPickerSheet: View {
     private var transcriptionChoices: [TranscriptionModelChoice] {
         TranscriptionModelChoice.allCases.filter { choice in
             guard !choice.isRemote else { return false }
-            let downloaded = TranscriptionModelStore.isDownloaded(choice, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory)
+            let downloaded = TranscriptionModelStore.isDownloaded(
+                choice,
+                graniteConfiguration: granite,
+                funASRNanoDirectory: funASRNanoDirectory,
+                tinyASRLanguage: app.settings.transcriptionLanguage.code)
             return (!choice.isLegacy || downloaded || choice == app.settings.transcriptionModel || choice.id == selectedID)
                 && (!installedOnly || downloaded)
                 && (query.isEmpty || "\(choice.displayName) \(choice.blurb)".localizedCaseInsensitiveContains(query))
@@ -503,7 +572,10 @@ struct ModelPickerSheet: View {
     private func transcriptionSize(_ choice: TranscriptionModelChoice) -> String {
         if choice == .appleSpeech { return app.settings.appLanguage.localized("Built into macOS") }
         if choice == .funASRNano { return app.settings.appLanguage.localized("Local model folder") }
-        guard let bytes = ModelSettingsPresentation.estimatedTranscriptionBytes(choice, granite: granite) else {
+        guard let bytes = ModelSettingsPresentation.estimatedTranscriptionBytes(
+            choice,
+            granite: granite,
+            language: app.settings.transcriptionLanguage.code) else {
             return "Download size varies"
         }
         return "About " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " download"
@@ -541,7 +613,7 @@ struct ModelPickerSheet: View {
                 if let removal = ModelSettingsPresentation.customModelRemoval(
                     entry, in: app.settings, downloaded: isDownloaded(entry)) {
                     HStack(spacing: 10) {
-                        Button("Remove from List") { removeCustomModel(entry) }
+                        Button("Remove from list") { removeCustomModel(entry) }
                             .disabled(removal != .allowed || setup.pending != nil
                                       || downloads.progress[entry.id] != nil)
                             .accessibilityIdentifier("models.picker.removeCustom")
@@ -551,20 +623,28 @@ struct ModelPickerSheet: View {
                     }
                 }
             }
-            Button { showingAdvanced.toggle() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: showingAdvanced ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold)).frame(width: 10)
-                        .accessibilityHidden(true)
-                    Text("Advanced")
+            HStack(spacing: 12) {
+                Button { showingAdvanced.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showingAdvanced ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold)).frame(width: 10)
+                            .accessibilityHidden(true)
+                        Text("Advanced")
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .font(.scaled(.callout))
+                .accessibilityLabel("Advanced")
+                .accessibilityValue(showingAdvanced ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("models.picker.advanced")
+                Spacer(minLength: 8)
+                if let removable = selectedRemovable {
+                    Button("Remove download", role: .destructive) { removal = removable }
+                        .disabled(setup.pending != nil)
+                        .accessibilityIdentifier("models.picker.removeDownload")
+                }
             }
-            .buttonStyle(.plain)
-            .font(.scaled(.callout))
-            .accessibilityLabel("Advanced")
-            .accessibilityValue(showingAdvanced ? "Expanded" : "Collapsed")
-            .accessibilityIdentifier("models.picker.advanced")
             if showingAdvanced { advancedOptions }
         }
         .padding(.horizontal, 24).padding(.vertical, 14)

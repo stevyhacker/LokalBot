@@ -143,39 +143,64 @@ fn fallback(text: &str) -> anyhow::Result<InsertOutcome> {
 
 fn paste(text: &str) -> anyhow::Result<InsertOutcome> {
     let combo = paste_combo(crate::activity::focused_app_hint().as_deref());
-    let saved = save_clipboard();
+    match paste_prepared(text, combo, save_clipboard(), &|| true)? {
+        PasteOutcome::Pasted => Ok(InsertOutcome::Inserted),
+        PasteOutcome::LeftOnClipboard => Ok(InsertOutcome::CopiedToClipboard),
+        PasteOutcome::Skipped => anyhow::bail!("paste cancelled"),
+    }
+}
+
+fn paste_prepared(
+    text: &str,
+    combo: PasteCombo,
+    saved: Saved,
+    can_publish: &dyn Fn() -> bool,
+) -> anyhow::Result<PasteOutcome> {
+    if !can_publish() {
+        return Ok(PasteOutcome::Skipped);
+    }
     set_generated_text(text.to_string())?;
     #[cfg(target_os = "linux")]
     let saved_primary = (combo == PasteCombo::ShiftInsert).then(|| primary::replace(text));
-    let sent = match keys::send_paste(combo) {
+    let denied = std::cell::Cell::new(false);
+    let authorized = || {
+        if denied.get() || !can_publish() {
+            denied.set(true);
+            return false;
+        }
+        true
+    };
+    let sent = match keys::send_paste(combo, &authorized) {
         Ok(sent) => sent,
         Err(err) => {
-            log::warn!("paste keystroke failed, leaving the text on the clipboard: {err:#}");
+            log::warn!("paste keystroke failed: {err:#}");
             false
         }
     };
-    if !sent {
+    if !sent && authorized() {
         if let Err(err) = copy_to_clipboard(text) {
             log::debug!("copying the text again failed: {err:#}");
         }
-        return Ok(InsertOutcome::CopiedToClipboard);
+        return Ok(PasteOutcome::LeftOnClipboard);
     }
-    std::thread::sleep(RESTORE_AFTER);
-    if with_clipboard(|c| c.get_text()).ok().as_deref() == Some(text) {
-        let restored = match saved {
-            Saved::Text(previous) => set_generated_text(previous),
-            Saved::Image(image) => with_clipboard(|c| c.set_image(image)),
-            Saved::Nothing => Ok(()),
-        };
-        if let Err(err) = restored {
-            log::debug!("clipboard restore failed: {err:#}");
-        }
+    if sent {
+        std::thread::sleep(RESTORE_AFTER);
+    }
+    let revoked = !sent || !authorized();
+    if (revoked || !matches!(saved, Saved::Nothing)) && clipboard_text().as_deref() == Some(text) {
+        restore_clipboard(ClipboardSnapshot(saved));
     }
     #[cfg(target_os = "linux")]
-    if let Some(Some(previous)) = saved_primary {
-        primary::restore(text, previous);
+    if let Some(previous) = saved_primary
+        && (previous.is_some() || revoked)
+    {
+        primary::restore(text, previous.unwrap_or_default());
     }
-    Ok(InsertOutcome::Inserted)
+    Ok(if sent {
+        PasteOutcome::Pasted
+    } else {
+        PasteOutcome::Skipped
+    })
 }
 
 static PASTE_QUEUE: Mutex<()> = Mutex::new(());
@@ -191,14 +216,21 @@ pub fn paste_checked(
     text: &str,
     still_valid: impl FnOnce() -> bool,
 ) -> anyhow::Result<PasteOutcome> {
+    paste_authorized(text, still_valid, &|| true)
+}
+
+pub fn paste_authorized(
+    text: &str,
+    still_valid: impl FnOnce() -> bool,
+    can_publish: &dyn Fn() -> bool,
+) -> anyhow::Result<PasteOutcome> {
     let _turn = PASTE_QUEUE.lock();
     if !still_valid() {
         return Ok(PasteOutcome::Skipped);
     }
-    Ok(match paste(text)? {
-        InsertOutcome::Inserted => PasteOutcome::Pasted,
-        InsertOutcome::CopiedToClipboard => PasteOutcome::LeftOnClipboard,
-    })
+    let combo = paste_combo(crate::activity::focused_app_hint().as_deref());
+    let saved = save_clipboard();
+    paste_prepared(text, combo, saved, can_publish)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -401,8 +433,14 @@ mod keys {
         send(&inputs)
     }
 
-    pub(super) fn send_paste(combo: PasteCombo) -> anyhow::Result<bool> {
+    pub(super) fn send_paste(
+        combo: PasteCombo,
+        authorized: &dyn Fn() -> bool,
+    ) -> anyhow::Result<bool> {
         release_modifiers()?;
+        if !authorized() {
+            return Ok(false);
+        }
         let (modifier, letter) = match combo {
             PasteCombo::CtrlV => (VK_CONTROL, VK_V),
             PasteCombo::ShiftInsert => (VK_SHIFT, VK_INSERT),
@@ -487,16 +525,18 @@ mod keys {
     const XK_C: u32 = 0x0063;
     const COPY_MODIFIER_WAIT: Duration = Duration::from_millis(400);
 
-    pub(super) fn send_paste(combo: PasteCombo) -> anyhow::Result<bool> {
+    pub(super) fn send_paste(
+        combo: PasteCombo,
+        authorized: &dyn Fn() -> bool,
+    ) -> anyhow::Result<bool> {
         if crate::session::is_wayland() {
-            return Ok(wayland_paste(combo));
+            return Ok(wayland_paste(combo, authorized));
         }
         let (modifier, key) = match combo {
             PasteCombo::CtrlV => (XK_CONTROL_L, XK_V),
             PasteCombo::ShiftInsert => (XK_SHIFT_L, XK_INSERT),
         };
-        x11_combo(modifier, key)?;
-        Ok(true)
+        x11_combo(modifier, key, authorized)
     }
 
     pub(super) fn send_copy() -> anyhow::Result<bool> {
@@ -524,8 +564,7 @@ mod keys {
             }
             std::thread::sleep(Duration::from_millis(15));
         }
-        x11_combo(XK_CONTROL_L, XK_C)?;
-        Ok(true)
+        x11_combo(XK_CONTROL_L, XK_C, &|| true)
     }
 
     pub(super) fn type_text(text: &str) -> anyhow::Result<bool> {
@@ -539,7 +578,7 @@ mod keys {
         Ok(true)
     }
 
-    fn x11_combo(modifier: u32, key: u32) -> anyhow::Result<()> {
+    fn x11_combo(modifier: u32, key: u32, authorized: &dyn Fn() -> bool) -> anyhow::Result<bool> {
         let (conn, screen) = x11rb::connect(None).context("no X11 display")?;
         let root = conn
             .setup()
@@ -551,6 +590,9 @@ mod keys {
         let modifier =
             keycode(&conn, modifier)?.context("no Control/Shift key on this keyboard")?;
         let key = keycode(&conn, key)?.context("the paste key is not on this keyboard")?;
+        if !authorized() {
+            return Ok(false);
+        }
         const PRESS: u8 = x11rb::protocol::xproto::KEY_PRESS_EVENT;
         const RELEASE: u8 = x11rb::protocol::xproto::KEY_RELEASE_EVENT;
         for (kind, code) in [
@@ -562,7 +604,7 @@ mod keys {
             conn.xtest_fake_input(kind, code, x11rb::CURRENT_TIME, root, 0, 0, 0)?;
         }
         conn.sync()?;
-        Ok(())
+        Ok(true)
     }
 
     fn keycode(conn: &impl Connection, keysym: u32) -> anyhow::Result<Option<u8>> {
@@ -621,7 +663,7 @@ mod keys {
 
     const WTYPE_SETTLE_MS: &str = "50";
 
-    fn wayland_paste(combo: PasteCombo) -> bool {
+    fn wayland_paste(combo: PasteCombo, authorized: &dyn Fn() -> bool) -> bool {
         let timeout = Duration::from_secs(3);
         if let Some(wtype) = find_program("wtype") {
             let args: &[&str] = match combo {
@@ -637,7 +679,7 @@ mod keys {
                     "shift",
                 ],
             };
-            if run(&wtype, args, timeout) {
+            if authorized() && run(&wtype, args, timeout) {
                 return true;
             }
         }
@@ -649,7 +691,9 @@ mod keys {
                     &["key", "shift+Insert"],
                 ),
             };
-            if run(&ydotool, codes, timeout) || run(&ydotool, names, timeout) {
+            if (authorized() && run(&ydotool, codes, timeout))
+                || (authorized() && run(&ydotool, names, timeout))
+            {
                 return true;
             }
         }
@@ -706,7 +750,7 @@ mod keys {
 mod keys {
     use super::PasteCombo;
 
-    pub(super) fn send_paste(_: PasteCombo) -> anyhow::Result<bool> {
+    pub(super) fn send_paste(_: PasteCombo, _: &dyn Fn() -> bool) -> anyhow::Result<bool> {
         Ok(false)
     }
 
@@ -758,6 +802,12 @@ mod tests {
             paste_checked("text", || false).unwrap(),
             PasteOutcome::Skipped
         );
+    }
+
+    #[test]
+    fn revoking_after_the_snapshot_skips_publication() {
+        let result = paste_prepared("private", PasteCombo::CtrlV, Saved::Nothing, &|| false);
+        assert_eq!(result.unwrap(), PasteOutcome::Skipped);
     }
 
     #[test]

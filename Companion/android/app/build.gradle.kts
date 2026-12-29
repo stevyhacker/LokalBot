@@ -29,14 +29,18 @@ val copySampleLibrary = tasks.register<CopySampleLibrary>("copySampleLibrary") {
 
 android {
     namespace = "me.dotenv.lokalbot.companion"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "me.dotenv.lokalbot.companion"
         minSdk = 29
         targetSdk = 36
-        versionCode = 75
-        versionName = "0.15.2"
+        versionCode = 81
+        versionName = "0.17.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
@@ -76,6 +80,12 @@ android {
         checkDependencies = true
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
         disable += "OldTargetApi"
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 
     packaging {

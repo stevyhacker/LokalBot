@@ -71,6 +71,9 @@ final class CotypingCoordinator: ObservableObject {
     var extensionTask: Task<Void, Never>?
     var caretRefreshTask: Task<Void, Never>?
     var extensionGeneration: UInt64 = 0
+    var synonymDwellTask: Task<Void, Never>?
+    var synonymGeneration: UInt64 = 0
+    var forceActivatedFocusIdentity: String?
     var escapePause: (fieldAnchor: String, until: Date)?
     var lastSuggestionActivity: ContinuousClock.Instant?
     var suggestionExpiryTask: Task<Void, Never>?
@@ -108,6 +111,7 @@ final class CotypingCoordinator: ObservableObject {
         isMeetingRecordingActive: @escaping () -> Bool = { false },
         isLowPowerModeProvider: @escaping () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled },
         selfBundleID: String? = Bundle.main.bundleIdentifier,
+        focusTracker: CotypingFocusTracker? = nil,
         stats: CotypingStatsStore? = nil
     ) {
         self.engine = engine
@@ -118,7 +122,7 @@ final class CotypingCoordinator: ObservableObject {
         self.isMeetingRecordingActive = isMeetingRecordingActive
         self.isLowPowerModeProvider = isLowPowerModeProvider
         self.selfBundleID = selfBundleID
-        self.focusTracker = CotypingFocusTracker()
+        self.focusTracker = focusTracker ?? CotypingFocusTracker()
         let suppressionController = CotypingInputSuppressionController()
         self.inputMonitor = CotypingInputMonitor(suppressionController: suppressionController)
         self.inputSourceMonitor = CotypingKeyboardInputSourceMonitor()
@@ -149,6 +153,7 @@ struct CotypingPrivacySettings: Equatable, Sendable {
         appReadPolicy = CotypingAppReadPolicy(
             enabled: settings.cotypingEnabled,
             excludedApps: settings.cotypingExcludedAppList,
+            appOverrides: settings.cotypingAppOverrides,
             selfBundleID: selfBundleID)
         excludedDomains = settings.cotypingExcludedDomainList
         memoryPolicy = CotypingMemoryContext.Policy(settings: settings)

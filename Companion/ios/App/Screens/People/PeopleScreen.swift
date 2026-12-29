@@ -3,11 +3,13 @@ import SwiftUI
 
 struct PeopleSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: PersonRoute?
 
     var body: some View {
         NavigationSplitView {
             PeopleList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -44,6 +46,7 @@ struct PeopleList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && model.people.isEmpty {
@@ -52,7 +55,8 @@ struct PeopleList: View {
             }
         }
         .navigationTitle("People")
-        .refreshable { await session.syncNow() }
+        .toolbarTitleDisplayMode(selection == nil ? .automatic : .inlineLarge)
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }
     }
 
@@ -61,7 +65,9 @@ struct PeopleList: View {
             NavigationLink(value: PersonRoute(id: person.id)) {
                 PersonRow(person: person, today: session.today)
             }
+            .listColumnRow(isSelected: selection?.wrappedValue?.id == person.id)
         }
+        .listSectionSeparator(.hidden, edges: .top)
     }
 }
 
@@ -79,7 +85,7 @@ struct PersonRow: View {
                 Text(summary(yours: yours, theirs: theirs))
                     .font(LBTokens.Typography.secondary)
                     .foregroundStyle(LBTokens.Palette.supporting)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
         }
         .padding(.vertical, 3)
@@ -89,17 +95,11 @@ struct PersonRow: View {
     private func summary(yours: Int, theirs: Int) -> String {
         var parts: [String] = []
         if let met = person.lastMetAt {
-            parts.append("Met \(LBFormat.current.dayTitle(DayKey(met), today: today).lowercasedFirstWordIfRelative)")
+            parts.append(String(localized: "Met \(LBFormat.current.dayInSentence(DayKey(met), today: today))"))
         }
-        if yours > 0 { parts.append("\(yours) waiting on you") }
-        if theirs > 0 { parts.append("\(theirs) waiting on \(person.firstName)") }
+        if yours > 0 { parts.append(String(localized: "\(yours) waiting on you")) }
+        if theirs > 0 { parts.append(String(localized: "\(theirs) waiting on \(person.firstName)")) }
         return parts.joined(separator: " · ")
-    }
-}
-
-extension String {
-    var lowercasedFirstWordIfRelative: String {
-        ["Today", "Yesterday"].contains(self) ? lowercased() : self
     }
 }
 
@@ -124,14 +124,14 @@ struct PersonDetailScreen: View {
                     openWork(person, theirs: false)
                     openWork(person, theirs: true)
                     if !person.decisionsTogether.isEmpty {
-                        WorkspaceSection("Decisions Together", icon: "checkmark.seal") {
+                        WorkspaceSection("Decisions together") {
                             ForEach(Array(person.decisionsTogether.enumerated()), id: \.offset) { _, decision in
                                 LinkedTextRow(text: decision.text, meeting: model.meetings[decision.meetingId],
                                               meetingID: decision.meetingId)
                             }
                         }
                     }
-                    WorkspaceSection("Meetings Together", icon: "waveform.circle") {
+                    WorkspaceSection("Meetings together") {
                         if model.meetingsTogether.isEmpty {
                             EmptyWorkspaceRow("\(person.firstName) appears only as an action owner.")
                         } else {
@@ -150,14 +150,14 @@ struct PersonDetailScreen: View {
             if let person = model.person {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        navigator.ask(about: nil, draft: "What's open between me and \(person.firstName)?")
+                        navigator.ask(about: nil, draft: String(localized: "What's open between me and \(person.firstName)?"))
                     } label: {
-                        Label("Ask About \(person.firstName)", systemImage: "sparkle.magnifyingglass")
+                        Label("Ask about \(person.firstName)", systemImage: "sparkle.magnifyingglass")
                     }
                 }
             }
         }
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }
     }
 
@@ -167,7 +167,7 @@ struct PersonDetailScreen: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(person.displayName).font(LBTokens.Typography.pageTitle).lineLimit(2)
                 if let met = person.lastMetAt {
-                    Text("Last met \(format.dayTitle(DayKey(met), today: session.today).lowercasedFirstWordIfRelative)")
+                    Text("Last met \(format.dayInSentence(DayKey(met), today: session.today))")
                         .font(LBTokens.Typography.secondary)
                         .workspaceSupportingForeground()
                 }
@@ -179,8 +179,7 @@ struct PersonDetailScreen: View {
     @ViewBuilder private func openWork(_ person: Person, theirs: Bool) -> some View {
         let items = person.openWork.filter { $0.theirs == theirs }
         if !items.isEmpty {
-            WorkspaceSection(theirs ? "Waiting on \(person.firstName)" : "Waiting on You",
-                             icon: theirs ? "arrow.down.left.circle" : "arrow.up.right.circle") {
+            WorkspaceSection(theirs ? "Waiting on \(person.firstName)" : "Waiting on you") {
                 OpenWorkList(items: items.map {
                     OpenWorkItem(meetingID: $0.meetingId, actionID: $0.actionId, text: $0.text, dueDate: $0.dueDate,
                                  owner: theirs ? person.displayName : nil, status: .open)
@@ -266,7 +265,7 @@ struct LinkedTextRow: View {
             Text(text).font(LBTokens.Typography.body).fixedSize(horizontal: false, vertical: true)
             if let meeting {
                 NavigationLink(value: MeetingRoute(id: meetingID)) {
-                    Text("\(meeting.title) · \(LBFormat.current.shortDate(DayKey(meeting.day) ?? DayKey(meeting.startedAt)))")
+                    Text(verbatim: "\(meeting.title) · \(LBFormat.current.shortDate(DayKey(meeting.day) ?? DayKey(meeting.startedAt)))")
                         .lineLimit(1)
                 }
                 .buttonStyle(.workspaceLink)

@@ -25,6 +25,7 @@ use crate::Shared;
 use crate::models::Models;
 use crate::pipeline::Pipeline;
 
+pub use builder::{rewriting_screen_citations, shareable_summary};
 pub use sharing::{HistoryWindow, clamped_port};
 
 use sharing::Sharing;
@@ -149,6 +150,7 @@ impl CompanionNetwork {
 #[derive(Default)]
 pub struct Companion {
     sender: Mutex<Option<Sender<HostMessage>>>,
+    control: Mutex<Option<Arc<host::ActiveAskControl>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     enabled: AtomicBool,
 }
@@ -161,8 +163,21 @@ impl Companion {
     }
 
     pub fn settings_changed(&self, settings: &Settings) {
-        if self.enabled.load(Ordering::SeqCst) {
-            self.send(HostMessage::Apply(Sharing::new(settings)));
+        if !self.enabled.load(Ordering::SeqCst) {
+            return;
+        }
+        let sharing = Sharing::new(settings);
+        let generation = self
+            .control
+            .lock()
+            .as_ref()
+            .map(|control| control.apply_now(sharing));
+        match generation {
+            Some(generation) => self.send(HostMessage::ApplyQueued {
+                sharing,
+                generation,
+            }),
+            None => self.send(HostMessage::Apply(sharing)),
         }
     }
 
@@ -189,6 +204,9 @@ impl Companion {
     }
 
     pub fn stop(&self) {
+        if let Some(control) = self.control.lock().take() {
+            control.clear_now();
+        }
         self.send(HostMessage::Stop);
         self.sender.lock().take();
         if let Some(thread) = self.thread.lock().take() {
@@ -216,11 +234,13 @@ pub(crate) fn start(shared: Arc<Shared>, models: Models, pipeline: Pipeline) {
         models,
     });
     let library = shared.library.clone();
-    *shared.companion.sender.lock() = Some(sender.clone());
+    let host = Host::new(library, environment, engine, sender.clone(), Box::new(emit));
+    *shared.companion.control.lock() = Some(host.control());
+    *shared.companion.sender.lock() = Some(sender);
     let thread = std::thread::Builder::new()
         .name("lokalbot-companion".into())
         .spawn(move || {
-            Host::new(library, environment, engine, sender, Box::new(emit)).run(receiver);
+            host.run(receiver);
         });
     match thread {
         Ok(thread) => *shared.companion.thread.lock() = Some(thread),

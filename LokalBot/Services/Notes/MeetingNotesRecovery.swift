@@ -60,6 +60,9 @@ extension MeetingNotesGenerator {
 
         var extractionRecoveryRetryUsed = false
         var extractionRecoveryRetryPending = false
+        let evidenceRows = prompt(units: job.units, roster: job.evidence.roster)
+        let extractContext = job.context + [evidenceRows]
+        let prefix = LocalPromptPrefix(id: UUID(), blocks: extractContext)
         for _ in 0..<3 where !recovery.scanComplete {
             try Task.checkCancellation()
             let grant = try await job.budget.holdAllowance(
@@ -67,7 +70,6 @@ extension MeetingNotesGenerator {
             let allowance = grant.tokens
             let continuing = !recovery.records.isEmpty
             let stage = continuing ? "continue-\(job.number)-\(recovery.nextPage)" : "extract-\(job.number)"
-            let evidenceRows = prompt(units: job.units, roster: job.evidence.roster)
             var retryInstruction = ""
             if extractionRecoveryRetryPending {
                 retryInstruction = "\nThe previous extraction did not pass all source-link checks. Re-read only these supplied evidence rows. "
@@ -82,15 +84,16 @@ extension MeetingNotesGenerator {
             let maximumNotes: Int
             let maximumActions: Int
             do {
-                let fitted = try await fittedPage(rows: evidenceRows, suffix: retryInstruction,
+                let fitted = try await fittedPage(context: extractContext, suffix: retryInstruction,
                     ledger: continuing ? recovery.records : nil, system: system, allowance: allowance, job: job)
                 maximumNotes = min(Int(12 * job.outputScale), max(3, fitted.tokens / 200))
                 maximumActions = min(Int(10 * job.outputScale), max(2, fitted.tokens / 350))
                 raw = try await MeetingGenerationBudget.$pendingAllowance.withValue(grant) {
-                    try await request(engine: job.engine, system: system, prompt: fitted.prompt, context: job.context,
+                    try await request(engine: job.engine, system: system, prompt: fitted.prompt, context: extractContext,
                         schema: MeetingNotesEvidence.schema(units: job.units, speakers: Array(job.evidence.speakers.keys),
                             template: job.template, maximumNotes: maximumNotes, maximumActions: maximumActions),
-                        tokens: fitted.tokens, stage: stage, contextTokens: job.contextTokens, budget: job.budget)
+                        tokens: fitted.tokens, stage: stage, contextTokens: job.contextTokens, budget: job.budget,
+                        localPrefix: prefix)
                 }
                 await job.budget.releaseAllowance(grant)
             } catch {
@@ -177,6 +180,7 @@ extension MeetingNotesGenerator {
 
         let ownershipReasons: Set<String> = ["missing_ownership_evidence", "ambiguous_ownership_evidence", "ownership_quote_not_found"]
         for phase in 0..<2 {
+            let prefixID = UUID()
             var answeredOwnership = Set<String>()
             var repairedOwnership = false
             var previousRepairTokens = 0
@@ -195,27 +199,29 @@ extension MeetingNotesGenerator {
                     await job.budget.releaseAllowance(grant)
                     break
                 }
-                let userPrompt = try repairPrompt(repairable, units: repairUnits, roster: job.evidence.roster,
+                let base = try repairPrompt(repairable, units: repairUnits, roster: job.evidence.roster,
                     noteLimit: noteLimit, actionLimit: actionLimit)
-                    + (attempt == 0 || repairable.first?.actionID != nil ? ""
-                        : try continuation(recovery.records.filter { record in repairUnits.contains { $0.source == record.source } }))
+                let repairContext = [base]
+                let userPrompt = try (attempt == 0 || repairable.first?.actionID != nil ? ""
+                    : continuation(recovery.records.filter { record in repairUnits.contains { $0.source == record.source } }))
+                    .trimmingCharacters(in: .newlines)
                 let system = PromptTemplates.meetingNotesRepairSystem(language: job.language)
                 let repairTokens: Int
                 let raw: (content: String, truncated: Bool)
                 do {
-                    guard let fittedTokens = try await outputRoom(system: system, prompt: userPrompt, context: [],
+                    guard let fittedTokens = try await outputRoom(system: system, prompt: userPrompt, context: repairContext,
                                                                   tokens: allowance, job: job) else {
                         throw inputRoomExceeded()
                     }
                     repairTokens = fittedTokens
                     let stage = attempt == 0 ? "repair-\(job.number)" : "continue-repair-\(job.number)"
                     raw = try await MeetingGenerationBudget.$pendingAllowance.withValue(grant) {
-                        try await request(engine: job.engine, system: system, prompt: userPrompt, context: [],
+                        try await request(engine: job.engine, system: system, prompt: userPrompt, context: repairContext,
                             schema: MeetingNotesEvidence.schema(units: repairUnits, speakers: Array(job.evidence.speakers.keys),
                                 template: job.template, maximumNotes: noteLimit, maximumActions: actionLimit,
                                 actionTexts: repairable.allSatisfy { $0.actionID != nil } ? repairable.compactMap(\.text) : nil),
                             tokens: repairTokens, stage: stage, contextTokens: job.contextTokens, budget: job.budget,
-                            reasoning: .off)
+                            reasoning: .off, localPrefix: LocalPromptPrefix(id: prefixID, blocks: repairContext))
                     }
                     await job.budget.releaseAllowance(grant)
                 } catch {
@@ -387,12 +393,13 @@ extension MeetingNotesGenerator {
             + "If nothing remains, return empty arrays and has_more=false.\nPreviously accepted records: \(ledger)"
     }
 
-    private static func fittedPage(rows: String, suffix: String, ledger: [MeetingNotesEvidence.Record]?,
+    private static func fittedPage(context: [String], suffix: String, ledger: [MeetingNotesEvidence.Record]?,
                                    system: String, allowance: Int, job: PartJob) async throws -> (prompt: String, tokens: Int) {
         var kept = ledger?.count ?? 0
         while true {
-            let page = try rows + (ledger.map { try continuation(Array($0.suffix(kept)), omitted: $0.count - kept) } ?? "") + suffix
-            if let room = try await outputRoom(system: system, prompt: page, context: job.context, tokens: allowance, job: job) {
+            let page = try ((ledger.map { try continuation(Array($0.suffix(kept)), omitted: $0.count - kept) } ?? "") + suffix)
+                .trimmingCharacters(in: .newlines)
+            if let room = try await outputRoom(system: system, prompt: page, context: context, tokens: allowance, job: job) {
                 return (page, room)
             }
             guard kept > 0 else { throw inputRoomExceeded() }
@@ -464,7 +471,7 @@ extension MeetingNotesGenerator {
             if let text = rejection.text { value["text"] = String(text.prefix(280)) }
             return value
         }
-        let json = String(decoding: try JSONSerialization.data(withJSONObject: feedback), as: UTF8.self)
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: feedback, options: [.sortedKeys]), as: UTF8.self)
         return "This is a targeted repair. Repair at most \(noteLimit) notes and \(actionLimit) actions from the rejected sources. "
             + "Return empty arrays for unrequested kinds. Do not add a TL;DR or unrelated facts from neighboring context. "
             + "Previously accepted source-linked records are retained. Omit unsupported records. "

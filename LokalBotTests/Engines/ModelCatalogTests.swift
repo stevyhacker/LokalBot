@@ -8,7 +8,7 @@ final class ModelCatalogTests: XCTestCase {
     }
 
     func testCatalogFileNamesAreUnique() {
-        let names = ModelCatalog.entries.flatMap(\.files).map(\.fileName)
+        let names = ModelCatalog.entries.flatMap(\.allManagedFiles).map(\.fileName)
         XCTAssertEqual(names.count, Set(names).count)
     }
 
@@ -84,6 +84,36 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id).contains(entry.id))
     }
 
+    func testMuseGlimmer15IsIntegrityPinnedWithDFlash2DraftAndOptInOnly() throws {
+        let entry = try XCTUnwrap(ModelCatalog.entry(id: "muse-glimmer-1.5-30b"))
+        XCTAssertEqual(entry.displayName, "Muse Glimmer 1.5 30B")
+        XCTAssertEqual(entry.fileName, "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        XCTAssertEqual(entry.draftFileName, "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        XCTAssertEqual(entry.draftSpecKind, .dflash2)
+        XCTAssertEqual(entry.files.count, 2)
+        XCTAssertEqual(entry.sizeBytes, 17_570_253_632)
+        XCTAssertEqual(entry.primaryFileSizeBytes, 15_686_273_440)
+        XCTAssertEqual(entry.files.compactMap(\.sizeBytes).reduce(0, +), 17_570_253_632)
+        XCTAssertEqual(entry.expectedSHA256, "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91")
+        XCTAssertEqual(entry.additionalFiles.first?.sha256, "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2")
+        XCTAssertEqual(entry.visionProjector?.fileName, "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")
+        XCTAssertEqual(entry.residentSizeGB, 19.0)
+        XCTAssertNotEqual(ModelCatalog.defaultSummarizationID, entry.id)
+        XCTAssertNotEqual(ModelCatalog.recommendedSummarizationID, entry.id)
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id).contains(entry.id))
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("glimmer-draft-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let modelURL = dir.appendingPathComponent(entry.fileName)
+        let draftURL = dir.appendingPathComponent(try XCTUnwrap(entry.draftFileName))
+        try Data("gguf".utf8).write(to: modelURL)
+        XCTAssertNil(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL))
+        try Data("draft".utf8).write(to: draftURL)
+        XCTAssertEqual(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL), draftURL)
+    }
+
     func testExperimentalLFM26BArtifactIsIntegrityPinned() throws {
         let entry = try XCTUnwrap(ModelCatalog.entry(id: "lfm2.5-2.6b"))
         XCTAssertEqual(entry.fileName, "LFM2.5-2.6B-Q4_K_M.gguf")
@@ -140,6 +170,35 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertTrue(entry.url.contains("/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/"))
         XCTAssertTrue(ModelCatalog.mainLLMEntries(custom: []).contains(entry))
         XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).contains(entry))
+        XCTAssertEqual(entry.files.count, 1)
+        XCTAssertEqual(entry.allManagedFiles.count, 2)
+        XCTAssertEqual(entry.draftFileName, "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        XCTAssertEqual(entry.draftSpecKind, .mtp)
+        let optionalDraft = try XCTUnwrap(entry.optionalDraftFile)
+        XCTAssertEqual(optionalDraft.fileName, "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        XCTAssertEqual(optionalDraft.sizeBytes, 607_067_488)
+        XCTAssertEqual(
+            optionalDraft.sha256,
+            "8aaa0659add1fbcf8f58cda5c237e03058b04b80270dba8ceb781bd5155dfd63")
+        XCTAssertTrue(
+            optionalDraft.url.contains("/resolve/785b4d5d8f97943c28411eb706a49321d5b9dd9a/"))
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qwen35-mtp-\(UUID().uuidString)", isDirectory: true)
+        let storage = StorageManager(rootURL: root)
+        let models = root.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let modelURL = models.appendingPathComponent(entry.fileName)
+        let mtpURL = models.appendingPathComponent(optionalDraft.fileName)
+        try Data("GGUFxxxx".utf8).write(to: modelURL)
+        XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage), modelURL)
+        XCTAssertNil(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL))
+
+        try Data("GGUF-mtp".utf8).write(to: mtpURL)
+        XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage), modelURL)
+        XCTAssertNil(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL))
     }
 
     func testLightweightPresetUsesQwen35TwoBLokalBotV4() throws {
@@ -160,15 +219,17 @@ final class ModelCatalogTests: XCTestCase {
     }
 
     func testQwenASRModelsAreRunnableChoices() {
+        XCTAssertTrue(TranscriptionModelChoice.allCases.contains(.qwenASR17BLokalBotV5))
         XCTAssertTrue(TranscriptionModelChoice.allCases.contains(.qwenASR17BLokalBotV3))
         XCTAssertTrue(TranscriptionModelChoice.allCases.contains(.qwenASR17B))
         XCTAssertTrue(TranscriptionModelChoice.allCases.contains(.qwenASR06BLokalBotV1))
         XCTAssertTrue(TranscriptionModelChoice.allCases.contains(.qwenASR06B))
-        XCTAssertEqual(TranscriptionModelChoice.recommended, .qwenASR17BLokalBotV3)
-        XCTAssertEqual(AppSettings().transcriptionModel, .qwenASR17BLokalBotV3)
-        XCTAssertEqual(ModelStackPreset.recommended.transcription, .qwenASR17BLokalBotV3)
-        XCTAssertEqual(ModelStackPreset.recommended.patch.transcription, .qwenASR17BLokalBotV3)
+        XCTAssertEqual(TranscriptionModelChoice.recommended, .qwenASR17BLokalBotV5)
+        XCTAssertEqual(AppSettings().transcriptionModel, .qwenASR17BLokalBotV5)
+        XCTAssertEqual(ModelStackPreset.recommended.transcription, .qwenASR17BLokalBotV5)
+        XCTAssertEqual(ModelStackPreset.recommended.patch.transcription, .qwenASR17BLokalBotV5)
         XCTAssertEqual(ModelStackPreset.lightweight.transcription, .qwenASR06BLokalBotV1)
+        XCTAssertEqual(TranscriptionModelChoice.qwenASR17BLokalBotV5.displayName, "Qwen3-ASR 1.7B (LokalBot v5)")
         XCTAssertEqual(TranscriptionModelChoice.qwenASR17BLokalBotV3.displayName, "Qwen3-ASR 1.7B (LokalBot v3)")
         XCTAssertEqual(TranscriptionModelChoice.qwenASR17B.displayName, "Qwen3-ASR 1.7B")
         XCTAssertEqual(TranscriptionModelChoice.qwenASR06BLokalBotV1.displayName, "Qwen3-ASR 0.6B (LokalBot v1)")
@@ -198,7 +259,7 @@ final class ModelCatalogTests: XCTestCase {
 
     func testPresetModelSummaryNamesEveryRoleModel() {
         XCTAssertEqual(ModelStackPreset.recommended.modelSummary,
-                       "Transcribe: Qwen3-ASR 1.7B (LokalBot v3), Think: Qwen3.5 4B (LokalBot v4), Autocomplete: Gemma 4 E2B (LokalBot v4)")
+                       "Transcribe: Qwen3-ASR 1.7B (LokalBot v5), Think: Qwen3.5 4B (LokalBot v4), Autocomplete: Gemma 4 E2B (LokalBot v4)")
         XCTAssertEqual(ModelStackPreset.lightweight.modelSummary,
                        "Transcribe: Qwen3-ASR 0.6B (LokalBot v1), Think: Qwen3.5 2B (LokalBot v4), Autocomplete: LFM2.5 1.2B Instruct")
     }
@@ -282,7 +343,7 @@ final class ModelCatalogTests: XCTestCase {
 
     func testCatalogDownloadsAreImmutableAndIntegrityPinned() throws {
         for entry in ModelCatalog.entries {
-            for file in entry.files {
+            for file in entry.allManagedFiles {
                 XCTAssertFalse(file.url.contains("/resolve/main/"),
                                "\(entry.id)/\(file.fileName) must pin an immutable Hugging Face revision")
                 let digest = try XCTUnwrap(file.sha256, "\(entry.id)/\(file.fileName) needs a SHA-256 digest")
@@ -328,6 +389,7 @@ final class ModelCatalogTests: XCTestCase {
             "qwen3.5-2b-lokalbot-v4",
             "gemma4-12b",
             "qwen4-35b-a3b",
+            "muse-glimmer-1.5-30b",
             "inkling-2-mini",
         ])
         XCTAssertEqual(ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id), [
@@ -397,18 +459,20 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage)?.lastPathComponent, entry.fileName)
     }
 
-    func testSuggestedTranscriptionChoicesKeepOnlyCuratedFiveByDefault() {
+    func testSuggestedTranscriptionChoicesKeepLegacyModelsHiddenByDefault() {
         let suggested = TranscriptionModelChoice.allCases.filter { !$0.isLegacy && !$0.isRemote }
         XCTAssertEqual(suggested, [
-            .qwenASR17BLokalBotV3,
+            .qwenASR17BLokalBotV5,
             .qwenASR06BLokalBotV1,
             .parakeetUltra,
             .cohere2Nano,
+            .peelListen1,
             .whisperLarge,
+            .tinyASR,
             .appleSpeech,
         ])
         for legacy: TranscriptionModelChoice in [
-            .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2,
+            .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2,
             .graniteSpeech5, .graniteSpeech, .senseVoice, .gigaamRussian,
             .funASRNano, .cohere,
         ] {
@@ -432,6 +496,9 @@ final class ModelCatalogTests: XCTestCase {
         """
         let decoded = try JSONDecoder().decode(ModelCatalog.Entry.self, from: Data(payload.utf8))
         XCTAssertTrue(decoded.additionalFiles.isEmpty)
+        XCTAssertNil(decoded.draftFileName)
+        XCTAssertNil(decoded.draftSpecKind)
+        XCTAssertNil(decoded.optionalDraftFile)
         XCTAssertFalse(decoded.isLegacy)
         XCTAssertNil(decoded.residentSizeGB)
         XCTAssertEqual(decoded.memorySizeGB, 1.23)

@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
@@ -294,7 +295,7 @@ pub fn render_setup(data: &Entity<AppData>, cx: &App) -> AnyElement {
                         .child(
                             Button::new("sample-download")
                                 .primary()
-                                .small()
+                                .control_height()
                                 .label(if failed {
                                     lokalbot_i18n::tr("Retry").to_string()
                                 } else {
@@ -356,7 +357,7 @@ pub fn render_banner(
             h_flex()
                 .gap(px(8.))
                 .items_center()
-                .child(ui::icon(Ico::Sparkles, px(16.), lb.accent_text))
+                .child(ui::icon(Ico::Package, px(16.), lb.accent_text))
                 .child(
                     div()
                         .flex_1()
@@ -415,7 +416,7 @@ pub fn render_banner(
                 .child(
                     Button::new("sample-ask")
                         .primary()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Ask"))
                         .disabled(!has_transcript)
                         .on_click(move |_, _, cx| {

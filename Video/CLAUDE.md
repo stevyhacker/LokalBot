@@ -1,3 +1,5 @@
 # LokalBot videos
 
-Follow [AGENTS.md](AGENTS.md) for shared video instructions and the selected project's local guide.
+Follow the shared video instructions below and the selected project's local guide.
+
+@AGENTS.md

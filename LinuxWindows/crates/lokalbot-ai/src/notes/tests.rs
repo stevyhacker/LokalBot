@@ -866,3 +866,341 @@ fn extraction_failure_still_repairs_already_extracted_part() {
         "part one repair must persist even when part two fails extraction: {saved}"
     );
 }
+
+#[test]
+fn extract_and_repair_keep_immutable_evidence_as_cached_prefix_across_continuations() {
+    let (meeting, transcript) = northwind_meeting();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let captured = seen.clone();
+    let (server, _) = model(move |prompt, call| {
+        captured.lock().push(prompt.to_string());
+        match call {
+            0 => chat(json!({
+                "notes": [
+                    {"section": "TL;DR", "text": "SSO is the blocker.", "source": "s1"},
+                    {"section": "Wrong", "text": "Needs repair", "source": "s2"}
+                ],
+                "actions": [],
+                "has_more": true,
+            })),
+            1 => chat(json!({
+                "notes": [{"section": "Open questions", "text": "What would 250 seats cost?", "source": "s3"}],
+                "actions": [],
+                "has_more": false,
+            })),
+            2 => Reply::Json(
+                200,
+                json!({"choices": [{"message": {"content": ""}, "finish_reason": "length"}], "usage": {"completion_tokens": 50}}),
+            ),
+            _ => chat(json!({
+                "notes": [{"section": "Key points", "text": "SSO is on the Q3 roadmap.", "source": "s2"}],
+                "actions": [],
+                "has_more": false,
+            })),
+        }
+    });
+    let think = ThinkClient::llama_server(&server.url("/v1"), "token", "m");
+    let notes = generate_meeting_notes(&think, &meeting, &transcript, "", &settings(), &mut |_| {})
+        .unwrap();
+    assert!(notes.summary_markdown.contains("SSO is on the Q3 roadmap."));
+    let prompts = seen.lock();
+    assert_eq!(prompts.len(), 4);
+    assert!(
+        prompts[1].starts_with(&prompts[0]),
+        "continuation must preserve the exact extraction prefix"
+    );
+    assert!(prompts[1].contains("Previously accepted records:"));
+    assert!(prompts[2].starts_with("This is a targeted repair."));
+    assert!(
+        prompts[3].starts_with(&prompts[2]),
+        "repair continuation must preserve the exact repair prefix"
+    );
+    assert!(prompts[3].contains("Previously accepted records:"));
+}
+
+#[test]
+fn chunk_planning_accounts_for_trailing_separator_before_pass_zero() {
+    let (meeting, transcript) = northwind_meeting();
+    let evidence = Evidence::new(View::new(&transcript, true), meeting.id, true);
+    let system = prompts::meeting_notes_system(
+        NoteTemplate::Meeting,
+        None,
+        &evidence::sections(NoteTemplate::Meeting),
+    );
+    let rows = evidence.prompt(&evidence.units);
+    let without_trailing = format!("{system}\n\n{rows}").len() as u32;
+    let server = StubServer::start(move |request| match request.path.as_str() {
+        "/tokenize" => {
+            let n = request.json()["content"].as_str().map_or(0, str::len);
+            Reply::Json(200, json!({"tokens": vec![1; n]}))
+        }
+        _ => Reply::Text(404, String::new()),
+    });
+    let think = ThinkClient::llama_server(&server.url("/v1"), "token", "m");
+
+    let tight = make_chunks(
+        &evidence,
+        &think,
+        &system,
+        &[],
+        without_trailing + 4_096 + ENVELOPE_TOKENS,
+        NoteTemplate::Meeting,
+        None,
+    )
+    .unwrap();
+    assert!(tight.len() > 1);
+
+    let exact_context_tokens = without_trailing + 2 + 4_096 + ENVELOPE_TOKENS;
+    let exact = make_chunks(
+        &evidence,
+        &think,
+        &system,
+        &[],
+        exact_context_tokens,
+        NoteTemplate::Meeting,
+        None,
+    )
+    .unwrap();
+    assert_eq!(exact.len(), 1);
+
+    let job = Job {
+        evidence: &evidence,
+        units: &exact[0],
+        think: &think,
+        template: NoteTemplate::Meeting,
+        language: None,
+        context: &[],
+        context_tokens: exact_context_tokens,
+        number: 1,
+        remaining_parts: 1,
+        output_scale: 1.0,
+        retrying_stopped: false,
+        cancel: None,
+    };
+    let room = output_room(&job, &system, "", &[rows], 4_096).unwrap();
+    assert_eq!(room, Some(4_096));
+}
+
+#[test]
+fn reasoning_off_retry_reserves_recomputed_allowance_and_checks_context_fit() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let server = StubServer::start(move |request| match request.path.as_str() {
+        "/tokenize" => {
+            let n = request.json()["content"].as_str().map_or(0, str::len);
+            Reply::Json(200, json!({"tokens": vec![1; n]}))
+        }
+        "/v1/chat/completions" => match counter.fetch_add(1, Ordering::SeqCst) {
+            0 => Reply::Json(
+                200,
+                json!({"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}),
+            ),
+            _ => Reply::Json(
+                200,
+                json!({"choices": [{"message": {"content": "{\"notes\":[],\"actions\":[],\"has_more\":false}"}, "finish_reason": "stop"}]}),
+            ),
+        },
+        _ => Reply::Text(404, String::new()),
+    });
+    let think = ThinkClient::llama_server(&server.url("/v1"), "token", "muse-glimmer-1.5-30b");
+    let schema =
+        json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false});
+
+    let probe = ChatRequest::new("system", "prompt").max_tokens(512);
+    let initial_allowance = think.reasoning_allowance(&probe);
+    let retry_allowance = think.reasoning_allowance(&probe.clone().reasoning(TaskReasoning::Off));
+    assert_eq!(initial_allowance, 512);
+    assert_eq!(retry_allowance, 512);
+
+    let mut tight_budget = Budget::new(Limits {
+        seconds: 600.0,
+        requests: 4,
+        input_tokens: 100_000,
+        output_tokens: u64::from(512 + initial_allowance) + 512,
+        scales_with_parts: false,
+    });
+    let (content, truncated) = request_with_budget(
+        &think,
+        &mut BudgetRef::Exclusive(&mut tight_budget),
+        None,
+        "system",
+        "prompt",
+        &[],
+        schema.clone(),
+        512,
+        "repair-1",
+        32_768,
+        false,
+        TaskReasoning::ModelDefault,
+        None,
+    )
+    .unwrap();
+    assert!(content.is_empty());
+    assert!(truncated);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    calls.store(0, Ordering::SeqCst);
+    let mut enough_budget = Budget::new(Limits {
+        seconds: 600.0,
+        requests: 4,
+        input_tokens: 100_000,
+        output_tokens: u64::from(512 + initial_allowance) + u64::from(512 + retry_allowance),
+        scales_with_parts: false,
+    });
+    let (retried, retried_truncated) = request_with_budget(
+        &think,
+        &mut BudgetRef::Exclusive(&mut enough_budget),
+        None,
+        "system",
+        "prompt",
+        &[],
+        schema.clone(),
+        512,
+        "repair-1",
+        32_768,
+        false,
+        TaskReasoning::ModelDefault,
+        None,
+    )
+    .unwrap();
+    assert_eq!(retried, "{\"notes\":[],\"actions\":[],\"has_more\":false}");
+    assert!(!retried_truncated);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        enough_budget.report("ok").accounted_output_tokens,
+        u64::from(512 + initial_allowance) + u64::from(512 + retry_allowance)
+    );
+
+    calls.store(0, Ordering::SeqCst);
+    let small_probe = ChatRequest::new("system", "prompt").max_tokens(256);
+    assert_eq!(think.reasoning_allowance(&small_probe), 256);
+    assert_eq!(
+        think.reasoning_allowance(&small_probe.reasoning(TaskReasoning::Off)),
+        512
+    );
+    let input = "system\n\nprompt".len() as u32 + ENVELOPE_TOKENS;
+    let mut context_budget = Budget::new(Limits {
+        seconds: 600.0,
+        requests: 4,
+        input_tokens: 100_000,
+        output_tokens: 10_000,
+        scales_with_parts: false,
+    });
+    let (ctx_content, ctx_truncated) = request_with_budget(
+        &think,
+        &mut BudgetRef::Exclusive(&mut context_budget),
+        None,
+        "system",
+        "prompt",
+        &[],
+        schema,
+        256,
+        "repair-1",
+        input + 256 + 256,
+        false,
+        TaskReasoning::ModelDefault,
+        None,
+    )
+    .unwrap();
+    assert!(ctx_content.is_empty());
+    assert!(ctx_truncated);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn extract_expanded_retry_respects_reasoning_off_allowance_context_fit() {
+    let seen_max_tokens = Arc::new(parking_lot::Mutex::new(Vec::<u64>::new()));
+    let captured = seen_max_tokens.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let server = StubServer::start(move |request| match request.path.as_str() {
+        "/tokenize" => {
+            let n = request.json()["content"].as_str().map_or(0, str::len);
+            Reply::Json(200, json!({"tokens": vec![1; n]}))
+        }
+        "/v1/chat/completions" => {
+            if let Some(max_tokens) = request.json()["max_tokens"].as_u64() {
+                captured.lock().push(max_tokens);
+            }
+            match counter.fetch_add(1, Ordering::SeqCst) {
+                0 => Reply::Json(
+                    200,
+                    json!({"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}),
+                ),
+                1 => Reply::Json(
+                    200,
+                    json!({"choices": [{"message": {"content": "{\"notes\":["}, "finish_reason": "length"}]}),
+                ),
+                _ => Reply::Json(
+                    200,
+                    json!({"choices": [{"message": {"content": "{\"notes\":[],\"actions\":[],\"has_more\":false}"}, "finish_reason": "stop"}]}),
+                ),
+            }
+        }
+        _ => Reply::Text(404, String::new()),
+    });
+    let think = ThinkClient::llama_server(&server.url("/v1"), "token", "muse-glimmer-1.5-30b");
+    let schema =
+        json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false});
+    let input = "system\n\nprompt".len() as u32 + ENVELOPE_TOKENS;
+
+    let mut tight_budget = Budget::new(Limits {
+        seconds: 600.0,
+        requests: 4,
+        input_tokens: 100_000,
+        output_tokens: 10_000,
+        scales_with_parts: false,
+    });
+    let (content, truncated) = request_with_budget(
+        &think,
+        &mut BudgetRef::Exclusive(&mut tight_budget),
+        None,
+        "system",
+        "prompt",
+        &[],
+        schema.clone(),
+        256,
+        "extract-1",
+        input + 256 + 256,
+        false,
+        TaskReasoning::ModelDefault,
+        None,
+    )
+    .unwrap();
+    assert!(content.is_empty());
+    assert!(truncated);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    calls.store(0, Ordering::SeqCst);
+    seen_max_tokens.lock().clear();
+    let mut clamped_budget = Budget::new(Limits {
+        seconds: 600.0,
+        requests: 6,
+        input_tokens: 100_000,
+        output_tokens: 10_000,
+        scales_with_parts: false,
+    });
+    let (expanded_content, expanded_truncated) = request_with_budget(
+        &think,
+        &mut BudgetRef::Exclusive(&mut clamped_budget),
+        None,
+        "system",
+        "prompt",
+        &[],
+        schema,
+        256,
+        "extract-1",
+        input + 1_200,
+        false,
+        TaskReasoning::ModelDefault,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        expanded_content,
+        "{\"notes\":[],\"actions\":[],\"has_more\":false}"
+    );
+    assert!(!expanded_truncated);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(*seen_max_tokens.lock(), vec![512, 768, 1_200]);
+}

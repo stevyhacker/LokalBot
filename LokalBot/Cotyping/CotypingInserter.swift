@@ -83,21 +83,17 @@ final class CotypingInserter {
     func insert(_ text: String) -> Bool {
         let scrubbed = text.replacingOccurrences(of: "\r", with: "")
         guard !scrubbed.isEmpty else { return false }
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
-            return false
+        let chunks = Self.typingChunks(scrubbed)
+        guard !chunks.isEmpty else { return false }
+        var events: [CGEvent] = []
+        for chunk in chunks {
+            guard let pair = Self.unicodeEventPair(for: chunk) else { return false }
+            events.append(pair.down)
+            events.append(pair.up)
         }
-        let utf16 = Array(scrubbed.utf16)
-        utf16.withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return }
-            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-            up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-        }
-        suppressionController.registerSyntheticInsertion(expectedKeyDownCount: 1)
-        suppressionController.markSynthetic(down)
-        suppressionController.markSynthetic(up)
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        suppressionController.registerSyntheticInsertion(expectedKeyDownCount: chunks.count)
+        for event in events { suppressionController.markSynthetic(event) }
+        for event in events { event.post(tap: .cghidEventTap) }
         return true
     }
 
@@ -115,20 +111,14 @@ final class CotypingInserter {
             events.append(down)
             events.append(up)
         }
-        if !scrubbed.isEmpty {
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return false }
-            let utf16 = Array(scrubbed.utf16)
-            utf16.withUnsafeBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
-                down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-                up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-            }
-            events.append(down)
-            events.append(up)
+        let chunks = scrubbed.isEmpty ? [] : Self.typingChunks(scrubbed)
+        for chunk in chunks {
+            guard let pair = Self.unicodeEventPair(for: chunk) else { return false }
+            events.append(pair.down)
+            events.append(pair.up)
         }
         suppressionController.registerSyntheticInsertion(
-            expectedKeyDownCount: max(0, count) + (scrubbed.isEmpty ? 0 : 1))
+            expectedKeyDownCount: max(0, count) + chunks.count)
         for event in events { suppressionController.markSynthetic(event) }
         for event in events { event.post(tap: .cghidEventTap) }
         return true
@@ -148,23 +138,31 @@ final class CotypingInserter {
             events.append(down)
             events.append(up)
         }
-        if !scrubbed.isEmpty {
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return false }
-            let utf16 = Array(scrubbed.utf16)
-            utf16.withUnsafeBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
-                down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-                up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-            }
-            events.append(down)
-            events.append(up)
+        let chunks = scrubbed.isEmpty ? [] : Self.typingChunks(scrubbed)
+        for chunk in chunks {
+            guard let pair = Self.unicodeEventPair(for: chunk) else { return false }
+            events.append(pair.down)
+            events.append(pair.up)
         }
         suppressionController.registerSyntheticInsertion(
-            expectedKeyDownCount: max(0, count) + (scrubbed.isEmpty ? 0 : 1))
+            expectedKeyDownCount: max(0, count) + chunks.count)
         for event in events { suppressionController.markSynthetic(event) }
         for event in events { event.post(tap: .cghidEventTap) }
         return true
+    }
+
+    private static func unicodeEventPair(for text: String) -> (down: CGEvent, up: CGEvent)? {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
+            return nil
+        }
+        let utf16 = Array(text.utf16)
+        utf16.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+            up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+        }
+        return (down, up)
     }
 
     @discardableResult
@@ -196,6 +194,16 @@ final class CotypingInserter {
         var currentLength = 0
         for character in text {
             let length = character.utf16.count
+            let isComplexEmoji = character.unicodeScalars.contains { $0.value > 0xFFFF || $0.value == 0x200D }
+            if isComplexEmoji {
+                if !current.isEmpty {
+                    chunks.append(current)
+                    current = ""
+                    currentLength = 0
+                }
+                chunks.append(String(character))
+                continue
+            }
             if currentLength > 0, currentLength + length > maximumUTF16 {
                 chunks.append(current)
                 current = ""
@@ -220,28 +228,39 @@ final class CotypingInserter {
     func insertViaPaste(
         _ text: String,
         fitToField: (@MainActor (String) async -> String)? = nil,
+        validateSource: @escaping @MainActor () async -> Bool = { true },
+        canPublish: @escaping @MainActor () -> Bool = { true },
         revalidateAfterWaiting: @escaping @MainActor () async -> Bool = { true }
     ) async -> PasteOutcome {
         await pasteQueue.run(stillWanted: revalidateAfterWaiting) { [weak self] in
             guard let self else { return .failed }
             let fitted = await fitToField?(text) ?? text
-            guard !Task.isCancelled else { return .skipped }
-            return await self.pasteAndConfirm(fitted, clipboardText: text)
+            guard !Task.isCancelled, canPublish() else { return .skipped }
+            guard await validateSource(), !Task.isCancelled, canPublish() else { return .skipped }
+            return await self.pasteAndConfirm(
+                fitted, clipboardText: text, validateSource: validateSource, canPublish: canPublish)
         } ?? .skipped
     }
 
-    private func pasteAndConfirm(_ text: String, clipboardText: String? = nil) async -> PasteOutcome {
+    private func pasteAndConfirm(
+        _ text: String, clipboardText: String, validateSource: @MainActor () async -> Bool,
+        canPublish: @escaping @MainActor () -> Bool
+    ) async -> PasteOutcome {
         let scrubbed = text.replacingOccurrences(of: "\r", with: "")
         guard !scrubbed.isEmpty else { return .failed }
         let pasteboard = NSPasteboard.general
         if pendingPasteboardRestore == nil {
             savedClipboardForRestore = Self.snapshotPasteboard(pasteboard)
         }
+        guard !Task.isCancelled, canPublish() else {
+            if pendingPasteboardRestore == nil { savedClipboardForRestore = nil }
+            return .skipped
+        }
         pendingPasteboardRestore?.cancel()
         pendingPasteboardRestore = nil
         let saved = savedClipboardForRestore ?? []
 
-        let handoff = DictationPasteboardHandoff(text: scrubbed)
+        let handoff = DictationPasteboardHandoff(text: scrubbed, canPublish: canPublish)
         activeHandoff = handoff
         guard handoff.place(on: pasteboard) else {
             Self.restorePasteboard(saved, to: pasteboard)
@@ -251,8 +270,14 @@ final class CotypingInserter {
         let expectedChangeCount = pasteboard.changeCount
         handoff.armConfirmation()
 
-        var sent = await pressPasteMenuItem()
-        if !sent { sent = postCommandV() }
+        func mayDispatch() -> Bool {
+            !handoff.confirmedRead && !Task.isCancelled && canPublish()
+        }
+        var sent = await pressPasteMenuItem(canPublish: mayDispatch)
+        if !sent, mayDispatch() {
+            if await handoff.revalidate(validateSource), mayDispatch() { sent = postCommandV() }
+        }
+        if handoff.confirmedRead { sent = true }
         guard sent else {
             if pasteboard.changeCount == expectedChangeCount {
                 Self.restorePasteboard(saved, to: pasteboard)
@@ -261,16 +286,32 @@ final class CotypingInserter {
             return .failed
         }
 
-        guard await handoff.waitForRead(timeout: Self.pasteReadTimeout) else {
-            if pasteboard.changeCount == expectedChangeCount {
-                pasteboard.clearContents()
-                pasteboard.setString((clipboardText ?? text).replacingOccurrences(of: "\r", with: ""), forType: .string)
+        if !(await handoff.waitForRead(timeout: Self.pasteReadTimeout)) {
+            let valid = await handoff.revalidate(validateSource)
+            if !handoff.confirmedRead {
+                defer { clearPendingPasteboardRestore() }
+                return Self.finishUnconfirmedPaste(
+                    clipboardText, on: pasteboard, saved: saved, expectedChangeCount: expectedChangeCount,
+                    authorized: valid && !Task.isCancelled && canPublish())
             }
-            clearPendingPasteboardRestore()
-            return .unconfirmed
         }
         schedulePasteboardRestore(saved: saved, expectedChangeCount: expectedChangeCount)
         return .pasted
+    }
+
+    static func finishUnconfirmedPaste(
+        _ text: String, on pasteboard: NSPasteboard, saved: [PasteboardItemSnapshot],
+        expectedChangeCount: Int, authorized: Bool
+    ) -> PasteOutcome {
+        if pasteboard.changeCount == expectedChangeCount {
+            guard authorized else {
+                restorePasteboard(saved, to: pasteboard)
+                return .skipped
+            }
+            pasteboard.clearContents()
+            pasteboard.setString(text.replacingOccurrences(of: "\r", with: ""), forType: .string)
+        }
+        return authorized ? .unconfirmed : .skipped
     }
 
     private func postCommandV() -> Bool {
@@ -292,7 +333,7 @@ final class CotypingInserter {
         return true
     }
 
-    private func pressPasteMenuItem() async -> Bool {
+    private func pressPasteMenuItem(canPublish: @MainActor () -> Bool) async -> Bool {
         guard let focusedElement = CotypingAXHelper.focusedElement(),
               let application = CotypingAXHelper.owningApplication(of: focusedElement) else {
             return false
@@ -303,6 +344,7 @@ final class CotypingInserter {
                 return true
             }
             cachedPasteMenuItems[pid] = nil
+            guard !Task.isCancelled, canPublish() else { return false }
         }
         guard let item = CotypingAXHelper.pasteMenuItem(forApplicationPID: pid),
               await Self.press(item) else {
@@ -389,12 +431,15 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
     static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
 
     private let text: String
+    private let canPublish: @MainActor () -> Bool
+    private var publicationSuspended = false
     private var isArmed = false
     private(set) var confirmedRead = false
     private var waiter: CheckedContinuation<Bool, Never>?
 
-    init(text: String) {
+    init(text: String, canPublish: @escaping @MainActor () -> Bool = { true }) {
         self.text = text
+        self.canPublish = canPublish
     }
 
     @MainActor
@@ -416,6 +461,15 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
     }
 
     @MainActor
+    func revalidate(_ validate: @MainActor () async -> Bool) async -> Bool {
+        guard !publicationSuspended else { return false }
+        publicationSuspended = true
+        let valid = await validate()
+        publicationSuspended = !valid
+        return valid
+    }
+
+    @MainActor
     func waitForRead(timeout: Duration) async -> Bool {
         if confirmedRead { return true }
         return await withCheckedContinuation { continuation in
@@ -432,8 +486,12 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
         item: NSPasteboardItem,
         provideDataForType type: NSPasteboard.PasteboardType
     ) {
-        item.setString(text, forType: type)
         MainActor.assumeIsolated {
+            guard !publicationSuspended, canPublish() else {
+                finishWaiting(false)
+                return
+            }
+            item.setString(text, forType: type)
             guard isArmed else { return }
             confirmedRead = true
             finishWaiting(true)

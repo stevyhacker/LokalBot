@@ -46,6 +46,7 @@ extension LBTokens {
         public static let success = Color(Colors.success)
         public static let successText = Color(Colors.successText)
         public static let recording = Color(Colors.recording)
+        public static let recordingFill = Color(Colors.recordingFill)
         public static let recordingText = Color(Colors.recordingText)
         public static let groupFill = Color(Colors.groupFill)
         public static let groupStroke = Color(Colors.groupStroke)

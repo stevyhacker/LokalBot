@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod dictation;
 pub mod dictation_preview;
 pub mod dictation_replay;
+pub mod dictation_screen_vocabulary;
 pub mod dictation_word_lock;
 pub mod digest;
 pub mod download;
@@ -24,6 +25,7 @@ pub mod notes;
 pub mod ocr;
 pub mod personal_learning;
 pub mod plans;
+mod planted;
 mod process;
 pub mod project_status;
 pub mod prompts;
@@ -37,6 +39,8 @@ pub mod selection;
 pub mod think;
 pub mod upcoming;
 
+#[cfg(test)]
+mod prompt_parity;
 #[cfg(test)]
 mod test_support;
 

@@ -119,14 +119,14 @@ struct SessionRail: View {
                     in: RoundedRectangle(cornerRadius: LBTokens.Radius.row, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.kind == .agent ? "Coding agent session" : "Work session"), \(session.displayTitle)")
-        .accessibilityValue("\(LBFormat.current.timeRange(session.start, session.end, in: model.timeZone)), \(LBFormat.hm(session.duration))")
+        .accessibilityLabel(session.kind == .agent ? "Coding agent session, \(session.displayTitle)" : "Work session, \(session.displayTitle)")
+        .accessibilityValue(Text(verbatim: "\(LBFormat.current.timeRange(session.start, session.end, in: model.timeZone)), \(LBFormat.hm(session.duration))"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func detail(_ session: WorkSession) -> String {
         let apps = session.apps.prefix(3).map(\.name).joined(separator: " · ")
-        if session.kind == .agent { return ["Coding agent", apps].filter { !$0.isEmpty }.joined(separator: " · ") }
+        if session.kind == .agent { return [String(localized: "Coding agent"), apps].filter { !$0.isEmpty }.joined(separator: " · ") }
         return [session.project, apps].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -161,7 +161,7 @@ struct SessionRail: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Meeting, \(session.displayTitle)")
-        .accessibilityValue("\(LBFormat.current.time(session.start, in: model.timeZone)), \(LBFormat.hm(session.duration))")
+        .accessibilityValue(Text(verbatim: "\(LBFormat.current.time(session.start, in: model.timeZone)), \(LBFormat.hm(session.duration))"))
         .accessibilityHint("Opens the meeting")
     }
 
@@ -194,7 +194,7 @@ struct SessionDetailView: View {
         VStack(alignment: .leading, spacing: LBTokens.Spacing.sectionSpacing) {
             if let onBack {
                 Button(action: onBack) {
-                    Label("Back to the Day", systemImage: "chevron.backward")
+                    Label("Back to the day", systemImage: "chevron.backward")
                 }
                 .buttonStyle(.workspaceLink)
                 .font(LBTokens.Typography.secondary.weight(.semibold))
@@ -219,7 +219,7 @@ struct SessionDetailView: View {
                 }
             }
             if !session.apps.isEmpty {
-                WorkspaceSection("Apps", icon: "square.grid.2x2") {
+                WorkspaceSection("Apps") {
                     let total = max(session.apps.reduce(0) { $0 + $1.seconds }, 1)
                     ForEach(session.apps, id: \.name) { app in
                         VStack(alignment: .leading, spacing: 5) {
@@ -244,7 +244,7 @@ struct SessionDetailView: View {
                 }
             }
             if let titles = session.windowTitles, !titles.isEmpty {
-                WorkspaceSection("Windows", icon: "macwindow") {
+                WorkspaceSection("Windows") {
                     ForEach(titles, id: \.self) { title in
                         Text(title).font(LBTokens.Typography.body).padding(.vertical, 5)
                     }
@@ -256,7 +256,7 @@ struct SessionDetailView: View {
             }
             if let meetingID = session.meetingId {
                 NavigationLink(value: MeetingRoute(id: meetingID)) {
-                    Label("Open Meeting", systemImage: "waveform.circle")
+                    Label("Open meeting", systemImage: "waveform.circle")
                 }
                 .buttonStyle(.bordered)
             }

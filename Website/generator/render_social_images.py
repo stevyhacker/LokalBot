@@ -213,6 +213,10 @@ def main() -> int:
     for post in POSTS:
         if args.only not in (None, "posts", post["slug"]):
             continue
+        custom_og = ROOT / "Assets" / "social-preview" / "blog" / f"{post['slug']}.html"
+        if custom_og.is_file():
+            screenshot_uri(custom_og.as_uri(), ROOT / "Website" / "public" / "assets" / "blog" / "og" / f"{post['slug']}.png", width=1200, height=630, scale=2)
+            continue
         page = POST_PAGE.format(
             css=BASE_CSS,
             icon=icon,

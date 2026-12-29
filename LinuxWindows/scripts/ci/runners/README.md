@@ -5,6 +5,8 @@ its Linux and Windows jobs on the maintainer's own machines when they are
 online and idle, and on GitHub's runners otherwise. "Companion Android"
 (`.github/workflows/companion-android.yml`) does the same on a second runner on
 the Linux machine, so the two can run side by side.
+The Mac jobs have a similar arrangement, in a VM that is started by hand:
+[Mac CI in a VM](../../../../Scripts/ci/mac-vm/README.md).
 A self-hosted runner keeps a warm cargo target directory between jobs, so a run
 there rebuilds only what changed instead of restoring a cache.
 
@@ -31,6 +33,8 @@ Listing runners needs more than the workflow's own token can do:
 this repository only and one permission, Administration: read-only. Only the
 Pick runners job, on GitHub's machine, ever sees it. When it expires, runs
 fall back to GitHub's runners.
+
+When GitHub hosts a desktop build, **Linux workspace tests** or **Windows workspace tests** runs in parallel with that platform's release build and desktop checks. Each uses its own Cargo profile cache. On a self-hosted machine the original job still runs the tests before packaging, using the warm target directory. The choice is independent for each platform. Check both jobs before using artifacts from a hosted build.
 
 The Windows desktop checks (page captures, the autocomplete probe in
 Notepad, screen capture and OCR) take over the screen, so they never run on

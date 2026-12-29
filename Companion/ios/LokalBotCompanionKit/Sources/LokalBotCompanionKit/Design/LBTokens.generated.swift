@@ -25,8 +25,10 @@ public enum LBTokens {
         public static let success = LBColorToken(light: 0x28CD41FF, dark: 0x30D158FF)
         /// Confirmations
         public static let successText = LBColorToken(light: 0x176F2CFF, dark: 0x4BDC71FF)
-        /// Destructive fills
+        /// Recording dots and destructive marks
         public static let recording = LBColorToken(light: 0xFF3B30FF, dark: 0xFF453AFF)
+        /// Stop recording button; text on it is white
+        public static let recordingFill = LBColorToken(light: 0xD70015FF, dark: 0xD70015FF)
         /// Overdue, destructive text
         public static let recordingText = LBColorToken(light: 0xB60012FF, dark: 0xFF9C95FF)
         /// Main surface (Android; iOS uses system backgrounds)

@@ -1,5 +1,4 @@
 use chrono::{Local, Utc};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::v_flex;
 use gpui_kit::{
@@ -14,6 +13,7 @@ use super::{Section, SettingsPage};
 use crate::i18n::h_flex;
 use crate::state::{AppData, AppEvent};
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -454,7 +454,7 @@ fn summary(attention: &[&Item], data: Entity<AppData>, cx: &App) -> AnyElement {
             .child(
                 Button::new("settings-restart-memory-capture")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Restart memory capture"))
                     .on_click(move |_, _, cx| {
                         data.update(cx, |data, cx| {
@@ -647,7 +647,7 @@ impl SettingsPage {
                 Some(lokalbot_i18n::tr("Meeting recording and autocomplete take priority over OCR, embeddings, and routines, which catch up when those tasks are idle.").into()),
                 Button::new("settings-run-retention")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Run retention now"))
                     .on_click(move |_, _, cx| {
                         retention_data.update(cx, |data, cx| {
@@ -664,22 +664,22 @@ impl SettingsPage {
             "settings.exportDiagnostics",
             settings_row::row(
                 "settings.exportDiagnostics",
-                lokalbot_i18n::tr("Export Diagnostics…"),
+                lokalbot_i18n::tr("Export diagnostics…"),
                 Some(lokalbot_i18n::tr("Diagnostics include logs, health reports, settings without secrets, and library counts. Never meeting audio, transcripts, notes, or screenshots.").into()),
                 h_flex()
                     .gap(px(8.))
                     .child(
                         Button::new("settings-export-diagnostics")
                             .outline()
-                            .small()
-                            .label(lokalbot_i18n::tr("Export Diagnostics…"))
+                            .control_height()
+                            .label(lokalbot_i18n::tr("Export diagnostics…"))
                             .on_click(move |_, _, cx| export_diagnostics(export_data.clone(), cx)),
                     )
                     .child(
                         Button::new("settings-run-health-check")
                             .outline()
-                            .small()
-                            .label(lokalbot_i18n::tr("Run Health Check Now"))
+                            .control_height()
+                            .label(lokalbot_i18n::tr("Run health check now"))
                             .on_click(move |_, _, cx| run_health_check(check_data.clone(), cx)),
                     ),
                 self.is_focused("settings.exportDiagnostics"),

@@ -6,7 +6,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 import unittest
-from context_replay import VARIANT_SETS, VARIANTS, contains, flags, replay_input, score, server_command, serving
+from context_replay import VARIANT_SETS, VARIANTS, contains, contains_exact, flags, replay_input, score, server_command, serving
 
 
 class ReplayTests(unittest.TestCase):
@@ -112,13 +112,14 @@ class ReplayTests(unittest.TestCase):
         data = replay_input(self.corpus, [self.case], 'neither', word_lock='off')
         self.assertEqual(data['wordLock'], 'off')
 
-    def testWindowIsReadOnlyForEligibleRequestsInWindowVariants(self):
+    def testWindowIsReadForComposeAndNeverForTranscribeInWindowVariants(self):
         variants = VARIANT_SETS['full']
         def runs_for(case, reads):
-            return {name: [dict(id=case['id'], text='Neda', prompt='p', system='s', modelCalls=1, latencyMs=1,
-                                memoryIDs=case['expectedMemoryIDs'] if flags(name)[1] and flags(name)[0] else [],
-                                visibleIDs=['message'] if flags(name)[0] else [],
-                                textReadIDs=['message'] if flags(name)[0] else [],
+            return {name: [dict(id=case['id'], text='Neda', prompt='p', system='s',
+                                modelCalls=0 if case['transcribe'] else 1, latencyMs=1,
+                                memoryIDs=case['expectedMemoryIDs'] if not case['transcribe'] and case['contextEligible'] and flags(name)[1] and flags(name)[0] else [],
+                                visibleIDs=['message'] if not case['transcribe'] and case['contextEligible'] and flags(name)[0] else [],
+                                textReadIDs=['message'] if not case['transcribe'] and case['contextEligible'] and flags(name)[0] else [],
                                 screenReads=reads(name))] for name in variants}
         rows = score([self.case], runs_for(self.case, lambda name: 1 if flags(name)[3] else 0), variants)['cases']
         self.assertTrue(all(r['screenReadsCorrect'] for r in rows))
@@ -126,8 +127,76 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(all(r['screenReadsCorrect'] for r in rows), 'grant off must not read the window')
         direct = dict(self.case, contextEligible=False)
         rows = score([direct], runs_for(direct, lambda name: 1 if flags(name)[3] else 0), variants)['cases']
+        self.assertTrue(all(r['screenReadsCorrect'] for r in rows),
+                        'direct speech in Compose reads the window for spelling terms when granted')
+        transcribe = dict(self.case, contextEligible=False, transcribe=True)
+        rows = score([transcribe], runs_for(transcribe, lambda name: 1 if flags(name)[3] else 0), variants)['cases']
         self.assertFalse(any(r['screenReadsCorrect'] for r in rows if flags(r['variant'])[3]),
-                         'direct speech must never read the window')
+                         'Transcribe must never read the window')
+
+    def testScreenTermsCasesAllowSpellingFixesInWindowVariantsOnly(self):
+        variants = VARIANT_SETS['full']
+        case = dict(self.case, kind='screen-terms', contextEligible=False,
+                    speech='send to Bogosavlevic', required=['Bogosavljević'], forbidden=['Bogosavlevic'])
+        runs = {name: [dict(id=case['id'],
+                            text='Send to Bogosavljević.' if flags(name)[3] else 'Send to Bogosavlevic.',
+                            prompt='{"text":"send to Bogosavlevic"}',
+                            system='sys+terms' if flags(name)[3] else 'sys',
+                            modelCalls=1, latencyMs=1, memoryIDs=[], visibleIDs=[], textReadIDs=[],
+                            screenReads=1 if flags(name)[3] else 0)] for name in variants}
+        report = score([case], runs, variants)
+        self.assertTrue(report['controls'][0]['unchanged'])
+        runs['window'][0]['prompt'] = 'leaked window prose'
+        self.assertFalse(score([case], runs, variants)['controls'][0]['unchanged'])
+
+    def testScreenTermHoldoutRequiresTheSpellingShownOnScreen(self):
+        corpus = json.loads(Path(__file__).with_name('context-screen-terms-v1.json').read_text())
+        cases = {case['id']: case for case in corpus['cases'] if case['kind'] == 'screen-terms'}
+        samples = {
+            'st-slavic-surname': ('Bogosavljević', 'Send the diff to Bogosavljević before 5.'),
+            'st-camelcase-symbol': ('CotypingWindowText', 'Reuse CotypingWindowText for dictation.'),
+            'st-filename-extension': ('settings.rs', 'Check settings.rs for the default flag.'),
+            'st-proper-name-chat': ('Nadja', 'I pinged Nadja about the release notes.'),
+            'st-brand-casing': ('LokalBot', 'LokalBot keeps everything on device.'),
+            'st-acronym': ('GPUI', 'The Linux app renders with GPUI.'),
+            'st-hyphenated-binary': ('llama-server', 'Restart llama-server after changing the context size.'),
+            'st-surname-spelling': ('Kowalski', 'Credit Kowalski for the animation timing.'),
+        }
+        for key, (term, expected) in samples.items():
+            with self.subTest(case=key):
+                case = cases[key]
+                base = dict(id=key, text=case['speech'], prompt=case['speech'], system='cleanup',
+                            modelCalls=1, latencyMs=1, memoryIDs=[], visibleIDs=[], textReadIDs=[], screenReads=0)
+                wrong = expected.replace(term, term.lower() if term != term.lower() else term.upper())
+                runs = {'neither': [base], 'window': [dict(base, text=wrong, screenReads=1)]}
+                self.assertFalse(score([case], runs, list(runs))['cases'][1]['correct'])
+                runs['window'][0]['text'] = expected
+                self.assertTrue(score([case], runs, list(runs))['cases'][1]['correct'])
+                self.assertNotIn('requiredExact', replay_input(corpus, [case], 'window')['cases'][0])
+
+    def testExactSpellingNormalizesUnicodeAndKeepsWordBoundaries(self):
+        self.assertTrue(contains_exact('Send it to Bogosavljevic\u0301.', 'Bogosavljević'))
+        self.assertFalse(contains_exact('LokalBotPro', 'LokalBot'))
+        self.assertFalse(contains_exact('LokalBot_ID', 'LokalBot'))
+        self.assertFalse(contains_exact('Use settingsXrs.', 'settings.rs'))
+        self.assertFalse(contains_exact('Use settings rs.', 'settings.rs'))
+        self.assertTrue(contains('The MEETING was moved.', 'meeting'))
+
+    def testRequiredExactRejectsUnhyphenatedSpokenForm(self):
+        case = dict(self.case, kind='screen-terms', contextEligible=False,
+                    speech='restart llama server after changing the context size',
+                    required=['llama-server'], requiredExact=['llama-server'], forbidden=[])
+        runs = {name: [dict(id=case['id'],
+                            text='Restart llama-server after changing the context size.' if flags(name)[3]
+                            else 'Restart llama server after changing the context size.',
+                            prompt='{"text":"restart llama server"}',
+                            system='sys+terms' if flags(name)[3] else 'sys',
+                            modelCalls=1, latencyMs=1, memoryIDs=[], visibleIDs=[], textReadIDs=[],
+                            screenReads=1 if flags(name)[3] else 0)] for name in VARIANT_SETS['full']}
+        report = score([case], runs, VARIANT_SETS['full'])
+        by_variant = {row['variant']: row['correct'] for row in report['cases']}
+        self.assertFalse(by_variant['neither'])
+        self.assertTrue(by_variant['window'])
 
 
 if __name__ == '__main__':

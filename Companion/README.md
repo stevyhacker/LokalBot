@@ -21,6 +21,7 @@ network traffic until you pair. The plan and its decisions are in
 | --- | --- |
 | [protocol/](protocol/) | Wire contract, record schema, FFI API, sample fixture |
 | [design/](design/) | Shared design tokens and Swift/Kotlin generator |
+| [localization/](localization/) | Shared translations and the generator for both apps |
 | `../LinuxWindows/crates/lokalbot-sync/` | Shared Rust core (Noise sessions, pairing, local store, UniFFI) |
 | [ios/](ios/) | iPhone and iPad app (SwiftUI) and `LokalBotCompanionKit` |
 | [android/](android/) | Android app (Jetpack Compose, Material 3 Adaptive) |
@@ -50,6 +51,9 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    computer on the same Wi-Fi (discovered via Bonjour/mDNS) or from anywhere
    with Tailscale on both devices. It keeps a full local copy, so synced
    meetings, actions, Timeline, and digests stay readable offline.
+   To rename a meeting, open it and tap the pencil. The title changes
+   immediately and syncs when the computer is reachable again. On a computer,
+   right-click the meeting or open its **More** menu and choose **Rename**.
 4. **Ask with citations.** Questions asked on the phone are answered by your
    computer's Ask engine using your model and approvals. When your computer is
    unreachable, the phone searches its local copy or queues the question.
@@ -62,6 +66,24 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    and summarizes it, and syncs the finished notes back to your phone. A crash
    or dead battery loses only the last moments; a cut-short recording is
    recovered automatically at the next launch.
+
+## Share a meeting or Day Digest
+
+Open a meeting and tap **Share**. The preview starts with the recap. Choose
+action items, summary, notes, or transcript to share just that part. Only
+content already on the device is available. You can copy text or use the
+system share sheet. Android offers long text as a file. Its temporary
+attachments and pending saves expire after 15 minutes. If a picker stays
+open longer, start the export again.
+
+Choose **Markdown** or **HTML** to save or send a document. Your notes and
+the transcript start off. Select either to include it and review the result
+before exporting. The optional LokalBot credit is off by default. On desktop
+use **Share → Review…** for these options or use the direct copy commands.
+
+In **Today** or **Timeline**, tap **Share** next to a Day Digest to review,
+copy, save, or send its synced Markdown. The file is named for the day shown,
+including when Today displays an earlier digest.
 
 ## Building
 
@@ -80,6 +102,9 @@ Scripts/build/build-sync-android.sh
 
 # Design tokens after editing tokens.json
 node Companion/design/generate.mjs
+
+# Translations after editing localization/*.json or Android's English strings.xml
+python3 Companion/localization/generate.py
 ```
 
 The iOS and Android READMEs in their folders cover building and installing
@@ -87,6 +112,31 @@ each app. The iPhone and iPad app is on the [App Store](https://apps.apple.com/a
 (iOS and iPadOS 18 or later). The Android app is on [Google Play](https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion), and each
 LokalBot release also attaches the signed APK, under a different key from Play's
 ([Android releases](../Docs/releasing/android.md)).
+
+## Languages
+
+Both apps follow the phone's language, in the [languages of the desktop
+app](../Docs/development/configuration.md#interface-languages) except Egyptian
+Arabic. To use another one, choose it for LokalBot in the system settings (iOS, or
+Android 13 and later). What you recorded, the sample library, exported documents
+and errors from the shared sync core stay in the language they were written in.
+
+English lives in the code: Swift literals on iOS and
+`android/app/src/main/res/values/strings.xml` on Android. Translations live in
+[localization/](localization/), one file per language, keyed by the English text.
+Counted texts hold one form for each plural category of the language. `en.json`
+holds only the entries whose English differs from the key.
+
+After adding or changing a text:
+
+1. Add it to every `localization/<code>.json` with `%@` for text and `%lld` for
+   numbers, numbered (`%1$@`) when there are several.
+2. Run `python3 Companion/localization/generate.py`. Never edit the generated
+   `values-*/strings.xml`, `locales_config.xml` or `.xcstrings` files.
+
+CI runs it with `--check`. The iOS job also compares the catalog with the texts
+Swift extracted. To do that locally, build with `SWIFT_EMIT_LOC_STRINGS=YES` and
+pass the derived data folder as `--swift`.
 
 ## Trying it without a desktop app
 

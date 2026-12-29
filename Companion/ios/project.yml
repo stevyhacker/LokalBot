@@ -23,6 +23,7 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: ../../LokalBot/Views/Meetings/MeetingShareSheet.swift
       - path: App
         excludes:
           - Info.plist
@@ -77,8 +78,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.dotenv.LokalBot.companion
         PRODUCT_NAME: LokalBot
-        MARKETING_VERSION: "0.15.2"
-        CURRENT_PROJECT_VERSION: "75"
+        MARKETING_VERSION: "0.17.1"
+        CURRENT_PROJECT_VERSION: "81"
         DEVELOPMENT_TEAM: 3N8B4562P4
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2"

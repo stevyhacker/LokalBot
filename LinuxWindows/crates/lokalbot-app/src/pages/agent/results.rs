@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -82,7 +83,7 @@ impl AgentPage {
                 .px(px(8.))
                 .py(px(5.))
                 .rounded(px(6.))
-                .cursor_pointer()
+                .pressable()
                 .text_size(ty::SECONDARY)
                 .when(chosen, |this| this.bg(lb.accent_wash))
                 .when(!chosen, |this| this.hover(|s| s.bg(lb.hover)))
@@ -192,7 +193,7 @@ impl AgentPage {
                         .px(px(8.))
                         .py(px(4.))
                         .items_center()
-                        .cursor_pointer()
+                        .pressable()
                         .text_size(ty::SECONDARY)
                         .text_color(lb.accent_text)
                         .hover(|s| s.underline())

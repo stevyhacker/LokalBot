@@ -25,7 +25,7 @@ struct AskTurnView: View {
 
     private var question: some View {
         VStack(alignment: .leading, spacing: 7) {
-            metadata("You", systemImage: "person.crop.circle", time: turn.askedAt)
+            metadata(Text("You"), systemImage: "person.crop.circle", time: turn.askedAt)
             Text(turn.request.question)
                 .font(LBTokens.Typography.question)
                 .fixedSize(horizontal: false, vertical: true)
@@ -39,7 +39,7 @@ struct AskTurnView: View {
             LoadingStateLabel(session.mode == .sample ? "Checking the sample library…" : "Asking \(session.macName)…")
         case .answering, .answered:
             VStack(alignment: .leading, spacing: 10) {
-                metadata(turn.state == .answering ? "LokalBot is answering" : "LokalBot",
+                metadata(turn.state == .answering ? Text("LokalBot is answering") : Text(verbatim: "LokalBot"),
                          systemImage: "sparkles", time: turn.result?.answeredAt)
                 answerText
                 if let result = turn.result {
@@ -53,7 +53,7 @@ struct AskTurnView: View {
         case .waiting:
             VStack(alignment: .leading, spacing: 10) {
                 if !turn.answer.isEmpty {
-                    metadata("LokalBot", systemImage: "sparkles", time: nil)
+                    metadata(Text(verbatim: "LokalBot"), systemImage: "sparkles", time: nil)
                     answerText
                 }
                 Label {
@@ -78,6 +78,19 @@ struct AskTurnView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .lbStatusSurface(LBTokens.Palette.attention)
+        case .stopped:
+            VStack(alignment: .leading, spacing: 10) {
+                if !turn.answer.isEmpty {
+                    metadata(Text(verbatim: "LokalBot"), systemImage: "sparkles", time: nil)
+                    answerText
+                }
+                HStack(spacing: 16) {
+                    Text("Response stopped.").workspaceSupportingForeground()
+                    Button("Ask again") { Task { await model.retry(turn.id, session: session) } }
+                        .buttonStyle(.workspaceLink)
+                }
+                .font(LBTokens.Typography.secondary)
+            }
         case .failed(let message):
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(Brand.error)
@@ -160,7 +173,7 @@ struct AskTurnView: View {
 
     private func sourceRow(_ citation: AskCitation, available: Bool) -> some View {
         HStack(spacing: 10) {
-            Text("\(citation.index)")
+            Text(citation.index, format: .number)
                 .font(LBTokens.Typography.secondary.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.white)
                 .frame(minWidth: 22, minHeight: 22)
@@ -189,13 +202,13 @@ struct AskTurnView: View {
     private func origin(_ result: AskResult) -> some View {
         let remote = result.location == .remote
         return HStack(spacing: 6) {
-            StatusDot(color: remote ? Brand.amber : LBTokens.Palette.accentFill, size: 7)
+            StatusDot(color: remote ? Brand.amber : Brand.teal, size: 7)
             Text(session.mode == .sample ? "Answered from the sample library"
                  : remote ? "Answered with an approved remote engine · \(result.engineLabel)"
                           : "Answered on your computer · \(result.engineLabel)")
         }
         .font(LBTokens.Typography.caption.weight(.medium))
-        .foregroundStyle(remote ? LBTokens.Palette.attentionText : Brand.teal)
+        .foregroundStyle(remote ? LBTokens.Palette.attentionText : LBTokens.Palette.supporting)
         .accessibilityElement(children: .combine)
     }
 
@@ -211,7 +224,7 @@ struct AskTurnView: View {
                 Button {
                     Task { await model.searchDevice(turn.id, session: session) }
                 } label: {
-                    Label("Search This Device", systemImage: "magnifyingglass")
+                    Label("Search this device", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(.bordered)
                 Button {
@@ -220,10 +233,10 @@ struct AskTurnView: View {
                         await model.queue(turn.id, session: session)
                     }
                 } label: {
-                    Label("Ask When My Computer Is Back", systemImage: "clock.arrow.2.circlepath")
+                    Label("Ask when my computer is back", systemImage: "clock.arrow.2.circlepath")
                 }
                 .primaryActionButton()
-                Button("Try Again") { Task { await model.retry(turn.id, session: session) } }
+                Button("Try again") { Task { await model.retry(turn.id, session: session) } }
                     .buttonStyle(.workspaceLink)
                     .padding(.vertical, 7)
             }
@@ -234,12 +247,12 @@ struct AskTurnView: View {
         .lbStatusSurface(LBTokens.Palette.attention)
     }
 
-    private func metadata(_ title: String, systemImage: String, time: Date?) -> some View {
+    private func metadata(_ title: Text, systemImage: String, time: Date?) -> some View {
         HStack(spacing: 7) {
             Image(systemName: systemImage).frame(width: 14)
-            Text(title).fontWeight(.semibold)
+            title.fontWeight(.semibold)
             if let time {
-                Text("·").foregroundStyle(.tertiary)
+                Text(verbatim: "·").foregroundStyle(.tertiary)
                 Text(format.time(time)).monospacedDigit()
             }
         }

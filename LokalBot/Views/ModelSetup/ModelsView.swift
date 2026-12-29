@@ -2,7 +2,6 @@ import AppKit
 import SwiftUI
 
 struct ModelsView: View {
-    static let contentWidth: CGFloat = LBTokens.Metric.readingMaxWidth
     @EnvironmentObject var app: AppState
     @SceneStorage("settings.models.page") private var pageValue = ModelsSettingsPage.active.rawValue
     @State private var sheet: ModelsSettingsSheet?
@@ -15,55 +14,21 @@ struct ModelsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if page.wrappedValue == .active {
-                    SettingsPageHeader(page: .models, status: status) { downloadControl }
-                        .settingsPageHeaderCard()
-                } else {
-                    HStack(spacing: 12) {
-                        Button { page.wrappedValue = .active } label: {
-                            Label("Models", systemImage: "chevron.backward")
-                        }
-                        .accessibilityIdentifier("models.back")
-                        Text(LocalizedStringKey(page.wrappedValue.title)).font(.scaled(.headline))
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 12)
-                    }
-                }
-            }
-            .frame(maxWidth: Self.contentWidth)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 28).padding(.vertical, 14)
-
             ModelSetupFeedback(controller: app.modelSetup, roles: app.modelRoles)
-                .frame(maxWidth: Self.contentWidth)
+                .frame(maxWidth: LBTokens.Metric.settingsMaxWidth)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 28)
+                .padding(.horizontal, LBTokens.Metric.settingsMargin)
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    Group {
-                        switch page.wrappedValue {
-                        case .active:
-                            ModelStackOverviewView(app: app, present: { sheet = $0 },
-                                                   open: { page.wrappedValue = $0 },
-                                                   choosePreset: { selectedPreset = $0; sheet = .presets })
-                        case .downloaded:
-                            ModelDownloadsView(app: app)
-                        case .connections:
-                            VStack(alignment: .leading, spacing: 18) {
-                                ModelRemoteOverview(app: app)
-                                ModelConnectionsView(app: app)
-                            }
-                        case .other:
-                            ModelOtherModelsView(app: app, present: { sheet = $0 })
-                        }
+                    VStack(alignment: .leading, spacing: 18) {
+                        pageHeader
+                        pageContent
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(maxWidth: Self.contentWidth)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 28).padding(.bottom, 18)
+                    .padding(.vertical, 18)
                 }
+                .settingsPageWidth()
                 .accessibilityIdentifier("models.content")
                 .id(page.wrappedValue)
                 .onChange(of: app.focusedSettingID, initial: true) {
@@ -71,7 +36,6 @@ struct ModelsView: View {
                     DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
                 }
             }
-
         }
         .controlSize(.regular)
         .onChange(of: app.settings, initial: true) { app.modelChecks.invalidate(for: app.settings) }
@@ -90,8 +54,41 @@ struct ModelsView: View {
                 }
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("models.settings")
+    }
+
+    @ViewBuilder private var pageHeader: some View {
+        if page.wrappedValue == .active {
+            SettingsPageHeader(page: .models, status: status) { downloadControl }
+                .settingsPageHeaderCard()
+        } else {
+            HStack(spacing: 12) {
+                Button { page.wrappedValue = .active } label: {
+                    Label("Models", systemImage: "chevron.backward")
+                }
+                .accessibilityIdentifier("models.back")
+                Text(LocalizedStringKey(page.wrappedValue.title)).font(.scaled(.headline))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
+            }
+        }
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        switch page.wrappedValue {
+        case .active:
+            ModelStackOverviewView(app: app, present: { sheet = $0 },
+                                   open: { page.wrappedValue = $0 },
+                                   choosePreset: { selectedPreset = $0; sheet = .presets })
+        case .downloaded:
+            ModelDownloadsView(app: app)
+        case .connections:
+            VStack(alignment: .leading, spacing: 18) {
+                ModelRemoteOverview(app: app)
+                ModelConnectionsView(app: app)
+            }
+        case .other:
+            ModelOtherModelsView(app: app, present: { sheet = $0 })
+        }
     }
 
     private static let settingsOnThePage = ModelStackOverviewView.advancedSettings
@@ -108,9 +105,9 @@ struct ModelsView: View {
                 SettingsStatusActions.perform(.download, in: app)
             } label: {
                 if let bytes = status.bytesToDownload {
-                    Text("Download all · \(SettingsStatus.size(bytes))")
+                    Text(verbatim: "\(app.settings.appLanguage.localized("Download")) · \(SettingsStatus.size(bytes))")
                 } else {
-                    Text("Download all")
+                    Text("Download")
                 }
             }
             .primaryActionButton()
@@ -172,7 +169,7 @@ struct ModelSetupFeedback: View {
                     }
                 }
                 Spacer()
-                Button("Cancel Switch") { controller.cancelSwitch() }
+                Button("Cancel switch") { controller.cancelSwitch() }
                     .help("Keep the current selection. Shared downloads continue in Downloaded.")
             }
             .padding(.vertical, 14)

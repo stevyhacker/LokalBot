@@ -26,6 +26,8 @@ struct TimelineProjectAttribution: Sendable {
     let bursts: [CodingAgentBurst]
     private let projects: [(name: String, termSets: [Set<String>])]
     private let burstProjects: [String?]
+    private let latestBurstEnds: [Date]
+    private let canonicalNames: [Data: String?]
     private let assignments: [AssignmentEntry]
     private let windowRules: [WindowRule]
     private let agentProjectRules: [String: String]
@@ -85,10 +87,22 @@ struct TimelineProjectAttribution: Sendable {
 
         bursts = source.filter { !$0.isScheduledRun && $0.end > $0.start }
             .sorted { $0.start < $1.start }
+        var names: [Data: String?] = [:]
         let resolvedBurstProjects: [String?] = bursts.map { burst in
-            Self.canonicalize(burst.workProject, agentRules: agentRules, matchers: matchers)
+            guard let raw = burst.workProject else { return nil }
+            let key = Data(raw.utf8)
+            if let known = names[key] { return known }
+            let name = Self.canonicalize(raw, agentRules: agentRules, matchers: matchers)
+            names[key] = .some(name)
+            return name
         }
+        canonicalNames = names
         burstProjects = resolvedBurstProjects
+        var latestEnd = Date.distantPast
+        latestBurstEnds = bursts.map { burst in
+            latestEnd = max(latestEnd, burst.end)
+            return latestEnd
+        }
         var activeByProject: [String: TimeInterval] = [:]
         var linksByRepository: [Set<String>: [String: Int]] = [:]
         for (burst, project) in zip(bursts, resolvedBurstProjects) {
@@ -135,7 +149,9 @@ struct TimelineProjectAttribution: Sendable {
     var isEmpty: Bool { projects.isEmpty && assignments.isEmpty && windowRules.isEmpty }
 
     func canonicalProject(for burst: CodingAgentBurst) -> String? {
-        Self.canonicalize(burst.workProject, agentRules: agentProjectRules, matchers: trackedMatchers)
+        guard let raw = burst.workProject else { return nil }
+        if let known = canonicalNames[Data(raw.utf8)] { return known }
+        return Self.canonicalize(raw, agentRules: agentProjectRules, matchers: trackedMatchers)
     }
 
     func trackedProjectID(named name: String) -> UUID? {
@@ -157,11 +173,15 @@ struct TimelineProjectAttribution: Sendable {
     }
 
     func shares(for blocks: [ActivityBlock]) -> [[Share]] {
-        var named: [String: String?] = [:]
+        struct Window: Hashable {
+            let app: String
+            let title: String
+        }
+        var named: [Window: String?] = [:]
         var result: [[Share]] = []
         result.reserveCapacity(blocks.count)
         for block in blocks {
-            let key = block.app + "\u{1f}" + block.title
+            let key = Window(app: block.app, title: block.title)
             let project: String?
             if let cached = named[key] {
                 project = cached
@@ -195,6 +215,9 @@ struct TimelineProjectAttribution: Sendable {
     }
 
     private func shares(for block: ActivityBlock, namedProject: String?) -> [Share] {
+        #if LOKALBOT_TEST_HOOKS
+        ProjectLinkingWork.current?.recordShareComputation()
+        #endif
         let duration = block.end.timeIntervalSince(block.start)
         guard duration > 0, !isEmpty else { return [] }
         if !assignments.isEmpty {
@@ -276,11 +299,13 @@ struct TimelineProjectAttribution: Sendable {
     }
 
     private static func canonicalize(
-        _ rawProject: String?,
+        _ rawProject: String,
         agentRules: [String: String],
         matchers: [(id: UUID, name: String, normalizedNames: Set<String>, termSets: [Set<String>])]
     ) -> String? {
-        guard let rawProject else { return nil }
+        #if LOKALBOT_TEST_HOOKS
+        ProjectLinkingWork.current?.recordNameLookup()
+        #endif
         let normalized = PeopleDirectory.normalized(rawProject)
         guard !normalized.isEmpty else { return nil }
         if let mapped = agentRules[normalized] { return mapped }
@@ -294,6 +319,15 @@ struct TimelineProjectAttribution: Sendable {
         return rawProject
     }
 
+    private func firstBurst(endingAfter date: Date) -> Int {
+        var low = 0, high = latestBurstEnds.count
+        while low < high {
+            let middle = (low + high) / 2
+            if latestBurstEnds[middle] > date { high = middle } else { low = middle + 1 }
+        }
+        return low
+    }
+
     private func agentShares(for block: ActivityBlock, duration: TimeInterval) -> [Share] {
         let hostedAgents = Set(CodingAgentKind.allCases.filter { Self.hosts(app: block.app, agent: $0) })
         guard !hostedAgents.isEmpty else { return [] }
@@ -301,9 +335,10 @@ struct TimelineProjectAttribution: Sendable {
                                   end: block.end.addingTimeInterval(Self.edgeMargin))
         var weights: [String: TimeInterval] = [:]
         var covered: [DateInterval] = []
-        for (burst, project) in zip(bursts, burstProjects) {
+        for index in firstBurst(endingAfter: window.start.addingTimeInterval(-Self.edgeMargin))..<bursts.count {
+            let burst = bursts[index]
             if burst.start.addingTimeInterval(-Self.edgeMargin) >= window.end { break }
-            guard let project, hostedAgents.contains(burst.agent) else { continue }
+            guard let project = burstProjects[index], hostedAgents.contains(burst.agent) else { continue }
             let start = max(burst.start.addingTimeInterval(-Self.edgeMargin), window.start)
             let end = min(burst.end.addingTimeInterval(Self.edgeMargin), window.end)
             guard end > start else { continue }

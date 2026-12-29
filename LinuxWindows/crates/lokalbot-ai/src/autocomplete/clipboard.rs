@@ -116,6 +116,13 @@ pub struct RelevanceFilter {
 }
 
 impl RelevanceFilter {
+    pub fn is_fresh(&self, count: u64, now: Instant) -> bool {
+        self.last_count == Some(count)
+            && self
+                .last_change
+                .is_some_and(|changed| now.saturating_duration_since(changed) < STALE_AFTER)
+    }
+
     pub fn filter<'a>(
         &mut self,
         raw: &'a str,
@@ -183,6 +190,7 @@ impl Preface {
         if let Some(memo) = &self.memo
             && memo.identity == identity
             && memo.count == snapshot.count
+            && self.filter.is_fresh(snapshot.count, now)
         {
             return Some(memo.value.clone());
         }
@@ -325,5 +333,41 @@ follow up with Daniel";
         assert!(!sanitized.contains("PRIVATE KEY"));
         assert!(!sanitized.contains("MIIEowIBAAKCAQEA7V1234567890abcdef"));
         assert!(!sanitized.contains("supersecretkeybody"));
+    }
+
+    #[test]
+    fn memoized_preface_expires_after_stale_after_ttl() {
+        let now = Instant::now();
+        let mut preface = Preface::default();
+        let first = Snapshot {
+            count: 1,
+            text: "cutover on Thursday".into(),
+        };
+        assert_eq!(preface.resolve(Some(&first), "cutover", "f", now), None);
+        let copied = Snapshot {
+            count: 2,
+            text: "cutover on Thursday".into(),
+        };
+        assert_eq!(
+            preface
+                .resolve(Some(&copied), "the cutover", "f", now)
+                .as_deref(),
+            Some("cutover on Thursday")
+        );
+        assert_eq!(
+            preface
+                .resolve(
+                    Some(&copied),
+                    "unrelated",
+                    "f",
+                    now + STALE_AFTER - Duration::from_secs(1)
+                )
+                .as_deref(),
+            Some("cutover on Thursday")
+        );
+        assert_eq!(
+            preface.resolve(Some(&copied), "the cutover", "f", now + STALE_AFTER),
+            None
+        );
     }
 }

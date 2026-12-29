@@ -20,6 +20,11 @@ enum LBTokens {
         static let groupStroke = Color(nsColor: .adaptive(light: NSColor(white: 0, alpha: 0.07), dark: NSColor(white: 1, alpha: 0.06)))
         static let quietFill = Color(nsColor: .adaptive(light: NSColor(white: 0, alpha: 0.06), dark: NSColor(white: 1, alpha: 0.10)))
 
+        static let panel = Color(nsColor: .adaptive(light: .controlBackgroundColor, dark: NSColor(white: 0.205, alpha: 1)))
+        static let footerFill = Color(nsColor: .adaptive(light: NSColor(white: 0, alpha: 0.035), dark: NSColor(white: 0, alpha: 0.16)))
+        static let selection = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        static var selectedIcon: Color { Color(nsColor: .alternateSelectedControlTextColor) }
+
         static let speakers: [Color] = [accentText, .blue, .purple, .pink, Color(light: 0xD9A400, dark: 0xFFD60A), .indigo, .brown, .cyan]
 
         static func speaker(at index: Int) -> Color {
@@ -55,6 +60,8 @@ enum LBTokens {
         static let sidebarRowHeight: CGFloat = 28
         static let tableRowHeight: CGFloat = 34
         static let readingMaxWidth: CGFloat = 720
+        static let settingsMaxWidth: CGFloat = 960
+        static let settingsMargin: CGFloat = 20
         static let composerRadius: CGFloat = 18
         static let actionToggleSize: CGFloat = 18
     }

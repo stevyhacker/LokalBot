@@ -110,6 +110,16 @@ enum QwenLlamaASR {
         }
     }
 
+    static let accuracyLokalBotV5 = Weights(
+        repository: "stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF",
+        revision: "73b8c5392343f79e59f105742758c9f63ebaf400",
+        model: File(name: "Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf", bytes: 2_165_035_232,
+                    sha256: "d60cf1caa72397bd2b42ef7bd0964d9055937e9a12ce42b6b6a39b7087df0c7f"),
+        projector: File(name: "mmproj-Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf", bytes: 355_709_376,
+                        sha256: "208fc3ef813571c87a0ad365931d58af2228f72ce420cd7cb66c0431ac8e0cc6"),
+        folderName: "Qwen3-ASR-1.7B-Q8_0", role: .qwenASR,
+        legacyMLXRepository: "aufklarer/Qwen3-ASR-1.7B-MLX-8bit")
+
     static let accuracyLokalBotV3 = Weights(
         repository: "stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF",
         revision: "33ca434ce773d56914f609cec80e843d085b5645",
@@ -150,7 +160,9 @@ enum QwenLlamaASR {
         folderName: "Qwen3-ASR-0.6B-Q8_0", role: .qwenASRCompact,
         legacyMLXRepository: "aufklarer/Qwen3-ASR-0.6B-MLX-4bit")
 
-    static let allWeights: [Weights] = [accuracyLokalBotV3, accuracy, compactLokalBotV1, compact]
+    static let allWeights: [Weights] = [
+        accuracyLokalBotV5, accuracyLokalBotV3, accuracy, compactLokalBotV1, compact,
+    ]
 
     static let mediaMarker = "<__media__>"
     static let serverEnvironment = ["LLAMA_MEDIA_MARKER": mediaMarker]

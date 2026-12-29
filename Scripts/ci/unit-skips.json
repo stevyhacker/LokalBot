@@ -17,6 +17,7 @@
         "LlamaCotypingRuntimeTests/testOnTokenReturningFalseStopsDecode",
         "LlamaCotypingRuntimeTests/testReusedPrefixIsReflectedInPrefillTokenCount",
         "LlamaCotypingRuntimeTests/testTouchKeepsTheCachedPromptAndTheSuggestion",
+        "LlamaServerTests/testBundledUnifiedAutocompletePrewarmsAndStreamsWithTheLocalModel",
         "LocalLlamaCotypingEngineTests/testGenerateReturnsNormalizedResult",
         "LocalLlamaCotypingEngineTests/testStreamingFiresPartials"
       ]

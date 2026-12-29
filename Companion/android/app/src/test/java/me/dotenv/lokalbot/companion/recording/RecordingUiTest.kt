@@ -168,13 +168,12 @@ class RecordingUiTest {
     }
 
     @Test
-    fun `the sample library's menu offers record when backed by local recordings`() {
+    fun `the sample library's Today offers record when backed by local recordings`() {
         val dir = Files.createTempDirectory("lokalbot-ui-sample-menu").toFile()
         try {
             val sample = TestLibrary.repository(localRecordings = UnpairedRecordingsStore(dir))
             show(sample, Destination.Today)
-            compose.onNodeWithContentDescription("More").performClick()
-            compose.onNodeWithText("Record").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Record a meeting").assertIsDisplayed()
         } finally {
             dir.deleteRecursively()
         }
@@ -189,10 +188,9 @@ class RecordingUiTest {
     }
 
     @Test
-    fun `Today offers recording in its menu`() {
+    fun `Today offers recording`() {
         show(PairedTestLibrary(), Destination.Today)
-        compose.onNodeWithContentDescription("More").performClick()
-        compose.onNodeWithText("Record").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Record a meeting").assertIsDisplayed()
     }
 
     @Test

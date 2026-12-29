@@ -1,0 +1,27 @@
+name: UI Tests (macOS 15)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_visual:
+        description: "Include the 78-capture visual matrix"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ui-tests-macos15-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos15:
+    name: macOS 15
+    if: github.repository == 'stevyhacker/LokalBot'
+    uses: ./.github/workflows/ui-tests.yml
+    with:
+      runner: macos-15
+      xcode: "26.3"
+      include_visual: ${{ inputs.include_visual }}

@@ -2,6 +2,23 @@ import Foundation
 
 enum CotypingAcceptanceChunker {
 
+    static func wholeTrimmingTrailingPunctuation(in text: String) -> String {
+        guard !text.isEmpty else { return "" }
+        var end = text.endIndex
+        while end > text.startIndex, text[text.index(before: end)].isWhitespace {
+            end = text.index(before: end)
+        }
+        var tokenStart = end
+        while tokenStart > text.startIndex, !text[text.index(before: tokenStart)].isWhitespace {
+            tokenStart = text.index(before: tokenStart)
+        }
+        if tokenStart < end,
+           let wordEnd = wordEndTrimmingTrailingPunctuation(in: text, from: tokenStart, to: end) {
+            return String(text[text.startIndex..<wordEnd])
+        }
+        return text
+    }
+
     static func nextWord(
         in text: String,
         autoAcceptTrailingPunctuation: Bool = true

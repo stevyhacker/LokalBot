@@ -28,6 +28,7 @@ pub struct CapturedImage {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    pub rect: Option<WindowRect>,
 }
 
 impl std::fmt::Debug for CapturedImage {
@@ -70,6 +71,7 @@ impl CapturedImage {
             width,
             height,
             rgba,
+            rect: self.rect,
         }
     }
 
@@ -139,17 +141,19 @@ pub struct FocusedWindow {
 
 impl FocusedWindow {
     pub fn owns_pid(&self, pid: u32) -> bool {
-        if self.pid == Some(pid) {
-            return true;
-        }
         #[cfg(windows)]
-        if self.id != 0 {
-            return crate::activity::window_owns_pid(
-                windows::Win32::Foundation::HWND(self.id as usize as *mut std::ffi::c_void),
-                pid,
-            );
+        {
+            self.pid == Some(pid)
+                || (self.id != 0
+                    && crate::activity::window_owns_pid(
+                        windows::Win32::Foundation::HWND(self.id as usize as *mut std::ffi::c_void),
+                        pid,
+                    ))
         }
-        false
+        #[cfg(not(windows))]
+        {
+            self.pid == Some(pid)
+        }
     }
 }
 
@@ -302,6 +306,12 @@ mod tests {
 
     #[test]
     fn bounded_images_average_their_pixels() {
+        let rect = WindowRect {
+            x: 10,
+            y: 20,
+            width: 400,
+            height: 200,
+        };
         let image = CapturedImage {
             width: 4,
             height: 2,
@@ -312,9 +322,11 @@ mod tests {
                 .flatten()
                 .copied()
                 .collect(),
+            rect: Some(rect),
         };
         let small = image.bounded(2);
         assert_eq!((small.width, small.height), (2, 1));
+        assert_eq!(small.rect, Some(rect));
         assert!(small.rgba.chunks(4).all(|p| p[0] == 127 && p[3] == 255));
         assert!(!image.is_uniform());
         assert!(small.is_uniform());

@@ -7,7 +7,7 @@ struct ResourceMonitorSection: View {
     @StateObject private var monitor = ResourceMonitorViewModel()
 
     var body: some View {
-        Section("Resource Monitor") {
+        Section("Resource monitor") {
             SettingsTileLayout {
                 SettingsMetricTile(
                     icon: "cpu", title: "CPU",

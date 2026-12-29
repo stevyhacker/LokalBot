@@ -85,7 +85,7 @@ Where: `LokalBot/AppState.swift` (`AppState.detectorSession(following:)`).
 
 ### Windows and Linux stop the recording bound to that call, including one accepted from the notification
 
-The detector gives each call an ID. Automatic recording and accepting the detection notification store that ID on the recording. When that same call ends, only the recording carrying the ID stops, after the stop debounce, or at once when the browser shows the call is over. A recording started from the Record button is not bound, so the call's end leaves it running. The silence watch still ends any recording, bound or not, after 15 minutes with no one talking. A notification accepted after that call is no longer current does not start.
+The detector gives each call an ID. Automatic recording and accepting the detection notification store that ID on the recording. When that same call ends, only the recording carrying the ID stops, after the stop debounce, or at once when the browser shows the call is over. In Ask and Automatic modes, Record also takes the current call ID at start, including after a manual stop and restart. It does not opt into automatic calendar splits. Record independently, Manual mode, explicit calendar starts and starts without current call evidence remain unbound. Later detection cannot bind them retroactively. The silence watch still ends any recording, bound or not, after 15 minutes with no one talking. A notification accepted after that call is no longer current does not start.
 
 Where: `LinuxWindows/crates/lokalbot-engine/src/detector.rs` (`handle_event`), `LinuxWindows/crates/lokalbot-engine/src/recording.rs` (`Recording::follows_call`).
 
@@ -219,7 +219,7 @@ Where: `LokalBot/Services/Calendar/UpcomingMeetingPreparation.swift`, `LokalBot/
 
 ### Live Radar stays out of the live view when off and sends nothing until Start Radar
 
-The live meeting view shows Live Transcript and Meeting Notes side by side when `liveRadarEnabled` is off so users who haven't enabled Live Radar don't lose the main pane to a setup placeholder. Once enabled (or when this meeting already has an active or populated radar), Live Radar sits beside the transcript and notes, and nothing is sent until the person presses Start Radar for that meeting. Meta Muse fast live text controls live in a collapsed disclosure group inside the Live Radar settings section rather than as a top-level Meetings section.
+The live meeting view shows Live transcript and Meeting notes side by side when `liveRadarEnabled` is off so users who haven't enabled Live Radar don't lose the main pane to a setup placeholder. Once enabled (or when this meeting already has an active or populated radar), Live Radar sits beside the transcript and notes, and nothing is sent until the person presses Start Radar for that meeting. Meta Muse fast live text controls live in a collapsed disclosure group inside the Live Radar settings section rather than as a top-level Meetings section.
 
 Where: `LokalBot/Views/Meetings/LiveMeetingDetailView.swift` (`LiveMeetingDetailView`), `LokalBot/Views/LiveRadar/MeetingRadarPanel.swift` (`MeetingRadarPanel`), `LokalBot/Views/LiveRadar/LiveRadarSettingsSection.swift` (`LiveRadarSettingsSection`).
 

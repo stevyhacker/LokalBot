@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct ModelStackOverviewView: View {
@@ -8,8 +9,10 @@ struct ModelStackOverviewView: View {
     @ObservedObject private var checks: ModelCheckController
     @ObservedObject private var setup: ModelSetupController
     @ObservedObject private var speech: ModelSpeechDownloadController
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @State private var resolvedReasoning: ResolvedReasoningSupport?
     @State private var modelFilesOnDisk = 0
+    @State private var legacyTextRoles: [String] = []
     @SceneStorage("settings.models.advancedOpen") private var advancedOpen = false
     let present: (ModelsSettingsSheet) -> Void
     let open: (ModelsSettingsPage) -> Void
@@ -97,6 +100,11 @@ struct ModelStackOverviewView: View {
         .controlSize(.regular)
         .onAppear { speech.refresh() }
         .task(id: roles.revision) { modelFilesOnDisk = countModelFiles() }
+        .task(id: app.settings.summarizerBackend == .claudePlan) {
+            if app.settings.summarizerBackend == .claudePlan {
+                await claudeModels.refreshIfNeeded()
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("models.overview")
     }
@@ -134,15 +142,7 @@ struct ModelStackOverviewView: View {
                 },
                 font: .systemFont(ofSize: NSFont.systemFontSize))
                 .fixedSize()
-                .padding(.leading, 4)
-                .background(Color(nsColor: .controlBackgroundColor),
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.14))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
+                .pullDownChrome()
                 .disabled(setup.pending != nil)
         }
         .padding(.vertical, 12)
@@ -222,7 +222,7 @@ struct ModelStackOverviewView: View {
                     .accessibilityIdentifier("models.stack.status.\(row.role.rawValue)")
             }
             if row.place == .notSetUp {
-                Button("Review Connection…") { reviewConnection(row.role) }
+                Button("Review connection…") { reviewConnection(row.role) }
                     .font(.scaled(.callout)).buttonStyle(.workspaceLink)
             }
         }
@@ -304,7 +304,7 @@ struct ModelStackOverviewView: View {
     private func countModelFiles() -> Int {
         let files = (ModelCatalog.entries + app.settings.customBuiltInModels)
             .reduce(into: Set<String>()) { files, entry in
-                if ModelCatalog.localURL(for: entry, storage: app.storage) != nil { files.insert(entry.fileName) }
+                if ModelCatalog.hasAnyLocalFiles(for: entry, storage: app.storage) { files.insert(entry.fileName) }
             }
         let speechModels = roles.downloadedTranscriptionModelIDs.filter {
             guard let choice = TranscriptionModelChoice(rawValue: $0) else { return false }
@@ -444,7 +444,7 @@ struct ModelStackOverviewView: View {
     private var checksRow: some View {
         advancedRow("Check the models",
                     detail: localized("Each model on this Mac is checked once after it downloads. An online model is checked only when you ask, because the check sends it a short sample.")) {
-            Button("Check Setup…") { present(.checks) }
+            Button("Check setup…") { present(.checks) }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("models.testAll")
         }
@@ -454,13 +454,15 @@ struct ModelStackOverviewView: View {
     private var unifiedInferenceRow: some View {
         let legacyForced = UnifiedInferMode.isLegacyForced()
         let envUnified = UnifiedInferMode.isEnvUnifiedForced()
-        let binaryAvailable = UnifiedInferMode.findInferdBinary() != nil
+        let binaryAvailable = UnifiedInferMode.bundledRuntimeAvailable
         let activeUnified = !legacyForced && binaryAvailable
             && UnifiedInferMode.isUnifiedEnabled(settingEnabled: app.settings.unifiedInferenceEnabled)
         let statusLine: String = if legacyForced {
             localized("Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY).")
         } else if !binaryAvailable {
             localized("Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build).")
+        } else if activeUnified, !legacyTextRoles.isEmpty {
+            legacyTextRoles.joined(separator: ", ") + " · " + localized("Active runtime: legacy llama-server.")
         } else if activeUnified, envUnified {
             localized("Active runtime: unified lokalbot-inferd (enabled by environment).")
         } else if activeUnified {
@@ -483,6 +485,13 @@ struct ModelStackOverviewView: View {
                     Task { await LlamaServer.restartAllLocalInferenceServers() }
                 }
         }
+        .onReceive(ModelResidency.shared.$residents.map { $0.compactMap(\.processIdentifier) }.removeDuplicates()) { _ in
+            var labels: [String] = []
+            if LlamaServer.shared.usesLegacyTextRuntime { labels.append(localized("Think")) }
+            if LlamaServer.embedder.usesLegacyTextRuntime { labels.append(localized("Search")) }
+            if LlamaServer.cotyping.usesLegacyTextRuntime { labels.append(localized("Autocomplete")) }
+            legacyTextRoles = labels
+        }
         .settingTarget("settings.unifiedInferenceEnabled", selected: app.focusedSettingID)
     }
 }
@@ -500,7 +509,7 @@ struct ModelStorageRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Model Storage").font(.scaled(.body).weight(.medium))
+                Text("Model storage").font(.scaled(.body).weight(.medium))
                 Text("Text models: \(roles.snapshot.storageSummary)").font(.scaled(.callout)).settingsSecondary()
                 Text(memorySummary).font(.scaled(.callout)).settingsSecondary()
             }
@@ -601,12 +610,12 @@ struct DefaultModelUpgradeBanner: View {
     }
 
     private var primaryButtonTitle: String {
-        localized(offer.totalDownloadBytes > 0 ? "Upgrade & Download" : "Switch defaults")
+        localized(offer.totalDownloadBytes > 0 ? "Upgrade & download" : "Switch defaults")
     }
 
     var body: some View {
         let prefix = onToday ? "today.defaultModelUpgrade" : "models.defaultUpgrade"
-        let content = MeetingStatusBanner(tone: .info, symbol: "sparkles") {
+        let content = MeetingStatusBanner(tone: .info, symbol: "arrow.up.circle") {
             VStack(alignment: .leading, spacing: 4) {
                 Text(LocalizedStringKey("New default models available"))
                     .font(.scaled(.body).weight(.semibold))

@@ -246,9 +246,10 @@ enum CotypingReplacementAcceptancePlanner {
                 deletingCharacters: correction.deletingCharacters,
                 replacementText: correction.replacementText)
         case .emoji(let expectedShortcode):
-            guard let emoji = CotypingEmoji.match(trailing: liveField.precedingText),
-                  emoji.shortcode == expectedShortcode,
-                  emoji.glyph == session.fullText,
+            let matches = CotypingEmoji.matches(trailing: liveField.precedingText, limit: 8)
+            guard let emoji = matches.first(where: {
+                $0.shortcode == expectedShortcode && $0.glyph == session.fullText
+            }),
                   CotypingSyntheticEditPolicy.allowsBackwardDeletion(
                       emoji.typedLength) else {
                 return nil
@@ -267,6 +268,42 @@ enum CotypingReplacementAcceptancePlanner {
             return CotypingReplacementAcceptancePlan(
                 deletingCharacters: tokenLength,
                 replacementText: session.fullText)
+        case .synonym:
+            guard !session.fullText.isEmpty else { return nil }
+            return CotypingReplacementAcceptancePlan(
+                deletingCharacters: 0,
+                replacementText: session.fullText)
+        }
+    }
+
+    static func planPickerItem(
+        at index: Int,
+        for session: CotypingSession,
+        liveField: CotypingField?
+    ) -> CotypingReplacementAcceptancePlan? {
+        guard index >= 0, index < session.pickerItems.count else { return nil }
+        let chosen = session.pickerItems[index]
+        switch session.kind {
+        case .emoji:
+            guard let liveField,
+                  CotypingSessionReconciler.isExactAcceptanceTarget(session, liveField: liveField) else {
+                return nil
+            }
+            let matches = CotypingEmoji.matches(trailing: liveField.precedingText, limit: 8)
+            guard let emoji = matches.first(where: { $0.glyph == chosen.insertion }),
+                  CotypingSyntheticEditPolicy.allowsBackwardDeletion(emoji.typedLength) else {
+                return nil
+            }
+            return CotypingReplacementAcceptancePlan(
+                deletingCharacters: emoji.typedLength,
+                replacementText: chosen.insertion)
+        case .synonym:
+            guard !chosen.insertion.isEmpty else { return nil }
+            return CotypingReplacementAcceptancePlan(
+                deletingCharacters: 0,
+                replacementText: chosen.insertion)
+        case .continuation, .correction, .macro:
+            return nil
         }
     }
 }

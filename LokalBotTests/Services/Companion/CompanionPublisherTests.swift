@@ -92,6 +92,63 @@ final class CompanionPublisherTests: XCTestCase {
         XCTAssertEqual(actions.first { $0["id"] as? String == "act-deck" }?["status"] as? String, "done")
     }
 
+    private func setStatus(_ status: OutcomeStatus, action: String) throws {
+        let folder = fixture.designReview.folderURL(in: StorageManager(rootURL: fixture.root))
+        var state = MeetingOutcomeStore.loadState(from: folder)
+        state.actions[action] = .init(status: status, userEdited: true)
+        try MeetingOutcomeStore.writeState(state, to: folder)
+    }
+
+    private func publishedStatus(_ action: String) -> String? {
+        let actions = sink.body(.meeting, designKey)?["actions"] as? [[String: Any]]
+        return actions?.first { $0["id"] as? String == action }?["status"] as? String
+    }
+
+    func testAChangeArrivingDuringARebuildIsConfirmedByALaterOne() throws {
+        let gate = GatedCompanionSink(sink)
+        let rebuilds = OSAllocatedUnfairLock(initialState: 0)
+        let publisher = CompanionPublisher(
+            sink: gate,
+            context: .init(root: fixture.root, activityDatabaseURL: fixture.activityDatabaseURL,
+                           sharing: CompanionSharing(), macName: "Test Mac"),
+            calendar: fixture.calendar, debounce: .seconds(60),
+            clock: { [now = fixture.now] in rebuilds.withLock { $0 += 1 }; return now })
+        publisher.reconcileAll()
+        publisher.flush()
+        rebuilds.withLock { $0 = 0 }
+
+        let meetingID = fixture.designReview.id
+        func republish(timeout: TimeInterval) -> (done: DispatchSemaphore, result: OSAllocatedUnfairLock<Bool?>) {
+            let done = DispatchSemaphore(value: 0)
+            let result = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ok = publisher.republishNow(meetingID: meetingID, timeout: timeout)
+                result.withLock { $0 = ok }
+                done.signal()
+            }
+            return (done, result)
+        }
+
+        gate.close()
+        try setStatus(.done, action: "act-deck")
+        let first = republish(timeout: 30)
+        XCTAssertEqual(gate.waitUntilBlocked(), .success)
+
+        try setStatus(.done, action: "act-study")
+        XCTAssertFalse(publisher.republishNow(meetingID: meetingID, timeout: 0.05),
+                       "the running rebuild read the library before this change")
+        XCTAssertNil(first.result.withLock { $0 })
+        XCTAssertEqual(rebuilds.withLock { $0 }, 1)
+
+        gate.open()
+        XCTAssertEqual(first.done.wait(timeout: .now() + 10), .success)
+        XCTAssertEqual(first.result.withLock { $0 }, true)
+        XCTAssertEqual(publishedStatus("act-deck"), "done")
+        publisher.flush()
+        XCTAssertEqual(publishedStatus("act-study"), "done", "a change that stopped waiting is still published")
+        XCTAssertEqual(rebuilds.withLock { $0 }, 2)
+    }
+
     func testRepublishNowUnblocksOnStopAndDoesNotRetainPublisher() async {
         let sink = BlockingCompanionSink()
         var retained: CompanionPublisher? = CompanionPublisher(
@@ -196,4 +253,35 @@ private final class BlockingCompanionSink: CompanionRecordSink, @unchecked Senda
     func remove(kind: String, key: String) throws -> Bool { false }
     func recordKeys(kind: String) throws -> [String] { [] }
     func setManifest(bodyJSON: String) throws {}
+}
+
+private final class GatedCompanionSink: CompanionRecordSink, @unchecked Sendable {
+    private let inner: CompanionRecordSink
+    private let closed = OSAllocatedUnfairLock(initialState: false)
+    private let blocked = DispatchSemaphore(value: 0)
+    private let gate = DispatchSemaphore(value: 0)
+
+    init(_ inner: CompanionRecordSink) {
+        self.inner = inner
+    }
+
+    func close() { closed.withLock { $0 = true } }
+    func open() { gate.signal() }
+    func waitUntilBlocked() -> DispatchTimeoutResult { blocked.wait(timeout: .now() + 10) }
+
+    func publish(kind: String, key: String, bodyJSON: String) throws -> Bool {
+        let waits = closed.withLock { state -> Bool in
+            defer { state = false }
+            return state
+        }
+        if waits {
+            blocked.signal()
+            _ = gate.wait(timeout: .now() + 10)
+        }
+        return try inner.publish(kind: kind, key: key, bodyJSON: bodyJSON)
+    }
+
+    func remove(kind: String, key: String) throws -> Bool { try inner.remove(kind: kind, key: key) }
+    func recordKeys(kind: String) throws -> [String] { try inner.recordKeys(kind: kind) }
+    func setManifest(bodyJSON: String) throws { try inner.setManifest(bodyJSON: bodyJSON) }
 }

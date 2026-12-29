@@ -32,6 +32,7 @@ struct WorkspaceMenu: NSViewRepresentable {
         button.controlSize = .small
         button.font = buttonFont
         button.drawsNothing = !drawsButton
+        (button.cell as? NSPopUpButtonCell)?.arrowPosition = symbol == nil ? .arrowAtBottom : .noArrow
         return button
     }
 
@@ -88,9 +89,8 @@ struct WorkspaceMenu: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: PopUpButton, context: Context) -> CGSize? {
         if !drawsButton { return CGSize(width: proposal.width ?? 32, height: proposal.height ?? 24) }
-        let width = symbol == nil
-            ? (title as NSString).size(withAttributes: [.font: nsView.font ?? NSFont.systemFont(ofSize: 13)]).width
-            : 18
+        guard symbol == nil else { return CGSize(width: 32, height: 24) }
+        let width = (title as NSString).size(withAttributes: [.font: nsView.font ?? NSFont.systemFont(ofSize: 13)]).width
         return CGSize(width: max(32, ceil(width) + 22), height: 24)
     }
 

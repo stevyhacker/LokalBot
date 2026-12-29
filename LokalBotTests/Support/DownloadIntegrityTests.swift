@@ -305,6 +305,58 @@ final class ModelDownloadManagerCancellationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dest1.appendingPathExtension("sha256").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: dest2.appendingPathExtension("sha256").path))
     }
+
+    @MainActor
+    func testOptionalDraftFileIsNotRequiredForExistingModelAndDeletedTogether() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("optional-draft-\(UUID().uuidString)", isDirectory: true)
+        let storage = StorageManager(rootURL: root)
+        let models = root.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let mainData = Data("GGUF-main-model".utf8)
+        let mtpData = Data("GGUF-mtp-draft".utf8)
+        let mainDest = models.appendingPathComponent("Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        let mtpDest = models.appendingPathComponent("mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        try mainData.write(to: mainDest)
+        let mainDigest = try SHA256Verifier.hexDigest(of: mainDest)
+        try mtpData.write(to: mtpDest)
+        let mtpDigest = try SHA256Verifier.hexDigest(of: mtpDest)
+        try FileManager.default.removeItem(at: mtpDest)
+
+        let rev = String(repeating: "d", count: 40)
+        let entry = ModelCatalog.Entry(
+            id: "optional-draft-test",
+            displayName: "Optional Draft",
+            fileName: mainDest.lastPathComponent,
+            url: "https://huggingface.co/org/repo/resolve/\(rev)/\(mainDest.lastPathComponent)",
+            sha256: mainDigest,
+            sizeBytes: Int64(mainData.count),
+            sizeGB: 0.000_000_015,
+            blurb: "",
+            disablesThinking: true,
+            draftFileName: mtpDest.lastPathComponent,
+            draftSpecKind: .mtp,
+            optionalDraftFile: ModelCatalog.FileShard(
+                fileName: mtpDest.lastPathComponent,
+                url: "https://huggingface.co/org/repo/resolve/\(rev)/\(mtpDest.lastPathComponent)",
+                sha256: mtpDigest,
+                sizeBytes: Int64(mtpData.count)))
+
+        let manager = ModelDownloadManager()
+        let verified = await manager.verifiedExistingURL(entry, storage: storage)
+        XCTAssertEqual(verified, mainDest)
+
+        try mtpData.write(to: mtpDest)
+        try mtpDigest.write(to: mtpDest.appendingPathExtension("sha256"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(ModelCatalog.hasAnyLocalFiles(for: entry, storage: storage))
+
+        manager.delete(entry, storage: storage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mainDest.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mtpDest.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mtpDest.appendingPathExtension("sha256").path))
+    }
 }
 
 private actor SHA256VerificationGate {

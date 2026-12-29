@@ -67,7 +67,7 @@ struct RehearsalTextEditor: NSViewRepresentable {
         var isApplyingText = false
         init(_ parent: RehearsalTextEditor) { self.parent = parent }
         func textDidChange(_ notification: Notification) {
-            guard let editor = notification.object as? NSTextView else { return }
+            guard !isApplyingText, let editor = notification.object as? NSTextView else { return }
             if editor.hasMarkedText() { parent.onReject(); return }
             parent.text = editor.string
         }

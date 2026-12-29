@@ -267,6 +267,10 @@ final class AppState: ObservableObject {
                     || settings.selectionActionsShortcut != oldValue.selectionActionsShortcut {
                     applySelectionActionsSetting(replacing: oldValue.selectionActionsShortcut)
                 }
+                if settings.cotypingForceActivateEnabled != oldValue.cotypingForceActivateEnabled
+                    || settings.cotypingForceActivateShortcut != oldValue.cotypingForceActivateShortcut {
+                    applyCotypingForceActivateSetting(replacing: oldValue.cotypingForceActivateShortcut)
+                }
                 if settings.windowHandoffEnabled != oldValue.windowHandoffEnabled
                     || settings.windowHandoffShortcut != oldValue.windowHandoffShortcut {
                     applyWindowHandoffSetting(replacing: oldValue.windowHandoffShortcut)
@@ -312,6 +316,9 @@ final class AppState: ObservableObject {
                     agentSessions.remoteApprovalsDidChange()
                     shadow.remoteApprovalsDidChange()
                 }
+                if settings.openRouterDataPolicy != oldValue.openRouterDataPolicy {
+                    agentSessions.openRouterDataPolicyDidChange()
+                }
             }
         }
     }
@@ -327,8 +334,10 @@ final class AppState: ObservableObject {
         old.cotypingEnabled != new.cotypingEnabled
             || old.cotypingExcludedApps != new.cotypingExcludedApps
             || old.cotypingExcludedDomains != new.cotypingExcludedDomains
+            || old.cotypingAppOverrides != new.cotypingAppOverrides
             || old.cotypingUseVisibleContext != new.cotypingUseVisibleContext
             || old.cotypingUseWindowText != new.cotypingUseWindowText
+            || old.cotypingUseLocalLearning != new.cotypingUseLocalLearning
             || old.excludedApps != new.excludedApps
             || old.excludedScreenDomains != new.excludedScreenDomains
             || old.cotypingUseMeetingMemory != new.cotypingUseMeetingMemory
@@ -341,6 +350,7 @@ final class AppState: ObservableObject {
         return !old.cotypingEnabled
             || old.cotypingBuiltInModelID != new.cotypingBuiltInModelID
             || old.cotypingInProcessRuntime != new.cotypingInProcessRuntime
+            || old.unifiedInferenceEnabled != new.unifiedInferenceEnabled
             || old.customBuiltInModels != new.customBuiltInModels
             || old.cotypingBackend != new.cotypingBackend
     }
@@ -503,6 +513,28 @@ final class AppState: ObservableObject {
         actionCompletionHints[hint.threadID] = nil
     }
 
+    private var connectionsPreloadTask: Task<Void, Never>?
+
+    private func preloadConnections() {
+        connectionsPreloadTask?.cancel()
+        connectionsPreloadTask = Task(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled, self.interactive, self.libraryReady,
+                  !self.connections.hasLoaded, !self.connections.isLoading else { return }
+            self.refreshDreamMemory()
+            self.refreshConnections()
+        }
+    }
+
+    private func discardConnections() {
+        connections.discard()
+        if navSection == .projects || navSection == .people {
+            refreshConnections()
+        } else {
+            preloadConnections()
+        }
+    }
+
     func refreshConnections() {
         let library = meetings.filter(\.isOwnWork)
         if libraryReady { projectStore.withdrawSummaries(missingFrom: Set(meetings.map(\.id))) }
@@ -530,7 +562,10 @@ final class AppState: ObservableObject {
         } else {
             location = provenance.origin.flatMap { URL(string: $0)?.host } ?? provenance.origin ?? "a server"
         }
-        projectStore.startWritingSummary(for: project, automatic: automatic, location: location) { [weak self] in
+        projectStore.startWritingSummary(
+            for: project, automatic: automatic, location: location,
+            language: DailySummaryLanguage(notes: settings.summaryLanguage, interface: settings.appLanguage)
+        ) { [weak self] in
             guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
             if automatic && !self.settings.allowsAutomaticMainInference { throw CancellationError() }
             return try await self.thinkExecution.makeTextEngine(
@@ -727,6 +762,15 @@ final class AppState: ObservableObject {
             let controller = QuickRecallHotKeyController(
                 identifier: QuickRecallHotKeyController.selectionActionsIdentifier)
             controller.onInvoke = { [weak self] in self?.selectionActions.invoke() }
+            return controller
+        }
+    }
+    private var cachedCotypingForceActivateHotKey: QuickRecallHotKeyController?
+    var cotypingForceActivateHotKey: QuickRecallHotKeyController {
+        cached(&cachedCotypingForceActivateHotKey) {
+            let controller = QuickRecallHotKeyController(
+                identifier: QuickRecallHotKeyController.cotypingForceActivateIdentifier)
+            controller.onInvoke = { [weak self] in self?.cotyping.forceActivate() }
             return controller
         }
     }
@@ -1202,7 +1246,8 @@ final class AppState: ObservableObject {
                             priority: .interactive,
                             purpose: "cotyping")
                     },
-                    stopRuntime: { await LlamaServer.cotyping.stop() }),
+                    stopRuntime: { await LlamaServer.cotyping.stop() },
+                    healsCaretBoundary: true),
                 server: cotypingServer,
                 makeLocal: { modelPath in
                     LocalLlamaCotypingEngine(runtime: .forAutocomplete(), modelPath: modelPath)
@@ -1349,7 +1394,12 @@ final class AppState: ObservableObject {
             root: storage.rootURL,
             activityDatabaseURL: activityStore.databaseURL,
             factory: CompanionServerFactory.live,
-            opApplier: CompanionOpApplier(outcomes: outcomeIndex, meetings: { [weak self] in self?.meetings ?? [] }),
+            opApplier: CompanionOpApplier(
+                outcomes: outcomeIndex, meetings: { [weak self] in self?.meetings ?? [] },
+                rename: { [weak self] id, title in
+                    guard let self else { throw CancellationError() }
+                    try self.renameMeeting(id, to: title)
+                }),
             askResponder: CompanionAskResponder(dependencies: .init(
                 settings: { [store = settingsStore] in store.current },
                 makeEngine: { [weak self] in
@@ -1480,6 +1530,7 @@ final class AppState: ObservableObject {
 
     var isRecording: Bool { cachedRecording?.isRecording ?? false }
     var currentMeeting: Meeting? { cachedRecording?.currentMeeting }
+    var settlingMeetings: [Meeting] { cachedRecording?.settlingMeetings ?? [] }
 
     func startRecording(
         context: MeetingDetectionContext? = nil,
@@ -1524,6 +1575,7 @@ final class AppState: ObservableObject {
             meetingRadarFinishTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 await self.cachedMeetingRadar?.finish()
+                await self.recording.waitForSettlements()
                 guard !Task.isCancelled else { return }
                 if let finished = self.meetings.first(where: { $0.id == radarMeetingID }) {
                     self.searchIndex.reindex(finished, storage: self.storage)
@@ -1762,6 +1814,7 @@ final class AppState: ObservableObject {
         showAgentSetupIfRequested()
         applyQuickRecallSetting()
         applySelectionActionsSetting()
+        applyCotypingForceActivateSetting()
         applyWindowHandoffSetting()
         applyShadowSetting()
         applyDailyMemoryExportSetting()
@@ -1818,6 +1871,7 @@ final class AppState: ObservableObject {
             self.outcomeRefreshTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 await self.outcomeIndex.refreshInBackground(meetings: merged)
+                if !Task.isCancelled { self.preloadConnections() }
             }
             self.pipeline.resumePending(meetings: merged)
             if self.settings.autoTranscribe {
@@ -1866,6 +1920,7 @@ final class AppState: ObservableObject {
     }
 
     func meetingArtifactsWritten(_ meeting: Meeting) {
+        let meeting = meetings.first { $0.id == meeting.id && $0.titleEdited == true } ?? meeting
         outcomeIndex.refresh(meeting: meeting)
         reindexSearchInBackground(meeting)
         if settings.semanticSearchEnabled {
@@ -2021,6 +2076,7 @@ final class AppState: ObservableObject {
         if cachedScreenshots != nil { names.insert("screenshots") }
         if cachedQuickRecallHotKey != nil { names.insert("quickRecallHotKey") }
         if cachedSelectionActionsHotKey != nil { names.insert("selectionActionsHotKey") }
+        if cachedCotypingForceActivateHotKey != nil { names.insert("cotypingForceActivateHotKey") }
         if cachedSelectionActions != nil { names.insert("selectionActions") }
         if cachedWindowHandoffHotKey != nil { names.insert("windowHandoffHotKey") }
         if cachedWindowHandoff != nil { names.insert("windowHandoff") }
@@ -2053,6 +2109,15 @@ final class AppState: ObservableObject {
             guard prepareRecordingForTermination() else { return false }
             interactive = false
             settingsStore.flush()
+            meetingRadarFinishTask?.cancel()
+            meetingRadarFinishTask = nil
+            cachedMeetingRadar?.stop()
+            cachedChat?.stop()
+            await flushCotypingPersistence()
+            while let deletion = meetingDeletion {
+                await deletion.value
+                if meetingDeletion == deletion { meetingDeletion = nil }
+            }
             cachedSettingsControl?.stop()
             companionHost?.stop()
             agentInstaller.cancel()
@@ -2065,8 +2130,6 @@ final class AppState: ObservableObject {
             libraryLoadTask = nil
             outcomeRefreshTask?.cancel()
             outcomeRefreshTask = nil
-            meetingRadarFinishTask?.cancel()
-            meetingRadarFinishTask = nil
             modelChecksRefreshTask?.cancel()
             modelChecksRefreshTask = nil
 #if DEBUG
@@ -2100,6 +2163,7 @@ final class AppState: ObservableObject {
             cachedScreenshots?.stop()
             cachedQuickRecallHotKey?.stop()
             cachedSelectionActionsHotKey?.stop()
+            cachedCotypingForceActivateHotKey?.stop()
             cachedSelectionActions?.stop()
             cachedWindowHandoffHotKey?.stop()
             cachedWindowHandoff?.stop()
@@ -2114,15 +2178,10 @@ final class AppState: ObservableObject {
             cachedCodingAgentEvidence?.stop()
             cachedDayDigest?.stopAutomaticGeneration()
             cachedHealthScheduler?.stop()
-            cachedMeetingRadar?.stop()
             cachedScreenImages?.stop()
-            cachedChat?.stop()
             cachedDictation?.stop()
             cachedCotyping?.stop()
-            await cachedCotypingLearning?.flushPersistence()
-            if cachedCotyping != nil {
-                await CotypingStatsStore.shared.flushPersistence()
-            }
+            await flushCotypingPersistence()
             await cachedAgentSessions?.shutdownAll()
             await cachedCotypingEngine?.unload()
             await LlamaServer.shared.stop()
@@ -2138,6 +2197,11 @@ final class AppState: ObservableObject {
         let completed = await task.value
         if !completed { terminationCleanupTask = nil }
         return completed
+    }
+
+    private func flushCotypingPersistence() async {
+        await cachedCotypingLearning?.flushPersistence()
+        if cachedCotyping != nil { await CotypingStatsStore.shared.flushPersistence() }
     }
 
     func recordingContext(for detectedApp: MeetingDetector.DetectedApp?) -> MeetingDetectionContext? {
@@ -2459,7 +2523,7 @@ final class AppState: ObservableObject {
                 meetings.append(contentsOf: restoredSources)
                 meetings.sort { $0.startedAt > $1.startedAt }
                 outcomeIndex.refresh(meetings: meetings)
-                primaryEvidenceDidChange(for: [mergedMeeting] + restoredSources)
+                primaryEvidenceDidChange(for: [mergedMeeting] + restoredSources, .removal)
                 selectedMeetingIDs = restoredSources
                     .sorted { $0.startedAt < $1.startedAt }
                     .first.map { [$0.id] } ?? []
@@ -2476,6 +2540,28 @@ final class AppState: ObservableObject {
                 lastError = "Could not undo the merge: \(error.localizedDescription)"
             }
         }
+    }
+
+    func renameMeeting(_ id: Meeting.ID, to title: String) throws {
+        let title = Meeting.cleanedTitle(title)
+        guard !title.isEmpty, !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw TextEngineError.badResponse("Enter a meeting title.")
+        }
+        guard let index = meetings.firstIndex(where: { $0.id == id }),
+              meetings[index].endedAt != nil, !meetings[index].isMergedSource else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        var updated = try storage.savedMeeting(for: meetings[index])
+        guard updated.endedAt != nil, !updated.isMergedSource else { throw CocoaError(.fileNoSuchFile) }
+        guard updated.displayTitle != title else { return }
+        updated.title = title
+        updated.titleEdited = true
+        try withPrimaryEvidenceChange(for: [updated], .revision) {
+            try storage.saveMeta(updated)
+            meetings[index] = updated
+        }
+        outcomeIndex.refresh(meeting: updated)
+        reindexSearchInBackground(updated)
     }
 
     func setMeetingBoundaries(_ range: Meeting.ContentRange, for meeting: Meeting) throws {
@@ -2500,7 +2586,7 @@ final class AppState: ObservableObject {
             (range.start <= 0.05 && clampedEnd >= duration - 0.05)
             ? nil
             : .init(start: range.start, end: clampedEnd)
-        var updated = meeting
+        var updated = meetings.first { $0.id == meeting.id } ?? meeting
         updated.contentRange = effectiveRange
         updated.contentRangeSource = effectiveRange == nil ? nil : .userReviewed
         let existing = try? pipeline.loadTranscript(from: folder)
@@ -2654,15 +2740,15 @@ final class AppState: ObservableObject {
         primaryEvidenceDidChange(for: [meeting])
     }
 
-    private func primaryEvidenceDidChange(for meetings: [Meeting]) {
-        primaryEvidenceDidChange(on: meetings.map(\.startedAt), meetingIDs: Set(meetings.map(\.id)))
+    private func primaryEvidenceDidChange(for meetings: [Meeting], _ change: EvidenceChange = .revision) {
+        primaryEvidenceDidChange(on: meetings.map(\.startedAt), meetingIDs: Set(meetings.map(\.id)), change)
     }
 
     func primaryEvidenceDidChange(on days: [Date]) {
-        primaryEvidenceDidChange(on: days, meetingIDs: [])
+        primaryEvidenceDidChange(on: days, meetingIDs: [], .revision)
     }
 
-    private func primaryEvidenceDidChange(on days: [Date], meetingIDs: Set<UUID>) {
+    private func primaryEvidenceDidChange(on days: [Date], meetingIDs: Set<UUID>, _ change: EvidenceChange) {
         guard !days.isEmpty else { return }
         dayDigest.reconsiderEvidence(for: days)
         dailyMemoryExportScheduler.reconsider(days: days)
@@ -2673,7 +2759,11 @@ final class AppState: ObservableObject {
                          comparisonWindowDays: activityOnly ? 1 : DreamCompiler.comparisonWindowDays,
                          activityOnly: activityOnly)
         if !meetingIDs.isEmpty { personalModel.retractIfLoaded() }
-        if navSection == .projects || navSection == .people { refreshConnections() }
+        if change == .removal {
+            discardConnections()
+        } else if navSection == .projects || navSection == .people {
+            refreshConnections()
+        }
         companionHost?.evidenceChanged(days: days, meetingIDs: meetingIDs)
     }
 
@@ -2701,7 +2791,7 @@ final class AppState: ObservableObject {
     func withPrimaryEvidenceChange<T>(on days: [Date], _ change: EvidenceChange,
                                       _ mutation: () throws -> T) throws -> T {
         if settings.cotypingUseMeetingMemory || settings.cotypingUseScreenMemory { cotyping.invalidateMemoryContext() }
-        defer { primaryEvidenceDidChange(on: days) }
+        defer { primaryEvidenceDidChange(on: days, meetingIDs: [], change) }
         purgeDigestSegmentAnswers(for: days)
         let result = try dreamStore.withScreenEvidenceMutation(on: days) {
             if change == .removal {
@@ -2725,13 +2815,14 @@ final class AppState: ObservableObject {
         guard !days.isEmpty else { return }
         dailyMemoryExportScheduler.reconsider(days: days)
         memoryRoutines.reconsiderEvidence()
+        discardConnections()
         companionHost?.evidenceChanged(days: days, meetingIDs: [])
     }
 
     func withPrimaryEvidenceChange<T>(for meetings: [Meeting], _ change: EvidenceChange,
                                       _ mutation: () throws -> T) throws -> T {
         if settings.cotypingUseMeetingMemory || settings.cotypingUseScreenMemory { cotyping.invalidateMemoryContext() }
-        defer { primaryEvidenceDidChange(for: meetings) }
+        defer { primaryEvidenceDidChange(for: meetings, change) }
         purgeDigestSegmentAnswers(for: meetings.map(\.startedAt))
         let result = try dreamStore.withMeetingEvidenceMutation(for: meetings) {
             if change == .removal {
@@ -2832,10 +2923,12 @@ final class AppState: ObservableObject {
         guard interactive else { return }
         quickRecallHotKey.isSuspended = recording
         selectionActionsHotKey.isSuspended = recording
+        cotypingForceActivateHotKey.isSuspended = recording
         windowHandoffHotKey.isSuspended = recording
         if !recording {
             applyQuickRecallSetting()
             applySelectionActionsSetting()
+            applyCotypingForceActivateSetting()
             applyWindowHandoffSetting()
             applyShadowSetting()
         }
@@ -3442,6 +3535,7 @@ final class AppState: ObservableObject {
         }
         latestDreamReport = nil
         refreshDreamMemory()
+        discardConnections()
         let today = DreamDay.key(for: Date(), calendar: .current)
         if settings.dreamingEnabled, settings.dreamingFirstEligibleDayKey != today {
             var updated = settings
@@ -3513,9 +3607,24 @@ final class AppState: ObservableObject {
         openMeeting(meeting.id, seek: citation.seconds)
     }
 
-    func deleteMeetings(_ ids: Set<Meeting.ID>) {
-        let candidates = meetings.filter { ids.contains($0.id) }
-        Task {
+    private var meetingDeletion: Task<Void, Never>?
+
+    @discardableResult
+    func enqueueMeetingDeletion(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = meetingDeletion
+        let deletion = Task {
+            await previous?.value
+            await operation()
+        }
+        meetingDeletion = deletion
+        return deletion
+    }
+
+    @discardableResult
+    func deleteMeetings(_ ids: Set<Meeting.ID>) -> Task<Void, Never> {
+        let candidates = (settlingMeetings + meetings).filter { ids.contains($0.id) }
+        recording.holdSettlements(forDeleting: ids)
+        return enqueueMeetingDeletion { [self] in
             var deletedIDs: Set<Meeting.ID> = []
             var deletedMeetings: [Meeting] = []
             for meeting in candidates {
@@ -3529,6 +3638,7 @@ final class AppState: ObservableObject {
                         try withPrimaryEvidenceChange(for: [item], .removal) {
                             try storage.deleteMeeting(item)
                         }
+                        recording.forgetFinalization(meetingIDs: [item.id])
                         embeddingIndexTasks.removeValue(forKey: item.id)?.task.cancel()
                         excludedMeetingIDs.insert(item.id)
                         cachedSearchIndex?.noteDeletion(item.id)
@@ -3544,10 +3654,10 @@ final class AppState: ObservableObject {
                 }
             }
             meetings.removeAll { deletedIDs.contains($0.id) }
-            recording.forgetFinalization(meetingIDs: deletedIDs)
+            recording.resumeSettlements(afterFailedDeletionOf: ids.subtracting(deletedIDs))
             selectedMeetingIDs.subtract(deletedIDs)
             outcomeIndex.refresh(meetings: meetings)
-            primaryEvidenceDidChange(for: deletedMeetings)
+            primaryEvidenceDidChange(for: deletedMeetings, .removal)
         }
     }
 }

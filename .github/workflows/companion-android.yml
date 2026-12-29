@@ -155,6 +155,7 @@ jobs:
       # image's largest that this job never uses: .NET, Haskell, Swift, PowerShell
       # and CodeQL, about 16 GB, gone in about 20 s.
       - name: Free disk space
+        background: true
         if: runner.environment == 'github-hosted'
         run: |
           df -h /
@@ -165,13 +166,13 @@ jobs:
           wait
           df -h /
 
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
 
       # Release builds start clean: no compiled output is restored from a cache.
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-disabled: ${{ inputs.tag != '' || runner.environment == 'self-hosted' }}
 
@@ -180,6 +181,9 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-linux-android x86_64-linux-android
+
+      - name: Wait for disk cleanup
+        wait-all:
 
       - name: Cache cargo
         if: inputs.tag == '' && runner.environment == 'github-hosted'
@@ -206,19 +210,29 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
           Scripts/build/build-sync-android.sh
 
+      - name: Build the stand-in computer
+        id: host
+        background: true
+        working-directory: LinuxWindows
+        run: cargo build -p lokalbot-sync --example companion_host
+
       - name: Build, unit and screenshot tests, lint
+        if: runner.environment == 'github-hosted'
         working-directory: Companion/android
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:verifyRoborazziDebug :app:lintDebug
+        run: &debug-checks ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:verifyRoborazziDebug :app:lintDebug
+
+      - name: Translations are complete and up to date
+        run: python3 Companion/localization/generate.py --check
 
       - name: Tests of the end-to-end helpers
         run: python3 -m unittest discover -s Companion/e2e
 
-      # The shrunk release build (APK for GitHub Releases + AAB for Google Play),
-      # because that's what ships and what the debug build above can't prove works.
-      - name: Build the release app and the stand-in computer
-        run: |
-          (cd Companion/android && ./gradlew :app:assembleRelease :app:bundleRelease)
-          (cd LinuxWindows && cargo build -p lokalbot-sync --example companion_host)
+      - name: Build the release APK and App Bundle
+        working-directory: Companion/android
+        run: ./gradlew :app:assembleRelease :app:bundleRelease
+
+      - name: Wait for the stand-in computer
+        wait: host
 
       # The same scripts sign the release with the real keys, which this job never
       # sees, and the end-to-end test below runs on the signed APK.
@@ -285,6 +299,12 @@ jobs:
             --host LinuxWindows/target/debug/examples/companion_host
             --out "$RUNNER_TEMP/android-e2e"
 
+      - name: Build and verify the debug app alongside the emulator
+        if: runner.environment == 'self-hosted'
+        background: true
+        working-directory: Companion/android
+        run: *debug-checks
+
       # Other people use this machine and its emulators at the same time.
       - name: End-to-end test on an emulator of its own
         if: runner.environment == 'self-hosted'
@@ -295,9 +315,12 @@ jobs:
           --host "$CARGO_TARGET_DIR/debug/examples/companion_host"
           --out "$RUNNER_TEMP/android-e2e"
 
+      - name: Wait for debug checks
+        wait-all:
+
       - name: Upload test, screenshot, lint and end-to-end reports
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-android-reports
           path: |
@@ -311,7 +334,7 @@ jobs:
       # The mapping decodes a stack trace from this release's shrunk build.
       - name: Keep the unsigned release APK, App Bundle and R8 mapping
         if: inputs.tag != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android
           path: |
@@ -323,7 +346,7 @@ jobs:
 
       - name: Upload debug APK
         if: inputs.tag == ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LokalBot-Companion-debug
           path: Companion/android/app/build/outputs/apk/debug/app-debug.apk

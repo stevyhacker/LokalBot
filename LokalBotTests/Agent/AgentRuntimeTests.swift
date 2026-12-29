@@ -132,9 +132,9 @@ final class AgentRuntimeTests: XCTestCase {
 
     func testManifestPinsExpectedVersions() {
         let manifest = AgentRuntimeManifest.current
-        XCTAssertEqual(AgentRuntimeManifest.bunVersion, "1.4.4")
-        XCTAssertEqual(AgentRuntimeManifest.piVersion, "1.5.2")
-        XCTAssertTrue(manifest.bun.url.absoluteString.contains("bun-v1.4.4/bun-darwin-aarch64.zip"))
+        XCTAssertEqual(AgentRuntimeManifest.bunVersion, "1.4.5")
+        XCTAssertEqual(AgentRuntimeManifest.piVersion, "1.10.0")
+        XCTAssertTrue(manifest.bun.url.absoluteString.contains("bun-v1.4.5/bun-darwin-aarch64.zip"))
         XCTAssertEqual(manifest.bun.sha256.count, 64)
         XCTAssertEqual(manifest.bun.archiveKind, .zip)
         XCTAssertEqual(manifest.piRuntimeTreeSHA256?.count, 64)

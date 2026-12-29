@@ -21,6 +21,9 @@ struct RootView: View {
         .brandTinted()
         .fullScreenCover(isPresented: $recording.isPresented) { RecordingScreen().brandTinted() }
         .onChange(of: session.mode) { recording.sessionModeChanged() }
+        .sensoryFeedback(trigger: session.actionChange) { _, change in
+            change.map { $0.to == .done ? .success : .selection }
+        }
         .disabled(appLock.isLocked)
         .overlay {
             if appLock.isLocked || appLock.isObscured {
@@ -56,7 +59,7 @@ struct MainTabs: View {
                 tab(.actions)
                 tab(.ask)
                 Tab(AppSection.more.title, systemImage: AppSection.more.systemImage, value: AppSection.more) {
-                    MoreScreen().brandTinted()
+                    SectionHost(section: .more).brandTinted()
                 }
             } else {
                 tab(.today)
@@ -91,6 +94,10 @@ struct SectionHost: View {
     let section: AppSection
 
     var body: some View {
+        content.actionUndoToast()
+    }
+
+    @ViewBuilder private var content: some View {
         switch section {
         case .today:
             NavigationStack { TodayScreen().companionDestinations() }
@@ -134,6 +141,7 @@ struct MoreScreen: View {
                 }
             }
             .navigationTitle("More")
+            .toolbarTitleDisplayMode(.inlineLarge)
             .companionDestinations()
             .navigationDestination(for: AppSection.self) { section in
                 Group {
@@ -169,7 +177,7 @@ struct SidebarSyncCard: View {
                 .foregroundStyle(Brand.teal)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.mode == .sample ? "Sample library" : session.macName)
+                Text(session.mode == .sample ? String(localized: "Sample library") : session.macName)
                     .font(LBTokens.Typography.secondary.weight(.semibold))
                     .lineLimit(1)
                 SyncStatusLine()
@@ -238,6 +246,7 @@ struct MeetingWindow: View {
                 ContentUnavailableView("No meeting", systemImage: "waveform.circle")
             }
         }
+        .actionUndoToast()
         .brandTinted()
         .disabled(appLock.isLocked)
         .overlay {

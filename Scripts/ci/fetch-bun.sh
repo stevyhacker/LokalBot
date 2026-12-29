@@ -10,10 +10,20 @@ if [[ "${1:-}" == "--print-pins" ]]; then
   exit 0
 fi
 [[ -n "$VERSION" && ${#ZIP_SHA} -eq 64 && ${#BIN_SHA} -eq 64 ]] || { echo "Bun pins not found in $SOURCE" >&2; exit 1; }
+FALLBACK=
+if [[ "${1:-}" == "--allow-path-fallback" ]]; then
+  shift
+  FALLBACK=$(type -P bun || true)
+fi
 DEST="${1:-$ROOT/.build/bun}"
 mkdir -p "$DEST"
-curl -fsSL --retry 3 -o "$DEST/bun.zip" \
-  "https://github.com/oven-sh/bun/releases/download/bun-v$VERSION/bun-darwin-aarch64.zip"
+if ! curl -fsSL --retry 3 -o "$DEST/bun.zip" \
+  "https://github.com/oven-sh/bun/releases/download/bun-v$VERSION/bun-darwin-aarch64.zip"; then
+  [[ -f "$FALLBACK" && -x "$FALLBACK" ]] || exit 1
+  echo "::warning::Could not download Bun $VERSION. Running CI tests with $FALLBACK from PATH." >&2
+  echo "$FALLBACK"
+  exit 0
+fi
 echo "$ZIP_SHA  $DEST/bun.zip" | shasum -a 256 -c - >/dev/null
 rm -rf "$DEST/unzipped"
 unzip -q "$DEST/bun.zip" -d "$DEST/unzipped"

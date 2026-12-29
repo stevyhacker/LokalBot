@@ -26,6 +26,9 @@ pub fn split(prompt: &str) -> Option<Split> {
             required_prefix: prompt[start..].to_string(),
         });
     }
+    if is_structured_delimiter(last) {
+        return split_trailing_structured_delimiter(prompt);
+    }
     if !is_word_character(last) {
         return None;
     }
@@ -37,6 +40,22 @@ pub fn split(prompt: &str) -> Option<Split> {
         .map_or(prompt.len(), |(i, _)| i);
     if prompt[word_start..].chars().count() > MAX_WORD_LENGTH {
         return None;
+    }
+    if let Some((delim_idx, delimiter)) = prompt[..word_start].char_indices().next_back()
+        && is_structured_delimiter(delimiter)
+        && prompt[..delim_idx]
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace())
+        && should_heal_across_structured_delimiter(delimiter, &prompt[..delim_idx])
+    {
+        let healed = &prompt[..delim_idx];
+        if !healed.trim().is_empty() {
+            return Some(Split {
+                healed_prompt: healed.to_string(),
+                required_prefix: prompt[delim_idx..].to_string(),
+            });
+        }
     }
     let cut_start = prompt[..word_start]
         .char_indices()
@@ -57,12 +76,75 @@ pub fn split(prompt: &str) -> Option<Split> {
     })
 }
 
+pub fn ends_with_structured_delimiter(text: &str) -> bool {
+    text.chars()
+        .next_back()
+        .is_some_and(is_structured_delimiter)
+        && split_trailing_structured_delimiter(text).is_some()
+}
+
+fn split_trailing_structured_delimiter(prompt: &str) -> Option<Split> {
+    let (delim_idx, delimiter) = prompt.char_indices().next_back()?;
+    let before_delim = &prompt[..delim_idx];
+    let prior = before_delim.chars().next_back()?;
+    if prior.is_whitespace() {
+        return None;
+    }
+    if delimiter == '.' {
+        let token = trailing_non_whitespace_token(before_delim);
+        let structured_prior = prior.is_numeric()
+            || token
+                .chars()
+                .any(|c| matches!(c, '.' | '/' | '@' | '_' | '-' | ':'));
+        if !structured_prior {
+            return None;
+        }
+    }
+    let cut_start = if delimiter == '/' && before_delim.ends_with(":/") {
+        delim_idx.saturating_sub(2)
+    } else {
+        delim_idx
+    };
+    let healed = &prompt[..cut_start];
+    if healed.trim().is_empty() {
+        return None;
+    }
+    Some(Split {
+        healed_prompt: healed.to_string(),
+        required_prefix: prompt[cut_start..].to_string(),
+    })
+}
+
+fn should_heal_across_structured_delimiter(delimiter: char, before_delim: &str) -> bool {
+    if delimiter != '.' {
+        return true;
+    }
+    trailing_non_whitespace_token(before_delim)
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_alphanumeric())
+}
+
+fn trailing_non_whitespace_token(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| !c.is_whitespace())
+        .last()
+        .map_or(text.len(), |(i, _)| i);
+    &text[start..]
+}
+
+fn is_structured_delimiter(c: char) -> bool {
+    matches!(c, '.' | '/' | '@' | '_' | '-' | ':')
+}
+
 fn is_word_character(c: char) -> bool {
     super::text::is_word_char(c)
 }
 
 pub fn healed_generation(prompt: &str, word_prefix: &str, ends_with_whitespace: bool) -> Split {
-    if (!word_prefix.is_empty() || ends_with_whitespace)
+    if (!word_prefix.is_empty() || ends_with_whitespace || ends_with_structured_delimiter(prompt))
         && let Some(split) = split(prompt)
     {
         return split;

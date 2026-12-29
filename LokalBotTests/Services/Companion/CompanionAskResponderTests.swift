@@ -350,6 +350,213 @@ final class CompanionAskResponderTests: XCTestCase {
         await fulfillment(of: [output.finished], timeout: 1)
         XCTAssertEqual(output.failure, "That day is not shared with this device.")
     }
+
+    func testStreamDoesNotStallOnWhitespaceAroundCitationsAndPunctuation() {
+        let stream = CompanionAnswerStream()
+        var streamed = ""
+        for partial in [
+            "We agreed ",
+            "We agreed [meeting:",
+            "We agreed [meeting:\(shortID)]",
+            "We agreed [meeting:\(shortID)].",
+            "We agreed [meeting:\(shortID)]. Next ",
+            "We agreed [meeting:\(shortID)]. Next  step [screen:42] .",
+        ] {
+            if let delta = stream.next(partial) {
+                streamed += delta
+            }
+        }
+        XCTAssertEqual(streamed, "We agreed [1]. Next step [2].")
+    }
+
+    func testCitationsExcludeUnsharedMeetingsOutsideHistoryWindow() async throws {
+        let oldMeeting = Meeting(
+            id: UUID(uuidString: "99999999-8A4E-4D2B-9B1E-0A1B2C3D4E01")!,
+            title: "Secret old meeting",
+            appName: "Zoom",
+            startedAt: Date().addingTimeInterval(-90 * 86_400),
+            endedAt: Date().addingTimeInterval(-90 * 86_400 + 1_800),
+            relativePath: "meetings/2026/07/old")
+        let oldShortID = SessionLookup.shortID(oldMeeting.id)
+        var evidence = ChatEvidence()
+        evidence.addMeeting(oldMeeting.id)
+        let engine = CompanionScriptedEngine([
+            #"{"tool": "search_meetings", "arguments": {"query": "earlier"}}"#,
+            "FINAL_ANSWER:\nMentioned earlier [meeting:\(oldShortID)].",
+        ])
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        settings.companionHistory = .days30
+        let shared = meeting
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { settings },
+            makeEngine: { engine },
+            tools: { CompanionFakeRunner(evidence: evidence) },
+            meetings: { [shared, oldMeeting] }))
+        let output = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-unshared",
+            conversationId: "c-unshared",
+            question: "What happened?")), output: output)
+        await fulfillment(of: [output.finished], timeout: 10)
+
+        XCTAssertNil(output.failure)
+        let result = try JSONDecoder().decode(
+            CompanionAskResult.self,
+            from: Data(try XCTUnwrap(output.result).utf8))
+        XCTAssertEqual(result.citations.count, 1)
+        XCTAssertNil(result.citations.first?.meetingId)
+        XCTAssertEqual(result.citations.first?.label, "Meeting")
+    }
+
+    func testStreamDoesNotStallOnGraphemeExtension() {
+        let stream = CompanionAnswerStream()
+        var streamed = ""
+        for partial in [
+            "Done 👍",
+            "Done 👍🏽",
+            "Done 👍🏽 here [meeting:\(shortID)].",
+        ] {
+            if let delta = stream.next(partial) {
+                streamed += delta
+            }
+        }
+        XCTAssertEqual(streamed, "Done 👍🏽 here [1].")
+    }
+
+    func testMeetingsDisabledExcludesMeetingIDsAndRejectsMeetingScope() async throws {
+        var evidence = ChatEvidence()
+        evidence.addMeeting(meeting.id)
+        let engine = CompanionScriptedEngine([
+            #"{"tool": "activity_summary", "arguments": {}}"#,
+            "FINAL_ANSWER:\nActivity only [meeting:\(shortID)].",
+        ])
+        let runner = CompanionFakeRunner(evidence: evidence)
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        settings.companionShareMeetings = false
+        settings.companionShareTimeline = true
+        settings.companionShareWindowTitles = true
+        let meeting = meeting
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { settings },
+            makeEngine: { engine },
+            tools: { runner },
+            meetings: { [meeting] }))
+
+        let refused = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-meeting-off-scope",
+            question: "What happened in that meeting?",
+            scope: .init(meetingId: meeting.id.uuidString.lowercased()))), output: refused)
+        await fulfillment(of: [refused.finished], timeout: 1)
+        XCTAssertEqual(refused.failure, "That meeting is not shared with this device.")
+
+        let output = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-meeting-off-timeline",
+            question: "What did I work on today?")), output: output)
+        await fulfillment(of: [output.finished], timeout: 10)
+        XCTAssertNil(output.failure)
+        XCTAssertEqual(runner.arguments.first?["_lokalbot_include_meetings"], "false")
+        XCTAssertEqual(runner.arguments.first?["_lokalbot_meeting_ids"], "")
+        let result = try JSONDecoder().decode(
+            CompanionAskResult.self,
+            from: Data(try XCTUnwrap(output.result).utf8))
+        XCTAssertEqual(result.citations.count, 1)
+        XCTAssertNil(result.citations.first?.meetingId)
+        XCTAssertEqual(result.citations.first?.label, "Meeting")
+    }
+
+    func testCancelledOlderTaskDoesNotUnregisterReplacementWithSameRequestID() async throws {
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        let firstStarted = XCTestExpectation(description: "first task started")
+        let secondStarted = XCTestExpectation(description: "second task started")
+        var engineCalls = 0
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { settings },
+            makeEngine: {
+                engineCalls += 1
+                let current = engineCalls
+                if current == 1 {
+                    firstStarted.fulfill()
+                } else {
+                    secondStarted.fulfill()
+                }
+                try await Task.sleep(for: .seconds(30))
+                return CompanionScriptedEngine([])
+            },
+            tools: { CompanionFakeRunner(evidence: ChatEvidence()) },
+            meetings: { [] }))
+        let request = try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-same",
+            conversationId: "c-same",
+            question: "Still running?"))
+
+        let firstOutput = CompanionCollectingOutput()
+        responder.answer(request, output: firstOutput)
+        await fulfillment(of: [firstStarted], timeout: 2)
+
+        let secondOutput = CompanionCollectingOutput()
+        responder.answer(request, output: secondOutput)
+        await fulfillment(of: [firstOutput.finished, secondStarted], timeout: 2)
+        XCTAssertEqual(firstOutput.failure, "Your Mac stopped answering this question.")
+        XCTAssertNil(secondOutput.failure)
+
+        responder.cancelAll()
+        await fulfillment(of: [secondOutput.finished], timeout: 2)
+        XCTAssertEqual(secondOutput.failure, "Your Mac stopped answering this question.")
+    }
+
+    func testMidAnswerSharingRevocationAndMeetingDeletionBlockDelivery() async throws {
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        let meeting = meeting
+        let shortID = SessionLookup.shortID(meeting.id)
+        var currentSettings = settings
+        var currentMeetings = [meeting]
+
+        let revokeEngine = CompanionScriptedEngine(["FINAL_ANSWER:\nLeaked response."])
+        var evidence = ChatEvidence()
+        evidence.addMeeting(meeting.id)
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { currentSettings },
+            makeEngine: {
+                currentSettings.companionSharingEnabled = false
+                return revokeEngine
+            },
+            tools: { CompanionFakeRunner(evidence: evidence) },
+            meetings: { currentMeetings }))
+        let revokedOutput = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-revoke", question: "What happened?")), output: revokedOutput)
+        await fulfillment(of: [revokedOutput.finished], timeout: 5)
+        XCTAssertEqual(revokedOutput.failure, "Your Mac stopped answering this question.")
+        XCTAssertNil(revokedOutput.result)
+
+        currentSettings = settings
+        let deleteEngine = CompanionScriptedEngine([
+            #"{"tool": "search_meetings", "arguments": {"query": "design"}}"#,
+            "FINAL_ANSWER:\nSecret plan [meeting:\(shortID)].",
+        ])
+        let deleteRunner = CompanionFakeRunner(evidence: evidence)
+        let deleteResponder = CompanionAskResponder(dependencies: .init(
+            settings: { currentSettings },
+            makeEngine: { deleteEngine },
+            tools: {
+                let runner = deleteRunner
+                currentMeetings = []
+                return runner
+            },
+            meetings: { currentMeetings }))
+        let deletedOutput = CompanionCollectingOutput()
+        deleteResponder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-delete", question: "What is the plan?")), output: deletedOutput)
+        await fulfillment(of: [deletedOutput.finished], timeout: 5)
+        XCTAssertEqual(deletedOutput.failure, "That meeting is no longer available.")
+        XCTAssertNil(deletedOutput.result)
+    }
 }
 
 private final class CompanionScriptedEngine: TextEngine {

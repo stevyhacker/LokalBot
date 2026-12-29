@@ -11,7 +11,7 @@ enum StoreFactory {
         do {
             return try RustStore.open()
         } catch {
-            openError = "LokalBot couldn't open its copy on this device: \(error.localizedDescription)"
+            openError = String(localized: "LokalBot couldn't open its copy on this device: \(error.localizedDescription)")
             return FixtureStore(envelopes: [])
         }
     }

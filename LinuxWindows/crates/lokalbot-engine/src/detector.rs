@@ -132,9 +132,6 @@ fn handle_event(
                 current: true,
                 meeting: meeting.clone(),
             });
-            if shared.recording_active.load(Ordering::Relaxed) {
-                return;
-            }
             let title = title(settings, &meeting, event);
             match mode {
                 AutoRecordMode::Automatic => {
@@ -312,6 +309,46 @@ mod tests {
         assert!(matches!(received.try_recv(), Ok(Command::CallEnded(ended)) if ended == id));
         assert!(shared.detected_call.lock().is_none());
         assert!(call.is_none());
+    }
+
+    #[test]
+    fn replacement_waits_in_the_queue_behind_the_previous_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        for mode in [AutoRecordMode::Automatic, AutoRecordMode::Ask] {
+            let settings = lokalbot_core::Settings {
+                auto_record_mode: mode,
+                ..Default::default()
+            };
+            let shared = Shared::for_tests(library.clone(), settings.clone(), |_| {});
+            let (commands, received) = crossbeam_channel::unbounded();
+            let mut call = None;
+            let mut send =
+                |event| handle_event(&shared, &commands, &settings, &mut call, None, event);
+            send(DetectorEvent::Started(meet(None)));
+            let first = shared.detected_call.lock().as_ref().unwrap().id;
+            received.try_recv().unwrap();
+            shared.recording_active.store(true, Ordering::Relaxed);
+            send(DetectorEvent::Ended(meet(None)));
+            let mut next = meet(None);
+            next.app_name = "Zoom".into();
+            send(DetectorEvent::Started(next));
+            let second = shared.detected_call.lock().as_ref().unwrap().id;
+            assert_ne!(first, second);
+            assert!(matches!(received.try_recv(), Ok(Command::CallEnded(id)) if id == first));
+            match received.try_recv().unwrap() {
+                Command::StartDetectedRecording { call_id, .. }
+                    if mode == AutoRecordMode::Automatic =>
+                {
+                    assert_eq!(call_id, second)
+                }
+                Command::OfferDetectedRecording { call_id, .. } if mode == AutoRecordMode::Ask => {
+                    assert_eq!(call_id, second)
+                }
+                _ => panic!("missing replacement"),
+            }
+        }
     }
 
     #[test]

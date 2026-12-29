@@ -34,20 +34,20 @@ struct AgentRuntimeManifest: Equatable, Sendable {
         self.piRuntimeTreeSHA256 = piRuntimeTreeSHA256
     }
 
-    static let bunVersion = "1.4.4"
-    static let piVersion = "1.5.2"
+    static let bunVersion = "1.4.5"
+    static let piVersion = "1.10.0"
 
     static let current = AgentRuntimeManifest(
         bun: AgentRuntimeArtifact(
             name: "Bun \(bunVersion)",
             url: URL(string: "https://github.com/oven-sh/bun/releases/download/bun-v\(bunVersion)/bun-darwin-aarch64.zip")!,
-            sha256: "c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510",
+            sha256: "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
             archiveKind: .zip),
-        bunBinarySHA256: "0a2237cdcfa0d16ef501d9acca9f0026309ef348bea7393a64e8d1e3609565cc",
+        bunBinarySHA256: "e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f",
         piCLISHA256: "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
-        packageJSONSHA256: "493e0f739297dd7e1906cfdc394aeb3e89ec4aa3a1910fe48a4e615952490665",
-        lockfileSHA256: "82710b2df114f1a091d5f04b8f7a2d6e711d79ca8c4085e7c89cc9e8776ce230",
-        piRuntimeTreeSHA256: "1b3ef0bd494367a8465762f22a6dd90bd5e02196cac51acf1ce279a421e690c5")
+        packageJSONSHA256: "f621c7273b3dc4ee9f6dce66407923bae591095d94c5b60614a60ad370cb018a",
+        lockfileSHA256: "b6da28fce33c662d61ba499de23098eaa15e16a1390965297da98063a041adb4",
+        piRuntimeTreeSHA256: "176f95cfd165a52d609ec5f9fb3c24d9c0f17c91ff5d1a06d7f3c567ef839859")
 }
 
 struct AgentRuntimeVersionMarker: Codable, Equatable {

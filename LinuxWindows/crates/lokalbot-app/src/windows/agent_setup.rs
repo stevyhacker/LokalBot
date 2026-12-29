@@ -11,6 +11,7 @@ use lokalbot_core::control::setup::Grant;
 use crate::control::{self, ControlHost};
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, UiFont as _, metric, ty};
+use crate::ui::home_focus::HomeFocus;
 use crate::ui::{self, Ico, settings_row};
 
 const WIDTH: f32 = 540.;
@@ -32,7 +33,7 @@ pub fn open(cx: &mut App) {
         ..TitleBar::window_options()
     };
     match gpui_kit::open_window(options, cx, |window, cx| {
-        window.set_window_title(lokalbot_i18n::tr("Set Up with Your Agent"));
+        window.set_window_title(lokalbot_i18n::tr("Set up with your agent"));
         cx.new(|cx| AgentSetup::new(window, cx))
     }) {
         Ok((handle, _)) => super::secondary(cx).agent_setup = Some(handle),
@@ -52,6 +53,7 @@ pub struct AgentSetup {
     meeting_library: bool,
     screen_memory: bool,
     files: bool,
+    home_focus: HomeFocus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -92,6 +94,7 @@ impl AgentSetup {
             meeting_library: false,
             screen_memory: false,
             files: false,
+            home_focus: HomeFocus::new(window, cx),
             _subscriptions: subscriptions,
         }
     }
@@ -111,6 +114,7 @@ impl Render for AgentSetup {
                 .bg(lb.window)
                 .text_color(lb.text)
                 .ui_font()
+                .child(self.home_focus.anchor())
                 .child(title_bar)
                 .child(
                     v_flex()
@@ -140,6 +144,7 @@ impl Render for AgentSetup {
             .bg(lb.window)
             .text_color(lb.text)
             .ui_font()
+            .child(self.home_focus.anchor())
             .child(title_bar)
             .child(
                 v_flex()
@@ -263,7 +268,7 @@ impl Render for AgentSetup {
                             .child(
                                 Button::new("agent-setup-deny")
                                     .outline()
-                                    .label(lokalbot_i18n::tr("Don't Allow"))
+                                    .label(lokalbot_i18n::tr("Don't allow"))
                                     .on_click(move |_, _, cx| {
                                         if let Some(host) = &deny_host {
                                             host.update(cx, |host, cx| host.deny_setup(cx));

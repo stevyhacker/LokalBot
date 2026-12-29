@@ -36,7 +36,7 @@ struct RecordingScreen: View {
             Text("LokalBot needs the microphone to record meetings. Turn it on in Settings.")
         } actions: {
             if let url = URL(string: UIApplication.openSettingsURLString) {
-                Link("Open Settings", destination: url).primaryActionButton()
+                Link("Open settings", destination: url).primaryActionButton()
             }
         }
     }
@@ -81,7 +81,7 @@ struct RecordingScreen: View {
             .frame(maxWidth: .infinity)
         }
         .confirmationDialog("Discard this recording?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
-            Button("Discard Recording", role: .destructive) { Task { await recording.discard() } }
+            Button("Discard recording", role: .destructive) { Task { await recording.discard() } }
         } message: {
             Text("It hasn't been sent anywhere, so it can't be recovered.")
         }
@@ -118,12 +118,17 @@ struct RecordingScreen: View {
                 Button {
                     Task { await recording.stop() }
                 } label: {
-                    Label(session.mode == .paired ? "Stop and Send" : "Stop and Save", systemImage: "stop.fill").frame(maxWidth: .infinity)
+                    Label(session.mode == .paired ? "Stop and send" : "Stop and save", systemImage: "stop.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(LBTokens.Palette.recording)
+                .tint(LBTokens.Palette.recordingFill)
                 .controlSize(.large)
-                Button("Discard", role: .destructive) { confirmingDiscard = true }
+                Button(role: .destructive) {
+                    confirmingDiscard = true
+                } label: {
+                    Text("Discard").foregroundStyle(LBTokens.Palette.recordingText).frame(minWidth: 88, minHeight: 44)
+                }
+                .padding(.top, 20)
             }
         }
     }
@@ -156,7 +161,7 @@ struct RecordToolbarItem: ToolbarContent {
     @Environment(RecordingModel.self) private var recording
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItem(placement: .primaryAction) {
             if session.mode != .loading {
                 Button {
                     Task { await recording.begin() }
@@ -181,7 +186,7 @@ struct HeldRecordingsNotice: View {
         let held = session.recordings.filter(\.isOnlyCopy)
         if !held.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("\(held.count) recording\(held.count == 1 ? "" : "s") on this device")
+                Text("\(held.count) recordings on this device")
                     .font(LBTokens.Typography.body.weight(.semibold))
                 Text("Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.")
                     .font(LBTokens.Typography.secondary)
@@ -191,10 +196,10 @@ struct HeldRecordingsNotice: View {
                     ForEach(held) { item in
                         HStack(alignment: .center, spacing: 10) {
                             Image(systemName: "waveform.circle")
-                                .foregroundStyle(Brand.teal)
+                                .foregroundStyle(LBTokens.Palette.supporting)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title.isEmpty ? "Recording" : item.title)
+                                Text(item.displayTitle)
                                     .font(LBTokens.Typography.secondary.weight(.semibold))
                                     .lineLimit(1)
                                 Text(metadata(for: item))
@@ -211,7 +216,7 @@ struct HeldRecordingsNotice: View {
                                         .font(LBTokens.Typography.secondary)
                                 }
                                 .buttonStyle(.borderless)
-                                .accessibilityLabel("Delete \(item.title.isEmpty ? "Recording" : item.title)")
+                                .accessibilityLabel("Delete \(item.displayTitle)")
                             }
                         }
                         if item.id != held.last?.id {
@@ -221,7 +226,7 @@ struct HeldRecordingsNotice: View {
                 }
                 .padding(.top, 2)
                 if held.count > 1 {
-                    Button("Delete All", role: .destructive) { confirmingDeleteAll = true }
+                    Button("Delete all", role: .destructive) { confirmingDeleteAll = true }
                         .font(LBTokens.Typography.secondary)
                 }
             }
@@ -231,7 +236,7 @@ struct HeldRecordingsNotice: View {
             .confirmationDialog("Delete this recording?",
                                 isPresented: Binding(get: { deletingItem != nil }, set: { if !$0 { deletingItem = nil } }),
                                 titleVisibility: .visible, presenting: deletingItem) { item in
-                Button("Delete Recording", role: .destructive) {
+                Button("Delete recording", role: .destructive) {
                     Task { await session.discardRecording(id: item.id) }
                 }
             } message: { _ in
@@ -239,7 +244,7 @@ struct HeldRecordingsNotice: View {
             }
             .confirmationDialog("Delete all \(held.count) recordings?",
                                 isPresented: $confirmingDeleteAll, titleVisibility: .visible) {
-                Button("Delete All", role: .destructive) {
+                Button("Delete all", role: .destructive) {
                     Task { for item in held where item.state != .recording { await session.discardRecording(id: item.id) } }
                 }
             } message: {
@@ -252,9 +257,13 @@ struct HeldRecordingsNotice: View {
         let day = DayKey(item.startedAt)
         let dayPart = format.dayTitle(day, today: session.today)
         let timePart = format.time(item.startedAt)
-        let durationPart = item.durationSeconds.map(LBFormat.stamp)
+        let durationPart = item.durationSeconds.map(LBFormat.meetingDuration)
         return [dayPart, timePart, durationPart].compactMap { $0 }.joined(separator: " · ")
     }
+}
+
+private extension RecordingItem {
+    var displayTitle: String { title.isEmpty ? String(localized: "recording.noun", defaultValue: "Recording") : title }
 }
 
 struct DeviceRecordingsSection: View {
@@ -280,11 +289,11 @@ struct DeviceRecordingsSection: View {
                         .contextMenu { menu(for: item) }
                 }
             } header: {
-                SectionHeader("From This Device")
+                SectionHeader("From this device")
             }
             .confirmationDialog("Delete this recording?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
                                 titleVisibility: .visible, presenting: discarding) { item in
-                Button("Delete Recording", role: .destructive) { Task { await session.discardRecording(id: item.id) } }
+                Button("Delete recording", role: .destructive) { Task { await session.discardRecording(id: item.id) } }
             } message: { item in
                 if session.mode != .paired {
                     Text("It hasn't reached a computer, so deleting it can't be undone.")
@@ -293,7 +302,7 @@ struct DeviceRecordingsSection: View {
                          : "\(session.macName) keeps its copy.")
                 }
             }
-            .alert("Name This Recording", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+            .alert("Name this recording", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                    presenting: renaming) { item in
                 TextField("Name", text: $name)
                 Button("Save") {
@@ -320,7 +329,7 @@ struct DeviceRecordingsSection: View {
             Button {
                 Task { await session.retryRecording(id: item.id) }
             } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
+                Label("Try again", systemImage: "arrow.clockwise")
             }
         }
         if item.state != .recording {
@@ -339,14 +348,19 @@ struct RecordingRow: View {
     let item: RecordingItem
     let progress: Double?
 
+    private var needsAttention: Bool {
+        item.state == .failed || (item.state == .waiting && progress == nil && session.mode == .paired && item.message != nil)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
-                .foregroundStyle(item.state == .failed ? LBTokens.Palette.attentionText : Brand.teal)
+                .foregroundStyle(needsAttention ? LBTokens.Palette.attentionText
+                                 : item.state == .recording ? LBTokens.Palette.recording : LBTokens.Palette.supporting)
                 .frame(width: 20)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title.isEmpty ? "Recording" : item.title)
+                Text(item.displayTitle)
                     .font(LBTokens.Typography.body.weight(.semibold))
                     .lineLimit(2)
                 Text(detail)
@@ -355,15 +369,16 @@ struct RecordingRow: View {
                     .lineLimit(1)
                 Text(stateText)
                     .font(LBTokens.Typography.caption)
-                    .foregroundStyle(item.state == .failed ? LBTokens.Palette.attentionText : LBTokens.Palette.supporting)
+                    .foregroundStyle(needsAttention ? LBTokens.Palette.attentionText : LBTokens.Palette.supporting)
                     .fixedSize(horizontal: false, vertical: true)
                 if let progress {
                     ProgressView(value: progress).tint(Brand.tealFill)
                 }
                 if item.state == .failed {
-                    Button("Try Again") { Task { await session.retryRecording(id: item.id) } }
+                    Button("Try again") { Task { await session.retryRecording(id: item.id) } }
                         .font(LBTokens.Typography.secondary)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.workspaceLink)
+                        .padding(.vertical, 6)
                 }
             }
         }
@@ -374,7 +389,7 @@ struct RecordingRow: View {
     private var icon: String {
         switch item.state {
         case .recording: "record.circle"
-        case .waiting: "clock"
+        case .waiting: needsAttention ? "exclamationmark.triangle" : "clock"
         case .failed: "exclamationmark.triangle"
         case .uploaded: "checkmark.circle"
         }
@@ -382,24 +397,24 @@ struct RecordingRow: View {
 
     private var detail: String {
         let format = LBFormat.current
-        return ([format.time(item.startedAt), item.durationSeconds.map(LBFormat.stamp)]
+        return ([format.time(item.startedAt), item.durationSeconds.map(LBFormat.meetingDuration)]
             .compactMap { $0 }).joined(separator: " · ")
     }
 
     private var stateText: String {
         switch item.state {
         case .recording:
-            return "Recording"
+            return String(localized: "Recording")
         case .waiting:
             if session.mode != .paired {
-                return "Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize."
+                return String(localized: "Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.")
             }
-            if let progress { return "Sending… \(Int(progress * 100))%" }
-            return item.message ?? "Waiting for \(session.macName)"
+            if let progress { return String(localized: "Sending… \(progress.formatted(.percent.precision(.fractionLength(0))))") }
+            return item.message ?? String(localized: "Waiting for \(session.macName)")
         case .failed:
-            return item.message ?? "\(session.macName) couldn't use this recording."
+            return item.message ?? String(localized: "\(session.macName) couldn't use this recording.")
         case .uploaded:
-            return "Processing on \(session.macName)"
+            return String(localized: "Processing on \(session.macName)")
         }
     }
 }

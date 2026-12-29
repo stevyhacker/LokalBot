@@ -770,7 +770,7 @@ pub fn standard_items(state: &TrayMenuState) -> Vec<TrayItem> {
     if state.screen_capture && !state.day_memory_paused {
         items.push(TrayItem::action(
             CAPTURE_SCREEN,
-            TrayLabel::new(tr("Capture Screen Now")).icon(TrayGlyph::Capture),
+            TrayLabel::new(tr("Capture screen now")).icon(TrayGlyph::Capture),
         ));
     }
     items.push(TrayItem::Separator);
@@ -796,7 +796,7 @@ pub fn standard_items(state: &TrayMenuState) -> Vec<TrayItem> {
             .enabled(false),
             (false, TrayUpdateAction::Install) => row(
                 INSTALL_UPDATE,
-                lokalbot_i18n::format("Install LokalBot {version} and Relaunch", &version),
+                lokalbot_i18n::format("Install LokalBot {version} and relaunch", &version),
             ),
             (false, TrayUpdateAction::Download) => row(
                 DOWNLOAD_UPDATE,
@@ -1703,7 +1703,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(
-            id_of(find(&capturing, "Capture Screen Now")),
+            id_of(find(&capturing, "Capture screen now")),
             item_ids::CAPTURE_SCREEN
         );
         assert_eq!(
@@ -1928,7 +1928,7 @@ mod tests {
             items[count - 2],
             row(
                 item_ids::INSTALL_UPDATE,
-                "Install LokalBot 0.10.11 and Relaunch"
+                "Install LokalBot 0.10.11 and relaunch"
             )
         );
         assert_eq!(items[count - 1].text(), Some("Quit LokalBot"));

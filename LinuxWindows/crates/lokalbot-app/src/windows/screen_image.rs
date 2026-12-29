@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
@@ -156,7 +157,7 @@ impl Render for ScreenImageViewer {
             .child(
                 Button::new("screen-image-fit")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Fit"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.fit = true;
@@ -166,7 +167,7 @@ impl Render for ScreenImageViewer {
             .child(
                 Button::new("screen-image-actual")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Actual size"))
                     .on_click(cx.listener(|this, _, _, cx| this.set_zoom(1.0, cx))),
             )
@@ -189,7 +190,7 @@ impl Render for ScreenImageViewer {
             .child(
                 Button::new("screen-image-done")
                     .primary()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Done"))
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             );

@@ -31,7 +31,7 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .system: "Follow System"
+        case .system: "Follow system"
         case .english: "English"
         case .simplifiedChinese: "简体中文"
         case .traditionalChinese: "繁體中文"
@@ -61,7 +61,7 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var englishName: String {
         switch self {
-        case .system: "Follow System"
+        case .system: "Follow system"
         case .english: "English"
         case .simplifiedChinese: "Simplified Chinese"
         case .traditionalChinese: "Traditional Chinese"

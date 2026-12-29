@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,12 +35,13 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.layout.AdaptStrategy
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.material3.adaptive.layout.SupportingPaneScaffoldDefaults
 import androidx.compose.material3.adaptive.layout.SupportingPaneScaffoldRole
 import androidx.compose.material3.adaptive.navigation.NavigableSupportingPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberSupportingPaneScaffoldNavigator
@@ -49,7 +51,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -74,29 +76,27 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
-import kotlinx.coroutines.launch
 import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.data.model.SessionKind
 import me.dotenv.lokalbot.companion.data.model.WorkSession
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.adaptive.LocalWindowLayout
 import me.dotenv.lokalbot.companion.ui.adaptive.PaneHost
 import me.dotenv.lokalbot.companion.ui.adaptive.rememberPaneDirective
-import me.dotenv.lokalbot.companion.ui.common.BackButton
 import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
 import me.dotenv.lokalbot.companion.ui.components.BarLegend
 import me.dotenv.lokalbot.companion.ui.components.EmptyState
+import me.dotenv.lokalbot.companion.ui.components.LinkButton
+import me.dotenv.lokalbot.companion.ui.components.MeetingRowsPadding
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.ProportionBar
 import me.dotenv.lokalbot.companion.ui.components.StatusDot
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.components.rememberSegments
-import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.meetings.MeetingRow
 import me.dotenv.lokalbot.companion.ui.theme.BrandColors
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotMotion
@@ -123,13 +123,18 @@ fun TimelineScreen(repository: CompanionRepository) {
     PaneHost { originX ->
         val railWidth = (maxWidth * 0.4f).coerceIn(LokalBotTokens.Spacing.timelineDrawerBreakpoint / 3, 400.dp)
         val directive = rememberPaneDirective(layout, originX, fixedPaneAtEnd = true, preferredWidth = railWidth)
-        val navigator = rememberSupportingPaneScaffoldNavigator(scaffoldDirective = directive)
-        val scope = rememberCoroutineScope()
-        val railHidden = navigator.scaffoldValue[SupportingPaneScaffoldRole.Supporting] == PaneAdaptedValue.Hidden
+        val navigator = rememberSupportingPaneScaffoldNavigator(
+            scaffoldDirective = directive,
+            adaptStrategies = SupportingPaneScaffoldDefaults.adaptStrategies(
+                supportingPaneAdaptStrategy = AdaptStrategy.Hide,
+            ),
+        )
+        val twoPane = navigator.scaffoldValue[SupportingPaneScaffoldRole.Main] == PaneAdaptedValue.Expanded &&
+            navigator.scaffoldValue[SupportingPaneScaffoldRole.Supporting] == PaneAdaptedValue.Expanded
         val reduced = LokalBotMotion.reduced
         NavigableSupportingPaneScaffold(
             navigator = navigator,
-            modifier = Modifier.background(if (railHidden) LokalBotTheme.palette.window else LokalBotTheme.palette.separator),
+            modifier = Modifier.background(if (twoPane) LokalBotTheme.palette.separator else LokalBotTheme.palette.window),
             mainPane = {
                 AnimatedPane(
                     enterTransition = if (reduced) EnterTransition.None else fadeIn(),
@@ -138,9 +143,9 @@ fun TimelineScreen(repository: CompanionRepository) {
                     Box(Modifier.fillMaxSize().background(LokalBotTheme.palette.window)) {
                         DayPane(
                             state = state,
+                            includesSessions = !twoPane,
                             onSelect = viewModel::select,
                             onStep = viewModel::step,
-                            onShowSessions = if (railHidden) ({ scope.launch { navigator.navigateTo(SupportingPaneScaffoldRole.Supporting) } }) else null,
                             onOpenMeeting = { appNavigator.openMeeting(it) },
                         )
                     }
@@ -155,7 +160,6 @@ fun TimelineScreen(repository: CompanionRepository) {
                         SessionRail(
                             state = state,
                             onOpenMeeting = { appNavigator.openMeeting(it) },
-                            onBack = if (navigator.scaffoldValue[SupportingPaneScaffoldRole.Main] == PaneAdaptedValue.Hidden) ({ scope.launch { navigator.navigateBack() } }) else null,
                         )
                     }
                 }
@@ -167,15 +171,16 @@ fun TimelineScreen(repository: CompanionRepository) {
 @Composable
 private fun DayPane(
     state: TimelineState,
+    includesSessions: Boolean,
     onSelect: (LocalDate) -> Unit,
     onStep: (Long) -> Unit,
-    onShowSessions: (() -> Unit)?,
     onOpenMeeting: (String) -> Unit,
 ) {
     val formats = LocalFormats.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     val timeline = state.record?.timeline
+    val sectionTop = Modifier.padding(top = LokalBotTokens.Spacing.sectionSpacing)
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -195,7 +200,6 @@ private fun DayPane(
                 ) { _, dragAmount -> travelled += dragAmount }
             },
         contentPadding = pageContentPadding(),
-        verticalArrangement = Arrangement.spacedBy(LokalBotTokens.Spacing.sectionSpacing),
     ) {
         item(key = "header") {
             CenteredColumn(DayMaxWidth) {
@@ -207,7 +211,6 @@ private fun DayPane(
                             IconButton(onClick = { pickerOpen = true }) {
                                 Icon(Icons.Outlined.CalendarMonth, stringResource(R.string.timeline_pick_day), tint = LokalBotTheme.palette.accentText)
                             }
-                            OverflowDestinationsButton()
                         },
                     )
                     DayStrip(state, onSelect, onStep)
@@ -216,15 +219,20 @@ private fun DayPane(
         }
         if (state.loaded && state.record == null && state.meetings.isEmpty()) {
             item(key = "empty") {
-                EmptyState(stringResource(R.string.timeline_empty_title), stringResource(R.string.timeline_empty_message), icon = Icons.Outlined.ViewTimeline)
+                EmptyState(
+                    stringResource(R.string.timeline_empty_title),
+                    stringResource(R.string.timeline_empty_message),
+                    modifier = sectionTop,
+                    icon = Icons.Outlined.ViewTimeline,
+                )
             }
         }
         if (timeline != null) {
             item(key = "overview") {
-                CenteredColumn(DayMaxWidth) {
+                CenteredColumn(DayMaxWidth, sectionTop) {
                     Column(Modifier.fillMaxWidth().groupedSurface().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(Formats.duration(timeline.trackedSeconds), style = LokalBotType.timestamp.copy(fontSize = 26.sp, fontWeight = FontWeight.SemiBold))
+                            Text(formats.duration(timeline.trackedSeconds), style = LokalBotType.timestamp.copy(fontSize = 26.sp, fontWeight = FontWeight.SemiBold))
                             Text(stringResource(R.string.stat_tracked), style = LokalBotType.secondary, color = LokalBotTheme.supportingText, modifier = Modifier.padding(bottom = 3.dp))
                         }
                         val sessions = timeline.sessions.count { it.kind != SessionKind.Meeting }
@@ -240,19 +248,14 @@ private fun DayPane(
                         val segments = rememberSegments(timeline.byProject.ifEmpty { timeline.byApp })
                         ProportionBar(segments, height = 8.dp)
                         BarLegend(segments)
-                        if (onShowSessions != null && timeline.sessions.isNotEmpty()) {
-                            OutlinedButton(onClick = onShowSessions) {
-                                Text(pluralStringResource(R.plurals.timeline_show_sessions, timeline.sessions.size, timeline.sessions.size))
-                            }
-                        }
                     }
                 }
             }
         }
         state.record?.digest?.let { digest ->
             item(key = "digest") {
-                CenteredColumn(DayMaxWidth) {
-                    WorkspaceSection(stringResource(R.string.digest_title)) {
+                CenteredColumn(DayMaxWidth, sectionTop) {
+                    WorkspaceSection(stringResource(R.string.digest_title), trailing = { DigestShareButton(state.record) }) {
                         DigestView(digest)
                         digest.generatedAt?.let {
                             Text(stringResource(R.string.digest_updated, formats.time(it)), style = LokalBotType.caption, color = LokalBotTheme.supportingText)
@@ -263,17 +266,36 @@ private fun DayPane(
         }
         if (state.meetings.isNotEmpty()) {
             item(key = "meetings") {
-                CenteredColumn(DayMaxWidth) {
-                    WorkspaceSection(stringResource(R.string.timeline_meetings_title), contentPadding = 4.dp) {
+                CenteredColumn(DayMaxWidth, sectionTop) {
+                    WorkspaceSection(stringResource(R.string.timeline_meetings_title), contentPadding = MeetingRowsPadding, spacing = 0.dp) {
                         state.meetings.forEach { MeetingRow(it, onClick = { onOpenMeeting(it.id) }) }
                     }
+                }
+            }
+        }
+        val inlineSessions = if (includesSessions) timeline?.sessions.orEmpty() else emptyList()
+        if (inlineSessions.isNotEmpty()) {
+            item(key = "sessions-header") {
+                CenteredColumn(
+                    DayMaxWidth,
+                    Modifier.padding(top = LokalBotTokens.Spacing.sectionSpacing, bottom = LokalBotTokens.Spacing.headerToContent),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.timeline_sessions), style = LokalBotType.section, modifier = Modifier.semantics { heading() })
+                        Text(formats.number(inlineSessions.size), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
+                    }
+                }
+            }
+            itemsIndexed(inlineSessions, key = { index, session -> "session-$index-${session.start}-${session.title}" }) { _, session ->
+                CenteredColumn(DayMaxWidth) {
+                    SessionRow(session, onOpenMeeting)
                 }
             }
         }
         val moments = timeline?.savedMoments.orEmpty()
         if (moments.isNotEmpty()) {
             item(key = "moments") {
-                CenteredColumn(DayMaxWidth) {
+                CenteredColumn(DayMaxWidth, sectionTop) {
                     WorkspaceSection(stringResource(R.string.timeline_saved_moments)) {
                         moments.forEach { moment ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -346,7 +368,7 @@ private fun DayStrip(state: TimelineState, onSelect: (LocalDate) -> Unit, onStep
         }
     }
     if (state.day != state.today) {
-        TextButton(onClick = { onSelect(state.today) }) { Text(stringResource(R.string.timeline_go_today)) }
+        LinkButton(stringResource(R.string.timeline_go_today), onClick = { onSelect(state.today) })
     }
 }
 
@@ -374,15 +396,14 @@ private fun DayPickerDialog(state: TimelineState, onDismiss: () -> Unit, onPick:
 }
 
 @Composable
-private fun SessionRail(state: TimelineState, onOpenMeeting: (String) -> Unit, onBack: (() -> Unit)?) {
+private fun SessionRail(state: TimelineState, onOpenMeeting: (String) -> Unit) {
     val sessions = state.record?.timeline?.sessions.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pageContentPadding(horizontal = 14.dp)) {
         item(key = "rail-header") {
             Column(Modifier.padding(bottom = 10.dp)) {
-                if (onBack != null) BackButton(onBack)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.timeline_sessions), style = LokalBotType.columnTitle)
-                    Text(sessions.size.toString(), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
+                    Text(LocalFormats.current.number(sessions.size), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
                 }
             }
         }
@@ -391,7 +412,7 @@ private fun SessionRail(state: TimelineState, onOpenMeeting: (String) -> Unit, o
                 Text(stringResource(R.string.timeline_no_sessions), style = LokalBotType.secondary, color = LokalBotTheme.supportingText)
             }
         }
-        items(sessions, key = { it.start + it.title }) { session ->
+        itemsIndexed(sessions, key = { index, session -> "session-$index-${session.start}-${session.title}" }) { _, session ->
             SessionRow(session, onOpenMeeting)
         }
     }
@@ -449,7 +470,7 @@ private fun SessionRow(session: WorkSession, onOpenMeeting: (String) -> Unit) {
             }
         }
         Text(
-            Formats.duration(seconds),
+            formats.duration(seconds),
             style = LokalBotType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
             color = if (isMeeting) palette.accentText else Color.Unspecified,
             modifier = Modifier.padding(top = 2.dp),

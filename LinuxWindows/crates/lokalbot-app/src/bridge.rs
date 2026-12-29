@@ -346,7 +346,10 @@ fn stop_reading_off_page(data: &Entity<AppData>, cx: &mut App) {
 pub fn handle_request(event: &AppEvent, cx: &mut App) -> bool {
     let command = match event {
         AppEvent::LearnSpeakerVoices => Command::LearnSpeakerVoices,
-        AppEvent::StartRecording => Command::StartRecording {
+        AppEvent::StartRecording {
+            follow_current_call,
+        } => Command::StartRecording {
+            follow_current_call: *follow_current_call,
             title: None,
             app_name: None,
         },
@@ -486,6 +489,7 @@ fn apply_event(
                 meeting,
                 has_system_audio,
             } => {
+                crate::desktop::dismiss_recording_reminder(cx);
                 data.recording = RecordingState::Recording {
                     meeting,
                     started: Instant::now(),
@@ -535,6 +539,7 @@ fn apply_event(
             RecordingUpdate::Stopped {
                 warnings, saved, ..
             } => {
+                crate::desktop::dismiss_recording_reminder(cx);
                 if let Some(saved) = saved {
                     crate::desktop::notify_recording_saved(saved);
                 }
@@ -553,6 +558,24 @@ fn apply_event(
                     data.show_error(first.clone(), cx);
                 }
                 data.reload(cx);
+            }
+            RecordingUpdate::SpeechReminder(id) => {
+                if data
+                    .recording
+                    .meeting()
+                    .is_some_and(|meeting| meeting.id == id)
+                {
+                    crate::desktop::notify_recording_reminder(id, cx);
+                }
+            }
+            RecordingUpdate::SpeechReminderDismissed(id) => {
+                if data
+                    .recording
+                    .meeting()
+                    .is_some_and(|meeting| meeting.id == id)
+                {
+                    crate::desktop::dismiss_recording_reminder(cx);
+                }
             }
             RecordingUpdate::CaptureWarnings { warnings, notify } => {
                 let next: Vec<SharedString> = warnings

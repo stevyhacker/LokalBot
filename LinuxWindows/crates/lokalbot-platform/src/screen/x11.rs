@@ -192,7 +192,7 @@ impl Session {
             .iter()
             .find(|format| format.depth == reply.depth)
             .context("the X server reported no pixmap format for the window")?;
-        convert(
+        let mut image = convert(
             &reply.data,
             visible.width,
             visible.height,
@@ -200,7 +200,9 @@ impl Session {
             format.scanline_pad,
             setup.image_byte_order == ImageOrder::MSB_FIRST,
             masks,
-        )
+        )?;
+        image.rect = Some(visible);
+        Ok(image)
     }
 }
 
@@ -272,6 +274,7 @@ fn convert(
         width,
         height,
         rgba,
+        rect: None,
     })
 }
 

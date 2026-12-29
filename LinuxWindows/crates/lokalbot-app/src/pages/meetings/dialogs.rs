@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState, Date};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -17,6 +18,137 @@ use super::model::{MeetingAction, ReviewSpeaker};
 use crate::state::{AppData, AppEvent, MeetingTab};
 use crate::theme::{LbThemeExt as _, ty};
 use crate::ui::Ico;
+
+pub(super) struct RenameSheet {
+    data: Entity<AppData>,
+    meeting: Meeting,
+    title: Entity<InputState>,
+    saving: bool,
+    error: Option<SharedString>,
+}
+
+impl RenameSheet {
+    pub(super) fn open(data: Entity<AppData>, id: Uuid, window: &mut Window, cx: &mut App) {
+        let Some(meeting) = data.read(cx).meeting(id).filter(|m| !m.is_live()).cloned() else {
+            return;
+        };
+        let sheet = cx.new(|cx| {
+            let title = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(crate::i18n::placeholder("Title", window, cx))
+                    .default_value(meeting.display_title())
+            });
+            cx.subscribe(&title, |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.error = None;
+                    cx.notify();
+                }
+            })
+            .detach();
+            Self {
+                data,
+                meeting,
+                title,
+                saving: false,
+                error: None,
+            }
+        });
+        let title = sheet.read(cx).title.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let submit = sheet.clone();
+            let cancel = sheet.clone();
+            dialog
+                .w(px(440.))
+                .close_button(false)
+                .on_ok(move |_, window, cx| {
+                    submit.update(cx, |sheet, cx| sheet.save(window, cx));
+                    false
+                })
+                .on_cancel(move |_, _, cx| !cancel.read(cx).saving)
+                .child(sheet.clone())
+        });
+        title.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
+    fn can_save(&self, cx: &App) -> bool {
+        let title = self.title.read(cx).value();
+        !self.saving && !title.trim().is_empty() && title.trim() != self.meeting.display_title()
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_save(cx) {
+            return;
+        }
+        let title = self.title.read(cx).value().to_string();
+        let data = self.data.clone();
+        let library = data.read(cx).library.clone();
+        let meeting = self.meeting.clone();
+        self.saving = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { library.rename_meeting(&meeting, &title) })
+                .await;
+            if result.is_ok() {
+                data.update(cx, |data, cx| data.reload(cx));
+            }
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => window.close_dialog(cx),
+                Err(err) => {
+                    this.saving = false;
+                    this.error = Some(err.to_string().into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for RenameSheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(ty::COLUMN_TITLE)
+                    .font_weight(FontWeight::BOLD)
+                    .child(lokalbot_i18n::tr("Rename")),
+            )
+            .child(Input::new(&self.title).disabled(self.saving))
+            .when_some(self.error.clone(), |this, error| {
+                this.child(
+                    div()
+                        .text_size(ty::SECONDARY)
+                        .text_color(cx.lb().attention_text)
+                        .child(error),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        crate::ui::controls::bordered(
+                            "rename-meeting-cancel",
+                            lokalbot_i18n::tr("Cancel"),
+                        )
+                        .disabled(self.saving)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("rename-meeting-save")
+                            .primary()
+                            .label(lokalbot_i18n::tr("Save"))
+                            .disabled(!self.can_save(cx))
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    ),
+            )
+    }
+}
 
 pub(crate) fn confirm_delete(
     data: Entity<AppData>,
@@ -336,7 +468,7 @@ impl Render for CorrectionSheet {
                     .child(
                         Button::new("correction-owner-menu")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(owner_label)
                             .dropdown_caret(true)
                             .dropdown_menu(move |mut menu, _, _| {
@@ -390,7 +522,7 @@ impl Render for CorrectionSheet {
                                 .trigger(
                                     Button::new("correction-resolve-button")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .icon(Icon::new(Ico::Calendar))
                                         .label(picked),
                                 )
@@ -403,7 +535,7 @@ impl Render for CorrectionSheet {
                         .child(
                             Button::new("correction-use-date")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(lokalbot_i18n::tr("Use date"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.use_resolved_date(window, cx)
@@ -730,21 +862,21 @@ impl Render for NameSpeakerSheet {
         let lb = cx.lb().clone();
         v_flex()
             .gap(px(14.))
-            .child(div().text_size(ty::QUESTION).font_weight(FontWeight::BOLD).text_color(lb.text).child(crate::ui::text::paragraph(lokalbot_i18n::tr("Name Speaker"))))
+            .child(div().text_size(ty::QUESTION).font_weight(FontWeight::BOLD).text_color(lb.text).child(crate::ui::text::paragraph(lokalbot_i18n::tr("Name speaker"))))
             .child(match &self.speaker.sample {
-                Some((start, text)) => v_flex()
+                Some(sample) => v_flex()
                     .gap(px(4.))
                     .p(px(12.))
                     .rounded(px(10.))
                     .bg(lb.group_fill)
                     .border_1()
                     .border_color(lb.group_stroke)
-                    .child(div().text_size(ty::BODY).text_color(lb.text).child(format!("“{text}”")))
+                    .child(div().text_size(ty::BODY).text_color(lb.text).child(format!("“{}”", sample.text)))
                     .child(
                         div()
                             .text_size(ty::CAPTION)
                             .text_color(lb.text_secondary)
-                            .child(lokalbot_core::time::stamp(*start)),
+                            .child(lokalbot_core::time::stamp(sample.start)),
                     )
                     .into_any_element(),
                 None => div()
@@ -789,7 +921,7 @@ impl Render for NameSpeakerSheet {
                     .child(
                         Button::new("speaker-unidentified")
                             .ghost()
-                            .label(lokalbot_i18n::tr("Leave Unidentified"))
+                            .label(lokalbot_i18n::tr("Leave unidentified"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(None, window, cx))),
                     )
                     .child(div().flex_1())

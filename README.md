@@ -61,7 +61,9 @@ npx lokalbot
 
 <sub>⭐ If LokalBot is useful to you, star the repo. It's built by one developer, and stars are how other people find it.</sub>
 
-**English** · [简体中文](README.zh-CN.md) · [Türkçe](README.tr.md)
+<sub>Built by <a href="https://stevan.bogosavljevic.me/">Stevan Bogosavljević</a>. Available for senior applied AI, post-training, and evaluation engineering roles (remote European hours, or relocation) · <a href="https://x.com/stevyhacker">X</a> · <a href="https://www.linkedin.com/in/stevan-bogosavljevic/">LinkedIn</a></sub>
+
+**English** · [简体中文](README.zh-CN.md) · [Türkçe](README.tr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md)
 
 [Agents & CLI](#for-developers--agents) · [Features](#features) · [Windows & Linux](#windows-and-linux) · [iOS & Android](#on-your-phone) · [Compare](#how-it-compares) · [Performance](#performance) · [Benchmarks](https://www.lokalbot.com/benchmarks) · [Hardware calculator](https://www.lokalbot.com/hardware) · [Cost calculator](https://www.lokalbot.com/calculator) · [Agent Wrapped](https://www.lokalbot.com/wrapped) · [Privacy](#privacy) · [Get started](#get-started) · [Models](#local-ai-your-choice) · [Discussions](https://github.com/stevyhacker/lokalbot/discussions) · [Website](https://www.lokalbot.com/)
 
@@ -93,6 +95,8 @@ claude mcp add lokalbot -- lokalbot-cli mcp
 
 **Codex:** `codex plugin marketplace add stevyhacker/lokalbot --sparse .agents/plugins --sparse Distribution/openai-plugin`, then `codex plugin add lokalbot@lokalbot`. See the [ChatGPT and Codex plugin](Distribution/openai-plugin/README.md).
 
+**Hermes Agent:** [Install the plugin](https://www.lokalbot.com/hermes) and run `/lokalbot demo` for a synthetic API decision with timestamps. Use `/lokalbot setup` to search your meetings, read one summary or check your open commitments. [Source and permissions](Distribution/hermes-plugin/README.md).
+
 Access is off by default: you turn it on in LokalBot and choose what agents may read. External clients may send results to their own model providers.
 
 **Ready to act on a meeting?** Open any action item in Claude Code or Codex, and the prompt is already typed in with the task and where it came from, for you to review and send.
@@ -110,11 +114,11 @@ lokalbot-cli mcp
 <details>
 <summary><strong>Turning on access, installing the CLI, and what each tool returns</strong></summary>
 
-On a Mac, turn on **Allow external agents to read your LokalBot data** in **Settings → External Agents** and tick what agents may read: Meetings, Screen memory, What I shared about myself, Files, or Agent notes. On Windows and Linux, each has its own switch under External agents in **Settings → Privacy & Data**: meeting library, files, agent notes, screen memory, and What I shared about myself. Then install the CLI from **Settings → External Agents → Agent CLI** on a Mac, or **Settings → Advanced → Agent CLI** on Windows and Linux.
+On a Mac, turn on **Allow external agents to read your LokalBot data** in **Settings → AI agents** and tick what agents may read: Meetings, Screen memory, What I shared about myself, Files, or Agent notes. On Windows and Linux, each has its own switch: meeting library, files, agent notes, and screen memory in **Settings → AI agents**, and What I shared about myself in **Settings → About you**. Then install the CLI from **Settings → AI agents → Agent CLI**.
 
-Without a PATH installation, use `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli` on Mac. On Windows and Linux, **Settings → Advanced → Agent CLI** installs it too; see [Coding agents](LinuxWindows/README.md#coding-agents) for where it goes and how to add it to your PATH. The commands and MCP tools are the same on every platform.
+Without a PATH installation, use `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli` on Mac. On Windows and Linux, **Settings → AI agents → Agent CLI** installs it too; see [Coding agents](LinuxWindows/README.md#coding-agents) for where it goes and how to add it to your PATH. The commands and MCP tools are the same on every platform.
 
-Screen-memory MCP tools require separate permission scoped to today, the last seven days, or all retained history. They return text and metadata, not decrypted screenshots. `search_files` searches the folders you chose under Files by their words and returns file paths, excerpts, and the matched passages; it needs Files access and never changes your files. `search_agent_notes` searches the notes Claude Code and Codex saved for their own later sessions, once you turn on **Read coding agent notes** (**Settings → Screen & Activity** on a Mac, **Settings → Day Memory** on Windows and Linux) and allow Agent notes for external agents, so one agent can find what another wrote down.
+Screen-memory MCP tools require separate permission scoped to today, the last seven days, or all retained history. They return text and metadata, not decrypted screenshots. `search_files` searches the folders you chose under Files by their words and returns file paths, excerpts, and the matched passages; it needs Files access and never changes your files. `search_agent_notes` searches the notes Claude Code and Codex saved for their own later sessions, once you turn on **Read coding agent notes** (**Settings → Screen & activity**) and allow Agent notes for external agents, so one agent can find what another wrote down.
 
 </details>
 
@@ -303,7 +307,7 @@ Different jobs use different models. Mac defaults ship our four open-weight Apac
 
 | Role | Default model | Format | Approx. model files |
 | --- | --- | --- | ---: |
-| Transcription | [Qwen3-ASR 1.7B (LokalBot v3)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2.52 GB |
+| Transcription | [Qwen3-ASR 1.7B (LokalBot v5)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2.52 GB |
 | Summaries and chat | [Qwen3.5 4B (LokalBot v4)](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF) | `Q4_K_M` | 2.74 GB |
 | Autocomplete | [Gemma 4 E2B (LokalBot v4)](https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF) | `i1-Q5_K_M` | 3.02 GB |
 | Semantic search | EmbeddingGemma 2 | `Q8_0` | 0.31 GB |
@@ -433,7 +437,7 @@ LokalBot is free software under [GPLv3](LICENSE). Code in the Autocomplete engin
 
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-- **Scope:** Windows release executables (`lokalbot.exe`, `lokalbot-cli.exe`) and the Inno Setup installer (`LokalBot-<version>-windows-x86_64-setup.exe`) built from this repository in GitHub Actions; upstream third-party runtime DLLs are not re-signed.
+- **Scope:** Windows release executables (`lokalbot.exe`, `lokalbot-cli.exe`, `lokalbot-inferd.exe`) and the Inno Setup installer (`LokalBot-<version>-windows-x86_64-setup.exe`) built from this repository in GitHub Actions. Upstream third-party runtime DLLs are not re-signed.
 - **Committers and reviewers:** repository maintainers of `stevyhacker/LokalBot`.
 - **Approvers:** repository owner (`@stevyhacker`), who manually reviews and approves production signing requests in SignPath.
 - **Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See [PRIVACY.md](PRIVACY.md) and [lokalbot.com/privacy](https://www.lokalbot.com/privacy).

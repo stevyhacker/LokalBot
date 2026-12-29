@@ -19,7 +19,9 @@ use zbus::zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValu
 use super::geometry::{FieldStyle, Rect, Rgb};
 use super::policy::{self, FlickerGate, PollBackoff, ReadPolicy, reasons};
 use super::visible::{self, NodeKind, VisibleSource};
-use super::{Capability, Edit, FieldSnapshot, FocusHandler, FocusSnapshot, InsertTarget};
+use super::{
+    Capability, Edit, FieldSnapshot, FocusHandler, FocusSnapshot, InsertTarget, SelectionSnapshot,
+};
 
 pub(super) mod focused;
 
@@ -477,14 +479,16 @@ struct Fixed {
     editable: bool,
     single_line: bool,
     is_integrated_terminal: bool,
+    is_code_buffer: bool,
     window_relative: Option<(f32, f32)>,
     style: Option<FieldStyle>,
     refusal: Option<Refusal>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Refusal {
     Blocked(&'static str),
+    Selected(Box<SelectionSnapshot>),
     Unsupported(&'static str),
 }
 
@@ -735,11 +739,39 @@ impl Reader {
         if !self.policy.enabled {
             return FocusSnapshot::none();
         }
-        let fixed = match &self.fixed {
-            Some((fixed_obj, fixed)) if *fixed_obj == obj => fixed.clone(),
+        let mut fixed = match &self.fixed {
+            Some((fixed_obj, fixed)) if *fixed_obj == obj => {
+                let mut refreshed = fixed.clone();
+                if refreshed.refusal.is_none() {
+                    let (fresh_title, fresh_url, _, is_file_chooser) =
+                        self.resolve_window_and_url(&obj);
+                    if is_file_chooser {
+                        refreshed.refusal = Some(Refusal::Unsupported(reasons::FILE_DIALOG));
+                    } else if let Some(reason) = super::refresh_site_check(
+                        &self.policy,
+                        &refreshed.app_name,
+                        &refreshed.app_id,
+                        &mut refreshed.window_title,
+                        &mut refreshed.url,
+                        fresh_title,
+                        fresh_url,
+                    ) {
+                        refreshed.refusal = Some(Refusal::Blocked(reason));
+                    }
+                }
+                refreshed
+            }
             _ => match self.read_fixed(&obj) {
                 Some(fixed) => {
-                    self.fixed = Some((obj.clone(), fixed.clone()));
+                    let cacheable = !matches!(
+                        fixed.refusal,
+                        Some(Refusal::Blocked(
+                            reasons::EXCLUDED_SITE | reasons::UNVERIFIABLE_SITE
+                        ))
+                    );
+                    if cacheable {
+                        self.fixed = Some((obj.clone(), fixed.clone()));
+                    }
                     fixed
                 }
                 None => {
@@ -748,8 +780,27 @@ impl Reader {
                 }
             },
         };
+        if fixed.refusal.is_none()
+            && let Some(reason) = super::site_refusal(
+                &self.policy,
+                &fixed.app_name,
+                &fixed.app_id,
+                &fixed.window_title,
+                fixed.url.as_deref(),
+            )
+        {
+            fixed.refusal = Some(Refusal::Blocked(reason));
+        }
         let key = obj.key();
-        match fixed.refusal {
+        match fixed.refusal.clone() {
+            Some(Refusal::Selected(selection)) => {
+                return FocusSnapshot::blocked_selection(
+                    &fixed.app_name,
+                    &fixed.app_id,
+                    Some(key),
+                    *selection,
+                );
+            }
             Some(Refusal::Blocked(reason)) => {
                 return FocusSnapshot::blocked(&fixed.app_name, &fixed.app_id, reason, Some(key));
             }
@@ -768,9 +819,16 @@ impl Reader {
                     capability: Capability::Supported,
                     field: Some(field),
                     focus_key: Some(key),
+                    selection: None,
                 }
             }
             Err(refusal) => match refusal {
+                Refusal::Selected(selection) => FocusSnapshot::blocked_selection(
+                    &fixed.app_name,
+                    &fixed.app_id,
+                    Some(key),
+                    *selection,
+                ),
                 Refusal::Blocked(reason) => {
                     FocusSnapshot::blocked(&fixed.app_name, &fixed.app_id, reason, Some(key))
                 }
@@ -792,6 +850,7 @@ impl Reader {
             editable: false,
             single_line: false,
             is_integrated_terminal: false,
+            is_code_buffer: false,
             window_relative: None,
             style: None,
             refusal: None,
@@ -874,33 +933,28 @@ impl Reader {
         fixed.single_line = state::has(states, state::SINGLE_LINE)
             || (matches!(role, role::ENTRY | role::COMBO_BOX)
                 && !state::has(states, state::MULTI_LINE));
-        fixed.is_integrated_terminal =
-            policy::is_integrated_terminal(attributes.get("class").map_or("", String::as_str));
-        let mut cursor = self.bus.parent(obj);
-        let mut depth = 0;
-        let mut frame: Option<Obj> = None;
-        while let Some(node) = cursor {
-            depth += 1;
-            if depth > 48 {
-                break;
-            }
-            let node_role = self.bus.role(&node).unwrap_or(0);
-            if node_role == role::FILE_CHOOSER {
-                fixed.refusal = Some(Refusal::Unsupported(reasons::FILE_DIALOG));
-                return Some(fixed);
-            }
-            if fixed.url.is_none() && matches!(node_role, role::DOCUMENT_WEB | role::DOCUMENT_FRAME)
-            {
-                fixed.url = self.document_url(&node);
-            }
-            if matches!(node_role, role::FRAME | role::WINDOW | role::DIALOG) {
-                fixed.window_title = self.bus.name(&node);
-                frame = Some(node);
-                break;
-            }
-            cursor = self.bus.parent(&node);
+        let dom_class = attributes.get("class").map_or("", String::as_str);
+        fixed.is_integrated_terminal = policy::is_integrated_terminal(dom_class);
+        fixed.is_code_buffer =
+            policy::is_code_buffer(&fixed.app_id, &fixed.app_name, dom_class, &description);
+        let (window_title, url, frame, is_file_chooser) = self.resolve_window_and_url(obj);
+        if is_file_chooser {
+            fixed.refusal = Some(Refusal::Unsupported(reasons::FILE_DIALOG));
+            return Some(fixed);
         }
+        fixed.window_title = window_title;
+        fixed.url = url;
         fixed.window_relative = frame.and_then(|_| self.window_origin(obj, pid));
+        if let Some(reason) = super::site_refusal(
+            &self.policy,
+            &fixed.app_name,
+            &fixed.app_id,
+            &fixed.window_title,
+            fixed.url.as_deref(),
+        ) {
+            fixed.refusal = Some(Refusal::Blocked(reason));
+            return Some(fixed);
+        }
         let placeholder = attributes
             .get("placeholder-text")
             .map_or("", String::as_str);
@@ -947,6 +1001,34 @@ impl Reader {
         }
         self.names.insert(pid, (name.clone(), id.clone()));
         (name, id)
+    }
+
+    fn resolve_window_and_url(&self, obj: &Obj) -> (String, Option<String>, Option<Obj>, bool) {
+        let mut cursor = self.bus.parent(obj);
+        let mut depth = 0;
+        let mut url: Option<String> = None;
+        let mut window_title = String::new();
+        let mut frame: Option<Obj> = None;
+        while let Some(node) = cursor {
+            depth += 1;
+            if depth > 48 {
+                break;
+            }
+            let node_role = self.bus.role(&node).unwrap_or(0);
+            if node_role == role::FILE_CHOOSER {
+                return (window_title, url, None, true);
+            }
+            if url.is_none() && matches!(node_role, role::DOCUMENT_WEB | role::DOCUMENT_FRAME) {
+                url = self.document_url(&node);
+            }
+            if matches!(node_role, role::FRAME | role::WINDOW | role::DIALOG) {
+                window_title = self.bus.name(&node);
+                frame = Some(node);
+                break;
+            }
+            cursor = self.bus.parent(&node);
+        }
+        (window_title, url, frame, false)
     }
 
     fn document_url(&self, document: &Obj) -> Option<String> {
@@ -1010,6 +1092,64 @@ impl Reader {
         if let Some((start, end)) = self.bus.selection(obj)
             && start != end
         {
+            let lo = start.min(end).max(0);
+            let hi = start.max(end).min(count);
+            if hi > lo
+                && hi - lo <= 96
+                && let Some(selected) = self.bus.text(obj, lo, hi)
+            {
+                let selected_clean = selected.replace('\u{fffc}', "");
+                if !selected_clean.trim().is_empty() {
+                    let before_start = (lo - 200).max(0);
+                    let after_end = (hi + 200).min(count);
+                    let before = self
+                        .bus
+                        .text(obj, before_start, lo)
+                        .unwrap_or_default()
+                        .replace('\u{fffc}', "");
+                    let after = self
+                        .bus
+                        .text(obj, hi, after_end)
+                        .unwrap_or_default()
+                        .replace('\u{fffc}', "");
+                    let (coords, offset) = placement(fixed.window_relative);
+                    let field_frame = self.bus.extents(obj, coords).map(offset);
+                    let char_rect = self.bus.character_extents(obj, lo, coords).map(offset);
+                    if let Some((selection_rect, caret_exact)) = match (char_rect, field_frame) {
+                        (Some(r), _) => Some((r, true)),
+                        (None, Some(frame)) => Some((
+                            Rect::new(frame.x + 4.0, frame.y, 1.0, frame.height.clamp(8.0, 22.0)),
+                            false,
+                        )),
+                        (None, None) => None,
+                    } {
+                        return Err(Refusal::Selected(Box::new(SelectionSnapshot {
+                            focus_key: obj.key(),
+                            app_name: fixed.app_name.clone(),
+                            app_id: fixed.app_id.clone(),
+                            pid: fixed.pid,
+                            window_title: fixed.window_title.clone(),
+                            url: fixed.url.clone(),
+                            selected_text: selected_clean,
+                            before,
+                            after,
+                            selection_rect,
+                            field_frame,
+                            caret_exact,
+                            is_integrated_terminal: fixed.is_integrated_terminal,
+                            is_code_buffer: fixed.is_code_buffer,
+                            style: fixed.style.clone(),
+                            target: InsertTarget {
+                                editable: fixed
+                                    .editable
+                                    .then(|| (obj.bus.clone(), obj.path.clone())),
+                                pid: fixed.pid,
+                                input_method: false,
+                            },
+                        })));
+                    }
+                }
+            }
             return Err(Refusal::Blocked(reasons::SELECTION));
         }
         let max_before = policy::MAX_BEFORE_UTF16 as i32;
@@ -1070,6 +1210,7 @@ impl Reader {
             field_frame,
             single_line: fixed.single_line,
             is_integrated_terminal: fixed.is_integrated_terminal,
+            is_code_buffer: fixed.is_code_buffer,
             url: fixed.url.clone(),
             visible_text: None,
             style: fixed.style.clone(),

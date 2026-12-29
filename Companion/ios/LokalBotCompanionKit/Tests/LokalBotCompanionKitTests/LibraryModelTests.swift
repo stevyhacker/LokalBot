@@ -93,6 +93,27 @@ struct LibraryModelTests {
         #expect(row.syncNote != nil && row.syncNote?.message == nil)
     }
 
+    @Test func aRenamedMeetingKeepsItsContentAndUpdatesEveryTitle() async throws {
+        let store = try ActionTests.store(pending: true)
+        let session = CompanionSession(store: store)
+        await session.start()
+        let model = MeetingDetailModel(meetingID: Self.designReview)
+        await model.load(session)
+        let transcript = model.transcript
+        let revision = session.revision
+        await #expect(throws: CompanionStoreError.self) {
+            try await session.renameMeeting(Self.designReview, to: " \n ")
+        }
+        try await session.renameMeeting(Self.designReview, to: " Meeting   about\nZircon ")
+        #expect(session.revision == revision + 1)
+        await model.load(session)
+        #expect(model.meeting?.title == "Meeting about Zircon")
+        #expect(model.meeting?.titlePending == true)
+        #expect(model.transcript == transcript)
+        #expect(await store.actions(.all).first { $0.meetingId == Self.designReview }?.meetingTitle == "Meeting about Zircon")
+        #expect(await store.search("Zircon", limit: 5).first?.meetingId == Self.designReview)
+    }
+
     @Test func aMeetingsOwnActionsSayWhichWaitForTheComputer() async throws {
         let store = try ActionTests.store(pending: true)
         let action = try #require(await store.meeting(id: Self.designReview)?.actions.first)

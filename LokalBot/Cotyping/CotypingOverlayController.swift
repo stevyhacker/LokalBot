@@ -10,6 +10,7 @@ final class CotypingOverlayController {
     private var sampleGeneration = 0
     private var samplingInFlight = false
     private var inline: InlineState?
+    private(set) var isShowingPicker = false
 
     private struct InlineState {
         var text: String
@@ -55,6 +56,7 @@ final class CotypingOverlayController {
         let visible = screenVisibleFrame(containing: caretRect)
         let emphasis = emphasisLength ?? text.count
         sampleGeneration += 1
+        isShowingPicker = false
         switch placement.mode {
         case .inline:
             let precedingLine = Self.lastParagraph(of: precedingText)
@@ -160,6 +162,11 @@ final class CotypingOverlayController {
               let current = state.layout.lines.first else {
             return false
         }
+        if let existingWidth = state.inputFrameRect?.width,
+           let nextWidth = inputFrameRect?.width,
+           abs(existingWidth - nextWidth) > 2 {
+            return false
+        }
         let font = CotypingGhostFontSizing.font(
             for: style ?? state.style, caretHeight: caretRect.height, caretIsExact: placement.caretIsExact)
         let target = CotypingInlineGhostLayout.make(
@@ -175,9 +182,86 @@ final class CotypingOverlayController {
             isRightToLeft: isRightToLeft)
     }
 
+    func showPicker(
+        items: [CotypingPickerItem],
+        caretRect: CGRect,
+        inputFrameRect: CGRect? = nil,
+        style: CotypingFieldStyle? = nil,
+        caretIsExact: Bool = true,
+        isRightToLeft: Bool = false
+    ) {
+        guard !items.isEmpty,
+              caretRect.origin.x.isFinite, caretRect.origin.y.isFinite,
+              caretRect.width.isFinite, caretRect.height.isFinite else {
+            hide()
+            return
+        }
+        inline = nil
+        sampleGeneration += 1
+        let fieldFont = CotypingGhostFontSizing.font(
+            for: style, caretHeight: caretRect.height, caretIsExact: caretIsExact)
+        let size = min(Self.mirrorPointSizes.upperBound, max(Self.mirrorPointSizes.lowerBound, fieldFont.pointSize))
+        let font = NSFont(descriptor: fieldFont.fontDescriptor, size: size) ?? .systemFont(ofSize: size)
+        let visible = screenVisibleFrame(containing: caretRect)
+        let lineHeight = NSLayoutManager().defaultLineHeight(for: font) + 3
+        let rows: [(text: String, highlight: Range<Int>?)] = items.prefix(5).enumerated().map { index, item in
+            let prefix = "\(index + 1)  "
+            let rowText: String
+            let range: Range<Int>?
+            if let detail = item.detail, !detail.isEmpty {
+                let lead = "\(prefix)\(item.label)  "
+                rowText = lead + detail
+                if let matchRange = item.highlightRange {
+                    let base = lead.count + (detail.hasPrefix(":") ? 1 : 0)
+                    range = (base + matchRange.lowerBound)..<(base + matchRange.upperBound)
+                } else {
+                    range = nil
+                }
+            } else {
+                rowText = prefix + item.label
+                if let matchRange = item.highlightRange {
+                    range = (prefix.count + matchRange.lowerBound)..<(prefix.count + matchRange.upperBound)
+                } else {
+                    range = index == 0 ? (prefix.count..<rowText.count) : nil
+                }
+            }
+            return (rowText, range)
+        }
+        let maxBudget = CotypingGhostTextLayout.mirrorTextWidthBudget(visible: visible)
+        let widest = min(maxBudget, rows.map { CotypingInlineGhostLayout.width(of: $0.text, font: font) }.max() ?? 0)
+        let content = CGSize(
+            width: ceil(widest) + Self.chromePadding.width * 2,
+            height: ceil(lineHeight * CGFloat(rows.count)) + Self.chromePadding.height * 2)
+        guard let frame = CotypingOverlayGeometry.popupFrame(
+            caret: caretRect, caretIsExact: caretIsExact, field: inputFrameRect,
+            content: content, visible: visible, isRightToLeft: isRightToLeft)?.integral else {
+            hide()
+            return
+        }
+        let glyphBox = font.ascender - font.descender
+        var drawn: [CotypingGhostTextView.Line] = []
+        for (index, row) in rows.enumerated() {
+            let lineTop = frame.height - Self.chromePadding.height - lineHeight * CGFloat(index)
+            let baseline = lineTop - (lineHeight - glyphBox) / 2 - font.ascender
+            let x = isRightToLeft ? frame.width - Self.chromePadding.width : Self.chromePadding.width
+            drawn.append(.init(
+                text: row.text,
+                offset: 0,
+                origin: CGPoint(x: x, y: baseline),
+                highlightRange: row.highlight))
+        }
+        present(frame: frame, content: CotypingGhostTextView.Content(
+            lines: drawn, font: font, emphasisLength: 0,
+            color: .secondaryLabelColor, emphasisColor: .labelColor,
+            isRightToLeft: isRightToLeft, showsChrome: true))
+        isShowingPicker = true
+        acceptanceText = items[0].insertion
+    }
+
     func hide() {
         panel?.orderOut(nil)
         isVisible = false
+        isShowingPicker = false
         acceptanceText = nil
         inline = nil
         sampleGeneration += 1
@@ -239,7 +323,7 @@ final class CotypingOverlayController {
             height: ceil(lineHeight * CGFloat(lines.count)) + Self.chromePadding.height * 2)
         guard let frame = CotypingOverlayGeometry.popupFrame(
             caret: caretRect, caretIsExact: caretIsExact, field: inputFrameRect,
-            content: content, visible: visible)?.integral else { return false }
+            content: content, visible: visible, isRightToLeft: isRightToLeft)?.integral else { return false }
         let glyphBox = font.ascender - font.descender
         var offset = 0
         var drawn: [CotypingGhostTextView.Line] = []

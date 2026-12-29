@@ -262,6 +262,58 @@ class ScoringTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_public.reasoning_config("bogus")
 
+    def test_proxy_preserves_low_effort_for_floored_muse_repairs_without_double_headroom(self):
+        import proxy
+
+        overrides = {
+            "chat_template_kwargs": {"reasoning_effort": "high"},
+            "_off_overrides": {"chat_template_kwargs": {"reasoning_effort": "low"}},
+            "_off_max_tokens_add": 512,
+        }
+        raw_off = {
+            "max_tokens": 896,
+            "thinking_budget_tokens": 0,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        proxy.apply_request_overrides(raw_off, overrides)
+        self.assertEqual(raw_off["chat_template_kwargs"], {"reasoning_effort": "low"})
+        self.assertEqual(raw_off["max_tokens"], 1408)
+
+        floored_off = {
+            "max_tokens": 1408,
+            "thinking_budget_tokens": 512,
+            "chat_template_kwargs": {"reasoning_effort": "low"},
+        }
+        proxy.apply_request_overrides(floored_off, overrides)
+        self.assertEqual(floored_off["chat_template_kwargs"], {"reasoning_effort": "low"})
+        self.assertEqual(floored_off["max_tokens"], 1408)
+
+        ordinary = {
+            "max_tokens": 4096,
+            "thinking_budget_tokens": 8192,
+            "chat_template_kwargs": {"reasoning_effort": "high"},
+        }
+        proxy.apply_request_overrides(ordinary, overrides)
+        self.assertEqual(ordinary["chat_template_kwargs"], {"reasoning_effort": "high"})
+        self.assertEqual(ordinary["max_tokens"], 4096)
+
+    def test_colab_retention_checks_file_identity_not_only_filename(self):
+        import run_colab
+
+        current = [
+            {"filename": "model.gguf", "url": "https://example.test/a.gguf", "sha256": "aaaa"},
+            {"filename": "shared.gguf", "url": "https://example.test/s.gguf", "sha256": "bbbb"},
+        ]
+        later = [
+            {
+                "gguf_files": [
+                    {"filename": "model.gguf", "url": "https://example.test/b.gguf", "sha256": "cccc"},
+                    {"filename": "shared.gguf", "url": "https://example.test/s.gguf", "sha256": "BBBB"},
+                ]
+            }
+        ]
+        self.assertEqual(run_colab.files_to_remove_after_model(current, later), ["model.gguf"])
+
 
 if __name__ == "__main__":
     unittest.main()

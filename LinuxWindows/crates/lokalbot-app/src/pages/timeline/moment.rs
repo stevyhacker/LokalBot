@@ -1,8 +1,10 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement as _,
@@ -179,9 +181,9 @@ impl TimelinePage {
                         h_flex().child(
                             Button::new("moment-full-size")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .icon(Icon::new(Ico::Expand))
-                                .label(lokalbot_i18n::tr("View Full Size"))
+                                .label(lokalbot_i18n::tr("View full size"))
                                 .on_click(move |_, _, cx| screen_image::open(full.clone(), cx)),
                         ),
                     )
@@ -237,7 +239,7 @@ impl TimelinePage {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(lb.text)
                                 .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                                    "Text Context",
+                                    "Text context",
                                 ))),
                         ),
                 )
@@ -247,14 +249,14 @@ impl TimelinePage {
                     this.child(
                         div()
                             .id("moment-text-toggle")
-                            .cursor_pointer()
+                            .pressable()
                             .text_size(ty::SECONDARY)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(lb.accent_text)
                             .child(if expanded {
-                                lokalbot_i18n::tr("Show Less")
+                                lokalbot_i18n::tr("Show less")
                             } else {
-                                lokalbot_i18n::tr("Show Full Captured Text")
+                                lokalbot_i18n::tr("Show full captured text")
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.moment_text_expanded = !this.moment_text_expanded;
@@ -291,7 +293,7 @@ impl TimelinePage {
             .child(
                 Button::new("moment-save")
                     .outline()
-                    .small()
+                    .control_height()
                     .icon(Icon::new(if saved {
                         Ico::BookmarkCheck
                     } else {
@@ -300,7 +302,7 @@ impl TimelinePage {
                     .label(if saved {
                         lokalbot_i18n::tr("Saved")
                     } else {
-                        lokalbot_i18n::tr("Save Moment")
+                        lokalbot_i18n::tr("Save moment")
                     })
                     .on_click(move |_, _, cx| {
                         let note = note_input.read(cx).value().to_string();
@@ -316,9 +318,9 @@ impl TimelinePage {
             .child(
                 Button::new("moment-ask")
                     .outline()
-                    .small()
-                    .icon(Icon::new(Ico::Sparkles))
-                    .label(lokalbot_i18n::tr("Ask About This…"))
+                    .control_height()
+                    .icon(Icon::new(Ico::Search))
+                    .label(lokalbot_i18n::tr("Ask about this…"))
                     .on_click(move |_, _, cx| {
                         let question = ask_question.clone();
                         let attached = ask_moment.clone();
@@ -358,7 +360,7 @@ impl TimelinePage {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(lb.text)
                         .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                            "Saved Moment Note",
+                            "Saved moment note",
                         ))),
                 )
                 .child(Input::new(&self.moment_note))
@@ -366,8 +368,8 @@ impl TimelinePage {
                     h_flex().justify_end().child(
                         Button::new("moment-save-note")
                             .outline()
-                            .small()
-                            .label(lokalbot_i18n::tr("Save Note"))
+                            .control_height()
+                            .label(lokalbot_i18n::tr("Save note"))
                             .disabled(unchanged)
                             .on_click(move |_, _, cx| {
                                 let note = input.read(cx).value().to_string();
@@ -382,9 +384,9 @@ impl TimelinePage {
         let delete = h_flex().child(
             Button::new("moment-delete")
                 .outline()
-                .small()
+                .control_height()
                 .icon(Icon::new(Ico::Trash))
-                .label(lokalbot_i18n::tr("Delete Moment…"))
+                .label(lokalbot_i18n::tr("Delete moment…"))
                 .on_click(cx.listener(move |_, _, window, cx| {
                     confirm_delete(delete_data.clone(), id, window, cx)
                 })),
@@ -461,7 +463,7 @@ impl TimelinePage {
                     .id("moment-details")
                     .gap(px(6.))
                     .items_center()
-                    .cursor_pointer()
+                    .pressable()
                     .child(ui::icon(
                         if open {
                             Ico::ChevronDown
@@ -478,7 +480,7 @@ impl TimelinePage {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(lb.text)
                             .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                                "Capture Details",
+                                "Capture details",
                             ))),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {

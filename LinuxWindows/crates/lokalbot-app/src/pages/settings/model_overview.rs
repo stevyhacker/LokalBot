@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -15,9 +17,7 @@ use lokalbot_core::Settings;
 use lokalbot_core::settings::{GenerationBudget, SummarizerBackend};
 use lokalbot_engine::{ModelCheckStatus, ModelRole};
 
-use super::models::{
-    self, ModelsPage, Preset, RUNTIME_ID, model_bytes, model_name, models_in_use, size_label,
-};
+use super::models::{self, ModelsPage, Preset, RUNTIME_ID, model_bytes, model_name, size_label};
 use super::status::{self, ModelInfo, ModelState, Role};
 use super::{Section, SettingsPage};
 use crate::state::{AppEvent, DownloadProgress};
@@ -506,7 +506,7 @@ impl SettingsPage {
             )
         };
         let primary_label = if total > 0 {
-            lokalbot_i18n::tr("Upgrade & Download")
+            lokalbot_i18n::tr("Upgrade & download")
         } else {
             lokalbot_i18n::tr("Switch defaults")
         };
@@ -546,7 +546,7 @@ impl SettingsPage {
                     .child(
                         Button::new("settings-default-model-upgrade-dismiss")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Not now"))
                             .on_click(move |_, _, cx| {
                                 let offer = dismiss_offer.clone();
@@ -565,7 +565,7 @@ impl SettingsPage {
                     .child(
                         Button::new("settings-default-model-upgrade-apply")
                             .primary()
-                            .small()
+                            .control_height()
                             .label(primary_label)
                             .disabled(self.models.setup.is_switching())
                             .on_click(move |_, _, cx| {
@@ -610,7 +610,7 @@ impl SettingsPage {
             .unwrap_or(lokalbot_i18n::tr("Custom"));
         let menu = Button::new("settings-model-set")
             .outline()
-            .small()
+            .control_height()
             .label(title)
             .dropdown_caret(true)
             .disabled(switching)
@@ -758,7 +758,7 @@ impl SettingsPage {
             .when(row.place == Place::NotSetUp, |this| {
                 this.child(settings_row::link_button(
                     SharedString::from(format!("{id}-review")),
-                    lokalbot_i18n::tr("Review Connection…"),
+                    lokalbot_i18n::tr("Review connection…"),
                     move |window, cx| {
                         page.update(cx, |page, cx| page.review_connection(role, window, cx))
                     },
@@ -881,7 +881,7 @@ impl SettingsPage {
             .id("settings-models-advanced")
             .gap(px(4.))
             .items_center()
-            .cursor_pointer()
+            .pressable()
             .child(
                 Button::new("settings-models-advanced-toggle")
                     .ghost()
@@ -1014,8 +1014,8 @@ impl SettingsPage {
                     .to_string(),
                     Button::new("settings-check-models")
                         .outline()
-                        .small()
-                        .label(lokalbot_i18n::tr("Check Setup…"))
+                        .control_height()
+                        .label(lokalbot_i18n::tr("Check setup…"))
                         .on_click(move |_, _, cx| {
                             checks_page.update(cx, |page, cx| {
                                 page.models.page = ModelsPage::Checks;
@@ -1038,22 +1038,41 @@ impl SettingsPage {
         let selected_unified = !legacy_forced
             && binary_available
             && (env_unified || settings.unified_inference_enabled);
-        let pending_switch = cx
+        let statuses = cx
             .try_global::<crate::bridge::EngineHandle>()
-            .is_some_and(|engine| {
-                engine.0.runtime().statuses().iter().any(|status| {
-                    status.running
-                        && lokalbot_ai::runtime::inferd::cli_role_name(status.role).is_some()
-                        && status.unified != selected_unified
-                })
+            .map(|engine| engine.0.runtime().statuses())
+            .unwrap_or_default();
+        let fallbacks = statuses
+            .iter()
+            .filter(|status| selected_unified && status.unified_fallback)
+            .filter_map(|status| match status.role {
+                lokalbot_ai::runtime::Role::Main => Some(lokalbot_i18n::tr("Think")),
+                lokalbot_ai::runtime::Role::Embedder => Some(lokalbot_i18n::tr("Search")),
+                lokalbot_ai::runtime::Role::Autocomplete => Some(lokalbot_i18n::tr("Autocomplete")),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let status_line = if fallbacks.is_empty() {
+            let pending_switch = statuses.iter().any(|status| {
+                status.running
+                    && lokalbot_ai::runtime::inferd::cli_role_name(status.role).is_some()
+                    && status.unified != selected_unified
             });
-        let status_line = unified_inference_status_text(
-            legacy_forced,
-            env_unified,
-            binary_available,
-            settings.unified_inference_enabled,
-            pending_switch,
-        );
+            unified_inference_status_text(
+                legacy_forced,
+                env_unified,
+                binary_available,
+                settings.unified_inference_enabled,
+                pending_switch,
+            )
+            .to_owned()
+        } else {
+            format!(
+                "{} · {}",
+                fallbacks.join(", "),
+                lokalbot_i18n::tr("Active runtime: legacy llama-server.")
+            )
+        };
         let detail = format!(
             "{} {}",
             lokalbot_i18n::tr(
@@ -1157,7 +1176,7 @@ impl SettingsPage {
                         .child(
                             Button::new("settings-runtime-download")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(if runtime_downloading {
                                     lokalbot_i18n::tr("Cancel")
                                 } else if cuda_selected && (installed || needs_check) {
@@ -1216,7 +1235,7 @@ impl SettingsPage {
                             div()
                                 .text_size(ty::BODY)
                                 .text_color(lb.text)
-                                .child(lokalbot_i18n::tr("Model Storage")),
+                                .child(lokalbot_i18n::tr("Model storage")),
                         )
                         .child(settings_row::help(
                             match stored {
@@ -1244,8 +1263,8 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-open-models")
                         .outline()
-                        .small()
-                        .label(lokalbot_i18n::tr("Show in Folder"))
+                        .control_height()
+                        .label(lokalbot_i18n::tr("Show in folder"))
                         .on_click(move |_, _, cx| {
                             let target = if open_dir.is_dir() {
                                 open_dir.clone()
@@ -1263,12 +1282,13 @@ impl SettingsPage {
 
     pub(super) fn downloaded_models_page(&mut self, cx: &mut Context<Self>) -> Vec<Section> {
         let lb = cx.lb().clone();
-        let (settings, status, downloads) = {
+        let (settings, status, downloads, paths) = {
             let data = self.data.read(cx);
             (
                 data.settings.clone(),
                 data.models.clone(),
                 data.downloads.clone(),
+                data.library.paths().clone(),
             )
         };
         let page = cx.entity();
@@ -1284,7 +1304,6 @@ impl SettingsPage {
             },
             cx,
         ));
-        let in_use = models_in_use(&settings);
         let mut ids: Vec<String> = status
             .installed
             .iter()
@@ -1293,6 +1312,13 @@ impl SettingsPage {
             })
             .cloned()
             .collect();
+        for entry in lokalbot_ai::catalog::all_entries() {
+            if !ids.iter().any(|id| id == entry.id)
+                && lokalbot_ai::catalog::has_any_local_files(&paths, entry)
+            {
+                ids.push(entry.id.to_string());
+            }
+        }
         for id in downloads.keys() {
             if !ids.contains(id)
                 && id.as_str() != RUNTIME_ID
@@ -1336,11 +1362,17 @@ impl SettingsPage {
         }
         for id in &ids {
             let progress = downloads.get(id);
-            let used = in_use.contains(id);
+            let uses = models::model_uses(&settings, id);
+            let usage_label = if uses.is_empty() {
+                lokalbot_i18n::tr("Not used by your current settings").to_string()
+            } else {
+                uses.join(", ")
+            };
             let detail = format!(
-                "{} · {}",
+                "{} · {} · {}",
                 models::model_purpose(id),
-                size_label(model_bytes(id, &settings))
+                size_label(model_bytes(id, &settings)),
+                usage_label
             );
             let data = self.data.clone();
             let target = id.clone();
@@ -1358,7 +1390,7 @@ impl SettingsPage {
                     .child(
                         Button::new(SharedString::from(format!("settings-cancel-{id}")))
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Cancel"))
                             .on_click(move |_, _, cx| {
                                 data.update(cx, |data, cx| {
@@ -1369,7 +1401,7 @@ impl SettingsPage {
                     .into_any_element(),
                 Some(_) => Button::new(SharedString::from(format!("settings-retry-{id}")))
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Retry"))
                     .on_click(move |_, _, cx| {
                         data.update(cx, |data, cx| {
@@ -1379,9 +1411,9 @@ impl SettingsPage {
                     .into_any_element(),
                 None => Button::new(SharedString::from(format!("settings-remove-{id}")))
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Remove…"))
-                    .disabled(used || self.models.setup.is_switching())
+                    .disabled(self.models.setup.is_switching())
                     .on_click(move |_, window, cx| {
                         models::confirm_remove(data.clone(), target.clone(), window, cx)
                     })
@@ -1411,12 +1443,6 @@ impl SettingsPage {
                                         .child(model_name(id)),
                                 )
                                 .child(settings_row::help(detail, cx))
-                                .when(!used && progress.is_none(), |this| {
-                                    this.child(settings_row::help(
-                                        lokalbot_i18n::tr("Not used by your current settings"),
-                                        cx,
-                                    ))
-                                })
                                 .when_some(error, |this, error| {
                                     this.child(
                                         div()
@@ -1432,9 +1458,12 @@ impl SettingsPage {
                 ),
             );
         }
-        let unused = models::unused_models(&settings, &status.installed);
-        if !unused.is_empty() {
-            let total: u64 = unused.iter().map(|id| model_bytes(id, &settings)).sum();
+        let total: u64 = ids
+            .iter()
+            .filter(|id| !downloads.contains_key(*id))
+            .map(|id| model_bytes(id, &settings))
+            .sum();
+        if total > 0 {
             list = list.row(
                 "settings.unusedModelsHelp",
                 settings_row::content_row(
@@ -1475,8 +1504,8 @@ impl SettingsPage {
                         .child(
                             Button::new(id)
                                 .outline()
-                                .small()
-                                .label(lokalbot_i18n::tr("Show in Folder"))
+                                .control_height()
+                                .label(lokalbot_i18n::tr("Show in folder"))
                                 .on_click(move |_, _, cx| cx.open_with_system(&path)),
                         ),
                     false,
@@ -1649,7 +1678,7 @@ pub(super) fn drill_row(
         .py(px(10.))
         .gap(px(10.))
         .items_center()
-        .cursor_pointer()
+        .pressable()
         .rounded(crate::theme::metric::GROUP_RADIUS)
         .hover(|s| s.bg(lb.hover))
         .child(settings_row::label(title, detail.map(SharedString::from), cx).flex_1())
@@ -1695,7 +1724,7 @@ fn other_row(
         .py(px(10.))
         .gap(px(10.))
         .items_center()
-        .cursor_pointer()
+        .pressable()
         .rounded(crate::theme::metric::GROUP_RADIUS)
         .hover(|s| s.bg(lb.hover))
         .child(ui::icon_tile(icon, tint, px(30.)))

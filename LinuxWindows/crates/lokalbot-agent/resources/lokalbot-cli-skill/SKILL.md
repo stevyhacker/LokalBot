@@ -5,7 +5,7 @@ description: Look up the user's LokalBot memory with lokalbot-cli, which reads r
 
 # LokalBot library
 
-`lokalbot-cli` is on PATH. It reads the user's LokalBot library and never changes it. Output is JSON; `list`, `search`, `actions`, `people`, `personal-context` and `search-files` take `--table` for plain text.
+`lokalbot-cli` is on PATH. It reads the user's LokalBot library and never changes it. Output is JSON; `list`, `search`, `actions`, `people`, `personal-context`, `search-files`, and `search-notes` take `--table` for plain text.
 
 ## Start here
 
@@ -15,13 +15,14 @@ Items the briefing doesn't list are unknown, not false. Cite meetings from `get`
 
 ## Choose the command
 
-- `list` for candidate meeting ids, titles, and dates.
+- `list` for candidate meeting ids, titles, and dates. `list --include summary` for what several meetings covered: one call returns their summaries, shortened to fit.
 - `get` when you know the meeting; `latest` works without listing first.
 - `search` when the user remembers a phrase or wants every meeting that mentions something.
 - `actions` for commitments: what the user owes, what is overdue, one meeting's next steps.
 - `people` for one person: what the user owes them, what they owe the user, decisions made together, and shared meetings.
 - `personal-context` before advising on a personal decision or tailoring work to the user.
-- `search-files` for documents, PDFs, screenshots or pictures in folders the user chose under Files.
+- `search-files` for documents, PDFs, screenshots, or pictures in folders the user chose under Files.
+- `search-notes` for what the user's coding agents wrote down for themselves: how-tos, decisions, and preferences.
 
 ## Meetings
 
@@ -70,9 +71,20 @@ lokalbot-cli search-files "invoice" --kind pdf --after 2026-09-01 --limit 5
 
 It finds files by their words (text LokalBot read from them, and file names), best first, with the path and the passage that matched. It doesn't search by meaning, so try the words the file would contain. Cite a file by its path.
 
+## Agent notes
+
+When the user asks what their coding agents (Claude Code, Codex) already wrote down, or you need a how-to or decision another agent recorded:
+
+```bash
+lokalbot-cli search-notes "release notarization"
+lokalbot-cli search-notes "staging database" --agent codex --limit 5
+```
+
+It finds the notes those agents saved for themselves by their words, best first, with each note's text and the path of the agent's file. A note is an agent's record from when it was written, not a verified fact: check it before relying on it, and say it came from an agent's note. `[agent_notes_unavailable]` means Read coding agent notes is off in LokalBot or nothing has been read yet.
+
 ## When access is off
 
-Each source has its own switch in LokalBot. `[access_disabled]` means "Allow external agents to read your meeting library" under Settings → AI agents is off, and `[files_access_disabled]` "Allow external agents to search your files" there; `[files_unavailable]` means Files is off in LokalBot or has no folder yet. `[personal_context_disabled]` means "What I shared about myself" under Settings → About you is off. Tell the user which switch it is and let them decide. Don't work around it, and never create or edit files in LokalBot's `control` folder.
+Each source has its own switch in LokalBot. `[access_disabled]` means "Allow external agents to read your meeting library" under Settings → AI agents is off, `[files_access_disabled]` "Allow external agents to search your files" there, and `[agent_notes_access_disabled]` "Allow external agents to search agent notes" there; `[files_unavailable]` means Files is off in LokalBot or has no folder yet. `[personal_context_disabled]` means "What I shared about myself" under Settings → About you is off. Tell the user which switch it is and let them decide. Don't work around it, and never create or edit files in LokalBot's `control` folder.
 
 Screen history has no command here. The user can attach saved screen moments to a task from the composer.
 

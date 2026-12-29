@@ -2,56 +2,65 @@
 
 Part of the [release runbook](../../RELEASING.md) and [Linux and Windows](linux-and-windows.md).
 
-LokalBot uses [SignPath.io](https://signpath.io) with a free open-source certificate issued by the [SignPath Foundation](https://signpath.org) to Authenticode-sign Windows release executables (`lokalbot.exe`, `lokalbot-cli.exe`) and the Inno Setup installer (`LokalBot-<version>-windows-x86_64-setup.exe`).
+Windows Authenticode signing through [SignPath.io](https://signpath.io) is opt-in. Keep `SIGNPATH_ENABLED` unset until the [SignPath Foundation](https://signpath.org) has completed review, the production certificate is imported, `release-signing` is valid and a test run covers the current package.
 
 ## Architecture
 
-1. **`linux-windows-release.yml` stays secret-free.** It compiles `lokalbot.exe` and `lokalbot-cli.exe` on a clean GitHub-hosted `windows-2025` runner with embedded Windows `VERSIONINFO` resources (`ProductName = LokalBot`, matching `ProductVersion` from `LinuxWindows/Cargo.toml`).
-2. **`windows-sign.yml` signs ONLY LokalBot's own binaries.** On stable tags (when `SIGNPATH_ENABLED=true`) or manual `workflow_dispatch` test runs, it:
-   - submits `lokalbot.exe` and `lokalbot-cli.exe` inside a GitHub Actions artifact zip to SignPath (`artifact-configuration-slug: windows-binaries`) — upstream `vc-runtime/*.dll` files are left unsigned per SignPath Foundation policy;
-   - verifies `Get-AuthenticodeSignature` on both executables and repacks `LokalBot-<version>-windows-x86_64.zip` so portable installs, Scoop installs, and in-place auto-updates receive signed binaries;
-   - rebuilds `LokalBot-<version>-windows-x86_64-setup.exe` from the signed binaries and submits it to SignPath (`artifact-configuration-slug: windows-installer`);
-   - verifies `Get-AuthenticodeSignature` on `setup.exe` and runs `LinuxWindows/scripts/ci/check-windows-installer.ps1`.
-3. **`linux-windows-publish` runs last.** It signs `windows-x86_64.json` over the **signed** zip's bytes with `SPARKLE_PRIVATE_KEY` and uploads the signed zip and installer to the GitHub release.
+1. A separate, secret-free build in `linux-windows-release.yml` (or `build-windows-test` for manual tests) compiles `lokalbot.exe`, `lokalbot-cli.exe` and `lokalbot-inferd.exe` on GitHub-hosted `windows-2025`. All three embed `ProductName = LokalBot`.
+2. `windows-sign.yml` submits just those three files in a ZIP under `windows-binaries`. It leaves upstream `vc-runtime/*.dll` untouched, verifies all three Authenticode signatures and repacks the portable ZIP. It then rebuilds the Inno Setup installer from those verified files, submits it under `windows-installer`, verifies its signature and runs the silent install/uninstall check.
+3. On a stable tag with signing enabled, `linux-windows-publish` requires signing to succeed. It downloads `release-windows-x86_64-signed` and signs the final ZIP bytes for `windows-x86_64.json` with the separate Ed25519 update key. Prereleases and releases with signing disabled use the original archive and installer. Manual signing tests never publish.
+
+## Check the hosted configuration after packaging changes
+
+Run `uv run --offline python -m unittest Scripts/tests/test_release_signing_boundary.py` from the repository root to check the local rules without submitting a request.
+
+In SignPath, open **LokalBot → Artifact Configurations → Open XML** for each slug. The [GitHub action](https://docs.signpath.io/trusted-build-systems/github) selects the saved configuration by slug. Merging XML in Git does not update SignPath. Compare the rules under `<zip-file>`. If they differ, edit the existing configuration using the linked XML and reopen it to verify the saved rules.
+
+| Hosted slug and source | Required Authenticode rules |
+| --- | --- |
+| [windows-binaries](../../LinuxWindows/packaging/windows/signpath/windows-binaries.xml) | `lokalbot.exe`, `lokalbot-cli.exe` and `lokalbot-inferd.exe` at the ZIP root, each with `product-name="LokalBot"` and `<authenticode-sign/>`. The original two-file configuration omits the daemon. |
+| [windows-installer](../../LinuxWindows/packaging/windows/signpath/windows-installer.xml) | Only `LokalBot-*-windows-x86_64-setup.exe`. Omit `product-name` because Inno Setup 6 space-pads `VersionInfoProductName`. |
 
 ## One-time setup (SignPath Foundation onboarding)
 
-1. **Accept the SignPath emails in order:**
-   - Create your SignPath account first (with 2FA enabled) and accept the **OSS organization invitation**.
-   - **Only after** accepting the invitation, confirm the **CI user email address** (SignPath cannot complete CI user confirmation beforehand).
-2. **Connect GitHub Actions as a Trusted Build System:**
-   - In SignPath, configure the GitHub.com Trusted Build System for `stevyhacker/LokalBot` (install the SignPath GitHub App if prompted): https://about.signpath.io/documentation/trusted-build-systems/github
-3. **Create the SignPath project** with slug `lokalbot` bound to repository `stevyhacker/LokalBot`.
-4. **Upload the two artifact configurations** from `LinuxWindows/packaging/windows/signpath/`:
-   - `windows-binaries.xml` → slug `windows-binaries` (signs `lokalbot.exe` and `lokalbot-cli.exe` with `product-name="LokalBot"`)
-   - `windows-installer.xml` → slug `windows-installer` (signs `LokalBot-*-windows-x86_64-setup.exe`; omits `product-name` because Inno Setup 6 space-pads `VersionInfoProductName` in its stub)
-5. **Create two signing policies under project `lokalbot`:**
-   - `test-signing` → linked to SignPath's provided **self-signed test certificate**, bound to GitHub Actions origin `stevyhacker/LokalBot`.
-   - `release-signing` → linked to the **SignPath Foundation production certificate** once imported, requiring manual approval by project Approvers (`@stevyhacker`).
-6. **Add GitHub repository secrets** (do NOT set `SIGNPATH_ENABLED=true` until the production certificate is imported):
+1. Create your SignPath account with 2FA. Accept the OSS organization invitation before confirming the CI user email address.
+2. Create the SignPath project with slug `lokalbot` bound to repository `stevyhacker/LokalBot`.
+3. Link the GitHub.com Trusted Build System to the project and check the SignPath GitHub App has access to the repository.
+4. Upload the two XML files above and reopen each saved configuration to verify its rules.
+5. Require a trusted build and GitHub origin verification for this repository on both policies.
+   - Use the self-signed test certificate for `test-signing`.
+   - Bind `release-signing` to the SignPath Foundation production certificate once imported. Require one manual approval by `@stevyhacker` per request. Confirm with SignPath that the configured `refs/tags/v*` matches the connector's tag format. A branch test cannot establish that.
+6. Add the GitHub repository secrets.
    ```sh
    gh secret set SIGNPATH_ORG_ID --repo stevyhacker/LokalBot
    gh secret set SIGNPATH_API_TOKEN --repo stevyhacker/LokalBot
    ```
-   - `SIGNPATH_ORG_ID`: Organization ID UUID from SignPath.
-   - `SIGNPATH_API_TOKEN`: API token generated for the SignPath CI user.
-7. **Run an end-to-end test-signing verification** (uses the self-signed test certificate without cutting a release tag):
+   - Use the SignPath organization UUID for `SIGNPATH_ORG_ID` and the CI user's API token for `SIGNPATH_API_TOKEN`.
+7. **Only when authorized to submit two test requests**, run the manual workflow on a reviewed `master` containing the packaging changes. This uses the self-signed certificate and needs no release tag or enablement flag.
    ```sh
-   gh workflow run windows-sign.yml --repo stevyhacker/LokalBot -f signing_policy_slug=test-signing
+   gh workflow run windows-sign.yml --repo stevyhacker/LokalBot --ref master -f signing_policy_slug=test-signing
    ```
-   When it finishes green, confirm both signing requests appear in SignPath under `lokalbot` and download `release-windows-x86_64-signed` to inspect the test signatures.
-8. **Request production certificate review:** reply to SignPath Foundation (`oss-support@signpath.org`) once the test-signing run succeeds so they can review the setup, order the production certificate, and import it into your organization.
-9. **Enable production signing on releases:** once SignPath imports the production certificate and you bind it to `release-signing`, enable signing in `release.yml`:
-   ```sh
-   gh variable set SIGNPATH_ENABLED --body true --repo stevyhacker/LokalBot
-   ```
+   Confirm both requests completed under `test-signing` with the expected repository, workflow, commit and run. Inspect `release-windows-x86_64-signed` as below. Match all four signers to the test certificate. The workflow accepts `UnknownError` with a signer only for self-signed tests. Confirm the silent install/uninstall check passed.
+8. Give the SignPath Foundation (`oss-support@signpath.org`) the successful run URL and both request IDs for review.
+9. Only after the readiness checks above and separate release-owner authorization, set the repository variable `SIGNPATH_ENABLED` to `true` for future stable tags.
 
-## Verification after a signed release
+## Approve each production request
 
-On Windows:
+Arrange for the approver to be online before tagging. After the macOS release and both archive builds succeed, open the SignPath requests for that run. Check the repository, stable tag, commit, workflow run, `release-signing` policy and file list **each time**. First approve `windows-binaries`. Stay online for `windows-installer`, which appears only after verification and the installer rebuild.
+
+Each request has **30 minutes to complete**, including approval and signing. The **90-minute** signing job leaves 30 minutes in total for transfers, repacking, rebuilding and checks. A denial or timeout blocks both Linux and Windows publication even though the macOS release may already be live. Check for stale pending requests before retrying the failed job. A retry can submit both requests again. Never approve an obsolete attempt or disable signing to bypass a failure.
+
+## Verify the downloaded ZIP and installer
+
+On Windows, put both files in a clean folder, set the version and inspect all four signatures without running the downloads.
 
 ```powershell
-Get-AuthenticodeSignature .\LokalBot-<version>-windows-x86_64-setup.exe | Format-List Status, SignerCertificate, TimeStamperCertificate
+$version = '1.0.0'
+$name = "LokalBot-$version-windows-x86_64"
+Expand-Archive -LiteralPath "$name.zip" -DestinationPath .
+$files = "$name\lokalbot.exe", "$name\lokalbot-cli.exe", "$name\lokalbot-inferd.exe", "$name-setup.exe"
+Get-AuthenticodeSignature -LiteralPath $files -ErrorAction Stop |
+  Format-List Path, Status, SignerCertificate, TimeStamperCertificate
 ```
 
-`Status` must be `Valid`, with `SignPath Foundation` in `SignerCertificate.Subject` and a valid RFC 3161 `TimeStamperCertificate`.
+For production, require four `Valid` signatures, the expected SignPath Foundation certificate and an RFC 3161 timestamp on every file. Compare `(Get-FileHash "$name.zip" -Algorithm SHA256).Hash` with `sha256` in the published `windows-x86_64.json` feed.

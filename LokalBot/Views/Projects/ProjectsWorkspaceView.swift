@@ -179,7 +179,7 @@ struct ProjectsWorkspaceView: View {
             app.openAsk(query: "What is the latest on \(project.name)?",
                         meetingIDs: (project.meetings.isEmpty || project.hasTimelineWork) ? nil : project.meetingIDs)
         } label: {
-            Label("Ask about \(project.name)", systemImage: "magnifyingglass")
+            Label("Ask about \(project.name)", systemImage: "sparkle.magnifyingglass")
         }
         .help("Ask about \(project.name)")
         .accessibilityIdentifier("project.ask")
@@ -291,14 +291,14 @@ struct ProjectsListColumn: View {
                 } else if hasLoaded && hasNoProjects {
                     VStack(spacing: 10) {
                         Text("Add the projects you work on, and LokalBot gathers their meetings, actions, and decisions. It also suggests names that come up in \(ProjectTopicDetector.minimumMeetings) or more meetings.")
-                            .font(.scaled(.callout)).foregroundStyle(.secondary)
+                            .font(.scaled(.callout)).workspaceSupportingForeground()
                             .multilineTextAlignment(.center)
                         Button("Track a project", action: onAdd)
                     }
                     .padding(24)
                 } else if content.isEmpty && !projects.isEmpty {
                     Text("No matches")
-                        .font(.scaled(.callout)).foregroundStyle(.secondary)
+                        .font(.scaled(.callout)).workspaceSupportingForeground()
                         .padding(24)
                 }
             }
@@ -369,12 +369,13 @@ private struct ProjectRow: View {
 }
 
 struct ProjectMonogram: View {
+    @Environment(\.backgroundProminence) private var prominence
     let name: String
     var size: CGFloat = 28
     var isSuggestion = false
 
     var body: some View {
-        let color = InitialsAvatar.color(for: name)
+        let color = prominence == .increased ? LBTokens.Palette.selectedIcon : InitialsAvatar.color(for: name)
         let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
         Group {
             if isSuggestion {

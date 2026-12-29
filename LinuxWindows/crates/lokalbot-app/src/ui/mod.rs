@@ -2,6 +2,7 @@ pub mod action_row;
 pub mod answer_text;
 pub mod citations;
 pub mod controls;
+pub mod home_focus;
 pub mod markdown_view;
 pub mod profile;
 pub mod result_row;
@@ -18,13 +19,35 @@ pub mod waveform;
 
 use crate::i18n::h_flex;
 pub use gpui_kit::assets::IconName as Ico;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::{
-    App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Pixels,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, BoxShadow, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, div, px,
 };
 
-use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::theme::{LbThemeExt as _, focus_ring, metric, ty};
+
+pub trait Pressable: StatefulInteractiveElement + Styled {
+    fn pressable(self) -> Self {
+        self.role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|style| style.shadow(focus_shadow()))
+            .cursor_pointer()
+    }
+}
+
+impl<T: StatefulInteractiveElement + Styled> Pressable for T {}
+
+pub fn focus_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(0.), focus_ring())
+            .spread_radius(px(2.))
+            .inset(),
+    ]
+}
 
 pub fn icon(name: Ico, size: Pixels, color: Hsla) -> Icon {
     Icon::new(name).size(size).text_color(color)
@@ -50,6 +73,37 @@ pub fn status_surface(tint: Hsla, cx: &App) -> Div {
         .bg(lb.status_fill(tint))
         .border_1()
         .border_color(lb.status_stroke(tint))
+}
+
+pub fn notice(text: impl Into<SharedString>, cx: &App) -> Div {
+    let lb = cx.lb();
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(px(9.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(metric::GROUP_RADIUS)
+        .bg(lb.status_fill(lb.attention))
+        .border_1()
+        .border_color(lb.status_stroke(lb.attention))
+        .text_size(ty::SECONDARY)
+        .line_height(px(18.))
+        .child(
+            div()
+                .h(px(18.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(icon(Ico::TriangleAlert, px(14.), lb.attention_text)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(lb.text)
+                .child(text::paragraph(text)),
+        )
 }
 
 pub fn stat_chip(
@@ -123,6 +177,34 @@ pub fn empty_state(
         )
 }
 
+pub fn search_field(state: &Entity<InputState>, cx: &App) -> Input {
+    Input::new(state)
+        .cleanable(true)
+        .prefix(icon(Ico::Search, px(14.), cx.lb().text_secondary))
+}
+
+pub fn bulleted(content: impl IntoElement, line_height: Pixels, cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(px(9.))
+        .child(
+            div()
+                .h(line_height)
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(status_dot(cx.lb().text_secondary, px(4.))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_height(line_height)
+                .child(content),
+        )
+}
+
 pub fn divider(cx: &App) -> Div {
     div().h(px(1.)).w_full().bg(cx.lb().separator)
 }
@@ -136,7 +218,7 @@ pub fn link(
     let color = cx.lb().accent_text;
     div()
         .id(id)
-        .cursor_pointer()
+        .pressable()
         .text_color(color)
         .hover(|style| style.underline())
         .child(label.into())

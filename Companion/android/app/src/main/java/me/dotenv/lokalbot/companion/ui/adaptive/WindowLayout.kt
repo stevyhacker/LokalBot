@@ -61,7 +61,10 @@ fun BoxWithConstraintsScope.rememberPaneDirective(
     preferredWidth: Dp = (maxWidth * 0.38f).coerceIn(260.dp, 380.dp),
 ): PaneScaffoldDirective {
     val density = LocalDensity.current
-    val base = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(layout.adaptiveInfo)
+    val base = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(layout.adaptiveInfo).copy(
+        maxVerticalPartitions = 1,
+        verticalPartitionSpacerSize = 0.dp,
+    )
     if (layout.widthClass == WidthClass.Compact) {
         return base.copy(maxHorizontalPartitions = 1, horizontalPartitionSpacerSize = 0.dp)
     }

@@ -488,15 +488,8 @@ struct CompanionRecordBuilder {
 
     static func whereItStands(_ summary: ProjectStatusSummary,
                               classes: CompanionSharing.DataClasses = .all) -> String? {
-        let unlabelledSafe: Bool
-        if !summary.evidenceSources.isEmpty {
-            unlabelledSafe = summary.evidenceSources.allSatisfy { sourcePermitted($0, classes: classes) }
-        } else {
-            unlabelledSafe = !summary.points.contains { point in
-                let kind = point.resolvedSourceKind
-                return kind != .review && !sourcePermitted(kind, classes: classes)
-            }
-        }
+        let unlabelledSafe = !summary.evidenceSources.isEmpty
+            && summary.evidenceSources.allSatisfy { sourcePermitted($0, classes: classes) }
         var parts: [String] = []
         if unlabelledSafe {
             let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)

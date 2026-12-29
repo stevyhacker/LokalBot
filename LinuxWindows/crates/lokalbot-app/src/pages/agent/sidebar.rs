@@ -1,7 +1,7 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use chrono::{DateTime, Local};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -55,12 +55,10 @@ impl AgentPage {
             .pt(px(10.))
             .pb(px(10.))
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.task_search)
-                        .small()
-                        .cleanable(true)
-                        .prefix(ui::icon(Ico::Search, px(14.), lb.text_secondary)),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::search_field(&self.task_search, cx)),
             )
             .child(
                 Button::new("agent-new-task")
@@ -89,7 +87,7 @@ impl AgentPage {
                     )
                     .child(div().text_size(ty::SECONDARY).child(ui::link(
                         "agent-show-active",
-                        lokalbot_i18n::tr("Show Active"),
+                        lokalbot_i18n::tr("Show active"),
                         {
                             let page = cx.entity();
                             move |_, cx| {
@@ -104,17 +102,26 @@ impl AgentPage {
                     .into_any_element(),
             );
         }
-        if rows.is_empty() && !query.is_empty() {
+        let empty_message = if !rows.is_empty() {
+            None
+        } else if !query.is_empty() {
+            Some(lokalbot_i18n::format(
+                "No tasks match “{query}”.",
+                &[("query", query.clone())],
+            ))
+        } else if self.show_archived {
+            None
+        } else {
+            Some(lokalbot_i18n::tr("Tasks you start appear here.").to_string())
+        };
+        if let Some(message) = empty_message {
             list.push(
                 div()
                     .px(px(18.))
                     .py(px(6.))
                     .text_size(ty::SECONDARY)
                     .text_color(lb.text_secondary)
-                    .child(lokalbot_i18n::format(
-                        "No tasks match “{query}”.",
-                        &[("query", query.clone())],
-                    ))
+                    .child(message)
                     .into_any_element(),
             );
         }
@@ -214,7 +221,7 @@ impl AgentPage {
                     )
             });
         let label = if show_archived {
-            lokalbot_i18n::tr("Show Active")
+            lokalbot_i18n::tr("Show active")
         } else {
             lokalbot_i18n::tr("Archived")
         };
@@ -234,7 +241,7 @@ impl AgentPage {
                     .gap(px(8.))
                     .items_center()
                     .rounded(metric::ROW_RADIUS)
-                    .cursor_pointer()
+                    .pressable()
                     .hover(|style| style.bg(lb.hover))
                     .text_size(ty::SECONDARY)
                     .text_color(lb.text_secondary)
@@ -260,6 +267,12 @@ impl AgentPage {
             .ordered()
             .into_iter()
             .filter(|tab| tab.record.is_archived == self.show_archived)
+            .filter(|tab| {
+                super::task_status(tab) != TaskStatus::NotStarted
+                    || tab.record.title.is_some()
+                    || !tab.session.draft.trim().is_empty()
+                    || !tab.session.attachments.is_empty()
+            })
             .filter(|tab| {
                 query.is_empty() || {
                     let haystack = format!(
@@ -351,7 +364,7 @@ impl AgentPage {
             .py(px(7.))
             .rounded(metric::ROW_RADIUS)
             .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|style| style.bg(lb.hover)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(
@@ -476,7 +489,7 @@ fn confirm_clear(page: gpui_kit::Entity<AgentPage>, window: &mut Window, cx: &mu
             .title(lokalbot_i18n::tr("Clear all saved Agent history?"))
             .description(lokalbot_i18n::tr("This stops every Agent task and permanently removes its local conversation, draft, and task metadata. Your meeting library is not affected."))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Clear History"))
+            .ok_text(lokalbot_i18n::tr("Clear history"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {

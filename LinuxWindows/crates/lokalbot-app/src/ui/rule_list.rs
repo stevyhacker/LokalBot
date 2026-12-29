@@ -1,4 +1,6 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
@@ -314,8 +316,8 @@ impl Render for RuleList {
                     .items_center()
                     .px(px(10.))
                     .py(px(5.))
-                    .cursor_pointer()
-                    .when(selected, |this| this.bg(lb.accent_wash))
+                    .pressable()
+                    .when(selected, |this| this.bg(lb.selection))
                     .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
                     .child(icon(glyph, px(14.), lb.text_secondary))
                     .child(
@@ -378,7 +380,7 @@ impl Render for RuleList {
                             .outline()
                             .xsmall()
                             .icon(Icon::new(Ico::Plus))
-                            .tooltip(lokalbot_i18n::tr("Add Exclusion…"))
+                            .tooltip(lokalbot_i18n::tr("Add exclusion…"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.adding = true;
                                 this.error = None;
@@ -391,7 +393,7 @@ impl Render for RuleList {
                             .outline()
                             .xsmall()
                             .icon(Icon::new(Ico::Minus))
-                            .tooltip(lokalbot_i18n::tr("Remove Selected Exclusion"))
+                            .tooltip(lokalbot_i18n::tr("Remove selected exclusion"))
                             .disabled(self.selected.is_none())
                             .on_click(cx.listener(|this, _, _, cx| this.remove_selected(cx))),
                     )
@@ -404,9 +406,9 @@ impl Render for RuleList {
                                     .outline()
                                     .xsmall()
                                     .label(if self.kind == RuleKind::Folders {
-                                        lokalbot_i18n::tr("Choose Folder…")
+                                        lokalbot_i18n::tr("Choose folder…")
                                     } else {
-                                        lokalbot_i18n::tr("Choose App…")
+                                        lokalbot_i18n::tr("Choose app…")
                                     })
                                     .on_click(
                                         cx.listener(|this, _, window, cx| this.choose(window, cx)),
@@ -432,7 +434,7 @@ impl Render for RuleList {
                         .child(
                             Button::new("rule-confirm")
                                 .primary()
-                                .small()
+                                .control_height()
                                 .label(lokalbot_i18n::tr("Add"))
                                 .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                         ),

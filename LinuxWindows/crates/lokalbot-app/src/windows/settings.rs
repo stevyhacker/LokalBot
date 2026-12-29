@@ -7,6 +7,7 @@ use gpui_kit::{
 use crate::pages::settings::SettingsPage;
 use crate::state::{AppData, AppEvent, Toast};
 use crate::theme::{LbThemeExt as _, UiFont as _};
+use crate::ui::home_focus::HomeFocus;
 
 const WIDTH: f32 = 1020.;
 const HEIGHT: f32 = 816.;
@@ -89,6 +90,7 @@ pub struct SettingsWindow {
     data: Entity<AppData>,
     page: Entity<SettingsPage>,
     last_toast: Option<Toast>,
+    home_focus: HomeFocus,
 }
 
 impl SettingsWindow {
@@ -116,6 +118,7 @@ impl SettingsWindow {
             page: cx.new(|cx| SettingsPage::new(window, cx)),
             data,
             last_toast,
+            home_focus: HomeFocus::new(window, cx),
         }
     }
 }
@@ -129,6 +132,7 @@ impl Render for SettingsWindow {
             .bg(lb.window)
             .text_color(lb.text)
             .ui_font()
+            .child(self.home_focus.anchor())
             .child(div().flex_1().min_h_0().relative().child(self.page.clone()))
             .children(toast)
     }

@@ -1,5 +1,56 @@
 import LokalBotCompanionKit
+import LokalBotSync
 import SwiftUI
+
+struct DigestHeader<Accessory: View>: View {
+    var day: String?
+    let record: DayRecord?
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Day Digest").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
+            if let day {
+                Text(verbatim: "· \(day)")
+                    .font(LBTokens.Typography.secondary)
+                    .workspaceSupportingForeground()
+            }
+            Spacer(minLength: 8)
+            if let record {
+                DigestShareButton(record: record)
+            }
+            accessory
+        }
+    }
+}
+
+struct DigestShareButton: View {
+    let record: DayRecord
+    @State private var sharing = false
+
+    var body: some View {
+        if let day = DayKey(record.date), let text = record.digest?.markdown,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button {
+                sharing = true
+            } label: {
+                Label("Share Day Digest", systemImage: "square.and.arrow.up")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.workspaceLink)
+            .accessibilityIdentifier("digest.share")
+            .sheet(isPresented: $sharing) {
+                let content = MeetingShareContent(text: text, preview: nil, filename: "\(day).md")
+                ShareReviewSheet(title: "Day Digest", content: content, format: .markdown) {
+                    EmptyView()
+                } options: {
+                    EmptyView()
+                }
+                .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
 
 struct DayDigestView: View {
     let digest: DayDigest
@@ -13,10 +64,10 @@ struct DayDigestView: View {
                 if !sections.blockers.isEmpty {
                     blockers(sections.blockers)
                 }
-                section("Highlights", icon: "sparkles", items: sections.highlights, tint: Brand.teal)
-                section("Decisions", icon: "checkmark.seal", items: sections.decisions, tint: LBTokens.Palette.successText)
-                section("Tasks", icon: "briefcase", items: sections.tasks, tint: LBTokens.Palette.supporting)
-                section("Follow-ups", icon: "arrow.turn.down.right", items: sections.followUps, tint: LBTokens.Palette.supporting)
+                section("Highlights", icon: "star", items: sections.highlights)
+                section("Decisions", icon: "checkmark.seal", items: sections.decisions)
+                section("Tasks", icon: "briefcase", items: sections.tasks)
+                section("Follow-ups", icon: "arrow.turn.down.right", items: sections.followUps)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,7 +90,7 @@ struct DayDigestView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, icon: String, items: [String], tint: Color) -> some View {
+    private func section(_ title: LocalizedStringKey, icon: String, items: [String]) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Label(title, systemImage: icon)
@@ -47,7 +98,7 @@ struct DayDigestView: View {
                     .accessibilityAddTraits(.isHeader)
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(tint.opacity(0.8)).frame(width: 5, height: 5)
+                        Circle().fill(LBTokens.Palette.supporting).frame(width: 5, height: 5)
                             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                             .accessibilityHidden(true)
                         Text(MarkdownInline.attributed(item)).readingText().fixedSize(horizontal: false, vertical: true)
@@ -67,13 +118,13 @@ struct DayOverview: View {
         let segments = ProportionBarMath.segments(timeline.byProject.isEmpty ? timeline.byApp : timeline.byProject)
         VStack(alignment: .leading, spacing: 10) {
             FlowLayout(spacing: 8, lineSpacing: 8) {
-                StatTile(icon: "clock", value: LBFormat.hm(timeline.trackedSeconds), label: "tracked")
-                StatTile(icon: "square.grid.2x2", value: timeline.byApp.count.formatted(),
-                         label: timeline.byApp.count == 1 ? "app" : "apps")
-                StatTile(icon: "waveform", value: meetingCount.formatted(), label: meetingCount == 1 ? "meeting" : "meetings")
+                StatTile.tracked(timeline.trackedSeconds)
+                StatTile(icon: "square.grid.2x2", String(localized: "\(timeline.byApp.count) apps"),
+                         emphasizing: timeline.byApp.count.formatted())
+                StatTile(icon: "waveform", String(localized: "\(meetingCount) meetings"), emphasizing: meetingCount.formatted())
                 if !timeline.savedMoments.isEmpty {
-                    StatTile(icon: "bookmark", value: timeline.savedMoments.count.formatted(),
-                             label: timeline.savedMoments.count == 1 ? "moment" : "moments")
+                    StatTile(icon: "bookmark", String(localized: "\(timeline.savedMoments.count) moments"),
+                             emphasizing: timeline.savedMoments.count.formatted())
                 }
             }
             if !segments.isEmpty {
@@ -81,6 +132,13 @@ struct DayOverview: View {
                 if showsLegend { ProportionLegend(segments: segments) }
             }
         }
+    }
+}
+
+extension StatTile {
+    static func tracked(_ seconds: Double) -> StatTile {
+        let duration = LBFormat.hm(seconds)
+        return StatTile(icon: "clock", String(localized: "\(duration) tracked"), emphasizing: duration)
     }
 }
 
@@ -119,7 +177,7 @@ struct PageColumn: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 20)
+            .scenePadding(.horizontal)
             .padding(.top, 4)
             .padding(.bottom, 28)
             .frame(maxWidth: maxWidth, alignment: .leading)

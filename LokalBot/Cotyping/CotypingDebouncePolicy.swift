@@ -2,7 +2,7 @@ import Foundation
 
 enum CotypingDebouncePolicy {
     enum RuntimeProfile: Equatable, Sendable {
-        case inProcess
+        case inProcess, unified
         case modelServer
     }
 
@@ -18,7 +18,7 @@ enum CotypingDebouncePolicy {
         let fallback = max(minimumMilliseconds, configured)
         let total: Int
         switch profile {
-        case .inProcess:
+        case .inProcess, .unified:
             guard let last = lastLatencyMilliseconds, last > 0 else {
                 return max(0, fallback - max(0, consumedDelayMilliseconds))
             }

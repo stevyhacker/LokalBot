@@ -157,7 +157,7 @@ struct AppSettings: Codable, Equatable {
     var requireCalendarForBrowser: Bool = false
 
     var menuBarOnly: Bool = true
-    var unifiedInferenceEnabled: Bool = false
+    var unifiedInferenceEnabled: Bool = true
     var appTheme: AppTheme = .system
     var appLanguage: AppLanguage = .system
     var textSize: AppTextSize = .standard
@@ -251,6 +251,7 @@ struct AppSettings: Codable, Equatable {
         }
         if choice == .funASRNano { return FunASRNanoEngine(directory: funASRNanoModelDirectory) }
         if choice == .appleSpeech { return AppleSpeechEngine.configured(language: transcriptionLanguage.code) }
+        if choice == .tinyASR { return TinyASREngine.configured(language: transcriptionLanguage.code) }
         return choice.engine
     }
 
@@ -471,8 +472,10 @@ struct AppSettings: Codable, Equatable {
             let model = chatGPTPlanModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return model.isEmpty ? summarizerBackend.displayName : "\(model) · ChatGPT plan"
         case .claudePlan:
-            let model = claudePlanModel.trimmingCharacters(in: .whitespacesAndNewlines)
-            return model.isEmpty ? summarizerBackend.displayName : "\(model) · Claude plan"
+            guard let model = ClaudeCodeModelCatalog.displayName(for: claudePlanModel) else {
+                return summarizerBackend.displayName
+            }
+            return "\(model) · Claude plan"
         case .antigravityPlan:
             let model = antigravityPlanModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return model.isEmpty ? summarizerBackend.displayName : "\(model) · Antigravity plan"
@@ -522,6 +525,7 @@ struct AppSettings: Codable, Equatable {
     var cotypingStyleNote: String = ""
     var cotypingMultiLine: Bool = false
     var cotypingMaxWords: Int = 4
+    var cotypingCurrentWordOnly: Bool = false
     var cotypingDebounceMs: Int = Self.defaultCotypingDebounceMs
     var cotypingAcceptGranularity: CotypingAcceptGranularity = .word
     var cotypingAcceptKey: CotypingAcceptKey = .tab
@@ -533,7 +537,12 @@ struct AppSettings: Codable, Equatable {
     var cotypingPauseInLowPowerMode: Bool = true
     var cotypingExcludedApps: String = "1Password, Passwords, Keychain Access, Bitwarden, KeePassXC, Proton Pass, Dashlane, Terminal, iTerm, Ghostty, Warp, WezTerm, Alacritty, Kitty"
     var cotypingExcludedDomains: String = ""
+    var cotypingAppOverrides: [CotypingAppOverride] = []
     var cotypingSuggestInIntegratedTerminals: Bool = false
+    var cotypingSelectionSynonyms: Bool = false
+    var cotypingSelectionSynonymsDelayMs: Int = CotypingSynonyms.defaultDelayMs
+    var cotypingForceActivateEnabled: Bool = false
+    var cotypingForceActivateShortcut: DictationShortcut = .cotypingForceActivateDefault
     var cotypingUseAppContext: Bool = true
     var cotypingUseClipboard: Bool = false
     var cotypingUseVisibleContext: Bool = true
@@ -877,6 +886,7 @@ struct AppSettings: Codable, Equatable {
         case cotypingMultiLine
         case cotypingSettingsVersion
         case cotypingMaxWords
+        case cotypingCurrentWordOnly
         case cotypingDebounceMs
         case cotypingAcceptGranularity
         case cotypingAcceptKey
@@ -888,7 +898,12 @@ struct AppSettings: Codable, Equatable {
         case cotypingPauseInLowPowerMode
         case cotypingExcludedApps
         case cotypingExcludedDomains
+        case cotypingAppOverrides
         case cotypingSuggestInIntegratedTerminals
+        case cotypingSelectionSynonyms
+        case cotypingSelectionSynonymsDelayMs
+        case cotypingForceActivateEnabled
+        case cotypingForceActivateShortcut
         case cotypingUseAppContext
         case cotypingUseClipboard
         case cotypingUseVisibleContext
@@ -1131,6 +1146,7 @@ struct AppSettings: Codable, Equatable {
         try c.encode(cotypingMultiLine, forKey: .cotypingMultiLine)
         try c.encode(Self.currentCotypingSettingsVersion, forKey: .cotypingSettingsVersion)
         try c.encode(cotypingMaxWords, forKey: .cotypingMaxWords)
+        try c.encode(cotypingCurrentWordOnly, forKey: .cotypingCurrentWordOnly)
         try c.encode(
             Self.migratedCotypingDebounceMs(
                 cotypingDebounceMs,
@@ -1146,7 +1162,14 @@ struct AppSettings: Codable, Equatable {
         try c.encode(cotypingPauseInLowPowerMode, forKey: .cotypingPauseInLowPowerMode)
         try c.encode(cotypingExcludedApps, forKey: .cotypingExcludedApps)
         try c.encode(cotypingExcludedDomains, forKey: .cotypingExcludedDomains)
+        try c.encode(cotypingAppOverrides, forKey: .cotypingAppOverrides)
         try c.encode(cotypingSuggestInIntegratedTerminals, forKey: .cotypingSuggestInIntegratedTerminals)
+        try c.encode(cotypingSelectionSynonyms, forKey: .cotypingSelectionSynonyms)
+        try c.encode(
+            min(CotypingSynonyms.maximumDelayMs, max(CotypingSynonyms.minimumDelayMs, cotypingSelectionSynonymsDelayMs)),
+            forKey: .cotypingSelectionSynonymsDelayMs)
+        try c.encode(cotypingForceActivateEnabled, forKey: .cotypingForceActivateEnabled)
+        try c.encode(cotypingForceActivateShortcut, forKey: .cotypingForceActivateShortcut)
         try c.encode(cotypingUseAppContext, forKey: .cotypingUseAppContext)
         try c.encode(cotypingUseClipboard, forKey: .cotypingUseClipboard)
         try c.encode(cotypingUseVisibleContext, forKey: .cotypingUseVisibleContext)
@@ -1397,6 +1420,7 @@ struct AppSettings: Codable, Equatable {
         cotypingMaxWords = Self.migratedCotypingMaxWords(
             decode(.cotypingMaxWords, defaults.cotypingMaxWords),
             decodedSettingsVersion: cotypingSettingsVersion)
+        cotypingCurrentWordOnly = decode(.cotypingCurrentWordOnly, defaults.cotypingCurrentWordOnly)
         cotypingDebounceMs = Self.migratedCotypingDebounceMs(
             decode(.cotypingDebounceMs, defaults.cotypingDebounceMs),
             decodedSettingsVersion: cotypingSettingsVersion)
@@ -1416,9 +1440,26 @@ struct AppSettings: Codable, Equatable {
         cotypingEscapeBehavior = decode(.cotypingEscapeBehavior, defaults.cotypingEscapeBehavior)
         cotypingExcludedApps = decode(.cotypingExcludedApps, defaults.cotypingExcludedApps)
         cotypingExcludedDomains = decode(.cotypingExcludedDomains, defaults.cotypingExcludedDomains)
+        cotypingAppOverrides = decode(.cotypingAppOverrides, defaults.cotypingAppOverrides)
         cotypingSuggestInIntegratedTerminals = decode(
             .cotypingSuggestInIntegratedTerminals,
             defaults.cotypingSuggestInIntegratedTerminals)
+        cotypingSelectionSynonyms = decode(
+            .cotypingSelectionSynonyms,
+            defaults.cotypingSelectionSynonyms)
+        cotypingSelectionSynonymsDelayMs = min(
+            CotypingSynonyms.maximumDelayMs,
+            max(
+                CotypingSynonyms.minimumDelayMs,
+                decode(.cotypingSelectionSynonymsDelayMs, defaults.cotypingSelectionSynonymsDelayMs)))
+        cotypingForceActivateEnabled = decode(
+            .cotypingForceActivateEnabled,
+            defaults.cotypingForceActivateEnabled)
+        let storedForceActivateShortcut = decode(
+            .cotypingForceActivateShortcut,
+            defaults.cotypingForceActivateShortcut)
+        cotypingForceActivateShortcut = storedForceActivateShortcut.quickRecallProblem == nil
+            ? storedForceActivateShortcut : defaults.cotypingForceActivateShortcut
         cotypingUseAppContext = decode(.cotypingUseAppContext, defaults.cotypingUseAppContext)
         cotypingUseClipboard = decode(.cotypingUseClipboard, defaults.cotypingUseClipboard)
         cotypingUseVisibleContext = decode(.cotypingUseVisibleContext, false)

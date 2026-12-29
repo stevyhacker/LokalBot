@@ -473,7 +473,7 @@ private struct ProjectNoteText: View {
     private func bulleted(_ text: Text) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: "•")
-                .foregroundStyle(.tertiary)
+                .workspaceSupportingForeground()
                 .accessibilityHidden(true)
             text
                 .textSelection(.enabled)
@@ -628,7 +628,7 @@ private struct ProjectMeetingRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if let mention = meeting.mention, let seek = mention.seek {
-                    MeetingPlayTimeButton(time: seek, excerpt: mention.text) { play(seek) }
+                    EvidenceTimeButton(time: seek, excerpt: mention.text) { play(seek) }
                         .padding(.trailing, -4)
                 }
             }

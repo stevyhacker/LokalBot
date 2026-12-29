@@ -5,6 +5,7 @@ enum UnifiedInferMode {
     static let legacyEnvVar = "LOKALBOT_INFER_LEGACY"
     static let unifiedEnvVar = "LOKALBOT_INFER_UNIFIED"
     static let inferdPathEnvVar = "LOKALBOT_INFERD_PATH"
+    static let expectedLlamaBuild = "b13604"
 
     private static func isTruthy(_ raw: String?) -> Bool {
         guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
@@ -57,6 +58,14 @@ enum UnifiedInferMode {
         return nil
     }
 
+    static let bundledRuntimeAvailable: Bool = {
+        guard findInferdBinary() != nil,
+              let directory = Bundle.main.resourceURL?.appendingPathComponent("llama-cpp") else { return false }
+        return ["llama-server", "libllama.dylib"].allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+    }()
+
     static func cliRoleName(for role: LlamaServerRole?) -> String? {
         switch role {
         case .main:
@@ -76,6 +85,7 @@ enum UnifiedInferMode {
         modelURL: URL,
         modelID: String? = nil,
         projectorURL: URL?,
+        draftModelURL: URL? = nil,
         port: Int,
         contextTokens: Int,
         authenticationTokenFileURL: URL,
@@ -103,13 +113,21 @@ enum UnifiedInferMode {
         let resolvedModelID = modelID
             ?? MainLLMRuntimePolicy.catalogModelID(forModelURL: modelURL)
             ?? modelURL.lastPathComponent
+        if role == .main,
+           let draftKind = MainLLMRuntimePolicy.draftSpecKind(
+               forModelID: resolvedModelID,
+               draftModelURL: draftModelURL),
+           !draftKind.supportsUnifiedInferd {
+            return nil
+        }
         let ramMiB = max(1, physicalMemoryBytes / 1_048_576)
-        let arguments = [
+        var arguments = [
             "--socket", socketURL.path,
             "--marker", markerURL.path,
             "--http-port", String(port),
             "--owner-pid", String(getpid()),
             "--libllama", libllama.path,
+            "--llama-build", expectedLlamaBuild,
             "--model", modelURL.path,
             "--model-id", resolvedModelID,
             "--role", roleArg,
@@ -117,14 +135,23 @@ enum UnifiedInferMode {
             "--ram-mib", String(ramMiB),
             "--token-file", authenticationTokenFileURL.path,
         ]
+        if role == .main, let draftModelURL {
+            arguments.append(contentsOf: ["--draft-model", draftModelURL.path])
+        }
         var dyldPath = libDir.path
         if let existing = environment["DYLD_LIBRARY_PATH"], !existing.isEmpty {
             dyldPath += ":" + existing
         }
+        var additions = ["DYLD_LIBRARY_PATH": dyldPath]
+        #if arch(arm64)
+        if role == .cotyping {
+            additions["LLAMA_KV_ROWS_DISABLE"] = "1"
+        }
+        #endif
         return UnifiedInferLaunchPlan(
             executableURL: inferd,
             arguments: arguments,
-            environmentAdditions: ["DYLD_LIBRARY_PATH": dyldPath],
+            environmentAdditions: additions,
             markerURL: markerURL,
             socketURL: socketURL,
             tokenFileURL: authenticationTokenFileURL

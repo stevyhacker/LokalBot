@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, v_flex};
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -65,6 +66,7 @@ impl ActionsPage {
                 .flex_1()
                 .min_h_0()
                 .track_focus(&self.list_focus)
+                .focus_visible(|style| style.shadow(ui::focus_shadow()))
                 .on_key_down(cx.listener(Self::on_list_key))
                 .child(
                     list(
@@ -110,7 +112,6 @@ impl ActionsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let lb = cx.lb().clone();
         let keys = STATUSES.map(state_key);
         let words: Vec<&str> = keys.iter().map(|k| lokalbot_i18n::tr(k)).collect();
         let segment =
@@ -157,18 +158,14 @@ impl ActionsPage {
             &chip_widths,
             SEARCH_WIDTH,
         );
-        let search = |full: bool| {
+        let search_below = layout == BarLayout::SearchBelow;
+        let mut search = Some(
             div()
                 .flex_none()
-                .when(full, |this| this.w_full())
-                .when(!full, |this| this.w(px(SEARCH_WIDTH)))
-                .child(
-                    Input::new(&self.search)
-                        .small()
-                        .cleanable(true)
-                        .prefix(ui::icon(Ico::Search, px(14.), lb.text_secondary)),
-                )
-        };
+                .when(search_below, |this| this.w_full())
+                .when(!search_below, |this| this.w(px(SEARCH_WIDTH)))
+                .child(ui::search_field(&self.search, cx)),
+        );
         let mut first = h_flex()
             .w_full()
             .items_center()
@@ -179,8 +176,8 @@ impl ActionsPage {
         if layout == BarLayout::OneRow {
             first = first.children(chips.take().unwrap_or_default());
         }
-        if layout != BarLayout::SearchBelow {
-            first = first.child(div().flex_1()).child(search(false));
+        if !search_below {
+            first = first.child(div().flex_1()).children(search.take());
         }
         v_flex()
             .w_full()
@@ -191,9 +188,7 @@ impl ActionsPage {
             .justify_center()
             .child(first)
             .children(chips.map(|chips| h_flex().w_full().flex_wrap().gap(px(6.)).children(chips)))
-            .when(layout == BarLayout::SearchBelow, |this| {
-                this.child(search(true))
-            })
+            .children(search)
     }
 
     fn chip(
@@ -217,7 +212,7 @@ impl ActionsPage {
             .text_size(ty::SECONDARY)
             .font_weight(FontWeight::MEDIUM)
             .text_color(lb.accent_text)
-            .cursor_pointer()
+            .pressable()
             .child(div().child(label))
             .child(ui::icon(Ico::Close, px(10.), lb.accent_text))
             .tooltip(|window, cx| {
@@ -239,7 +234,7 @@ impl ActionsPage {
         let meetings = content.meeting_titles.clone();
         Button::new("actions-filter")
             .outline()
-            .small()
+            .control_height()
             .icon(Icon::new(Ico::ListFilter))
             .label(lokalbot_i18n::tr("Filter"))
             .dropdown_caret(true)

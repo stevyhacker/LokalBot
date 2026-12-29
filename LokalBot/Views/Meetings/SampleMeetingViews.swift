@@ -3,6 +3,7 @@ import SwiftUI
 struct SampleMeetingSetupSheet: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var modelRoles: ModelRoles
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @State private var downloading = false
 
     var body: some View {
@@ -97,7 +98,7 @@ struct SampleMeetingBanner: View {
         let question = SampleMeeting.askQuestion(for: meeting, language: app.settings.appLanguage)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Label("Sample meeting", systemImage: "sparkles")
+                Label("Sample meeting", systemImage: "info.circle")
                     .font(.scaled(.headline))
                     .foregroundStyle(Brand.teal)
                 if isPrecomputed {

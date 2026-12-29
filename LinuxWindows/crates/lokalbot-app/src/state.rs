@@ -540,6 +540,10 @@ impl SettingsWriter {
     }
 
     pub(crate) fn flush(&self) {
+        self.flush_with(lokalbot_core::library::write_atomic);
+    }
+
+    fn flush_with(&self, write: fn(&Path, &[u8]) -> std::io::Result<()>) {
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut state = self.state.lock();
         let mut retried = false;
@@ -552,7 +556,7 @@ impl SettingsWriter {
                 state.running = true;
                 let writer = self.clone();
                 if let Err(err) = std::thread::Builder::new().spawn(move || {
-                    writer.drain_with(lokalbot_core::library::write_atomic);
+                    writer.drain_with(write);
                 }) {
                     state.running = false;
                     self.idle.notify_all();
@@ -1399,7 +1403,15 @@ impl AppData {
     }
 
     pub fn start_recording(&mut self, cx: &mut Context<Self>) {
-        cx.emit(AppEvent::StartRecording);
+        cx.emit(AppEvent::StartRecording {
+            follow_current_call: true,
+        });
+    }
+
+    pub fn record_independently(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::StartRecording {
+            follow_current_call: false,
+        });
     }
 
     pub fn stop_recording(&mut self, cx: &mut Context<Self>) {
@@ -1438,7 +1450,9 @@ impl AppData {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppEvent {
     LearnSpeakerVoices,
-    StartRecording,
+    StartRecording {
+        follow_current_call: bool,
+    },
     StopRecording,
     SettingsChanged,
     AppearanceChanged,
@@ -1879,6 +1893,10 @@ mod tests {
         assert_eq!(saved.retention_days, 50);
     }
 
+    fn write_without_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::write(path, bytes)
+    }
+
     #[test]
     fn settings_writer_retries_the_latest_failure_on_quit_without_another_edit() {
         let dir = tempfile::tempdir().unwrap();
@@ -1891,7 +1909,7 @@ mod tests {
         let bytes = serde_json::to_vec_pretty(&settings).unwrap();
         assert!(writer.enqueue_bytes(bytes.clone()));
         writer.drain_with(|_, _| Err(std::io::Error::other("disk busy")));
-        writer.flush();
+        writer.flush_with(write_without_sync);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 
@@ -1990,7 +2008,7 @@ mod tests {
             if writer.enqueue_bytes(serde_json::to_vec_pretty(&next).unwrap()) {
                 let worker = writer.clone();
                 std::thread::spawn(move || {
-                    worker.drain_with(lokalbot_core::library::write_atomic);
+                    worker.drain_with(write_without_sync);
                 });
             }
         }

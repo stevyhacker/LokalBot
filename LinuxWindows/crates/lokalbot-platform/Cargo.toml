@@ -22,7 +22,6 @@ chrono.workspace = true
 url = "2.5"
 interprocess = "2.4"
 open = "5"
-notify-rust = "4"
 arboard = "3.7"
 unicode-segmentation = "1.13"
 # Calendars: private iCal/CalDAV links. calcard parses iCalendar, resolves
@@ -31,6 +30,9 @@ calcard = { version = "=0.3.14", default-features = false }
 iana-time-zone = "0.1"
 roxmltree = "0.21"
 ureq.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+notify-rust = "4"
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 global-hotkey = "0.9"
@@ -73,9 +75,11 @@ windows-core = "0.62"
 version = "0.62"
 features = [
     # Pausing players around dictation (System Media Transport Controls).
+    "Data_Xml_Dom",
     "Foundation",
     "Foundation_Collections",
     "Media_Control",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",

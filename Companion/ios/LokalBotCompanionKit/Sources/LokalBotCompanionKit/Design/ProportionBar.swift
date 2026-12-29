@@ -5,6 +5,8 @@ public enum ProportionBarMath {
         public let label: String
         public let fraction: Double
         public let seconds: Double
+
+        public var title: String { label == TimeShare.otherName ? String(localized: "Other") : label }
     }
 
     public static func segments(_ shares: [TimeShare], cap: Int = 5) -> [Segment] {
@@ -15,16 +17,16 @@ public enum ProportionBarMath {
         let top = named.prefix(cap).map { Segment(label: $0.name, fraction: $0.seconds / total, seconds: $0.seconds) }
         let rest = named.dropFirst(cap).reduce(0) { $0 + $1.seconds } + positive.filter(\.isOther).reduce(0) { $0 + $1.seconds }
         guard rest > 0 else { return Array(top) }
-        return top + [Segment(label: "Other", fraction: rest / total, seconds: rest)]
+        return top + [Segment(label: TimeShare.otherName, fraction: rest / total, seconds: rest)]
     }
 }
 
 public struct ProportionBar: View {
     let segments: [ProportionBarMath.Segment]
     var height: CGFloat
-    var label: String
+    var label: LocalizedStringKey
 
-    public init(segments: [ProportionBarMath.Segment], height: CGFloat = 10, label: String = "Time by project") {
+    public init(segments: [ProportionBarMath.Segment], height: CGFloat = 10, label: LocalizedStringKey = "Time by project") {
         self.segments = segments
         self.height = height
         self.label = label
@@ -45,7 +47,8 @@ public struct ProportionBar: View {
         .clipShape(Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
-        .accessibilityValue(segments.map { "\($0.label) \(Int(($0.fraction * 100).rounded())) percent" }.joined(separator: ", "))
+        .accessibilityValue(segments.map { "\($0.title) \($0.fraction.formatted(.percent.precision(.fractionLength(0))))" }
+            .joined(separator: ", "))
     }
 }
 
@@ -59,7 +62,7 @@ public struct ProportionLegend: View {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                 HStack(spacing: 5) {
                     StatusDot(color: NameColor.color(for: segment.label), size: 7)
-                    Text(segment.label).lineLimit(1)
+                    Text(segment.title).lineLimit(1)
                     Text(LBFormat.hm(segment.seconds)).monospacedDigit().foregroundStyle(LBTokens.Palette.supporting)
                 }
                 .font(LBTokens.Typography.caption)

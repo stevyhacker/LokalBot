@@ -3,9 +3,11 @@ use serde::{Deserialize, Serialize};
 
 const MIN_EVAL_PROPOSED: u32 = 32;
 const DEFAULT_BREAK_EVEN_ACCEPTANCE: f64 = 0.25;
+const DFLASH2_BREAK_EVEN_ACCEPTANCE: f64 = 0.08;
 const INITIAL_DRAFT_LEN: usize = 8;
 const MIN_DRAFT_LEN: usize = 4;
 const MAX_DRAFT_LEN: usize = 16;
+const DFLASH2_DEFAULT_DRAFT_LEN: usize = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModelArchClass {
@@ -22,7 +24,11 @@ impl ModelArchClass {
             Self::LargeMoe
         } else if lower.contains("qwen3.5-") {
             Self::HybridGdnSmall
-        } else if lower.contains("27b") || lower.contains("12b") {
+        } else if lower.contains("27b")
+            || lower.contains("12b")
+            || lower.contains("30b")
+            || lower.contains("glimmer")
+        {
             Self::DenseLarge
         } else {
             Self::DenseSmall
@@ -46,18 +52,44 @@ pub struct SpecDraftController {
     proposed: u32,
     accepted: u32,
     break_even_rate: f64,
+    initial_draft_len: usize,
+    max_draft_len: usize,
+    fixed_block_len: bool,
     draft_len: usize,
 }
 
 impl SpecDraftController {
     pub fn with_mode(mode: SpecMode) -> Self {
+        let default_max = match mode {
+            SpecMode::DFlash2 | SpecMode::DSpark => DFLASH2_DEFAULT_DRAFT_LEN,
+            _ => MAX_DRAFT_LEN,
+        };
+        Self::with_mode_and_limit(mode, default_max)
+    }
+
+    pub fn with_mode_and_limit(mode: SpecMode, max_draft_len: usize) -> Self {
+        let fixed_block_len = matches!(mode, SpecMode::DFlash2 | SpecMode::DSpark);
+        let max_len = max_draft_len.clamp(1, MAX_DRAFT_LEN);
+        let initial_draft_len = if fixed_block_len {
+            max_len
+        } else {
+            INITIAL_DRAFT_LEN.min(max_len)
+        };
+        let break_even_rate = if fixed_block_len {
+            DFLASH2_BREAK_EVEN_ACCEPTANCE
+        } else {
+            DEFAULT_BREAK_EVEN_ACCEPTANCE
+        };
         Self {
             configured_mode: mode,
             active_mode: mode,
             proposed: 0,
             accepted: 0,
-            break_even_rate: DEFAULT_BREAK_EVEN_ACCEPTANCE,
-            draft_len: INITIAL_DRAFT_LEN,
+            break_even_rate,
+            initial_draft_len,
+            max_draft_len: max_len,
+            fixed_block_len,
+            draft_len: initial_draft_len,
         }
     }
 
@@ -89,11 +121,11 @@ impl SpecDraftController {
         let clamped_acc = accepted.min(proposed);
         self.proposed = self.proposed.saturating_add(proposed);
         self.accepted = self.accepted.saturating_add(clamped_acc);
-        if proposed > 0 {
+        if proposed > 0 && !self.fixed_block_len {
             if clamped_acc == proposed {
-                self.draft_len = (self.draft_len + 4).min(MAX_DRAFT_LEN);
+                self.draft_len = (self.draft_len + 4).min(self.max_draft_len);
             } else if clamped_acc.saturating_mul(2) < proposed {
-                self.draft_len = (self.draft_len / 2).max(MIN_DRAFT_LEN);
+                self.draft_len = (self.draft_len / 2).max(MIN_DRAFT_LEN.min(self.max_draft_len));
             }
         }
         if self.proposed >= MIN_EVAL_PROPOSED && self.acceptance_rate() < self.break_even_rate {
@@ -106,7 +138,7 @@ impl SpecDraftController {
         self.active_mode = self.configured_mode;
         self.proposed = 0;
         self.accepted = 0;
-        self.draft_len = INITIAL_DRAFT_LEN;
+        self.draft_len = self.initial_draft_len;
     }
 }
 
@@ -201,5 +233,25 @@ mod tests {
         assert_eq!(ctrl.current_draft_len(), 16);
         assert_eq!(ctrl.record_step(16, 4), SpecMode::NgramMod);
         assert_eq!(ctrl.current_draft_len(), 8);
+    }
+
+    #[test]
+    fn dflash2_keeps_fixed_block_length_and_lower_break_even() {
+        let mut ctrl = SpecDraftController::with_mode_and_limit(SpecMode::DFlash2, 15);
+        assert_eq!(ctrl.active_mode(), SpecMode::DFlash2);
+        assert_eq!(ctrl.current_draft_len(), 15);
+        assert_eq!(ctrl.record_step(15, 3), SpecMode::DFlash2);
+        assert_eq!(ctrl.current_draft_len(), 15);
+        assert_eq!(ctrl.record_step(15, 2), SpecMode::DFlash2);
+        assert_eq!(ctrl.record_step(15, 2), SpecMode::DFlash2);
+        assert_eq!(ctrl.current_draft_len(), 15);
+
+        let mut cold = SpecDraftController::with_mode_and_limit(SpecMode::DFlash2, 15);
+        assert_eq!(cold.record_step(15, 0), SpecMode::DFlash2);
+        assert_eq!(cold.record_step(15, 1), SpecMode::DFlash2);
+        assert_eq!(cold.record_step(15, 0), SpecMode::Disabled);
+        cold.reset_for_request();
+        assert_eq!(cold.active_mode(), SpecMode::DFlash2);
+        assert_eq!(cold.current_draft_len(), 15);
     }
 }

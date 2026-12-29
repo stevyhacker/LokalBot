@@ -5,14 +5,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::resume::{ChangedKey, Position, Resume, Step};
 use super::store::DeviceRow;
 use super::uploads::{self, Append, Begin, Incoming};
 use super::{AskSink, OpOutcome, ServerInner, UploadOutcome};
 use crate::error::{Result, SyncError};
 use crate::keys::KEY_LEN;
-use crate::messages::{Envelope, Message};
+use crate::messages::Message;
 use crate::net::unmap;
-use crate::records::now_iso;
+use crate::records::{holdings_digest, now_iso};
 use crate::wire::{
     Channel, Inbox, PAIRING_ID_LEN, PREFACE_PAIRING, PREFACE_SESSION, PROTOCOL_VERSION, RawConn,
     SCHEMA_VERSION, Tuning, pairing_handshake, remote_static, session_handshake,
@@ -95,13 +96,18 @@ fn pair_device(
     }
     let approved = await_approval(inner, channel, &device_name, &platform, tuning);
     if approved {
-        inner.store.lock().add_device(
-            &device_id,
-            &device_name,
-            &platform,
-            device_key,
-            &now_iso(),
-        )?;
+        let mut store = inner.store.lock();
+        let previous = store.device_by_key(device_key)?;
+        store.add_device(&device_id, &device_name, &platform, device_key, &now_iso())?;
+        for session in inner.sessions.lock().values() {
+            if session.device_id == device_id
+                || previous
+                    .as_ref()
+                    .is_some_and(|old| old.device_id == session.device_id)
+            {
+                session.channel.close();
+            }
+        }
     }
     channel.send(&Message::PairResult {
         approved,
@@ -191,7 +197,14 @@ fn run_session(
 ) -> Result<()> {
     let device_id = device.device_id.clone();
     let (events, received) = mpsc::channel();
-    let session_id = inner.register(&device_id, events.clone(), Arc::clone(&channel));
+    let session_id = {
+        let store = inner.store.lock();
+        if !store.has_pairing(&device)? {
+            channel.close();
+            return Ok(());
+        }
+        inner.register(&device_id, events.clone(), Arc::clone(&channel))
+    };
     if !inner.running() {
         inner.unregister(session_id);
         channel.close();
@@ -221,6 +234,7 @@ fn run_session(
         tuning: tuning.clone(),
         sent_seq: 0,
         syncing: false,
+        deflate_upto: 0,
         asked: false,
         uploading: false,
         incoming: None,
@@ -284,6 +298,7 @@ struct Worker<'a> {
     tuning: Tuning,
     sent_seq: u64,
     syncing: bool,
+    deflate_upto: u64,
     asked: bool,
     uploading: bool,
     incoming: Option<Incoming>,
@@ -292,13 +307,15 @@ struct Worker<'a> {
 impl Worker<'_> {
     fn run(&mut self) -> Result<()> {
         let deadline = Instant::now() + self.tuning.handshake_timeout;
-        let (cursor, purpose) = loop {
+        let (cursor, purpose, deflate, resume) = loop {
             match self.next(Some(deadline)) {
                 Some(Event::Message(Message::Hello {
                     protocol_version,
                     schema_version,
                     cursor,
                     purpose,
+                    deflate,
+                    resume,
                     ..
                 })) => {
                     if protocol_version > PROTOCOL_VERSION || schema_version > SCHEMA_VERSION {
@@ -308,7 +325,7 @@ impl Worker<'_> {
                         );
                         return Ok(());
                     }
-                    break (cursor, purpose);
+                    break (cursor, purpose, deflate, resume);
                 }
                 Some(
                     Event::Message(Message::Ping | Message::Unknown)
@@ -333,7 +350,16 @@ impl Worker<'_> {
                 Some(Event::Closed) | None => return Ok(()),
             }
         };
-        let manifest = self.inner.store.lock().manifest()?;
+        let manifest = {
+            let store = self.inner.store.lock();
+            if purpose == "sync" {
+                let first_sync = store.first_sync_snapshot(&self.device, cursor)?;
+                if deflate && cursor == 0 {
+                    self.deflate_upto = first_sync;
+                }
+            }
+            store.manifest()?
+        };
         self.channel.send(&Message::Welcome {
             mac_name: self.inner.mac_name.clone(),
             server_time: now_iso(),
@@ -342,7 +368,7 @@ impl Worker<'_> {
         match purpose.as_str() {
             "sync" => {
                 self.syncing = true;
-                self.catch_up(cursor)?;
+                self.catch_up(cursor, resume.as_deref())?;
             }
             "ask" => {}
             "upload" => self.uploading = true,
@@ -430,15 +456,13 @@ impl Worker<'_> {
         }
     }
 
-    fn catch_up(&mut self, cursor: u64) -> Result<()> {
-        let (snapshot, keys) = {
-            let store = self.inner.store.lock();
-            let snapshot = store.current_seq()?;
-            let cursor = if cursor > snapshot { 0 } else { cursor };
-            (snapshot, store.changed_keys(cursor, snapshot)?)
-        };
-        self.send_records(&keys, snapshot)?;
-        self.sent_seq = snapshot;
+    fn catch_up(&mut self, cursor: u64, token: Option<&str>) -> Result<()> {
+        let catch_up = self.inner.store.lock().catch_up(cursor, token)?;
+        let resume = token
+            .is_some()
+            .then_some((&catch_up.resume, catch_up.skipped.as_slice()));
+        self.send_records(&catch_up.keys, catch_up.snapshot, resume)?;
+        self.sent_seq = catch_up.snapshot;
         Ok(())
     }
 
@@ -451,44 +475,95 @@ impl Worker<'_> {
             }
             (latest, store.changed_keys(self.sent_seq, latest)?)
         };
-        self.send_records(&keys, latest)?;
+        self.send_records(&keys, latest, None)?;
         self.sent_seq = latest;
         Ok(())
     }
 
-    fn send_records(&self, keys: &[(String, String)], last_seq: u64) -> Result<()> {
+    fn resume_token(&self, resume: &Resume, snapshot: u64, upto: &Position) -> Option<String> {
+        let mark = self.inner.store.lock().mark_snapshot(snapshot);
+        let mark = mark
+            .inspect_err(|e| log::warn!("companion session: no resume marker saved: {e}"))
+            .ok()?;
+        resume
+            .advanced(Step {
+                snapshot,
+                mark,
+                upto: upto.clone(),
+            })
+            .token()
+    }
+
+    fn send_records(
+        &self,
+        keys: &[ChangedKey],
+        last_seq: u64,
+        resume: Option<(&Resume, &[ChangedKey])>,
+    ) -> Result<()> {
+        let mut held: Vec<(String, String, u64)> = resume
+            .iter()
+            .flat_map(|(_, skipped)| skipped.iter())
+            .map(|skipped| {
+                let ChangedKey {
+                    kind,
+                    key,
+                    position,
+                } = skipped;
+                (kind.clone(), key.clone(), position.seq)
+            })
+            .collect();
+        let confirm = !held.is_empty();
         let mut batch: Vec<String> = Vec::new();
+        let mut batched_upto: Option<&Position> = None;
         let mut size = 0;
+        let mut newest = 0;
         for chunk in keys.chunks(64) {
-            let envelopes: Vec<Envelope> = {
-                let store = self.inner.store.lock();
-                let mut envelopes = Vec::with_capacity(chunk.len());
-                for (kind, key) in chunk {
-                    envelopes.extend(store.envelope(kind, key)?);
-                }
-                envelopes
-            };
-            for envelope in envelopes {
+            let envelopes = self.inner.store.lock().envelopes(chunk)?;
+            for (position, envelope) in envelopes {
                 let json = serde_json::to_string(&envelope)
                     .map_err(|e| SyncError::protocol(e.to_string()))?;
                 if !batch.is_empty() && size + json.len() > self.tuning.batch_bytes {
-                    self.send_batch(&batch, last_seq, false)?;
+                    let token = resume
+                        .zip(batched_upto)
+                        .and_then(|((resume, _), upto)| self.resume_token(resume, last_seq, upto));
+                    self.send_batch(&batch, last_seq, false, token.as_deref(), newest)?;
                     batch.clear();
                     size = 0;
+                    newest = 0;
+                }
+                if confirm {
+                    held.push((envelope.kind, envelope.key, envelope.seq));
                 }
                 size += json.len() + 1;
+                newest = envelope.seq.max(newest);
                 batch.push(json);
+                batched_upto = Some(position);
             }
         }
-        self.send_batch(&batch, last_seq, true)
+        let digest = confirm.then(|| holdings_digest(held));
+        self.send_batch(&batch, last_seq, true, digest.as_deref(), newest)
     }
 
-    fn send_batch(&self, items: &[String], last_seq: u64, done: bool) -> Result<()> {
+    fn send_batch(
+        &self,
+        items: &[String],
+        last_seq: u64,
+        done: bool,
+        resume: Option<&str>,
+        newest: u64,
+    ) -> Result<()> {
+        let resume = resume.map_or_else(String::new, |token| {
+            format!(r#","resume":{}"#, Value::from(token))
+        });
         let json = format!(
-            r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}}}"#,
+            r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}{resume}}}"#,
             items.join(",")
         );
-        self.channel.send_json(json.as_bytes())
+        if self.deflate_upto > 0 && newest <= self.deflate_upto {
+            self.channel.send_bulk_json(json.as_bytes())
+        } else {
+            self.channel.send_json(json.as_bytes())
+        }
     }
 
     fn apply(&mut self, op: Value) -> Result<()> {
@@ -496,7 +571,19 @@ impl Worker<'_> {
             log::info!("companion session: ignored an op without opId");
             return Ok(());
         };
-        let outcome = if op.get("type").and_then(Value::as_str) == Some("action.setStatus") {
+        let supported = match op["type"].as_str() {
+            Some("action.setStatus") => true,
+            Some("meeting.rename") => {
+                let key = op["meetingId"].as_str().unwrap_or_default();
+                self.inner
+                    .store
+                    .lock()
+                    .envelope(crate::records::MEETING, key)?
+                    .is_some_and(|record| !record.deleted && record.body["mergedInto"].is_null())
+            }
+            _ => false,
+        };
+        let outcome = if supported {
             self.inner.delegate.apply_op(op.to_string())
         } else {
             OpOutcome {
@@ -536,13 +623,24 @@ impl Worker<'_> {
             let _ = self.events.send(Event::AskFinished);
             return;
         }
+        if !self.inner.delegate.accepts_questions() {
+            let _ = self.channel.send(&Message::AskFailed {
+                request_id,
+                message: "Answering questions from your devices is turned off on this computer."
+                    .into(),
+            });
+            let _ = self.events.send(Event::AskFinished);
+            return;
+        }
         let answers = &self.inner.answers;
         let (answer, new) = answers.begin(
             &self.device.device_id,
             &request_id,
             self.tuning.answer_retention,
         );
-        answer.attach(&self.channel, &self.events);
+        if !answer.attach(&self.channel, &self.events) {
+            return;
+        }
         if new {
             let sink = AskSink::new(answer, Arc::clone(answers));
             self.inner.delegate.ask(request.to_string(), Arc::new(sink));

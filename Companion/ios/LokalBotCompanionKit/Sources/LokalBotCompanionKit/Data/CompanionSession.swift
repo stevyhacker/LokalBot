@@ -18,6 +18,8 @@ public final class CompanionSession {
     public private(set) var pairedMac: PairedMac?
     public private(set) var manifest: Manifest?
     public private(set) var revision = 0
+    private var askChanges = 0
+    public var askRevision: Int { revision + askChanges }
     public private(set) var isSyncing = false
     public private(set) var macUnreachable = false
     public private(set) var lastSyncError: String?
@@ -26,7 +28,23 @@ public final class CompanionSession {
     public private(set) var isUploading = false
     public private(set) var uploadProgress: [String: Double] = [:]
     var askingIDs: Set<String> = []
+    public private(set) var actionChange: ActionChange?
     private var answeringQueued = false
+    private var editedDuringSync = false
+    @ObservationIgnored private var shown: Shown?
+    @ObservationIgnored private var reloadOwed = false
+    @ObservationIgnored var currentTimeZone: () -> TimeZone = { .current }
+
+    private struct Shown: Equatable {
+        var mode: Mode
+        var pairedMac: PairedMac?
+        var manifest: Manifest?
+        var recordings: [RecordingItem]
+        var cursor: UInt64
+        var pendingOps: Int
+        var day: DayKey
+        var timeZone: TimeZone
+    }
 
     public var discoverAddresses: @MainActor () async -> [String] = { [] }
     public var onQueuedAnswer: @MainActor (AskRequest, AskResult) -> Void = { _, _ in }
@@ -63,7 +81,7 @@ public final class CompanionSession {
     }
 
     public var macName: String {
-        pairedMac?.macName ?? status.macName ?? manifest?.macName ?? "your computer"
+        pairedMac?.macName ?? status.macName ?? manifest?.macName ?? String(localized: "your computer")
     }
 
     public func start() async {
@@ -72,6 +90,34 @@ public final class CompanionSession {
     }
 
     public func refresh() async {
+        await refresh(changed: true)
+    }
+
+    public func refresh(after report: SyncReport, hadPendingOps: Bool, startingRevision: Int) async {
+        await refresh(changed: hadPendingOps || revision != startingRevision
+            || report.received > 0 || report.deleted > 0 || report.opsApplied > 0)
+    }
+
+    public func reloadAfterNextSync() {
+        reloadOwed = true
+    }
+
+    public func read<T: Sendable>(_ work: (any CompanionStore) async throws -> T?) async -> T? {
+        do {
+            return try await work(store)
+        } catch {
+            reloadAfterNextSync()
+            return nil
+        }
+    }
+
+    public func pullToRefresh() async {
+        let startingRevision = revision
+        await syncNow()
+        if reloadOwed || revision == startingRevision { revision += 1 }
+    }
+
+    private func refresh(changed: Bool) async {
         status = (try? await store.status()) ?? .unpaired
         pairedMac = try? await store.pairedMac()
         manifest = try? await store.manifest()
@@ -83,7 +129,11 @@ public final class CompanionSession {
         } else {
             mode = .unpaired
         }
-        revision += 1
+        let current = Shown(mode: mode, pairedMac: pairedMac, manifest: manifest, recordings: recordings,
+                            cursor: status.cursor, pendingOps: status.pendingOps, day: today, timeZone: currentTimeZone())
+        if changed || reloadOwed || current != shown { revision += 1 }
+        shown = current
+        reloadOwed = false
     }
 
     public func replaceStore(_ store: any CompanionStore) async {
@@ -95,24 +145,33 @@ public final class CompanionSession {
     public func syncNow() async {
         guard mode == .paired, !isSyncing else { return }
         isSyncing = true
+        let startingRevision = revision
         let addresses = await discoverAddresses()
         var synced = false
         do {
-            _ = try await store.sync(extraAddresses: addresses)
+            let hadPendingOps = (try? await store.status())?.pendingOps != 0
+            let report = try await store.sync(extraAddresses: addresses)
             macUnreachable = false
             lastSyncError = nil
-            await refresh()
+            await refresh(after: report, hadPendingOps: hadPendingOps, startingRevision: startingRevision)
             synced = true
         } catch CompanionStoreError.unreachable {
+            reloadAfterNextSync()
             macUnreachable = true
             status = (try? await store.status()) ?? status
         } catch CompanionStoreError.revoked {
             await handleRevoked()
         } catch is CancellationError {
+            reloadAfterNextSync()
         } catch {
+            reloadAfterNextSync()
             lastSyncError = error.localizedDescription
         }
         isSyncing = false
+        if editedDuringSync {
+            editedDuringSync = false
+            Task { await syncNow() }
+        }
         guard synced else { return }
         Task { await uploadRecordings() }
         await answerQueuedQuestions(addresses: addresses)
@@ -121,6 +180,10 @@ public final class CompanionSession {
     public func handleRevoked() async {
         notice = CompanionStoreError.revoked.errorDescription
         await refresh()
+    }
+
+    func askHistoryDidChange() {
+        askChanges += 1
     }
 
     private func answerQueuedQuestions(addresses: [String]) async {
@@ -133,6 +196,7 @@ public final class CompanionSession {
             defer { askingIDs.remove(request.requestId) }
             do {
                 let result = try await store.ask(request, extraAddresses: addresses, onDelta: { _ in })
+                askHistoryDidChange()
                 onQueuedAnswer(request, result)
             } catch CompanionStoreError.revoked {
                 await handleRevoked()
@@ -141,7 +205,6 @@ public final class CompanionSession {
                 break
             }
         }
-        revision += 1
     }
 
     public func uploadRecordings() async {
@@ -174,6 +237,7 @@ public final class CompanionSession {
 
     public func recordingsDidChange() async {
         recordings = (try? await store.recordings()) ?? recordings
+        shown?.recordings = recordings
         revision += 1
     }
 
@@ -188,10 +252,47 @@ public final class CompanionSession {
         await recordingsDidChange()
     }
 
+    public func renameMeeting(_ meetingID: String, to title: String) async throws {
+        let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !title.isEmpty else { throw CompanionStoreError.failed(String(localized: "Enter a meeting title.")) }
+        try await store.renameMeeting(meetingID: meetingID, title: title)
+        libraryEdited()
+    }
+
+    public struct ActionChange: Identifiable, Equatable, Sendable {
+        public let id = UUID()
+        public let meetingID: String
+        public let actionID: String
+        public let from: ActionStatus
+        public let to: ActionStatus
+    }
+
     public func setActionStatus(_ status: ActionStatus, meetingID: String, actionID: String) async throws {
+        let previous = try? await store.meeting(id: meetingID)?.actions.first { $0.id == actionID }?.status
         try await store.setActionStatus(meetingID: meetingID, actionID: actionID, status: status)
+        if let previous, previous != status {
+            actionChange = ActionChange(meetingID: meetingID, actionID: actionID, from: previous, to: status)
+        }
+        libraryEdited()
+    }
+
+    public func undoActionChange() async throws {
+        guard let change = actionChange else { return }
+        actionChange = nil
+        try await store.setActionStatus(meetingID: change.meetingID, actionID: change.actionID, status: change.from)
+        libraryEdited()
+    }
+
+    public func dismissActionChange(_ id: UUID) {
+        if actionChange?.id == id { actionChange = nil }
+    }
+
+    private func libraryEdited() {
         revision += 1
-        if mode == .paired {
+        guard mode == .paired else { return }
+        if isSyncing {
+            editedDuringSync = true
+        } else {
             Task { await syncNow() }
         }
     }

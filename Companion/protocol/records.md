@@ -44,8 +44,9 @@ The host computes `version`, `seq` and `sortKey`; the Mac app publishes only
 `kind`, `key` and `body`, and a publish whose body is byte-identical (after
 canonical JSON serialisation with sorted keys) to the stored one is a no-op.
 A client upserts by `(kind, key)` and keeps the higher `version`. Its cursor
-moves to the highest `seq` seen only after a batch with `done: true`, so an
-interrupted catch-up repeats safely.
+moves to the batch's `lastSeq` only after a batch with `done: true`. An
+interrupted catch-up continues from its `resume` value, or repeats safely
+without one (see "Resuming a catch-up" in [protocol.md](protocol.md)).
 
 ## manifest (key `library`)
 
@@ -136,8 +137,10 @@ unknown voices use -1.
 ```
 
 - `digest` is absent until the Day Digest exists, and `digest.generatedAt` is
-  optional when the journal's modification time is unavailable. Screen citations in its
-  Markdown are rewritten on the Mac to plain text ("screen moment at 14:32").
+  optional when the journal's modification time is unavailable. The desktop
+  replaces screen citations in the Markdown with a time ("screen moment at
+  14:32") or removes them when no time is available. The digest prose can
+  still quote or summarize text from the screen.
 - Session `kind` is `work`, `meeting` (with `meetingId`) or `agent` (a coding
   agent session). `windowTitles` is present only when that data class is on.
 - `byProject` and `byApp` are sorted by seconds, descending; a session or app
@@ -175,13 +178,19 @@ they own it, `false` when the person using LokalBot owns it.
                     "detail": "Claude Code · 1 commit", "seconds": 900 } ] }
 ```
 
+`whereItStands` includes the overview and open questions only when the
+desktop has a nonempty list of the note's sources and all of them may be
+shared. Older notes without that list can still contribute individually
+permitted points. The desktop omits the field if no text qualifies.
+
 `recentWork` is optional and omitted when empty. Entries come from Timeline
 (`kind`: `"agent"` or `"session"`, only when Timeline is shared; session titles
 fall back to app names when window titles are off) and Day Digests (`kind`:
-`"digest"`, only when Day Digests are shared). Screen OCR and overnight Dream
-memory are never included.
+`"digest"`, only when Day Digests are shared). The desktop excludes raw screen
+records and overnight Dream memory. Digest entries can contain the same
+screen-derived wording as the shared Day Digest.
 
-## Ops (phone → Mac)
+## Ops (phone or tablet → computer)
 
 ```json
 { "type": "action.setStatus", "opId": "<uuid>", "meetingId": "…",
@@ -189,12 +198,25 @@ memory are never included.
   "status": "done", "at": "2026-10-31T07:12:00.000Z" }
 ```
 
-The only op in version 1. The Mac applies it through its existing action
-state store; when reprocessing has changed the action id it matches on
+The computer applies this through its existing action
+state store. When reprocessing has changed the action id it matches on
 `actionText`, and otherwise reports `unmatched`. The phone shows the new
 status at once, marked as waiting for the Mac, until the rebuilt meeting
 record arrives. When the Mac reports `unmatched` or `rejected`, the phone puts
 the old status back and says the change wasn't made (ffi.md, `syncNote`).
+
+```json
+{ "type": "meeting.rename", "opId": "<uuid>", "meetingId": "…",
+  "title": "Design review", "at": "2026-10-31T07:12:00.000Z" }
+```
+
+The computer accepts a rename only for a completed meeting it still shares
+with the device. It trims the title, collapses whitespace to single spaces
+and rejects empty titles and remaining control characters. The title takes
+precedence over automatic and calendar titles. The meeting ID stays the same.
+The computer republishes the meeting so other devices get the new title.
+Older hosts reject unknown ops. On rejection the device restores the latest
+title it received from the computer.
 
 ## Ask
 

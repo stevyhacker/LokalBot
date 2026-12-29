@@ -1,3 +1,5 @@
 # Website
 
-Follow [AGENTS.md](AGENTS.md) for the website's instructions.
+Follow the website's instructions below.
+
+@AGENTS.md

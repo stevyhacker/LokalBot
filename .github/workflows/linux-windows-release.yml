@@ -92,8 +92,8 @@ jobs:
       # Pinned by version and SHA-256 (checksums.txt of the nfpm release).
       - name: Install nfpm
         env:
-          NFPM_VERSION: "2.47.0"
-          NFPM_SHA256: 0660ca602b2d2d2ae4781a06c692b3eeb9d437ffea05b831d76e41f4a3188783
+          NFPM_VERSION: "2.49.2"
+          NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
         run: |
           archive="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/$archive"
@@ -124,7 +124,7 @@ jobs:
           docker run --rm -v "$PWD:/d" archlinux:latest bash -c \
             "pacman -Sy --noconfirm > /dev/null && pacman -U --noconfirm /d/LokalBot-*-linux-x86_64.pkg.tar.zst > /dev/null && $check"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux-x86_64
           path: |
@@ -156,7 +156,7 @@ jobs:
         shell: pwsh
         run: ./scripts/ci/check-windows-installer.ps1 (Get-Item dist/LokalBot-*-windows-x86_64-setup.exe).FullName
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-x86_64
           path: |
@@ -174,7 +174,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*-x86_64
           path: LinuxWindows/dist
@@ -205,7 +205,7 @@ jobs:
           rm -f "$key_file"
           ls -l dist
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dry-run-release-assets
           path: |

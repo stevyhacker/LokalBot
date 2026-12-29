@@ -2,10 +2,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
@@ -556,7 +558,7 @@ impl Onboarding {
                 .id(id)
                 .flex_1()
                 .min_w_0()
-                .cursor_pointer()
+                .pressable()
                 .rounded(px(10.))
                 .px(px(12.))
                 .py(px(10.))
@@ -641,7 +643,7 @@ impl Onboarding {
                 }),
                 cx,
             ),
-            Phase::Finished => heading(lokalbot_i18n::tr("Prepare Your Workflows"), None, cx),
+            Phase::Finished => heading(lokalbot_i18n::tr("Prepare your workflows"), None, cx),
         };
 
         let mut list = card(cx);
@@ -857,7 +859,7 @@ impl Onboarding {
                             model.role
                         )))
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Retry"))
                         .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                     )

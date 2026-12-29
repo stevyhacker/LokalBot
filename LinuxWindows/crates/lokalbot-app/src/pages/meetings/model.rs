@@ -9,6 +9,8 @@ use lokalbot_core::{
     OutcomeSourceCitation, Transcript,
 };
 
+use crate::ui::action_row::DueLabel;
+
 pub struct MeetingDoc {
     pub meeting: Meeting,
     pub folder: PathBuf,
@@ -38,8 +40,7 @@ pub struct MeetingDoc {
     pub previous_decisions: Vec<Decision>,
     pub previous_questions: Vec<String>,
     pub has_previous_projection: bool,
-    pub speakers: Vec<super::presentation::Speaker>,
-    pub speech: HashMap<String, f64>,
+    pub speakers: super::presentation::SpeakerLists,
     pub stored_names: HashMap<String, String>,
     pub suggestions: Vec<lokalbot_core::calendar::SpeakerSuggestion>,
     pub invited: Vec<String>,
@@ -85,7 +86,7 @@ impl MeetingDoc {
     }
 
     pub fn unnamed(&self) -> impl Iterator<Item = &super::presentation::Speaker> {
-        self.speakers.iter().filter(|s| s.needs_name)
+        self.speakers.header.iter().filter(|s| s.needs_name)
     }
 
     pub fn has_summary(&self) -> bool {
@@ -116,11 +117,21 @@ pub struct MeetingAction {
     pub owner: Option<String>,
     pub owner_label: Option<String>,
     pub due: Option<String>,
-    pub due_label: Option<String>,
     pub resolved_due_date: Option<NaiveDate>,
     pub status: ActionStatus,
     pub citation: Option<OutcomeSourceCitation>,
     pub is_for_user: bool,
+}
+
+impl MeetingAction {
+    pub fn due_label(&self, today: NaiveDate) -> Option<DueLabel> {
+        DueLabel::new(
+            self.due.as_deref(),
+            self.resolved_due_date,
+            self.status,
+            today,
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -134,19 +145,55 @@ pub struct TranscriptRow {
     pub begins_turn: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpeakerSample {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+impl SpeakerSample {
+    fn from_segment(segment: &lokalbot_core::Segment) -> Option<Self> {
+        let (start, end) = (segment.start, segment.end);
+        if !start.is_finite() || !end.is_finite() || start < 0. || end <= start {
+            return None;
+        }
+        let text = Transcript::display_text(&segment.text);
+        text.chars()
+            .any(char::is_alphanumeric)
+            .then_some(Self { start, end, text })
+    }
+
+    fn score(&self) -> (bool, f64, f64) {
+        let words = self.text.split_whitespace().take(25).count();
+        (
+            words >= 3,
+            words as f64 + (self.end - self.start).min(12.),
+            -self.start,
+        )
+    }
+
+    pub fn playback_range(&self, duration: f64) -> Option<(f64, f64)> {
+        let end = self.end.min(self.start + 12.).min(duration);
+        (end > self.start).then_some((self.start, end))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ReviewSpeaker {
     pub key: String,
     pub name: String,
     pub is_user: bool,
     pub is_named: bool,
-    pub sample: Option<(f64, String)>,
+    pub sample: Option<SpeakerSample>,
+    pub speech_seconds: f64,
     pub action_count: usize,
 }
 
 #[derive(Default, Clone, Debug)]
 pub struct Speakers {
-    order: Vec<String>,
+    pub(super) order: Vec<String>,
+    pub(super) unnamed: HashSet<String>,
     colors: HashMap<String, usize>,
     names: HashMap<String, String>,
     users: HashSet<String>,
@@ -161,6 +208,12 @@ impl Speakers {
         };
         for segment in &transcript.segments {
             let key = Transcript::canonical_speaker_key(&segment.speaker);
+            let remote = key.starts_with("them")
+                || Transcript::resolved_attribution(segment).source
+                    == lokalbot_core::AttributionSource::System;
+            if remote && !transcript.speaker_aliases.contains_key(&key) {
+                this.unnamed.insert(key.clone());
+            }
             if !this.order.contains(&key) {
                 this.order.push(key);
             }
@@ -169,6 +222,7 @@ impl Speakers {
         for key in &this.order {
             let is_user = transcript.speaker_identity(key) == lokalbot_core::SpeakerIdentity::User;
             let color = if is_user {
+                this.unnamed.remove(key);
                 this.users.insert(key.clone());
                 0
             } else {
@@ -192,11 +246,6 @@ impl Speakers {
             .get(&key)
             .cloned()
             .unwrap_or_else(|| display_label(&Transcript::default_speaker_name(&key), false))
-    }
-
-    pub fn is_user(&self, speaker: &str) -> bool {
-        self.users
-            .contains(&Transcript::canonical_speaker_key(speaker))
     }
 
     pub fn color_index(&self, speaker: &str) -> usize {
@@ -266,10 +315,6 @@ pub fn meeting_action(reference: ActionReference, speakers: &Speakers) -> Meetin
         .as_deref()
         .filter(|o| !o.trim().is_empty())
         .map(|o| speakers.owner(o, reference.is_for_user));
-    let due_label = reference
-        .due
-        .as_deref()
-        .map(|due| lokalbot_core::due::label(due, reference.due_reference_date()));
     MeetingAction {
         citation: reference.citations.first().cloned(),
         id: reference.action_id,
@@ -278,7 +323,6 @@ pub fn meeting_action(reference: ActionReference, speakers: &Speakers) -> Meetin
         owner: reference.owner,
         owner_label,
         due: reference.due,
-        due_label,
         resolved_due_date: reference.resolved_due_date,
         status: reference.status,
         is_for_user: reference.is_for_user,
@@ -439,10 +483,9 @@ pub fn load(library: &Library, meeting: Meeting) -> MeetingDoc {
     let recovery_needs_attention = lokalbot_core::audio_files::recovery_needs_attention(&folder);
     let additional_audio = meeting.additional_saved_audio_duration();
     let screen = library.meeting_screen_context(&meeting);
-    let header_speakers = super::presentation::speakers(transcript.as_ref(), &speakers);
-    let speech = super::presentation::speech_seconds(transcript.as_ref());
+    let speakers = super::presentation::speakers(transcript.as_ref(), &speakers, &review);
     let stored_names =
-        super::presentation::stored_speaker_names(transcript.as_ref(), &header_speakers);
+        super::presentation::stored_speaker_names(transcript.as_ref(), &speakers.owners);
     let guests = lokalbot_core::calendar::resolved_meeting_identities(&meeting);
     let hints = meeting.participant_name_hints.clone().unwrap_or_default();
     let suggestions = lokalbot_core::calendar::SpeakerSuggestion::choices(&guests, &hints);
@@ -478,8 +521,7 @@ pub fn load(library: &Library, meeting: Meeting) -> MeetingDoc {
         previous_decisions,
         previous_questions,
         has_previous_projection,
-        speakers: header_speakers,
-        speech,
+        speakers,
         stored_names,
         suggestions,
         invited,
@@ -543,42 +585,30 @@ fn review_speakers(
     speakers: &Speakers,
     actions: &[MeetingAction],
 ) -> Vec<ReviewSpeaker> {
-    let mut seen = Vec::<String>::new();
+    let mut samples = HashMap::<String, (SpeakerSample, f64)>::new();
     for segment in &transcript.segments {
+        let Some(sample) = SpeakerSample::from_segment(segment) else {
+            continue;
+        };
         let key = Transcript::canonical_speaker_key(&segment.speaker);
-        if !seen.contains(&key) {
-            seen.push(key);
+        let duration = sample.end - sample.start;
+        match samples.get_mut(&key) {
+            Some((best, seconds)) => {
+                *seconds += duration;
+                if sample.score() > best.score() {
+                    *best = sample;
+                }
+            }
+            None => {
+                samples.insert(key, (sample, duration));
+            }
         }
     }
-    let mut items: Vec<ReviewSpeaker> = seen
+    let mut items: Vec<ReviewSpeaker> = speakers
+        .order
         .iter()
         .map(|key| {
-            let segments: Vec<_> = transcript
-                .segments
-                .iter()
-                .filter(|s| Transcript::canonical_speaker_key(&s.speaker) == *key)
-                .collect();
-            let sample = segments
-                .iter()
-                .filter(|s| {
-                    s.start.is_finite()
-                        && s.end > s.start
-                        && Transcript::display_text(&s.text).split_whitespace().count() >= 3
-                })
-                .max_by(|a, b| {
-                    let score = |s: &&&lokalbot_core::Segment| {
-                        (Transcript::display_text(&s.text)
-                            .split_whitespace()
-                            .count()
-                            .min(25) as f64)
-                            + (s.end - s.start).min(12.)
-                    };
-                    score(a)
-                        .partial_cmp(&score(b))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                        .then(b.start.total_cmp(&a.start))
-                })
-                .map(|s| (s.start, Transcript::display_text(&s.text)));
+            let (sample, speech_seconds) = samples.remove(key).unzip();
             let name = speakers.name(key);
             let alias = transcript
                 .speaker_aliases
@@ -600,22 +630,13 @@ fn review_speakers(
                 is_user: speakers.users.contains(key),
                 is_named: alias.is_some() && !is_placeholder_name(&name),
                 sample,
+                speech_seconds: speech_seconds.unwrap_or_default(),
                 action_count,
                 name,
             }
         })
         .collect();
-    let order: HashMap<String, usize> = seen
-        .iter()
-        .enumerate()
-        .map(|(ix, key)| (key.clone(), ix))
-        .collect();
-    items.sort_by(|a, b| {
-        (b.action_count > 0)
-            .cmp(&(a.action_count > 0))
-            .then(b.action_count.cmp(&a.action_count))
-            .then(order[&a.key].cmp(&order[&b.key]))
-    });
+    items.sort_by_key(|item| std::cmp::Reverse(item.action_count));
     items
 }
 
@@ -801,50 +822,6 @@ pub fn row_detail(meeting: &Meeting, live: bool) -> String {
     super::presentation::row_subtitle(&time, &duration, source.as_deref())
 }
 
-pub fn meeting_markdown(doc: &MeetingDoc) -> String {
-    let meeting = &doc.meeting;
-    let mut out = format!("# {}\n\n", meeting.display_title());
-    let mut meta = vec![
-        format!("**Date:** {}", date_label(meeting.started_at)),
-        format!("**Duration:** {}", duration_label(meeting)),
-    ];
-    if !meeting.is_merged_meeting() {
-        meta.push(format!("**App:** {}", meeting.app_name));
-    }
-    out.push_str(&meta.join(" · "));
-    out.push_str("\n\n");
-    if !doc.notes.trim().is_empty() {
-        out.push_str("## Your notes\n\n");
-        out.push_str(doc.notes.trim());
-        out.push_str("\n\n");
-    }
-    if let Some(summary) = doc.summary.as_deref().filter(|s| !s.trim().is_empty()) {
-        out.push_str(summary.trim());
-        out.push_str("\n\n");
-    }
-    if let Some(transcript) = doc.transcript.as_ref().filter(|t| !t.segments.is_empty()) {
-        out.push_str("## Transcript\n\n");
-        out.push_str(&transcript.markdown());
-        out.push('\n');
-    }
-    out
-}
-
-pub fn transcript_text(doc: &MeetingDoc) -> String {
-    doc.rows
-        .iter()
-        .map(|row| {
-            format!(
-                "[{}] {}: {}",
-                lokalbot_core::time::stamp(row.start),
-                row.name,
-                row.text
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 pub(super) fn deletable(ids: Vec<uuid::Uuid>, recording: Option<uuid::Uuid>) -> Vec<uuid::Uuid> {
     ids.into_iter()
         .filter(|id| Some(*id) != recording)
@@ -853,7 +830,125 @@ pub(super) fn deletable(ids: Vec<uuid::Uuid>, recording: Option<uuid::Uuid>) -> 
 
 #[cfg(test)]
 mod tests {
+    use super::super::presentation;
     use super::*;
+    use lokalbot_core::{Segment, SpeakerAttribution};
+
+    fn turn(speaker: &str, start: f64, end: f64, text: &str) -> Segment {
+        Segment {
+            speaker: speaker.into(),
+            start,
+            end,
+            text: text.into(),
+            confidence: None,
+            timing_precision: None,
+            attribution: Some(if speaker.starts_with("local") {
+                SpeakerAttribution::microphone_user()
+            } else {
+                SpeakerAttribution::system_other()
+            }),
+        }
+    }
+
+    #[test]
+    fn a_named_owner_remains_selectable_without_a_voice_sample() {
+        let t = Transcript {
+            segments: vec![turn("them 1", 1., 1., "Maya"), turn("them 2", 2., 4., " ")],
+            speaker_aliases: [("them 1".into(), "Maya".into())].into(),
+            ..Default::default()
+        };
+        let names = Speakers::new(Some(&t));
+        let review = review_speakers(&t, &names, &[]);
+        let speakers = presentation::speakers(Some(&t), &names, &review);
+        let stored = presentation::stored_speaker_names(Some(&t), &speakers.owners);
+        let options =
+            presentation::owner_options(Some("Maya"), false, &speakers.owners, &stored, &[]);
+        assert!(options.iter().any(|o| o.value == "Maya" && o.is_selected));
+        assert!(speakers.header.is_empty());
+    }
+
+    #[test]
+    fn speaker_header_groups_people_without_losing_transcript_keys() {
+        let t = Transcript {
+            segments: vec![
+                turn("them 1", 0., 1., "One more thing"),
+                turn("local 1", 1., 2., "I can help"),
+                turn("local 2", 2., 3., "Leave it here"),
+                turn("them 2", 3., 4., "See you tomorrow"),
+                turn("them 3", 4., 5., "Let's do that"),
+                turn("them 4", 5., 6., "I can help"),
+                turn("them 5", 6., 7., "Send me that"),
+            ],
+            speaker_aliases: [
+                ("them 1", "Ana"),
+                ("them 2", "ana"),
+                ("them 3", "Sam"),
+                ("them 4", "Sam"),
+                ("them 5", "Sam"),
+            ]
+            .map(|(key, name)| (key.into(), name.into()))
+            .into(),
+            speaker_calendar_identity_ids: [
+                ("them 3", "guest-1"),
+                ("them 4", "guest-2"),
+                ("them 5", "guest-1"),
+            ]
+            .map(|(key, id)| (key.into(), id.into()))
+            .into(),
+            ..Default::default()
+        };
+        let names = Speakers::new(Some(&t));
+        let review = review_speakers(&t, &names, &[]);
+        let header = presentation::speakers(Some(&t), &names, &review).header;
+        assert_eq!(
+            header.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
+            ["local 1", "them 1", "them 3", "them 4"]
+        );
+        assert_eq!(review.len(), 7);
+        assert_eq!(transcript_rows(&t, &names)[3].speaker, "them 2");
+        let (_, known) =
+            presentation::naming_lists(&header, &review, &HashMap::new(), &HashSet::new());
+        assert_eq!(
+            known.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
+            ["them 1", "them 3", "them 4"]
+        );
+    }
+
+    #[test]
+    fn speaker_naming_offers_short_turns_and_skips_empty_or_invalid_voices() {
+        let t = Transcript {
+            segments: vec![
+                turn("them 1", 0., 1., "Yes"),
+                turn("them 1", 1., 3., "Thank you"),
+                turn("them 2", 3., 4., "我听到了"),
+                turn("them 3", 4., 5., "<|empty|> ..."),
+                turn("them 4", -1., 2., "Before the recording"),
+                turn("them 5", 4., f64::INFINITY, "Invalid end time"),
+                turn("them 6", 5., 5., "Zero length turn"),
+                turn("them 7", 5., 16., "Okay"),
+                turn("them 7", 16., 34., "This is clearer"),
+            ],
+            ..Default::default()
+        };
+        let names = Speakers::new(Some(&t));
+        let review = review_speakers(&t, &names, &[]);
+        let header = presentation::speakers(Some(&t), &names, &review).header;
+        let (voices, _) =
+            presentation::naming_lists(&header, &review, &HashMap::new(), &HashSet::new());
+        assert_eq!(header.iter().filter(|s| s.needs_name).count(), 3);
+        assert_eq!(
+            voices.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(),
+            ["them 1", "them 2", "them 7"]
+        );
+        assert_eq!(voices[0].speech_seconds, 3.);
+        assert_eq!(voices[0].sample.text, "Thank you");
+        assert_eq!(voices[0].sample.playback_range(30.), Some((1., 3.)));
+        assert_eq!(voices[1].sample.text, "我听到了");
+        assert_eq!(voices[2].sample.text, "This is clearer");
+        assert_eq!(voices[2].sample.playback_range(40.), Some((16., 28.)));
+        assert_eq!(voices[2].sample.playback_range(17.), Some((16., 17.)));
+        assert_eq!(voices[2].sample.playback_range(16.), None);
+    }
 
     #[test]
     fn the_meeting_being_recorded_is_never_deleted() {

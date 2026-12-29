@@ -148,7 +148,7 @@ public final class RecordingModel {
             phase = .recording
             onResumed()
         case .failed:
-            errorMessage = "Recording stopped because the microphone stopped working. What was recorded is saved."
+            errorMessage = String(localized: "Recording stopped because the microphone stopped working. What was recorded is saved.")
             Task { await stopAfterFailure() }
         }
     }

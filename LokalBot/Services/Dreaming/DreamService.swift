@@ -111,21 +111,24 @@ struct DreamService {
     static func generateSynthesis(engine: TextEngine, evidence: DreamEvidence,
                                   memory: DreamMemory, language: DailySummaryLanguage = .english) async throws -> String {
         let system = language.system(DreamPrompts.system)
-        let prompt = DreamPrompts.prompt(evidence: evidence)
         let context = DreamPrompts.context(evidence: evidence, memory: memory)
+            + [DreamPrompts.prompt(evidence: evidence)]
+        let prefix = LocalPromptPrefix(id: UUID(), blocks: context)
         do {
             return try await engine.generate(
-                system: system, prompt: prompt, context: context,
+                system: system, prompt: "", context: context,
                 schema: DreamPrompts.schema,
-                options: TextGenerationOptions(maxTokens: maxOutputTokens, temperature: 0.2))
+                options: TextGenerationOptions(maxTokens: maxOutputTokens, temperature: 0.2,
+                                               localPrefix: prefix))
         } catch TextEngineError.outputTruncated {
             lokalbotLog("dreaming: reply hit the output limit, retrying without reasoning")
             return try await engine.generate(
-                system: system, prompt: prompt, context: context,
+                system: system, prompt: "", context: context,
                 schema: DreamPrompts.schema,
                 options: TextGenerationOptions(maxTokens: truncationRetryOutputTokens,
                                                reasoning: .off,
-                                               temperature: 0))
+                                               temperature: 0,
+                                               localPrefix: prefix))
         }
     }
 

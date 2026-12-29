@@ -10,13 +10,24 @@ enum CotypingEmoji {
         let typedLength: Int
         let glyph: String
         let shortcode: String
+        var matchRange: Range<Int>?
     }
 
     static func match(trailing precedingText: String) -> Match? {
-        guard let token = scanTrailingToken(in: precedingText) else { return nil }
-        if !token.closed, token.query.count < 2 { return nil }
-        guard let hit = bestMatch(for: token.query, exactOnly: token.closed) else { return nil }
-        return Match(typedLength: token.typedLength, glyph: hit.glyph, shortcode: hit.shortcode)
+        matches(trailing: precedingText, limit: 1).first
+    }
+
+    static func matches(trailing precedingText: String, limit: Int = 5) -> [Match] {
+        guard limit > 0, let token = scanTrailingToken(in: precedingText) else { return [] }
+        if !token.closed, token.query.count < 2 { return [] }
+        let hits = rankedMatches(for: token.query, exactOnly: token.closed, limit: limit)
+        return hits.map { hit in
+            Match(
+                typedLength: token.typedLength,
+                glyph: hit.glyph,
+                shortcode: hit.shortcode,
+                matchRange: hit.matchRange)
+        }
     }
 
     static func trailingTokenLength(in precedingText: String) -> Int? {
@@ -47,14 +58,50 @@ enum CotypingEmoji {
         character.isLetter || character.isNumber || character == "_" || character == "+" || character == "-"
     }
 
-    private static func bestMatch(for rawQuery: String, exactOnly: Bool) -> (glyph: String, shortcode: String)? {
+    private static func rankedMatches(
+        for rawQuery: String,
+        exactOnly: Bool,
+        limit: Int
+    ) -> [(glyph: String, shortcode: String, matchRange: Range<Int>?)] {
         let query = rawQuery.lowercased()
+        var results: [(glyph: String, shortcode: String, matchRange: Range<Int>?)] = []
+        var seen = Set<String>()
+        func append(_ shortcode: String, _ glyph: String, _ range: Range<Int>?) {
+            guard seen.insert(shortcode).inserted else { return }
+            results.append((glyph, shortcode, range))
+        }
         let resolved = synonyms[query] ?? query
-        if let glyph = lookup(resolved) { return (glyph, resolved) }
-        if let entry = catalog.first(where: { $0.0 == query }) { return (entry.1, entry.0) }
-        guard !exactOnly else { return nil }
-        if let entry = catalog.first(where: { $0.0.hasPrefix(query) }) { return (entry.1, entry.0) }
-        return nil
+        if let glyph = lookup(resolved) {
+            let range = highlightRange(of: query, in: resolved) ?? (0..<resolved.count)
+            append(resolved, glyph, range)
+        }
+        if let entry = catalog.first(where: { $0.0 == query }) {
+            append(entry.0, entry.1, 0..<entry.0.count)
+        }
+        guard !exactOnly else { return Array(results.prefix(limit)) }
+        for entry in catalog where entry.0.hasPrefix(query) {
+            append(entry.0, entry.1, 0..<query.count)
+            if results.count >= limit { return results }
+        }
+        for (alias, target) in synonyms.sorted(by: { $0.key < $1.key }) where alias.hasPrefix(query) {
+            if let glyph = lookup(target) {
+                append(target, glyph, highlightRange(of: query, in: target))
+                if results.count >= limit { return results }
+            }
+        }
+        for entry in catalog {
+            guard let range = highlightRange(of: query, in: entry.0), range.lowerBound > 0 else { continue }
+            append(entry.0, entry.1, range)
+            if results.count >= limit { return results }
+        }
+        return results
+    }
+
+    private static func highlightRange(of query: String, in shortcode: String) -> Range<Int>? {
+        guard !query.isEmpty, let range = shortcode.range(of: query) else { return nil }
+        let start = shortcode.distance(from: shortcode.startIndex, to: range.lowerBound)
+        let end = shortcode.distance(from: shortcode.startIndex, to: range.upperBound)
+        return start..<end
     }
 
     private static func lookup(_ shortcode: String) -> String? {
@@ -66,6 +113,8 @@ enum CotypingEmoji {
         "omg": "scream", "ty": "pray", "thanks": "pray", "love": "heart",
         "yes": "white_check_mark", "no": "x", "celebrate": "tada", "party": "tada",
         "congrats": "tada", "idea": "bulb", "done": "white_check_mark",
+        "command": "cmd", "option": "opt", "alt": "opt", "control": "ctrl",
+        "escape": "esc", "return": "ret", "enter": "ret", "delete": "del", "backspace": "del",
     ]
 
     static let catalog: [(String, String)] = [
@@ -103,5 +152,8 @@ enum CotypingEmoji {
         ("snowflake", "❄️"), ("dog", "🐶"), ("cat", "🐱"),
         ("musical_note", "🎵"), ("notes", "🎶"), ("calendar", "📅"), ("email", "📧"),
         ("phone", "📱"), ("computer", "💻"), ("checkered_flag", "🏁"),
+        ("cmd", "⌘"), ("opt", "⌥"), ("shift", "⇧"), ("ctrl", "⌃"),
+        ("esc", "⎋"), ("tab", "⇥"), ("ret", "↩"), ("del", "⌫"), ("capslock", "⇪"),
+        ("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"),
     ]
 }

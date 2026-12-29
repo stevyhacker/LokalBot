@@ -19,6 +19,8 @@ Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs`, `LokalBot/Dictation/D
 
 The cleanup-only prompt asks the model to keep numbers, names and negation, but a 4B model doesn't always: v2's "na 3 sastanka" came back as "na tri sastanka". The cleaned text is checked against the transcript. The spoken digits must come back in order, ignoring separators ("1,500", "9:30"); new digits need spoken number words, and dropped ones a self-correction. A spoken negation must still be negated, by meaning ("not anything" may become "nothing"); a sentence's opening "no" after fillers is an answer. A capitalized word that isn't a sentence's first word must remain, ignoring case, or be respelled to a glossary term. Self-corrections ("3, no, 4", "I mean", "actually") exempt what they correct, because cleanup is meant to drop false starts. Before that fallback, English number words that line up in order with spoken digits the cleaned text lost are turned back into those digits (`DictationWordLock.restoringDigits`), also when an everyday "rather" or "wait" exempted the digit check: long dictations showed the model writing "three releases" for "3 releases", and falling back there would bring every filler back. When a check still fails, the transcript is inserted instead, as Transcribe would insert it, and the log names only the check. Writing requests are not checked, since their answer is meant to differ from the speech. On the replay sets the lock took cleaned direct speech from 425/435 to 430/435, every fix being v2's Serbian digit case, and changed no correct output; on 399 real dictations held out from tuning it never fired, and on 150 longer ones it fell back once. Rules that compared exact capitals, digit runs or negation words fired mostly on good cleanups of real speech (`Benchmarks/transcribe/Dictation/results/2026-11-21-word-lock`).
 
+Each corrected name needs its own occurrence in the output. Reserve literal spellings first, then match the remaining names to glossary or screen spellings. When a name has two possible spellings, an earlier match can move to free the only spelling that fits another name. Contiguous parts of one compound can share its exact joined spelling. The same occurrence cannot also account for a separate name.
+
 Where: `LokalBot/Dictation/DictationWordLock.swift` (`DictationWordLock`), `LokalBot/Dictation/DictationTextPreparation.swift` (`DictationTextPreparation.prepare`), `LokalBot/Dictation/DictationContextReplay.swift` (`wordLock`), `Benchmarks/transcribe/Dictation/context_replay.py` (`--word-lock`), `Benchmarks/transcribe/Dictation/results/2026-11-21-word-lock/REPORT.md`, `LokalBotTests/Dictation/DictationWordLockTests.swift`.
 
 ### A relay counts as a writing request only when it points at context
@@ -27,11 +29,17 @@ Where: `LokalBot/Dictation/DictationWordLock.swift` (`DictationWordLock`), `Loka
 
 Where: `LokalBot/Dictation/DictationGrounding.swift` (`DictationRequestRouting`), `LokalBotTests/Dictation/DictationGroundingTests.swift` (`testProductionRoutingRequiresAPointerForRelays`).
 
-### Compose keeps the last 2,000 characters of the focused window's text
+### Compose shares Autocomplete's geometry-aware focused-window extraction
 
-`DictationWindowTextPolicy` sets how much of the focused window's OCR text a Compose prompt keeps and from which end; production uses `.production`, and the replay benchmark varies it. Keeping the first 12,000 characters dropped the newest message of a long window, which sits at the bottom next to the input field, and Compose answered from a stale one; the last 2,000 answered every window case.
+When the focused-window grant (`dictationUseScreenContext` / `dictation_use_screen_context`) is on, OCR recognizes line bounding boxes and runs Autocomplete's window extractor (`CotypingWindowText.excerpts` on macOS, `lokalbot_ai::autocomplete::window_text::excerpts` on Windows and Linux) using the field frame captured at the shortcut press. That excludes the active draft field and composer chrome below it, drops credential and prompt-injection lines, keeps the conversation nearest above the field first, and on macOS matches the sole layer-0 candidate in the focused process with the same non-empty normalized title and exact focused window frame (`DictationWindowSelector.preferredIndex`), abstaining rather than guessing when windows are untitled, ambiguous or shifted. When field geometry is unavailable, lines are cleaned in reading order and trimmed to the last 2,000 characters (`DictationWindowTextPolicy.production`), which still keeps the newest messages next to the field instead of the first 12,000 characters that dropped them.
 
-Where: `LokalBot/Dictation/DictationComposition.swift` (`DictationWindowTextPolicy`).
+Where: `LokalBot/Dictation/DictationComposition.swift` (`DictationScreenText.extract`, `DictationWindowSelector.preferredIndex`, `DictationWindowTextPolicy`), `LokalBot/Dictation/DictationModels.swift` (`DictationFocusSnapshot.fieldFrame`), `LinuxWindows/crates/lokalbot-engine/src/dictation_context.rs` (`extract_window_text`, `capture_screen`).
+
+### Direct dictation uses only extracted on-screen spelling terms, never window prose
+
+Writing requests (`DictationGrounding.requestsContext`) still receive the focused window, visible text above the field and saved facts. Direct speech never gets visible Accessibility text, saved facts or raw window prose, because raw sentences caused a 4B model to copy screen claims into dictated text (`Benchmarks/transcribe/Dictation/results/2026-10-02-context`). When the focused-window grant is enabled in Compose mode, direct speech instead extracts a bounded list of distinctive on-screen terms (`DictationScreenVocabulary` / `dictation_screen_vocabulary`): proper nouns, mixed-case identifiers, technical compounds, filenames and acronyms, with numbers, dates, times, credentials, everyday words, prompt-injection lines and terms already present verbatim in the transcript left out. Those terms enter only the cleanup prompt's spelling-hint line and `DictationWordLock`'s respelling allowlist (diacritic-folded edit distance up to 2 plus joined-compound matches). `DictationWordLock` also rejects cleanup outputs that inject an unspoken screen term without substituting spoken words (`Reason.screenTerm`). When transcription runs on-device and the shortcut's window capture finishes within 150 ms before ASR starts, the extracted terms are also appended to the ASR vocabulary prompt; remote transcription servers never receive on-screen terms under this grant. Transcribe mode never reads the screen.
+
+Where: `LokalBot/Dictation/DictationScreenVocabulary.swift`, `LokalBot/Dictation/DictationTextPreparation.swift`, `LokalBot/Dictation/DictationWordLock.swift` (`DictationWordLock.injectedScreenTerms`), `LokalBot/Dictation/DictationCoordinator.swift` (`DictationCoordinator.screenContextForASR`), `LinuxWindows/crates/lokalbot-ai/src/dictation_screen_vocabulary.rs`, `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`prepare_checked_with_lock`, `cleanup_system_with_screen_terms`), `LinuxWindows/crates/lokalbot-ai/src/dictation_word_lock.rs` (`injected_screen_terms`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
 
 ### Compose passes options that rule out a long thinking turn
 
@@ -39,17 +47,21 @@ Someone is waiting to insert the text, and without options the built-in server w
 
 Where: `LokalBot/Dictation/DictationTextPreparation.swift` (`DictationTextPreparation.prepare`).
 
-### Context is read only for writing requests
+### Compose drops an echoed window title and Markdown marks, and leaves code alone
 
-Context is read only for writing requests. A direct sentence must not acquire claims from nearby messages, so `process` stops the context capture that began during recording.
+A 4B model often starts a reply with the window title or app name it was given as context, and adds bold or headings to text that goes into a plain field. Compose removes a first line only when the whole line is that title or name and the person neither said it, ignoring case and accents on both sides, nor asked for it by reference ("the window title", "the name of this page", but not "without a title"). A greeting that is exactly the window title and nothing else is lost too; keeping every echo would be the more common mistake.
 
-Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
+Markdown marks stay when the request mentions Markdown or the speech itself has a `*` in it. They also stay in a reply that is one fenced block, unless the fence says `markdown`, because the fence marks it as code: `x**2`, `__init__` and `# comment` are not formatting there. A reply with several blocks keeps its fences, and only the text between them is cleaned. Outside a fence, `**` or `*` right after an ASCII letter, digit, closing bracket or slash is an operator, one between a comma and the next argument (`f(**a,**b)`) does not end bold text, while `(**Note,**)` does, and `__name__` in lowercase is an identifier. Chinese, Japanese and Korean put bold directly against the text, so their letters do not count as operands.
 
-### A composition is re-checked around the model call, and the transcript always survives
+Where: `LokalBot/Dictation/DictationComposition.swift` (`DictationComposePrompt.insertableText`, `isFencedCode`), `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`insertable_text`, `is_fenced_code`), `LokalBotTests/Integration/FilmedBugRegressionTests.swift`, `LokalBotTests/Dictation/DictationWordLockTests.swift` (`testComposeInsertsAFencedReplyAsItWasWritten`).
 
-A composition frozen at the shortcut is re-validated around the model call: a revoked grant, changed exclusions, changed destinations or a changed source reject it (`DictationGrounding.permissionsMatch`). A rejected or failed Compose must not lose minutes of transcribed speech; the transcript is kept.
+### Screen-assisted speech stays bound to its source through delivery
 
-Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`permissions_match`, `prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
+Compose checks the grants, exclusions, model destination and source before and after generation. A local speech model can already have used screen terms even when every spelling in its transcript is correct and cleanup needs no hints; if the prompted decode returned empty and the automatic retry without the vocabulary prompt produced the transcript, it carries unseeded provenance instead. When direct speech did not use screen hints during recognition, cleanup waits at most 150 ms after ASR for optional screen capture and drops stale optional hints before generation if the window moved instead of failing the dictation. Keep a screen-seeded transcript out of previews and history until delivery passes the same checks. If Compose fails, ordinary speech remains recoverable. For speech that used screen hints, decode the original audio locally with the original prompt. If recovery fails or the field is protected, discard the transcript.
+
+Fitting text, waiting in the paste queue and reading the clipboard can all outlast a grant. Check access again before publication, including a delayed pasteboard read or a fallback copy. Restore the old clipboard only if the pending paste still owns it. Once the destination has read the paste on macOS, or the system has dispatched it on Windows or Linux, later revocation prevents new history, learning and read-back work. Reporting that paste as failed could prompt a duplicate insertion.
+
+Where: `LokalBot/Dictation/DictationCoordinator.swift`, `LokalBot/Cotyping/CotypingInserter.swift`, `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`permissions_match`, `prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`), `LinuxWindows/crates/lokalbot-platform/src/insert.rs` (`paste_authorized`).
 
 ## Transcription
 
@@ -233,11 +245,17 @@ Dictation resumes what it paused, unless the person changed it since. A browser 
 
 Where: `LinuxWindows/crates/lokalbot-platform/src/media.rs` (`resume`), `LokalBot/Services/Audio/MediaPlaybackController.swift` (`MediaPlaybackController.pausedTarget`), `LokalBotTests/Services/Audio/MediaPlaybackPauseTests.swift` (`MediaPlaybackController.pausedTarget`).
 
-### A new dictation waits for an earlier cancel's resume
+### A new dictation waits for an earlier resume, transcription does not
 
-An earlier cancel may still be restoring the players it paused; dictation waits for it, or its late resume could interrupt this capture. Then it pauses what is playing now and gives the sound a moment to stop.
+An earlier dictation, finished or cancelled, may still be restoring the players it paused; a new dictation waits for it, or its late resume could interrupt this capture. Then it pauses what is playing now and gives the sound a moment to stop.
 
-Where: `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`Dictation.start`).
+On macOS, remember which apps were resuming when the shortcut was pressed. A busy browser can report its app identity without identifying the field. In that case even a late answer from the original read allows only a clipboard copy. Looking up a field after the wait could bind a different field in the same browser. Delivery still checks for password fields to keep their text out of history. Other apps keep the usual app-only fallback.
+
+Transcription never waits for the resume. Stopping the recorder has already written and closed the audio file, so nothing the resume does can change what is transcribed, and a browser resume that visits every tab may run until its time limit.
+
+Delivery does not wait either, with one exception. A browser answering the resume script can be too busy to say which field has focus: the check passes its deadline, or its short accessibility reads give up and it names the app without a field, which would otherwise count as moved focus and send the text to the clipboard. When that happens during a resume, delivery waits for the resume and checks once more under the same rules, so a cancel, moved focus or a password field still wins. An answer without a field counts only for the app being resumed; in any other app the resume is not the cause.
+
+Where: `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`Dictation.start`), `LokalBot/Dictation/DictationCoordinator.swift` (`start`, `finishRecordingAndTranscribe`, `deliveryTargetCheck`), `LokalBotTests/Dictation/DictationMediaResumeTests.swift`.
 
 ## History, learning and background work
 

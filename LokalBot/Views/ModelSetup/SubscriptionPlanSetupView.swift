@@ -53,18 +53,9 @@ struct SubscriptionPlanModelPicker: View {
     @State private var loadError: String?
     @State private var signedOut = false
 
-    static let claudeChoices: [ChatGPTPlanModel] = [
-        .init(slug: "", displayName: "Claude Code default"),
-        .init(slug: "fable", displayName: "Fable"),
-        .init(slug: "opus", displayName: "Opus"),
-        .init(slug: "sonnet", displayName: "Sonnet"),
-        .init(slug: "haiku", displayName: "Haiku"),
-    ]
-
     private var choices: [ChatGPTPlanModel] {
-        let known = plan == .claude ? Self.claudeChoices : models
-        guard !selection.isEmpty, !known.contains(where: { $0.slug == selection }) else { return known }
-        return known + [.init(slug: selection, displayName: selection)]
+        guard !selection.isEmpty, !models.contains(where: { $0.slug == selection }) else { return models }
+        return models + [.init(slug: selection, displayName: selection)]
     }
 
     var body: some View {
@@ -90,7 +81,7 @@ struct SubscriptionPlanModelPicker: View {
                     .buttonStyle(.workspaceLink)
             }
         }
-        .task(id: plan == .chatGPT ? accountKey : "claude") {
+        .task(id: accountKey) {
             if plan == .chatGPT { await load(refresh: false) }
         }
     }
@@ -276,6 +267,7 @@ private struct ChatGPTPlanAccountSection: View {
 private struct ClaudePlanAccountSection: View {
     @Binding var model: String
     @Binding var ready: Bool
+    @ObservedObject private var catalog = ClaudeCodeModelCatalog.shared
     @State private var executable: URL?
     @State private var authStatus: ClaudeCodeCLI.AuthStatus?
     @State private var version: String?
@@ -283,6 +275,13 @@ private struct ClaudePlanAccountSection: View {
     @State private var statusError: String?
 
     static let setupURL = URL(string: "https://code.claude.com/docs/en/setup")!
+
+    private var modelChoices: [ChatGPTPlanModel] {
+        ClaudeCodeCLI.pickerChoices(
+            models: catalog.models,
+            selection: model,
+            defaultTitle: String(localized: "Claude Code default"))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -293,7 +292,12 @@ private struct ClaudePlanAccountSection: View {
                 PlanRow(title: "Account") { accountStatus }
                 if authStatus?.loggedIn == true {
                     PlanRow(title: "Model") {
-                        SubscriptionPlanModelPicker(plan: .claude, selection: $model)
+                        Picker("Model", selection: $model) {
+                            ForEach(modelChoices) { Text(verbatim: $0.displayName).tag($0.slug) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityIdentifier("models.plan.model")
                     }
                 }
             }
@@ -371,7 +375,11 @@ private struct ClaudePlanAccountSection: View {
         }
         version = await ClaudeCodeCLI.version(executable: executable)
         do {
-            authStatus = try await ClaudeCodeCLI.authStatus(executable: executable)
+            let status = try await ClaudeCodeCLI.authStatus(executable: executable)
+            authStatus = status
+            if status.loggedIn {
+                await catalog.refresh(executable: executable, force: refresh)
+            }
         } catch {
             authStatus = nil
             statusError = error.localizedDescription

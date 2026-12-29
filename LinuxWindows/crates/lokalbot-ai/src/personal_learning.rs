@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
+use chrono::{Datelike, Local};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,8 +20,19 @@ const MAX_OUTPUT_TOKENS: u32 = 1_024;
 pub const CROSS_LANGUAGE_FLOOR: f32 = 0.82;
 pub const CONFIDENT_SIMILARITY: f32 = 0.90;
 
+fn next_year(day_key: Option<&str>) -> i32 {
+    day_key
+        .and_then(|day| day.split('-').next())
+        .and_then(|year| year.parse::<i32>().ok())
+        .unwrap_or_else(|| Local::now().year())
+        + 1
+}
+
 pub fn prompt(utterances: &[Utterance], known: &[Claim]) -> String {
-    let mut lines = vec![prompts::personal_learning_rules(MAX_PER_NIGHT)];
+    let mut lines = vec![prompts::personal_learning_rules(
+        MAX_PER_NIGHT,
+        next_year(utterances.first().map(|u| u.day_key.as_str())),
+    )];
     if !known.is_empty() {
         lines.push(String::new());
         lines.push("Already known (do not repeat):".into());
@@ -50,11 +62,13 @@ pub fn prompt(utterances: &[Utterance], known: &[Claim]) -> String {
 pub fn schema() -> Value {
     json!({
         "type": "object",
+        "additionalProperties": false,
         "properties": {
             "items": {
                 "type": "array",
                 "items": {
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
                         "line": {"type": "string"},
                         "kind": {"type": "string", "enum": ["fact", "goal", "preference"]},
@@ -370,6 +384,19 @@ mod tests {
     }
 
     #[test]
+    fn next_year_is_counted_from_the_reviewed_day() {
+        let mut said = line("U1", "I want to run a marathon next year");
+        for (day, year) in [("2026-12-31", "in 2027"), ("2027-01-01", "in 2028")] {
+            said.day_key = day.into();
+            let text = prompt(std::slice::from_ref(&said), &[]);
+            assert!(
+                text.contains(&format!("(\"next year\" becomes \"{year}\")")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn items_must_cite_a_real_line_and_a_learnable_kind() {
         let lines = [line("U1", "I live in Belgrade")];
         let output = r#"Sure: {"items":[
@@ -488,5 +515,45 @@ mod tests {
             {"line":"U1","kind":"preference","text":"I read."}
         ]}"#;
         assert_eq!(grounded_candidates(output, &lines, None, 1).len(), 3);
+    }
+
+    #[test]
+    fn schema_closes_every_object_for_strict_structured_output() {
+        fn check_strict(node: &Value, path: &str) {
+            let is_object = match node.get("type") {
+                Some(Value::String(kind)) => kind == "object",
+                Some(Value::Array(kinds)) => kinds.iter().any(|k| k == "object"),
+                _ => false,
+            };
+            if is_object {
+                assert_eq!(
+                    node.get("additionalProperties"),
+                    Some(&json!(false)),
+                    "{path} must set additionalProperties to false"
+                );
+                let props = node
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .unwrap_or_else(|| panic!("{path} must declare properties"));
+                let required: Vec<&str> = node
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .unwrap_or_else(|| panic!("{path} must declare required"))
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                for (name, child) in props {
+                    assert!(
+                        required.contains(&name.as_str()),
+                        "{path} must require {name}"
+                    );
+                    check_strict(child, &format!("{path}.properties.{name}"));
+                }
+            }
+            if let Some(items) = node.get("items") {
+                check_strict(items, &format!("{path}.items"));
+            }
+        }
+        check_strict(&schema(), "$");
     }
 }

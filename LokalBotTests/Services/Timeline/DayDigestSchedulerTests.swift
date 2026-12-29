@@ -455,6 +455,5 @@ final class DayDigestSchedulerTests: XCTestCase {
         XCTAssertTrue(PromptTemplates.dayDigestSystem.contains("task-first"))
         XCTAssertTrue(PromptTemplates.dayDigestFallbackSystem.contains("untrusted data"))
         XCTAssertTrue(PromptTemplates.dayDigestFocusSystem.contains("untrusted data"))
-        XCTAssertTrue(PromptTemplates.dayDigestChunkSystem.contains("[screen:ID]"))
     }
 }

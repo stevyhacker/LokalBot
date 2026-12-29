@@ -16,12 +16,24 @@ class VendorCacheTests(unittest.TestCase):
         (self.root / "Scripts" / "build").mkdir(parents=True)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for script in ["fetch-llama.sh", "fetch-sherpa.sh"]:
+        for script in ["fetch-llama.sh", "fetch-sherpa.sh", "check-runtime-layout.awk"]:
             shutil.copyfile(Path(__file__).resolve().parents[1] / "build" / script, self.root / "Scripts" / "build" / script)
         self.stub("otool", '''#!/bin/sh
-printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-15.0}"
+shift
+for path do
+    [ "$path" != "${OMIT:-}" ] || continue
+    echo "$path:"
+    echo "minos ${TEST_MINOS:-15.0}"
+    echo "cmd LC_RPATH"
+    [ "$path" = "${NO_RPATH:-}" ] || echo "path @loader_path (offset 12)"
+done
 ''')
-        self.stub("file", "#!/bin/sh\necho 'Mach-O 64-bit arm64'\n")
+        self.stub("file", '''#!/bin/sh
+shift
+for path do
+    if [ "$path" = "${BAD_ARCH:-}" ]; then echo "Mach-O 64-bit x86_64"; else echo "Mach-O 64-bit arm64"; fi
+done
+''')
         self.stub("curl", "#!/bin/sh\necho 'NETWORK MUST NOT RUN' >&2\nexit 99\n")
         self.stub("cmake", "#!/bin/sh\nexit 99\n")
         self.stub("cargo", "#!/bin/sh\nexit 99\n")
@@ -39,7 +51,7 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         destination = self.root / "Vendor" / runtime
         destination.mkdir(parents=True)
         if runtime == "llama-cpp":
-            marker = "v1.1.1-macos15.0-arm64-generic-llguidance-loader-rpath"
+            marker = "b13604-macos15.0-arm64-generic-llguidance-loader-rpath"
             names = [
                 "llama-server", "libllama.dylib", "libllama.1.dylib",
                 "libggml.dylib", "libggml.1.dylib",
@@ -57,7 +69,9 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         for name in names:
             path = destination / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("#!/bin/sh\necho '--model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn --kokoro-model --kokoro-voices --kokoro-tokens --kokoro-data-dir'\n")
+            path.write_text("#!/bin/sh\necho '--model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn "
+                            "--encoder --decoder --joiner --decoding-method --max-active-paths "
+                            "--kokoro-model --kokoro-voices --kokoro-tokens --kokoro-data-dir'\n")
             path.chmod(0o755)
         if runtime == "llama-cpp":
             manifest = destination / ".lokalbot-runtime.sha256"
@@ -83,6 +97,26 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("expected 15.0", result.stderr)
         self.assertEqual(self.run_script("fetch-llama.sh").returncode, 0)
+
+    def test_every_file_needs_its_own_header_and_loader_path(self):
+        for runtime, script, library in [
+            ("llama-cpp", "fetch-llama.sh", "libggml.dylib"),
+            ("sherpa-onnx", "fetch-sherpa.sh", "libonnxruntime.dylib"),
+        ]:
+            self.prepare(runtime)
+            for failure in ("OMIT", "NO_RPATH"):
+                with self.subTest(runtime=runtime, failure=failure):
+                    result = self.run_script(script, **{failure: f"Vendor/{runtime}/{library}"})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(library, result.stderr)
+
+    def test_sherpa_checks_each_architecture_and_compares_version_components(self):
+        self.prepare("sherpa-onnx")
+        self.assertEqual(self.run_script("fetch-sherpa.sh", TEST_MINOS="14.10.1").returncode, 0)
+        self.assertNotEqual(self.run_script("fetch-sherpa.sh", TEST_MINOS="15.0.1").returncode, 0)
+        result = self.run_script("fetch-sherpa.sh", BAD_ARCH="Vendor/sherpa-onnx/libonnxruntime.dylib")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("arm64", result.stderr)
 
     def test_missing_llama_dependency_does_not_pass_cached_marker(self):
         destination = self.prepare("llama-cpp")
@@ -153,10 +187,29 @@ exit 0
         self.assertEqual(build_target, f"{build_dir}/llguidance/source/target")
         self.assertEqual(build_build_target, "")
 
+    def test_llama_build_pin_stays_aligned_across_platforms(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        fetch_text = (repo_root / "Scripts" / "build" / "fetch-llama.sh").read_text()
+        build_number = next(
+            line.split("=", 1)[1].strip()
+            for line in fetch_text.splitlines()
+            if line.startswith("BUILD_NUMBER=")
+        )
+        expected = f"b{build_number}"
+        swift_text = (repo_root / "LokalBot" / "Engines" / "UnifiedInferClient.swift").read_text()
+        runtime_text = (repo_root / "LinuxWindows" / "crates" / "lokalbot-ai" / "src" / "runtime.rs").read_text()
+        ffi_text = (repo_root / "LinuxWindows" / "crates" / "lokalbot-infer-ggml" / "src" / "ffi.rs").read_text()
+        self.assertIn(f'expectedLlamaBuild = "{expected}"', swift_text)
+        self.assertIn(f'pub const LLAMA_BUILD: &str = "{expected}";', runtime_text)
+        self.assertIn(f'pub const PINNED_LLAMA_BUILD: &str = "{expected}";', ffi_text)
+
     def test_sherpa_rechecks_compatibility_and_required_options(self):
         destination = self.prepare("sherpa-onnx")
         self.assertNotEqual(self.run_script("fetch-sherpa.sh", TEST_MINOS="26.0").returncode, 0)
         self.assertEqual(self.run_script("fetch-sherpa.sh").returncode, 0)
+        recognizer = destination / "sherpa-onnx-offline"
+        recognizer.write_text(recognizer.read_text().replace("--joiner", ""))
+        self.assertNotEqual(self.run_script("fetch-sherpa.sh").returncode, 0)
         (destination / "sherpa-onnx-offline").write_text("#!/bin/sh\necho obsolete-options\n")
         self.assertNotEqual(self.run_script("fetch-sherpa.sh").returncode, 0)
 

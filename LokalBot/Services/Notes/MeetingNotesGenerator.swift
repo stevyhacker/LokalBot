@@ -111,7 +111,9 @@ enum MeetingNotesGenerator {
             var end = evidence.units.count
             while true {
                 let units = Array(evidence.units[start..<end])
-                let size = try await promptSize(fixed + prompt(units: units, roster: evidence.roster), engine: engine)
+                let size = try await promptSize(
+                    fixed + prompt(units: units, roster: evidence.roster) + "\n\n",
+                    engine: engine)
                 let enums = enumLimit == nil ? 0 : MeetingNotesEvidence.enumValueCount(in: MeetingNotesEvidence.schema(
                     units: units, speakers: speakers, template: template, maximumNotes: 1, maximumActions: 1))
                 if size.upperBound <= contextCeiling, size.planningEstimate <= planningCeiling,
@@ -359,14 +361,15 @@ enum MeetingNotesGenerator {
                         schema: [String: Any], tokens: Int, stage: String,
                         contextTokens: Int, budget: MeetingGenerationBudget, attempt: Int = 0,
                         truncationRetry: Int = 0,
-                        reasoning: TaskReasoning = .modelDefault) async throws -> (content: String, truncated: Bool) {
+                        reasoning: TaskReasoning = .modelDefault,
+                        localPrefix: LocalPromptPrefix? = nil) async throws -> (content: String, truncated: Bool) {
         let input = try await tokenCount(([system] + context + [prompt]).joined(separator: "\n\n"), engine: engine) + 1_536
         guard input + tokens <= contextTokens else {
             throw TextEngineError.badResponse(
                 "Notes request cannot fit the model's input allowance. Source-linked progress was saved.")
         }
         var options = TextGenerationOptions(maxTokens: tokens, reasoning: reasoning, temperature: 0,
-                                            keepsTruncatedReply: true)
+                                            keepsTruncatedReply: true, localPrefix: localPrefix)
         if input + tokens + engine.reasoningAllowance(for: options) > contextTokens { options.reasoning = .off }
         let thinking = engine.reasoningAllowance(for: options)
         return try await MeetingGenerationBudget.$stage.withValue(stage) {
@@ -400,7 +403,7 @@ enum MeetingNotesGenerator {
                                     engine: engine, system: system, prompt: prompt, context: context,
                                     schema: schema, tokens: expanded, stage: "expanded-" + stage,
                                     contextTokens: contextTokens, budget: budget,
-                                    attempt: attempt, truncationRetry: 1, reasoning: .off)
+                                    attempt: attempt, truncationRetry: 1, reasoning: .off, localPrefix: localPrefix)
                             } catch {
                                 if Task.isCancelled || error is CancellationError { throw error }
                                 return (partial.content, true)
@@ -426,7 +429,7 @@ enum MeetingNotesGenerator {
                                     engine: engine, system: system, prompt: prompt, context: context,
                                     schema: schema, tokens: expanded, stage: "expanded-" + stage,
                                     contextTokens: contextTokens, budget: budget,
-                                    attempt: attempt, truncationRetry: 1, reasoning: .off)
+                                    attempt: attempt, truncationRetry: 1, reasoning: .off, localPrefix: localPrefix)
                             } catch is MeetingGenerationBudget.Exhausted {
                                 return ("", true)
                             }
@@ -441,7 +444,7 @@ enum MeetingNotesGenerator {
                         return try await request(engine: engine, system: system, prompt: prompt, context: context,
                             schema: schema, tokens: tokens, stage: "retry-" + stage,
                             contextTokens: contextTokens, budget: budget, attempt: attempt + 1,
-                            reasoning: options.reasoning)
+                            reasoning: options.reasoning, localPrefix: localPrefix)
                     }
                     throw error
                 }

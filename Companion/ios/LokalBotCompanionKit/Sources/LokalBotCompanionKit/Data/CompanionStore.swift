@@ -15,6 +15,7 @@ public protocol CompanionStore: Sendable {
     func project(id: String) async throws -> Project?
     func search(_ query: String, limit: Int) async throws -> [SearchHit]
 
+    func renameMeeting(meetingID: String, title: String) async throws
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws
 
     func ask(_ request: AskRequest, extraAddresses: [String],
@@ -22,6 +23,7 @@ public protocol CompanionStore: Sendable {
     func queueQuestion(_ request: AskRequest) async throws
     func queuedQuestions() async throws -> [AskRequest]
     func askHistory(limit: Int) async throws -> [AskExchange]
+    func askExchanges(requestIDs: [String]) async throws -> [AskExchange]
 
     func beginRecording(title: String?) async throws -> RecordingItem
     func finishRecording(id: String, durationSeconds: Double) async throws -> RecordingItem
@@ -55,13 +57,13 @@ public enum CompanionStoreError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notPaired: "This device isn't paired with a computer."
-        case .unreachable: "Your computer isn't reachable right now. It needs to be awake, with sharing on, on the same Wi-Fi or on Tailscale."
-        case .interrupted: "The connection to your computer dropped, but it's still answering. The answer appears here when you come back."
-        case .pairingRejected: "Your computer didn't allow this device."
-        case .pairingExpired: "This pairing code has expired. Show a new one on your computer."
-        case .revoked: "Your computer removed this device, so its copy was erased."
-        case .pairingUnavailable: "Pairing isn't available in this build. Try the sample library instead."
+        case .notPaired: String(localized: "This device isn't paired with a computer.")
+        case .unreachable: String(localized: "Your computer isn't reachable right now. It needs to be awake, with sharing on, on the same Wi-Fi or on Tailscale.")
+        case .interrupted: String(localized: "The connection to your computer dropped, but it's still answering. The answer appears here when you come back.")
+        case .pairingRejected: String(localized: "Your computer didn't allow this device.")
+        case .pairingExpired: String(localized: "This pairing code has expired. Show a new one on your computer.")
+        case .revoked: String(localized: "Your computer removed this device, so its copy was erased.")
+        case .pairingUnavailable: String(localized: "Pairing isn't available in this build. Try the sample library instead.")
         case .failed(let message): message
         }
     }

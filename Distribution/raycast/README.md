@@ -11,10 +11,9 @@ leaving Raycast.
   (a release newer than 0.10.10 for Ask LokalBot and Draft Reply, which also
   need the LokalBot app running)
 - **Allow external agents to read your LokalBot data** turned on in LokalBot's
-  Settings → External Agents (Settings → Privacy → External agents in
-  earlier versions), with **Meetings** ticked for meeting commands (older
-  releases call it **Allow external agents to read your meeting library**) and
-  **Files** ticked (plus folders chosen in Settings → Files) for Search Files
+  Settings → AI agents (External Agents, or Privacy → External agents,
+  in earlier versions). Enable **Meetings** for meeting commands. For Search
+  Files, enable **Files** and choose folders under Settings → Files.
 
 The extension calls LokalBot's read-only `lokalbot-cli` helper. Ask LokalBot
 and Draft Reply send your question, or the text you selected, to LokalBot's

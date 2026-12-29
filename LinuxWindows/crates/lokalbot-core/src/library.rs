@@ -383,6 +383,32 @@ impl Library {
         write_json(&self.meeting_dir(meeting).join(META_FILE), meeting)
     }
 
+    pub fn rename_meeting(&self, meeting: &Meeting, title: &str) -> Result<()> {
+        if self.is_read_only() {
+            bail!("the library is open read-only");
+        }
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() || title.chars().any(char::is_control) {
+            bail!("Enter a meeting title.");
+        }
+        let path = self.meeting_dir(meeting).join(META_FILE);
+        let updated =
+            crate::evidence::with_meeting_mutation(self.paths().root(), &[meeting], || {
+                let mut current = read_json::<Meeting>(&path)?
+                    .filter(|m| m.id == meeting.id && !m.is_live() && !m.is_merged_source())
+                    .context("This meeting is no longer available.")?;
+                current.relative_path.clone_from(&meeting.relative_path);
+                current.title = title;
+                current.title_edited = Some(true);
+                self.save_meeting(&current)?;
+                Ok(current)
+            })?;
+        if let Err(err) = self.reindex_meeting(&updated) {
+            log::warn!("could not index the renamed meeting: {err:#}");
+        }
+        Ok(())
+    }
+
     pub fn meeting_dir(&self, meeting: &Meeting) -> PathBuf {
         self.paths().meeting_dir(&meeting.relative_path)
     }
@@ -460,6 +486,90 @@ impl Library {
             }
             Ok(())
         })
+    }
+
+    pub fn deleted_meeting_ids(&self) -> std::collections::HashSet<Uuid> {
+        let read_from = |db: &Connection| -> Option<std::collections::HashSet<Uuid>> {
+            let mut stmt = db.prepare("SELECT meeting_id FROM deleted_meetings").ok()?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .ok()?
+                .flatten()
+                .filter_map(|raw| Uuid::parse_str(&raw).ok())
+                .collect();
+            Some(rows)
+        };
+        if let Ok(Some(ids)) = self.with_db(|db| Ok(read_from(db))) {
+            return ids;
+        }
+        if self.is_read_only()
+            && self.paths().database().is_file()
+            && let Ok(db) = Connection::open_with_flags(
+                self.paths().database(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            && let Some(ids) = read_from(&db)
+        {
+            return ids;
+        }
+        std::collections::HashSet::new()
+    }
+
+    pub fn any_meeting_tombstoned(&self, ids: &[Uuid]) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let deleted = self.deleted_meeting_ids();
+        ids.iter().any(|id| deleted.contains(id))
+    }
+
+    pub fn has_deleted_meetings(&self, ids: &[Uuid]) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        if self.any_meeting_tombstoned(ids) {
+            return true;
+        }
+        let Ok(live) = self.list_meetings() else {
+            return true;
+        };
+        let live_ids: std::collections::HashSet<Uuid> = live.into_iter().map(|m| m.id).collect();
+        ids.iter().any(|id| !live_ids.contains(id))
+    }
+
+    pub fn has_deleted_screenshots(&self, ids: &[i64]) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let check = |db: &Connection| -> Option<bool> {
+            let mut stmt = db
+                .prepare("SELECT 1 FROM screenshots WHERE id = ?1 LIMIT 1")
+                .ok()?;
+            for id in ids {
+                match stmt.query_row([id], |_| Ok(())) {
+                    Ok(()) => {}
+                    Err(rusqlite::Error::QueryReturnedNoRows) => return Some(true),
+                    Err(_) => return None,
+                }
+            }
+            Some(false)
+        };
+        if let Ok(Some(missing)) = self.with_db(|db| Ok(check(db))) {
+            return missing;
+        }
+        if self.is_read_only()
+            && self.paths().database().is_file()
+            && let Ok(db) = Connection::open_with_flags(
+                self.paths().database(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            && let Some(missing) = check(&db)
+        {
+            return missing;
+        }
+        true
     }
 
     pub(crate) fn remove_meeting(&self, meeting: &Meeting) -> Result<()> {
@@ -817,11 +927,21 @@ pub(crate) fn sort_keys(value: serde_json::Value) -> serde_json::Value {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, |file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })
+}
+
+fn write_atomic_with(
+    path: &Path,
+    write_and_sync: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = dir.join(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()));
-    {
+    let staged = {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -830,10 +950,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    match fs::rename(&tmp, path) {
+        write_and_sync(&mut file)
+    };
+    match staged.and_then(|()| fs::rename(&tmp, path)) {
         Ok(()) => Ok(()),
         Err(err) => {
             let _ = fs::remove_file(&tmp);
@@ -845,6 +964,21 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_atomic_writes_leave_only_the_original_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meeting.md");
+        fs::write(&path, "original").unwrap();
+        let failure = write_atomic_with(&path, |file| {
+            file.write_all(b"private notes")?;
+            Err(std::io::Error::other("sync failed"))
+        })
+        .unwrap_err();
+        assert_eq!(failure.to_string(), "sync failed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn a_file_where_a_month_folder_belongs_is_an_error() {

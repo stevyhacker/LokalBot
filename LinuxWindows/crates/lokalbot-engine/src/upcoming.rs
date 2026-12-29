@@ -147,7 +147,11 @@ fn process_event(
             models.ensure(&models.think_requirements(), true)?;
         }
         let think = shared.think(&settings)?;
-        upcoming::generate_brief(&think, &evidence)
+        upcoming::generate_brief(
+            &think,
+            &evidence,
+            &lokalbot_ai::language::DailySummaryLanguage::from_settings(&settings),
+        )
     })();
     match result {
         Ok(brief) => {

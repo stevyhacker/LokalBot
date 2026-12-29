@@ -27,6 +27,16 @@ const DOCUMENT_SOURCES: &[(DocKind, &str)] = &[
     (DocKind::Outcome, "outcomes.json"),
 ];
 
+const STORED_MEETING_IDS_SQL: &str = "SELECT meeting_id FROM ( \
+        SELECT DISTINCT stored.c1 AS meeting_id \
+        FROM docs CROSS JOIN docs_content AS stored ON stored.id = docs.rowid \
+        WHERE docs MATCH ?1 \
+    ) AS matched \
+    WHERE NOT EXISTS (SELECT 1 FROM deleted_meetings AS deleted \
+        WHERE deleted.meeting_id = matched.meeting_id)";
+const FULL_ROW_MEETING_IDS_SQL: &str = "SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1 \
+    AND NOT EXISTS (SELECT 1 FROM deleted_meetings AS deleted \
+        WHERE deleted.meeting_id = docs.meeting_id)";
 const DOCUMENT_ROWS_MIGRATION: &str = "search-document-rows-v1";
 const NOTES_OUTCOMES_MIGRATION: &str = "search-notes-outcomes-v1";
 
@@ -169,6 +179,26 @@ pub fn source_mtime(folder: &Path) -> f64 {
         .iter()
         .filter_map(|name| mtime(&folder.join(name)))
         .fold(0.0, f64::max)
+}
+
+fn query_plan(db: &Connection, sql: &str, expression: &str) -> Result<Vec<String>> {
+    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+    let steps = statement
+        .query_map([expression], |row| row.get(3))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(steps)
+}
+
+fn matching_meeting_ids_sql(db: &Connection, expression: &str) -> &'static str {
+    let reads_by_rowid = query_plan(db, STORED_MEETING_IDS_SQL, expression).is_ok_and(|plan| {
+        plan.iter()
+            .any(|step| step.starts_with("SEARCH stored USING INTEGER PRIMARY KEY"))
+    });
+    if reads_by_rowid {
+        STORED_MEETING_IDS_SQL
+    } else {
+        FULL_ROW_MEETING_IDS_SQL
+    }
 }
 
 pub(crate) fn migrate(db: &Connection) -> Result<()> {
@@ -340,8 +370,12 @@ impl Library {
             return Ok(());
         }
 
+        let current =
+            crate::library::read_json::<Meeting>(&folder.join(crate::library::META_FILE))?
+                .filter(|saved| saved.id == meeting.id);
+        let title = &current.as_ref().unwrap_or(meeting).title;
         let mut documents = vec![Document {
-            text: format!("{} {}", meeting.title, meeting.app_name),
+            text: format!("{} {}", title, meeting.app_name),
             kind: DocKind::Title,
             start: 0.0,
             speaker: String::new(),
@@ -353,10 +387,7 @@ impl Library {
                     text: segment.text.clone(),
                     kind: DocKind::Segment,
                     start: segment.start,
-                    speaker: roster
-                        .get(&Transcript::canonical_speaker_key(&segment.speaker))
-                        .cloned()
-                        .unwrap_or_else(|| Transcript::default_speaker_name(&segment.speaker)),
+                    speaker: transcript.speaker_name_in(&roster, &segment.speaker),
                 });
             }
         }
@@ -653,12 +684,14 @@ impl Library {
             if !table_exists(db, "docs")? {
                 return Ok(Vec::new());
             }
-            let mut statement = db.prepare(
-                "SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1 AND NOT EXISTS \
-                 (SELECT 1 FROM deleted_meetings AS deleted WHERE deleted.meeting_id = docs.meeting_id)",
-            )?;
-            let ids: Vec<String> = statement.query_map([expression], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-            Ok(ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect())
+            let mut statement = db.prepare(matching_meeting_ids_sql(db, &expression))?;
+            let ids: Vec<String> = statement
+                .query_map([expression], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(ids
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect())
         })
     }
 
@@ -709,58 +742,8 @@ impl Library {
             if !table_exists(db, "ocr_fts")? || !table_exists(db, "screenshots")? {
                 return Ok(Vec::new());
             }
-            let mut conditions = vec!["ocr_fts MATCH ?1".to_string(), "CAST(ocr_fts.snapshot_id AS INTEGER) > 0".to_string()];
-            let mut values: Vec<rusqlite::types::Value> = vec![expression.into()];
-            if let Some((start, end)) = interval {
-                values.push(to_epoch(start).into());
-                conditions.push(format!("CAST(ocr_fts.ts AS REAL) >= ?{}", values.len()));
-                values.push(to_epoch(end).into());
-                conditions.push(format!("CAST(ocr_fts.ts AS REAL) < ?{}", values.len()));
-            }
-            if let Some(app) = app.map(str::trim).filter(|a| !a.is_empty()) {
-                values.push(app.to_string().into());
-                conditions.push(format!("ocr_fts.app = ?{} COLLATE NOCASE", values.len()));
-            }
-            let sql = format!(
-                "WITH candidates AS (
-                    SELECT CAST(ocr_fts.snapshot_id AS INTEGER) AS snapshot_id,
-                           CAST(ocr_fts.ts AS REAL) AS captured_at,
-                           snippet(ocr_fts, 0, '«', '»', '…', 14) AS snippet_text,
-                           ocr_fts.rank AS match_rank,
-                           CASE WHEN shot.similarity_group > 0
-                                THEN 'group:' || CAST(shot.similarity_group AS TEXT)
-                                ELSE 'fallback:' || lower(CAST(ocr_fts.app AS TEXT)) || char(31)
-                                     || lower(CAST(ocr_fts.window_title AS TEXT)) || char(31)
-                                     || strftime('%Y-%m-%d', CAST(ocr_fts.ts AS REAL), 'unixepoch', 'localtime')
-                           END AS deduplication_key
-                    FROM ocr_fts JOIN screenshots AS shot ON shot.id = CAST(ocr_fts.snapshot_id AS INTEGER)
-                    WHERE {}
-                ), grouped AS (
-                    SELECT *, ROW_NUMBER() OVER (PARTITION BY deduplication_key
-                                                 ORDER BY match_rank, captured_at DESC, snapshot_id) AS evidence_rank,
-                              COUNT(*) OVER (PARTITION BY deduplication_key) AS capture_count
-                    FROM candidates
-                )
-                SELECT snapshot_id, snippet_text, match_rank, capture_count FROM grouped
-                WHERE evidence_rank = 1 ORDER BY match_rank, captured_at DESC, snapshot_id LIMIT {limit}",
-                conditions.join(" AND ")
-            );
-            let mut statement = db.prepare(&sql)?;
-            let rows: Vec<(i64, String, f64, i64)> = statement
-                .query_map(params_from_iter(values.iter()), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let columns = crate::timeline::screen_columns(db)?;
-            let mut moment_statement = db.prepare(&format!(
-                "SELECT {columns} FROM screenshots AS shot \
-                 LEFT JOIN screen_bookmarks AS bookmark ON bookmark.snapshot_id = shot.id WHERE shot.id = ?1"
-            ))?;
-            let mut hits = Vec::new();
-            for (id, snippet, rank, count) in rows {
-                if let Some(moment) = moment_statement.query_row([id], crate::timeline::screen_moment_from_row).optional()? {
-                    hits.push(ScreenHit { moment, snippet, rank, capture_count: count.max(1) as usize });
-                }
-            }
-            Ok(hits)
+            let ranked = ranked_screen_text(db, &expression, interval, app, limit)?;
+            screen_hits(db, &expression, ranked)
         })
     }
 
@@ -778,6 +761,100 @@ impl Library {
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
+}
+
+type RankedText = (i64, i64, f64, i64);
+
+fn ranked_screen_text(
+    db: &Connection,
+    expression: &str,
+    interval: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    app: Option<&str>,
+    limit: usize,
+) -> Result<Vec<RankedText>> {
+    let mut conditions = vec![
+        "ocr_fts MATCH ?1".to_string(),
+        "CAST(ocr_fts.snapshot_id AS INTEGER) > 0".to_string(),
+    ];
+    let mut values: Vec<rusqlite::types::Value> = vec![expression.to_string().into()];
+    if let Some((start, end)) = interval {
+        values.push(to_epoch(start).into());
+        conditions.push(format!("CAST(ocr_fts.ts AS REAL) >= ?{}", values.len()));
+        values.push(to_epoch(end).into());
+        conditions.push(format!("CAST(ocr_fts.ts AS REAL) < ?{}", values.len()));
+    }
+    if let Some(app) = app.map(str::trim).filter(|a| !a.is_empty()) {
+        values.push(app.to_string().into());
+        conditions.push(format!("ocr_fts.app = ?{} COLLATE NOCASE", values.len()));
+    }
+    let sql = format!(
+        "WITH candidates AS (
+            SELECT CAST(ocr_fts.snapshot_id AS INTEGER) AS snapshot_id,
+                   CAST(ocr_fts.ts AS REAL) AS captured_at,
+                   ocr_fts.rowid AS text_row,
+                   ocr_fts.rank AS match_rank,
+                   CASE WHEN shot.similarity_group > 0
+                        THEN 'group:' || CAST(shot.similarity_group AS TEXT)
+                        ELSE 'fallback:' || lower(CAST(ocr_fts.app AS TEXT)) || char(31)
+                             || lower(CAST(ocr_fts.window_title AS TEXT)) || char(31)
+                             || strftime('%Y-%m-%d', CAST(ocr_fts.ts AS REAL), 'unixepoch', 'localtime')
+                   END AS deduplication_key
+            FROM ocr_fts JOIN screenshots AS shot ON shot.id = CAST(ocr_fts.snapshot_id AS INTEGER)
+            WHERE {}
+        ), grouped AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY deduplication_key
+                                         ORDER BY match_rank, captured_at DESC, snapshot_id) AS evidence_rank,
+                      COUNT(*) OVER (PARTITION BY deduplication_key) AS capture_count
+            FROM candidates
+        )
+        SELECT snapshot_id, text_row, match_rank, capture_count FROM grouped
+        WHERE evidence_rank = 1 ORDER BY match_rank, captured_at DESC, snapshot_id LIMIT {limit}",
+        conditions.join(" AND ")
+    );
+    let mut statement = db.prepare(&sql)?;
+    let rows = statement
+        .query_map(params_from_iter(values.iter()), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+fn screen_hits(
+    db: &Connection,
+    expression: &str,
+    ranked: Vec<RankedText>,
+) -> Result<Vec<ScreenHit>> {
+    let columns = crate::timeline::screen_columns(db)?;
+    let mut moment_statement = db.prepare(&format!(
+        "SELECT {columns} FROM screenshots AS shot \
+         LEFT JOIN screen_bookmarks AS bookmark ON bookmark.snapshot_id = shot.id WHERE shot.id = ?1"
+    ))?;
+    let mut snippet_statement = db.prepare(
+        "SELECT snippet(ocr_fts, 0, '«', '»', '…', 14) FROM ocr_fts WHERE ocr_fts MATCH ?1 AND rowid = ?2 \
+         AND CAST(ocr_fts.snapshot_id AS INTEGER) = ?3",
+    )?;
+    let mut hits = Vec::new();
+    for (id, text_row, rank, count) in ranked {
+        let snippet: Option<String> = snippet_statement
+            .query_row(rusqlite::params![expression, text_row, id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(snippet) = snippet else { continue };
+        if let Some(moment) = moment_statement
+            .query_row([id], crate::timeline::screen_moment_from_row)
+            .optional()?
+        {
+            hits.push(ScreenHit {
+                moment,
+                snippet,
+                rank,
+                capture_count: count.max(1) as usize,
+            });
+        }
+    }
+    Ok(hits)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -811,6 +888,64 @@ mod tests {
             Some("\"what\" OR \"is\" OR \"it\"")
         );
         assert_eq!(fts_query("   ", MatchMode::All), None);
+    }
+
+    #[test]
+    fn a_snippet_never_comes_from_text_that_reused_the_row_after_ranking() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::LibraryPaths::new(dir.path());
+        let library = Library::open(paths.clone()).unwrap();
+        let writer = Library::open(paths).unwrap();
+        let capture = |app: &str, text: &str| crate::screen::ScreenCapture {
+            ts: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
+            app: app.into(),
+            text: text.into(),
+            text_source: "ocr".into(),
+            ..Default::default()
+        };
+        let first = library
+            .insert_screen_capture(&capture("First", "report on first invoice"))
+            .unwrap();
+        let expression = fts_query("report", MatchMode::All).unwrap();
+        let text_row = |library: &Library, id: i64| -> i64 {
+            library
+                .with_db(|db| {
+                    Ok(db.query_row(
+                        "SELECT rowid FROM ocr_metadata WHERE snapshot_id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )?)
+                })
+                .unwrap()
+        };
+        let freed = text_row(&library, first);
+        library
+            .with_db(|db| {
+                let rank = || ranked_screen_text(db, &expression, None, Some("First"), 6);
+                let undisturbed = screen_hits(db, &expression, rank()?)?;
+                assert_eq!(undisturbed.len(), 1);
+                assert_eq!(undisturbed[0].snippet, "«report» on first invoice");
+
+                let ranked = rank()?;
+                writer.with_db(|other| {
+                    other.execute("DELETE FROM ocr_fts WHERE rowid = ?1", [freed])?;
+                    other.execute("DELETE FROM ocr_metadata WHERE rowid = ?1", [freed])?;
+                    Ok(())
+                })?;
+                let second =
+                    writer.insert_screen_capture(&capture("Second", "report on second invoice"))?;
+                assert_eq!(
+                    text_row(&writer, second),
+                    freed,
+                    "the row id must be reused"
+                );
+
+                assert_eq!(screen_hits(db, &expression, ranked)?, []);
+                Ok(())
+            })
+            .unwrap();
+        let left = library.screen_moment(first).unwrap();
+        assert!(left.is_some(), "the screenshot outlives its text");
     }
 
     fn semantic_library() -> (tempfile::TempDir, Library, Meeting) {
@@ -914,6 +1049,233 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn renaming_preserves_artifacts_and_replaces_the_searchable_title() {
+        let (_dir, library, mut meeting) = semantic_library();
+        assert!(library.rename_meeting(&meeting, "Live").is_err());
+        meeting.ended_at = Some(meeting.started_at + chrono::Duration::minutes(30));
+        meeting.calendar_title = Some("Calendar".into());
+        library.save_meeting(&meeting).unwrap();
+        let notes = library.notes(&meeting).unwrap();
+        let transcript = library.transcript(&meeting).unwrap();
+        assert!(library.rename_meeting(&meeting, "\t   \n").is_err());
+        library
+            .rename_meeting(&meeting, "  Meeting  about\nZircon / 設計  ")
+            .unwrap();
+        let updated = library.meeting(meeting.id).unwrap().unwrap();
+        assert_eq!(updated.display_title(), "Meeting about Zircon / 設計");
+        assert_eq!(updated.relative_path, meeting.relative_path);
+        assert_eq!(updated.calendar_title, meeting.calendar_title);
+        assert_eq!(library.notes(&updated).unwrap(), notes);
+        assert_eq!(library.transcript(&updated).unwrap(), transcript);
+        assert!(
+            !library
+                .search(&SearchQuery::new("Zircon", 10))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            library
+                .search(&SearchQuery::new("Design", 10))
+                .unwrap()
+                .is_empty()
+        );
+        library.save_notes(&meeting, "Delayed notes").unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+        assert_eq!(
+            library
+                .search(&SearchQuery::new("Delayed", 10))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            library
+                .search(&SearchQuery::new("Zircon", 10))
+                .unwrap()
+                .len(),
+            1
+        );
+        library.delete_meeting(&updated).unwrap();
+        assert!(library.rename_meeting(&meeting, "Gone").is_err());
+        assert!(!library.meeting_dir(&meeting).exists());
+    }
+
+    #[test]
+    fn the_meetings_filter_finds_the_meetings_stored_with_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let meetings: Vec<String> = (0..8)
+            .map(|_| crate::ids::uuid_upper(&Uuid::new_v4()))
+            .collect();
+        let long = "long summary about pricing ".repeat(2_000);
+        let texts = [
+            "Pricing plan for the spring launch",
+            "The plan changes pricing",
+            "Sastanak je u četvrtak, ponuda ide sutra",
+            "Састанак о понуди: понуда је спремна",
+            "Café naïve résumé",
+            "pricing AND plan NEAR(topic)",
+            "a_b path\\name isn't here, 50% done",
+            "深色模式下设置页面有几行字对比度太低",
+            long.as_str(),
+        ];
+        library
+            .with_db(|db| {
+                for (row, text) in texts.iter().cycle().take(texts.len() * 3).enumerate() {
+                    let owner = &meetings[row % meetings.len()];
+                    db.execute(
+                        "INSERT INTO docs (text, meeting_id, kind, start, speaker) VALUES (?1, ?2, 'segment', 0.0, 'Me')",
+                        params![text, owner],
+                    )?;
+                    let mapped = match row % 3 {
+                        0 => Some(owner),
+                        1 => None,
+                        _ => Some(&meetings[(row + 1) % meetings.len()]),
+                    };
+                    if let Some(mapped) = mapped {
+                        db.execute(
+                            "INSERT INTO search_document_rows (doc_rowid, meeting_id) VALUES (?1, ?2)",
+                            params![db.last_insert_rowid(), mapped],
+                        )?;
+                    }
+                }
+                db.execute(
+                    "INSERT INTO deleted_meetings (meeting_id, deleted_at) VALUES (?1, 1.0)",
+                    [&meetings[0]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let removed = Uuid::parse_str(&meetings[0]).unwrap();
+        let from_full_rows = |query: &str| -> Vec<Uuid> {
+            let Some(expression) = fts_query(query, MatchMode::All) else {
+                return Vec::new();
+            };
+            library
+                .with_db(|db| {
+                    let mut statement = db.prepare(
+                        "SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1 AND NOT EXISTS \
+                         (SELECT 1 FROM deleted_meetings AS deleted WHERE deleted.meeting_id = docs.meeting_id)",
+                    )?;
+                    let ids: Vec<String> = statement
+                        .query_map([expression], |row| row.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    Ok(ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect())
+                })
+                .unwrap()
+        };
+        let long_query = "pricing ".repeat(400);
+        let long_word = "x".repeat(20_000);
+        let mut answered = 0;
+        for query in [
+            "p",
+            "pri",
+            "pricing",
+            "pricing plan",
+            "plan pricing",
+            "PRICING",
+            "missing",
+            "čet",
+            "cet",
+            "четвртак",
+            "понуда",
+            "пон",
+            "café",
+            "cafe",
+            "\"pricing\"",
+            "pricing\"",
+            "\"",
+            "pricing AND plan",
+            "NOT pricing",
+            "NEAR(pricing plan)",
+            "text:pricing",
+            "pric*",
+            "*",
+            "(pricing",
+            "50%",
+            "a_b",
+            "'",
+            "",
+            " ",
+            "深色",
+            "对比度",
+            long_query.as_str(),
+            long_word.as_str(),
+        ] {
+            let found = library.matching_meeting_ids(query).unwrap();
+            assert_eq!(found, from_full_rows(query), "{query:.40}");
+            assert!(!found.contains(&removed));
+            answered += usize::from(!found.is_empty());
+        }
+        assert!(answered > 15, "{answered}");
+    }
+
+    #[test]
+    fn the_meetings_filter_reads_stored_rows_directly_with_and_without_planner_statistics() {
+        let (_dir, library, meeting) = semantic_library();
+        assert_eq!(
+            library.matching_meeting_ids("pricing").unwrap(),
+            vec![meeting.id]
+        );
+        library
+            .with_db(|db| {
+                for analyzed in [false, true] {
+                    if analyzed {
+                        db.execute_batch("ANALYZE")?;
+                    }
+                    assert_eq!(table_exists(db, "sqlite_stat1")?, analyzed);
+                    let sql = matching_meeting_ids_sql(db, "\"a\" *");
+                    let plan = query_plan(db, sql, "\"a\" *")?;
+                    assert!(
+                        plan.iter().any(|step| step
+                            == "SEARCH stored USING INTEGER PRIMARY KEY (rowid=?)"),
+                        "{plan:?}"
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        library.delete_meeting(&meeting).unwrap();
+        assert!(library.matching_meeting_ids("pricing").unwrap().is_empty());
+    }
+
+    #[test]
+    fn stale_statistics_never_scan_the_stored_rows_for_every_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let meetings: Vec<Uuid> = (0..501).map(|_| Uuid::new_v4()).collect();
+        let add = |db: &Connection, id: &Uuid| {
+            db.execute(
+                "INSERT INTO docs (text, meeting_id, kind, start, speaker) VALUES ('pricing', ?1, 'segment', 0.0, 'Me')",
+                [crate::ids::uuid_upper(id)],
+            )
+        };
+        open()
+            .with_db(|db| {
+                add(db, &meetings[0])?;
+                db.execute_batch("ANALYZE")?;
+                for id in &meetings[1..] {
+                    add(db, id)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let library = open();
+        library
+            .with_db(|db| {
+                let sql = matching_meeting_ids_sql(db, "\"pricing\" *");
+                let plan = query_plan(db, sql, "\"pricing\" *")?;
+                assert!(
+                    !plan.iter().any(|step| step.starts_with("SCAN stored")),
+                    "{plan:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(library.matching_meeting_ids("pricing").unwrap(), meetings);
     }
 
     #[test]

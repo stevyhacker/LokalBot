@@ -94,9 +94,15 @@ enum CotypingSearchFieldDetector {
 
 enum CotypingFileDialogDetector {
     static let panelWindowIdentifiers: Set<String> = ["save-panel", "open-panel"]
+    static let fileDialogBundleIdentifiers: Set<String> = [
+        "com.apple.appkit.xpc.openandsavepanelservice",
+    ]
 
-    static func isFileDialog(windowIdentifiers: [String?]) -> Bool {
-        windowIdentifiers.contains { identifier in
+    static func isFileDialog(windowIdentifiers: [String?], bundleID: String? = nil) -> Bool {
+        if let bundle = bundleID?.lowercased(), fileDialogBundleIdentifiers.contains(bundle) {
+            return true
+        }
+        return windowIdentifiers.contains { identifier in
             identifier.map(panelWindowIdentifiers.contains) ?? false
         }
     }

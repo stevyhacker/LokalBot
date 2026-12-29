@@ -37,6 +37,7 @@ data class ActionsState(
     val filters: ActionFilters = ActionFilters(),
     val groups: List<Pair<ActionOrdering.Group, List<ActionRow>>> = emptyList(),
     val count: Int = 0,
+    val ownerCounts: Map<OwnerFilter, Int> = emptyMap(),
     val loaded: Boolean = false,
 )
 
@@ -47,8 +48,20 @@ class ActionsViewModel(repository: CompanionRepository) : LibraryViewModel(repos
     val state: StateFlow<ActionsState> = combine(repository.revision, filters) { _, filters -> filters }
         .mapLatest { filters ->
             val today = repository.today()
-            val rows = repository.actions(filters.toRepositoryFilter()).filter { ActionOrdering.matches(it, filters.toRepositoryFilter()) }
-            ActionsState(today, filters, ActionOrdering.grouped(rows, today), rows.size, loaded = true)
+            val everyone = repository.actions(ActionFilter(status = filters.status))
+            fun rowsFor(owner: OwnerFilter): List<ActionRow> {
+                val filter = filters.copy(owner = owner).toRepositoryFilter()
+                return everyone.filter { ActionOrdering.matches(it, filter) }
+            }
+            val rows = rowsFor(filters.owner)
+            ActionsState(
+                today = today,
+                filters = filters,
+                groups = ActionOrdering.grouped(rows, today),
+                count = rows.size,
+                ownerCounts = OwnerFilter.entries.associateWith { rowsFor(it).size },
+                loaded = true,
+            )
         }
         .stateIn(viewModelScope, sharingStarted, ActionsState(repository.today()))
 

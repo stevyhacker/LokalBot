@@ -96,8 +96,8 @@ enum RecordingPausedNotification {
     static func post() {
         guard UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Recording paused"
-        content.body = "Another app is using the microphone. Open LokalBot to carry on. What's recorded so far is saved."
+        content.title = String(localized: "Recording paused")
+        content.body = String(localized: "Another app is using the microphone. Open LokalBot to carry on. What's recorded so far is saved.")
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
@@ -143,7 +143,7 @@ final class AppLock {
         case .faceID: return "Face ID"
         case .touchID: return "Touch ID"
         case .opticID: return "Optic ID"
-        default: return "Passcode"
+        default: return String(localized: "Passcode")
         }
     }
 
@@ -169,14 +169,14 @@ final class AppLock {
         authenticating = true
         defer { authenticating = false }
         let context = LAContext()
-        let reason = "Unlock your LokalBot library"
+        let reason = String(localized: "Unlock your LokalBot library")
         let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
         policy.finishUnlock(succeeded: ok)
     }
 
     func setEnabled(_ enabled: Bool) async {
         let context = LAContext()
-        let reason = enabled ? "Turn on App Lock" : "Turn off App Lock"
+        let reason = enabled ? String(localized: "Turn on App Lock") : String(localized: "Turn off App Lock")
         let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
         policy.applyEnableChange(enabled: enabled, authenticated: ok)
     }

@@ -59,6 +59,12 @@ The digest is written automatically after `dayDigestHour`, or on request. The jo
 
 Where: `LinuxWindows/crates/lokalbot-engine/src/digest.rs` (file, `past_day`), `LokalBot/Services/Timeline/DayDigestScheduler.swift`, `LokalBotTests/Services/Timeline/DayDigestSchedulerTests.swift` (`testDigestWrittenAfterTargetHourSuppressesTheRun`).
 
+### The minute check reads a day's activity only after that day was marked changed
+
+Every minute the schedule asks whether yesterday's and today's digests are still complete. That answer depends on the day's meetings, so an unchanged day loads only those. Activity, screen text and coding-agent work are loaded and compared only for a day passed to `reconsiderEvidence`, because loading them for both days took 150 to 290 ms of the Mac's main thread every minute. A changed day keeps the full comparison until an automatic digest is written, and a running generation always validates against the full evidence.
+
+Where: `LokalBot/Services/Timeline/DayDigestLifecycle.swift` (`DayDigestLifecycle.automaticCompletionAt`), `LokalBotTests/Services/Timeline/DayDigestLifecycleTests.swift` (`testMinuteCheckLoadsActivityEvidenceOnlyForAnInvalidatedDay`), `LinuxWindows/crates/lokalbot-engine/src/digest.rs` (`past_day`).
+
 ### A journal the person edited is never overwritten
 
 The SHA-256 of the journal Markdown is kept in `DigestMeta.journal_digest`, filled in by `Library::save_digest` when empty. A journal that no longer matches it was edited by the person and is never replaced. The writer captures the journal revision before awaiting a model and checks it again immediately before committing, so a user edit or a newer generation wins.

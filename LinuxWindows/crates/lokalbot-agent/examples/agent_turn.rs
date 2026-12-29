@@ -205,7 +205,7 @@ fn main() -> Result<()> {
             {
                 bail!("{} exists before the approval was answered", path.display());
             }
-            println!("approval: {}", if approve { "Allow Once" } else { "Deny" });
+            println!("approval: {}", if approve { "Allow once" } else { "Deny" });
             let session = list.session_mut(id).context("task")?;
             session.respond_to_approval(&request.id, approve, ApprovalScope::Once);
             continue;

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ActionsFilterBar: View {
+    @EnvironmentObject private var app: AppState
     @Binding var filter: ActionsListFilter
     let chips: [ActionsListFilter.Chip]
     let links: ActionThreadLinks
@@ -47,15 +48,12 @@ struct ActionsFilterBar: View {
     private static let searchWidth: CGFloat = 230
 
     private var statusPicker: some View {
-        Picker("Status", selection: Binding(get: { filter.status }, set: { filter.show($0) })) {
-            ForEach([OutcomeStatus.open, .deferred, .done], id: \.self) { status in
-                Text(LocalizedStringKey(status.stateKey)).tag(status)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .accessibilityIdentifier("actions.status")
+        ToolbarTabs(label: "Status", tabs: [OutcomeStatus.open, .deferred, .done],
+                    selection: Binding(get: { filter.status }, set: { filter.show($0) }),
+                    drawsTrack: true, title: \.stateKey)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityIdentifier("actions.status")
     }
 
     private var chipRow: some View {
@@ -65,68 +63,57 @@ struct ActionsFilterBar: View {
     }
 
     private var filterMenu: some View {
-        Menu {
-            Picker("Due", selection: $filter.due) {
-                Text("Any date").tag(ActionsListFilter.Due.any)
-                Text("Overdue").tag(ActionsListFilter.Due.overdue)
-                Text("Has a date").tag(ActionsListFilter.Due.dated)
-                Text("No date").tag(ActionsListFilter.Due.undated)
-            }
-            .pickerStyle(.inline)
-            Divider()
-            if !links.people.isEmpty {
-                Picker("Person", selection: optional(\.personID)) {
-                    Text("Anyone").tag("")
-                    ForEach(links.people) { person in
-                        Text(verbatim: person.name).tag(person.id)
-                    }
-                }
-                .pickerStyle(.menu)
-                .disabled(filter.status == .done)
-            }
-            if !links.projects.isEmpty {
-                Picker("Project", selection: optional(\.projectID)) {
-                    Text("Any project").tag("")
-                    ForEach(links.projects) { project in
-                        Text(verbatim: project.name).tag(project.id)
-                    }
-                }
-                .pickerStyle(.menu)
-                .disabled(filter.status == .done)
-            }
-            if !meetingTitles.isEmpty {
-                Picker("Meeting", selection: optional(\.meetingTitle)) {
-                    Text("Any meeting").tag("")
-                    ForEach(meetingTitles, id: \.self) { title in
-                        Text(verbatim: title).tag(title)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
-            Toggle("Not mentioned in 3 weeks", isOn: $filter.staleOnly)
-                .disabled(filter.status != .open)
-            Divider()
-            Picker("Group by", selection: Binding(get: { filter.grouping }, set: {
-                filter.grouping = $0
-                filter.staleOnly = false
-            })) {
-                Text("Due date").tag(ActionsListFilter.Grouping.due)
-                Text("Meeting").tag(ActionsListFilter.Grouping.meeting)
-                Text("None").tag(ActionsListFilter.Grouping.none)
-            }
-            .pickerStyle(.inline)
-            .disabled(filter.status != .open)
-        } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease")
-        }
-        .fixedSize()
-        .accessibilityIdentifier("actions.filter")
+        WorkspaceMenu(title: text("Filter"), identifier: "actions.filter", items: filterItems,
+                      font: .systemFont(ofSize: 13))
+            .fixedSize()
+            .pullDownChrome(highlighted: !chips.isEmpty)
     }
 
-    private func optional(_ keyPath: WritableKeyPath<ActionsListFilter, String?>) -> Binding<String> {
-        Binding(get: { filter[keyPath: keyPath] ?? "" },
-                set: { filter[keyPath: keyPath] = $0.isEmpty ? nil : $0 })
+    private var filterItems: [WorkspaceMenu.Item] {
+        var items = [WorkspaceMenu.Item(title: text("Due"), enabled: false)]
+        items += [("Any date", ActionsListFilter.Due.any), ("Overdue", .overdue),
+                  ("Has a date", .dated), ("No date", .undated)].map { key, due in
+            .init(title: text(key), selected: filter.due == due, action: { filter.due = due })
+        }
+        items.append(.separator)
+        if !links.people.isEmpty {
+            items.append(choices("Person", none: "Anyone", links.people.map { ($0.name, $0.id) },
+                                 at: \.personID, enabled: filter.status != .done))
+        }
+        if !links.projects.isEmpty {
+            items.append(choices("Project", none: "Any project", links.projects.map { ($0.name, $0.id) },
+                                 at: \.projectID, enabled: filter.status != .done))
+        }
+        if !meetingTitles.isEmpty {
+            items.append(choices("Meeting", none: "Any meeting", meetingTitles.map { ($0, $0) }, at: \.meetingTitle))
+        }
+        items += [
+            .init(title: text("Not mentioned in 3 weeks"), enabled: filter.status == .open,
+                  selected: filter.staleOnly, action: { filter.staleOnly.toggle() }),
+            .separator,
+            .init(title: text("Group by"), enabled: false),
+        ]
+        items += [("Due date", ActionsListFilter.Grouping.due), ("Meeting", .meeting), ("None", .none)].map { key, grouping in
+            .init(title: text(key), enabled: filter.status == .open, selected: filter.grouping == grouping, action: {
+                filter.grouping = grouping
+                filter.staleOnly = false
+            })
+        }
+        return items
     }
+
+    private func choices(_ title: String, none: String, _ values: [(name: String, id: String)],
+                         at keyPath: WritableKeyPath<ActionsListFilter, String?>,
+                         enabled: Bool = true) -> WorkspaceMenu.Item {
+        let current = filter[keyPath: keyPath]
+        let all = WorkspaceMenu.Item(title: text(none), selected: current == nil,
+                                     action: { filter[keyPath: keyPath] = nil })
+        return .init(title: text(title), enabled: enabled, children: [all] + values.map { value in
+            .init(title: value.name, selected: current == value.id, action: { filter[keyPath: keyPath] = value.id })
+        })
+    }
+
+    private func text(_ key: String) -> String { app.settings.appLanguage.localized(key) }
 
     private func chipButton(_ chip: ActionsListFilter.Chip) -> some View {
         Button {
@@ -154,29 +141,7 @@ struct ActionsFilterBar: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("Search actions and meetings", text: $filter.query)
-                .textFieldStyle(.plain)
-                .font(.scaled(.body))
-                .accessibilityIdentifier("actions.search")
-            if !filter.query.isEmpty {
-                Button {
-                    filter.query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Clear search")
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(minHeight: 26)
-        .workspaceControl()
+        ListColumnSearchField(prompt: "Search actions and meetings", text: $filter.query, identifier: "actions.search")
     }
 }
 
@@ -211,7 +176,7 @@ struct ActionsList: View {
                                 onEdit: { onEdit(row.thread) },
                                 onNotMine: { onNotMine(row.thread) }))
                                 .onTapGesture { click(row.id) }
-                                .accessibilityAction(named: Text("Show Details")) { onClick(row.id, false, false) }
+                                .accessibilityAction(named: Text("Show details")) { onClick(row.id, false, false) }
                                 .id(row.id)
                         }
                     }

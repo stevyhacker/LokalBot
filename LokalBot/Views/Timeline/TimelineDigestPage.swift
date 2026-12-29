@@ -33,6 +33,7 @@ struct TimelineDigestPage: View {
                         .environment(\.dayDigestTimeRangeAction, DayDigestTimeRangeAction { range in
                             list.workRow(inTimeRange: range, day: model.day).map { row in { onSelectRow(row.id) } }
                         })
+                        .id(DreamDay.key(for: model.day))
                 }
             }
         }
@@ -127,7 +128,7 @@ struct TimelineHighlightsPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Write Digest", action: onWrite)
+            Button("Write digest", action: onWrite)
                 .buttonStyle(.bordered)
                 .fixedSize()
                 .accessibilityIdentifier("timeline.dayDigest.generate")

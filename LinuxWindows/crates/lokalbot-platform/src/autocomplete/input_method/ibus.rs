@@ -98,6 +98,9 @@ fn intercepted(keyval: u32, keycode: u32) -> Option<InterceptedKey> {
         keysym::TAB => Some(InterceptedKey::Tab),
         keysym::ESCAPE => Some(InterceptedKey::Escape),
         keysym::RIGHT => Some(InterceptedKey::RightArrow),
+        0x31..=0x35 => Some(InterceptedKey::Digit((keyval - 0x30) as u8)),
+        0xFFB1..=0xFFB5 => Some(InterceptedKey::Digit((keyval - 0xFFB0) as u8)),
+        _ if (2..=6).contains(&keycode) => Some(InterceptedKey::Digit((keycode - 1) as u8)),
         _ if keycode == EVDEV_GRAVE => Some(InterceptedKey::Backtick),
         _ => None,
     }

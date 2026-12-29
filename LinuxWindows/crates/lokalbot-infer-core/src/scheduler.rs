@@ -24,6 +24,8 @@ pub enum SlotKind {
     Autocomplete = 2,
 }
 
+pub const AUTOCOMPLETE_HISTORY: [SlotId; 2] = [SlotId(3), SlotId(4)];
+
 impl SlotKind {
     pub fn slot_id(self) -> SlotId {
         SlotId(self as u16)
@@ -362,13 +364,37 @@ impl PriorityScheduler {
         let can_borrow_interactive = processing.active_request.is_some()
             && interactive.active_request.is_none()
             && !interactive.is_conversation_pinned(now_epoch_secs);
+        let can_borrow_processing = priority == Priority::Interactive
+            && interactive.active_request.is_some()
+            && processing.active_request.is_none();
         let target_index = if role == Role::Autocomplete || priority == Priority::Autocomplete {
             SlotKind::Autocomplete as usize
+        } else if can_borrow_processing {
+            SlotKind::Processing as usize
         } else if priority == Priority::Interactive || can_borrow_interactive {
             SlotKind::Interactive as usize
         } else {
             SlotKind::Processing as usize
         };
+        let slot_id = self.slots[target_index].slot_id;
+        self.allocate_specific_slot(
+            slot_id,
+            request_id,
+            conversation_id,
+            cached_tokens,
+            now_epoch_secs,
+        )
+    }
+
+    pub fn allocate_specific_slot(
+        &mut self,
+        slot_id: SlotId,
+        request_id: u64,
+        conversation_id: Option<&str>,
+        cached_tokens: u32,
+        now_epoch_secs: u64,
+    ) -> SlotId {
+        let target_index = usize::from(slot_id.0).min(self.slots.len().saturating_sub(1));
         let slot = &mut self.slots[target_index];
         slot.active_request = Some(request_id);
         if let Some(conv) = conversation_id {
@@ -383,6 +409,15 @@ impl PriorityScheduler {
         for slot in &mut self.slots {
             if slot.active_request == Some(request_id) {
                 slot.active_request = None;
+            }
+        }
+    }
+
+    pub fn clear_cached_tokens(&mut self, slot_id: SlotId) {
+        for slot in &mut self.slots {
+            if slot.slot_id == slot_id {
+                slot.cached_tokens = 0;
+                slot.conversation_id = None;
             }
         }
     }
@@ -527,5 +562,38 @@ mod tests {
 
         seq.mark_physically_evicted();
         assert_eq!(seq.replay_tokens_needed(), 2);
+    }
+
+    #[test]
+    fn second_interactive_request_borrows_idle_processing_slot() {
+        let mut scheduler = PriorityScheduler::default();
+        let s0 = scheduler.allocate_slot(
+            1,
+            Role::Think,
+            Priority::Interactive,
+            Some("chat-1"),
+            512,
+            1_000,
+        );
+        assert_eq!(s0, SlotKind::Interactive.slot_id());
+
+        let s1 = scheduler.allocate_slot(
+            2,
+            Role::Think,
+            Priority::Interactive,
+            Some("chat-2"),
+            512,
+            1_001,
+        );
+        assert_eq!(s1, SlotKind::Processing.slot_id());
+        assert_eq!(
+            scheduler.slot(SlotKind::Interactive).active_request,
+            Some(1)
+        );
+        assert_eq!(scheduler.slot(SlotKind::Processing).active_request, Some(2));
+
+        scheduler.finish_active(1);
+        let s2 = scheduler.allocate_slot(3, Role::Think, Priority::Interactive, None, 256, 1_002);
+        assert_eq!(s2, SlotKind::Interactive.slot_id());
     }
 }
