@@ -359,6 +359,21 @@ final class CotypingVisibleContextTests: XCTestCase {
             XCTAssertFalse(policy.permits(target), title)
         }
     }
+
+    func testVisibleSecureFieldInWindowBlocksBothAccessibilityAndWindowTextContext() {
+        var settings = AppSettings()
+        settings.cotypingEnabled = true
+        settings.cotypingUseVisibleContext = true
+        settings.cotypingUseWindowText = true
+        let policy = CotypingVisibleContext.Policy(settings: settings)
+        var target = Self.fixture().target
+        XCTAssertTrue(policy.permits(target, source: .accessibility))
+        XCTAssertTrue(policy.permits(target, source: .windowText))
+
+        target.containsSecureField = true
+        XCTAssertFalse(policy.permits(target, source: .accessibility))
+        XCTAssertFalse(policy.permits(target, source: .windowText))
+    }
 }
 
 private final class LockedValue<Value>: @unchecked Sendable {

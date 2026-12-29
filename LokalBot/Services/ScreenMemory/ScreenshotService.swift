@@ -328,13 +328,13 @@ private struct ScreenshotProcessingImage: @unchecked Sendable {
 struct ScreenshotProcessingDependencies: @unchecked Sendable {
     let contentHash: @Sendable (CGImage) -> Data
     let heicData: @Sendable (CGImage) throws -> Data
-    let recognizeText: @Sendable (CGImage) -> String
+    let recognizeText: @Sendable (CGImage) -> String?
     let write: @Sendable (Data, URL) throws -> Void
 
     static let live = ScreenshotProcessingDependencies(
         contentHash: { image in ScreenshotImageProcessing.contentHash(of: image) },
         heicData: { image in try ScreenshotImageProcessing.heicData(from: image) },
-        recognizeText: { image in ScreenshotImageProcessing.recognizeText(in: image) },
+        recognizeText: { image in ScreenshotImageProcessing.recognizeTextOrNil(in: image) },
         write: { data, url in
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -388,26 +388,28 @@ actor ScreenshotProcessingWorker {
         let accessible = ScreenContextPrivacy.redact(request.accessibleText)
         let accessibilityRedactions = request.accessibilityRedactionCount + accessible.count
         let hasRichAccessibility = ScreenContextPrivacy.hasRichAccessibleText(accessible.text)
-        let recognized: String? = hasRichAccessibility ? "" : recognizeText(in: preparedImage)
+        let needsOCR = !hasRichAccessibility || accessibilityRedactions == 0
+        let recognized: String? = needsOCR ? recognizeText(in: preparedImage) : nil
+        let ocrCompleted = needsOCR && recognized != nil
+        let missedOCR = needsOCR && recognized == nil
         if recognized == nil, accessible.text.isEmpty { return .unreadable }
         let ocr = ScreenContextPrivacy.redact(recognized ?? "")
+        let redactionCount = accessibilityRedactions + ocr.count
 
         let text: String
         let textSource: String
         if hasRichAccessibility {
             text = accessible.text
-            textSource = accessibilityRedactions > 0
-                ? "accessibility_redacted" : "accessibility"
+            textSource = redactionCount > 0 ? "accessibility_redacted" : "accessibility"
         } else if !accessible.text.isEmpty, !ocr.text.isEmpty {
             text = String((accessible.text + "\n" + ocr.text).prefix(36_000))
-            textSource = (accessibilityRedactions + ocr.count) > 0 ? "hybrid_redacted" : "hybrid"
+            textSource = redactionCount > 0 ? "hybrid_redacted" : "hybrid"
         } else if !accessible.text.isEmpty {
             text = accessible.text
-            textSource = accessibilityRedactions > 0
-                ? "accessibility_redacted" : "accessibility"
+            textSource = redactionCount > 0 ? "accessibility_redacted" : "accessibility"
         } else {
             text = ocr.text
-            textSource = ocr.count > 0 ? "ocr_redacted" : "ocr"
+            textSource = redactionCount > 0 ? "ocr_redacted" : "ocr"
         }
 
         let perceptualHash = ScreenPerceptualHash.hash(of: request.image)
@@ -417,8 +419,7 @@ actor ScreenshotProcessingWorker {
             lastContentHash = contentHash
             return .unchanged
         }
-        let redactionCount = accessibilityRedactions + ocr.count
-        let hasPixels = redactionCount == 0 && recognized != nil
+        let hasPixels = redactionCount == 0 && ocrCompleted
         var stagedPixels: Data?
         if hasPixels {
             let heic = try dependencies.heicData(preparedImage)
@@ -441,8 +442,8 @@ actor ScreenshotProcessingWorker {
             textSource: textSource,
             hasPixels: hasPixels,
             privacyRedactionCount: redactionCount,
-            usedOCR: !hasRichAccessibility && recognized != nil,
-            missedOCR: recognized == nil,
+            usedOCR: ocrCompleted,
+            missedOCR: missedOCR,
             sealedPixels: stagedPixels))
     }
 
@@ -450,7 +451,7 @@ actor ScreenshotProcessingWorker {
         let input = ScreenshotProcessingImage(image: image)
         return textRecognition.runAndWait("screen capture", within: textRecognitionLimit) { [dependencies] in
             dependencies.recognizeText(input.image)
-        }
+        }.flatMap { $0 }
     }
 
     func discardStored(contentHash: Data) {
@@ -551,11 +552,19 @@ enum ScreenshotImageProcessing {
     }
 
     static func recognizeText(in image: CGImage) -> String {
+        recognizeTextOrNil(in: image) ?? ""
+    }
+
+    static func recognizeTextOrNil(in image: CGImage) -> String? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.automaticallyDetectsLanguage = true
-        try? VNImageRequestHandler(cgImage: image).perform([request])
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([request])
+        } catch {
+            return nil
+        }
         return (request.results ?? [])
             .compactMap { $0.topCandidates(1).first?.string }
             .joined(separator: "\n")

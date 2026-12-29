@@ -105,7 +105,7 @@ enum SelectionCapture {
             return SelectionCaptureResult(source: source, issue: .excludedApp)
         }
         if let text = accessibleText {
-            result.text = text
+            result.text = ScreenContextPrivacy.redact(text).text
             return result
         }
         let copiedText = await dependencies.copy(source, excludedApps)
@@ -117,7 +117,8 @@ enum SelectionCapture {
         }
         if let text = copiedText,
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            result.text = text.count > maximumCharacters ? String(text.prefix(maximumCharacters)) : text
+            let clipped = text.count > maximumCharacters ? String(text.prefix(maximumCharacters)) : text
+            result.text = ScreenContextPrivacy.redact(clipped).text
             result.readThroughClipboard = true
         }
         return result

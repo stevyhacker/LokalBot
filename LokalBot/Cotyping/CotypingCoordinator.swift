@@ -143,6 +143,16 @@ final class CotypingCoordinator: ObservableObject {
 
 }
 
+extension AppSettings {
+    var effectiveCotypingExcludedApps: [String] {
+        excludedAppList + cotypingExcludedAppList
+    }
+
+    var effectiveCotypingExcludedDomains: [String] {
+        excludedScreenDomainList + cotypingExcludedDomainList
+    }
+}
+
 struct CotypingPrivacySettings: Equatable, Sendable {
     let appReadPolicy: CotypingAppReadPolicy
     let excludedDomains: [String]
@@ -152,10 +162,10 @@ struct CotypingPrivacySettings: Equatable, Sendable {
     init(settings: AppSettings, selfBundleID: String?) {
         appReadPolicy = CotypingAppReadPolicy(
             enabled: settings.cotypingEnabled,
-            excludedApps: settings.cotypingExcludedAppList,
+            excludedApps: settings.effectiveCotypingExcludedApps,
             appOverrides: settings.cotypingAppOverrides,
             selfBundleID: selfBundleID)
-        excludedDomains = settings.cotypingExcludedDomainList
+        excludedDomains = settings.effectiveCotypingExcludedDomains
         memoryPolicy = CotypingMemoryContext.Policy(settings: settings)
         visibleContextPolicy = CotypingVisibleContext.Policy(settings: settings)
     }

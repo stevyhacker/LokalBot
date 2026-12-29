@@ -25,8 +25,8 @@ extension CotypingCoordinator {
         let settings = settingsProvider()
         guard CotypingAvailability.disabledReason(
             enabled: settings.cotypingEnabled,
-            excludedApps: settings.cotypingExcludedAppList,
-            excludedDomains: settings.cotypingExcludedDomainList,
+            excludedApps: settings.effectiveCotypingExcludedApps,
+            excludedDomains: settings.effectiveCotypingExcludedDomains,
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
             appOverrides: settings.cotypingAppOverrides,
             forceActivated: isForceActivated(for: focus),
@@ -172,8 +172,8 @@ extension CotypingCoordinator {
 
         if let reason = CotypingAvailability.disabledReason(
             enabled: settings.cotypingEnabled,
-            excludedApps: settings.cotypingExcludedAppList,
-            excludedDomains: settings.cotypingExcludedDomainList,
+            excludedApps: settings.effectiveCotypingExcludedApps,
+            excludedDomains: settings.effectiveCotypingExcludedDomains,
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
             appOverrides: settings.cotypingAppOverrides,
             forceActivated: forceActivated,
@@ -389,8 +389,7 @@ extension CotypingCoordinator {
     func refreshFocusForPrediction(settings: AppSettings) async -> CotypingFocus {
         let includeVisibleContext = settings.cotypingUseVisibleContext || settings.cotypingUseWindowText
         let includeSurface = settings.cotypingUseAppContext
-        let includeURL = !settings.cotypingExcludedDomainList.isEmpty
-            || !settings.excludedScreenDomainList.isEmpty
+        let includeURL = !settings.effectiveCotypingExcludedDomains.isEmpty
         let includeStyle = settings.cotypingMatchHostStyle
         let includeLearningScope = settings.cotypingUseLocalLearning
         guard !includeSurface, !includeURL, !includeStyle, !includeLearningScope, !includeVisibleContext else {
@@ -413,14 +412,14 @@ extension CotypingCoordinator {
         guard work == generation, isRunning, !discardRevokedMemoryContext() else { return nil }
         guard var focus = await focusTracker.refreshForValidation(
             includeSurface: settings.cotypingUseAppContext,
-            includeURL: !settings.cotypingExcludedDomainList.isEmpty) else {
+            includeURL: !settings.effectiveCotypingExcludedDomains.isEmpty) else {
             return nil
         }
         guard work == generation, isRunning, !discardRevokedMemoryContext() else { return nil }
         if let reason = CotypingAvailability.disabledReason(
             enabled: settings.cotypingEnabled,
-            excludedApps: settings.cotypingExcludedAppList,
-            excludedDomains: settings.cotypingExcludedDomainList,
+            excludedApps: settings.effectiveCotypingExcludedApps,
+            excludedDomains: settings.effectiveCotypingExcludedDomains,
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
             appOverrides: settings.cotypingAppOverrides,
             forceActivated: isForceActivated(for: focus),
@@ -554,8 +553,8 @@ extension CotypingCoordinator {
         guard !field.caretIsExact else { return }
         let permitted = CotypingVisualCaretLocator.permitsCapture(
             appName: field.appName, bundleID: field.bundleID, host: host, isSecure: field.isSecure,
-            excludedApps: settings.excludedAppList + settings.cotypingExcludedAppList,
-            excludedDomains: settings.excludedScreenDomainList + settings.cotypingExcludedDomainList,
+            excludedApps: settings.effectiveCotypingExcludedApps,
+            excludedDomains: settings.effectiveCotypingExcludedDomains,
             windowTitle: field.windowTitle)
         visualCaret.notePermission(permitted, for: field)
         guard permitted else { return }

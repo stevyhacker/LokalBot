@@ -69,7 +69,7 @@ final class SelectionActionsController: ObservableObject {
         let current = begin(keepingCapture: true)
         self.action = action
         phase = .generating
-        let selection = capture.text
+        let selection = ScreenContextPrivacy.redact(capture.text).text
         task = Task { [weak self] in
             guard let self else { return }
             do {

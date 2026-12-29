@@ -11,6 +11,7 @@ final class CotypingWindowTextCapture: @unchecked Sendable {
         var key: String
         var processID: pid_t
         var target: CotypingVisibleContext.Target
+        var revalidate: (@Sendable () -> Bool)?
     }
 
     typealias Reader = @Sendable (Request) async -> [CotypingWindowText.Line]?
@@ -166,8 +167,14 @@ final class CotypingWindowTextCapture: @unchecked Sendable {
 
     private func finish(_ request: Request, lines: [CotypingWindowText.Line]?, generation: UInt64,
                         milliseconds: Int64 = 0) {
+        let validLines: [CotypingWindowText.Line]?
+        if let revalidate = request.revalidate, !revalidate() {
+            validLines = nil
+        } else {
+            validLines = lines
+        }
         let target = request.target
-        let snapshot = lines.map {
+        let snapshot = validLines.map {
             CotypingVisibleContext.Snapshot(
                 target: target,
                 excerpts: CotypingWindowText.excerpts(
@@ -256,6 +263,39 @@ final class CotypingWindowTextCapture: @unchecked Sendable {
 
     static let recognized = RecognizedLines()
 
+    static func targetMatchesAfterCapture(
+        expected: CotypingVisibleContext.Target,
+        current: CotypingVisibleContext.Target?,
+        policy: CotypingVisibleContext.Policy
+    ) -> Bool {
+        guard let current,
+              !current.containsSecureField,
+              current.focusedSecureField == false,
+              current.windowTitle == expected.windowTitle,
+              current.sourceURL == expected.sourceURL,
+              current.windowFrame == expected.windowFrame,
+              current.fieldFrame == expected.fieldFrame,
+              current.hasWebContent == expected.hasWebContent,
+              policy.permits(current, source: .windowText) else { return false }
+        return true
+    }
+
+    private static func defaultRevalidate(_ request: Request) -> Bool {
+        guard let snapshot = ScreenAccessibilityReader.resolve(
+            processID: request.processID, reading: .privacy),
+              !snapshot.containsSecureField,
+              snapshot.focusedSecureField == false,
+              let title = snapshot.windowTitle,
+              !ScreenContextPrivacy.isPrivateWindow(title: title),
+              title == request.target.windowTitle,
+              snapshot.windowFrame == request.target.windowFrame,
+              ScreenContextPrivacy.sanitizedURL(snapshot.sourceURL)
+                == ScreenContextPrivacy.sanitizedURL(request.target.sourceURL) else {
+            return false
+        }
+        return true
+    }
+
     static func read(_ request: Request) async -> [CotypingWindowText.Line]? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         do {
@@ -283,7 +323,11 @@ final class CotypingWindowTextCapture: @unchecked Sendable {
             configuration.capturesAudio = false
             let image = try await SCScreenshotManager.captureImage(
                 contentFilter: filter, configuration: configuration)
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == request.processID else { return nil }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == request.processID,
+                  request.revalidate?() ?? defaultRevalidate(request) else {
+                log("focused window or privacy state changed during capture")
+                return nil
+            }
             let fingerprint = CotypingWindowText.fingerprint(
                 of: image, windowFrame: window.frame, fieldFrame: request.target.fieldFrame)
             if let fingerprint, let lines = recognized.lines(forKey: request.key, fingerprint: fingerprint) {
@@ -293,6 +337,11 @@ final class CotypingWindowTextCapture: @unchecked Sendable {
             let generation = recognized.generation
             guard let lines = await recognizeLines(in: image, windowFrame: window.frame) else {
                 log("text recognition did not answer")
+                return nil
+            }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == request.processID,
+                  request.revalidate?() ?? defaultRevalidate(request) else {
+                log("focused window or privacy state changed before caching text")
                 return nil
             }
             if let fingerprint {

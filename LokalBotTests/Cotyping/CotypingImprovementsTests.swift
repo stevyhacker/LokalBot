@@ -238,6 +238,14 @@ final class CotypingImprovementsTests: XCTestCase {
         let raw = "1. swift\n2. rapid (fast)\n3. Quick\n4. brisk - lively\n5. speedy\n6. extra"
         let parsed = CotypingSynonyms.parseCandidates(from: raw, original: "Quick", limit: 5)
         XCTAssertEqual(parsed, ["Swift", "Rapid", "Brisk", "Speedy", "Extra"])
+
+        let synonymPrompt = CotypingSynonyms.prompt(
+            before: "Export API_KEY=supersecretvalue123 and make this ",
+            selected: "quick",
+            after: " before rotating ghp_abcdefghijklmnopqrstuvwxyz123456")
+        XCTAssertFalse(synonymPrompt.contains("supersecretvalue123"))
+        XCTAssertFalse(synonymPrompt.contains("ghp_abcdefghijklmnopqrstuvwxyz123456"))
+        XCTAssertTrue(synonymPrompt.contains("[REDACTED"))
     }
 
     func testPerAppOverridesTerminalOptInCodeEditorGateAndForceActivate() {

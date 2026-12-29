@@ -61,12 +61,40 @@ final class CotypingVisibleContextAXSource: CotypingVisibleContextSource {
             scopeFrame = windowFrame
         }
         guard reachedWindow, urls.count <= 1, let scope, let scopeFrame else { return nil }
+        let containsSecureField = windowContainsSecureField(
+            window, maxNodes: requiringScope ? 180 : 320)
         let documentURL = ScreenContextPrivacy.sanitizedURL(string(window, kAXDocumentAttribute))
         return CotypingVisibleContext.Target(
             appName: appName, bundleID: bundleID, windowID: register(window),
             focusID: register(field), scopeID: register(scope), windowTitle: title,
             sourceURL: urls.first ?? documentURL, hasWebContent: hasWeb,
-            focusedSecureField: false, windowFrame: windowFrame, fieldFrame: fieldFrame, scopeFrame: scopeFrame)
+            focusedSecureField: false, windowFrame: windowFrame, fieldFrame: fieldFrame,
+            scopeFrame: scopeFrame, containsSecureField: containsSecureField)
+    }
+
+    private func windowContainsSecureField(_ window: AXUIElement, maxNodes: Int) -> Bool {
+        let names = ScreenAccessibilityReader.Reading.privacy.nodeAttributes
+        var queue: [AXUIElement] = [window]
+        var head = 0
+        var visited = Set<CFHashCode>()
+        while head < queue.count, visited.count < maxNodes, withinBudget {
+            let element = queue[head]
+            head += 1
+            guard visited.insert(CFHash(element)).inserted else { continue }
+            AXUIElementSetMessagingTimeout(element, 0.004)
+            let node = ScreenAccessibilityReader.NodeAttributes(element, names: names)
+            if node.value("AXHidden") as? Bool == true { continue }
+            let role = node.value(kAXRoleAttribute as String) as? String
+            if ScreenAccessibilityReader.isTextEntry(role: role),
+               ScreenAccessibilityReader.secureFieldStatus(node) == true {
+                return true
+            }
+            if let children = (node.value(kAXVisibleChildrenAttribute as String)
+                ?? attribute(element, kAXChildrenAttribute)) as? [AXUIElement] {
+                queue.append(contentsOf: children.prefix(80))
+            }
+        }
+        return false
     }
 
     func region(_ id: String) -> CotypingVisibleContext.Region? {

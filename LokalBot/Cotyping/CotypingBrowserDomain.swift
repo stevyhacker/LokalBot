@@ -31,10 +31,15 @@ enum CotypingBrowserDomain {
     }
 
     private static func normalize(_ entry: String) -> String? {
-        let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if let parsed = host(fromURLString: trimmed) { return parsed }
-        return stripLeadingWWW(trimmed.lowercased())
+        trimmed = trimmed.lowercased()
+        if trimmed.hasPrefix("*.") { trimmed.removeFirst(2) }
+        if let slash = trimmed.firstIndex(of: "/") { trimmed = String(trimmed[..<slash]) }
+        trimmed = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmed.isEmpty else { return nil }
+        return stripLeadingWWW(trimmed)
     }
 
     private static func stripLeadingWWW(_ host: String) -> String {

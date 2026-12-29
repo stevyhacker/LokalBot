@@ -49,9 +49,20 @@ final class DictationContextBoundaryTests: XCTestCase {
         snapshot.focusedSecureField = nil
         XCTAssertFalse(DictationScreenPrivacy.permits(snapshot, target: target, policy: policy))
         snapshot.focusedSecureField = false
+        snapshot.containsSecureField = true
+        XCTAssertFalse(DictationScreenPrivacy.permits(snapshot, target: target, policy: policy),
+                       "Windows with visible password fields must be skipped even when focus is elsewhere")
+        snapshot.containsSecureField = false
         snapshot.windowTitle = "Incognito"
         XCTAssertFalse(DictationScreenPrivacy.permits(snapshot, target: target, policy: .init()),
                        "Private browser windows must be skipped")
+    }
+
+    @MainActor
+    func testDictationScreenContextCaptureDefaultsToSecureFieldCheckingReader() {
+        let capture = DictationScreenContextCapture()
+        XCTAssertTrue(capture.privacyReader === ScreenAccessibilityReader.privacyOnly)
+        XCTAssertTrue(ScreenAccessibilityReader.Reading.privacy.checksSecureFields)
     }
 
     func testContextIdentityRejectsChangedSameAppWindowMetadata() throws {

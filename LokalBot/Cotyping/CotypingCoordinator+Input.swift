@@ -87,8 +87,8 @@ extension CotypingCoordinator {
             let settings = settingsProvider()
             if let reason = CotypingAvailability.disabledReason(
                 enabled: settings.cotypingEnabled,
-                excludedApps: settings.cotypingExcludedAppList,
-                excludedDomains: settings.cotypingExcludedDomainList,
+                excludedApps: settings.effectiveCotypingExcludedApps,
+                excludedDomains: settings.effectiveCotypingExcludedDomains,
                 suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
                 appOverrides: settings.cotypingAppOverrides,
                 forceActivated: isForceActivated(for: focus),

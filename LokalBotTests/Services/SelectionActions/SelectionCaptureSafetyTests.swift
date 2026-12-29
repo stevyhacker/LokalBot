@@ -133,6 +133,29 @@ final class SelectionCaptureSafetyTests: XCTestCase {
         XCTAssertEqual(result.issue, .excludedApp)
         XCTAssertEqual(result.text, "")
     }
+
+    func testCaptureRedactsCredentialsFromAccessibilityAndClipboard() async {
+        accessibleText = "API_KEY=supersecretvalue123"
+        let axResult = await capture()
+        XCTAssertNil(axResult.issue)
+        XCTAssertFalse(axResult.text.contains("supersecretvalue123"))
+        XCTAssertTrue(axResult.text.contains("[REDACTED]"))
+
+        current = source
+        let copied = await SelectionCapture.capture(excludedApps: [], dependencies: .init(
+            source: { self.current }, isTrusted: { true },
+            focus: {
+                .init(snapshot: .init(
+                    processID: self.source.processID, bundleID: self.source.bundleID,
+                    focusIdentityKey: "field", isSecureOrBlocked: false), timedOut: false)
+            },
+            read: { _, _ in nil },
+            copy: { _, _ in "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijkl" }))
+        XCTAssertNil(copied.issue)
+        XCTAssertTrue(copied.readThroughClipboard)
+        XCTAssertFalse(copied.text.contains("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"))
+        XCTAssertTrue(copied.text.contains("[REDACTED"))
+    }
 }
 
 @MainActor

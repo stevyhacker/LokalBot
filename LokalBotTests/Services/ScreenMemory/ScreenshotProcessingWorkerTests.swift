@@ -576,6 +576,71 @@ final class ScreenshotProcessingWorkerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
     }
 
+    func testRichAccessibilityTextStillRunsOCRBeforesavingPixelsAndDropsOnSecretOrFailure() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ScreenshotRichOCRTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let image = try XCTUnwrap(Self.onePixelImage())
+        let key = SymmetricKey(data: Data(repeating: 0x62, count: 32))
+        let richAccessibleText = String(repeating: "Quarterly architecture planning notes. ", count: 5)
+        XCTAssertTrue(ScreenContextPrivacy.hasRichAccessibleText(richAccessibleText))
+
+        let secretWorker = ScreenshotProcessingWorker(dependencies: ScreenshotProcessingDependencies(
+            contentHash: { _ in Data(repeating: 0x72, count: 32) },
+            heicData: { _ in XCTFail("Pixels containing an OCR secret must not be encoded"); return Data() },
+            recognizeText: { _ in "API_KEY=supersecretvalue123" },
+            write: { _, _ in XCTFail("Pixels containing an OCR secret must not be written") }))
+        let secretOutcome = try await secretWorker.process(.init(
+            image: image, trigger: .manual, key: key,
+            fileURL: root.appendingPathComponent("secret.heic.enc"),
+            accessibleText: richAccessibleText, stageOnly: true))
+        guard case .stored(let secretStored) = secretOutcome else {
+            return XCTFail("Expected stored text-only capture when OCR finds a secret")
+        }
+        XCTAssertFalse(secretStored.hasPixels)
+        XCTAssertNil(secretStored.sealedPixels)
+        XCTAssertTrue(secretStored.usedOCR)
+        XCTAssertFalse(secretStored.missedOCR)
+        XCTAssertGreaterThan(secretStored.privacyRedactionCount, 0)
+        XCTAssertEqual(secretStored.textSource, "accessibility_redacted")
+
+        let failedOCRWorker = ScreenshotProcessingWorker(dependencies: ScreenshotProcessingDependencies(
+            contentHash: { _ in Data(repeating: 0x73, count: 32) },
+            heicData: { _ in XCTFail("Unscreened pixels must not be encoded when OCR fails"); return Data() },
+            recognizeText: { _ in nil },
+            write: { _, _ in XCTFail("Unscreened pixels must not be written when OCR fails") }))
+        let failedOutcome = try await failedOCRWorker.process(.init(
+            image: image, trigger: .manual, key: key,
+            fileURL: root.appendingPathComponent("failed.heic.enc"),
+            accessibleText: richAccessibleText, stageOnly: true))
+        guard case .stored(let failedStored) = failedOutcome else {
+            return XCTFail("Expected stored text-only capture when OCR fails")
+        }
+        XCTAssertFalse(failedStored.hasPixels)
+        XCTAssertNil(failedStored.sealedPixels)
+        XCTAssertFalse(failedStored.usedOCR)
+        XCTAssertTrue(failedStored.missedOCR)
+        XCTAssertEqual(failedStored.text, richAccessibleText)
+
+        let cleanWorker = ScreenshotProcessingWorker(dependencies: ScreenshotProcessingDependencies(
+            contentHash: { _ in Data(repeating: 0x74, count: 32) },
+            heicData: { _ in Data("screened-heic".utf8) },
+            recognizeText: { _ in "Clean visible window text" },
+            write: { _, _ in }))
+        let cleanOutcome = try await cleanWorker.process(.init(
+            image: image, trigger: .manual, key: key,
+            fileURL: root.appendingPathComponent("clean.heic.enc"),
+            accessibleText: richAccessibleText, stageOnly: true))
+        guard case .stored(let cleanStored) = cleanOutcome else {
+            return XCTFail("Expected stored capture when OCR succeeds cleanly")
+        }
+        XCTAssertTrue(cleanStored.hasPixels)
+        XCTAssertNotNil(cleanStored.sealedPixels)
+        XCTAssertTrue(cleanStored.usedOCR)
+        XCTAssertFalse(cleanStored.missedOCR)
+        XCTAssertEqual(cleanStored.textSource, "accessibility")
+    }
+
     private static func workerWithSilentTextRecognition(
         _ unanswered: DispatchSemaphore
     ) -> ScreenshotProcessingWorker {

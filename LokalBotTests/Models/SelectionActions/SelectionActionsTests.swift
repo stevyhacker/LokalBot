@@ -82,6 +82,29 @@ final class SelectionActionPromptTests: XCTestCase {
         XCTAssertEqual(SelectionAction.builtIn.filter { $0.result == .newText }.map(\.id),
                        ["summarize", "explain", "reply"])
     }
+
+    func testPromptAndMemoryQueryRedactCredentials() {
+        let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456"
+        let card = "4111 1111 1111 1111"
+        let memory = SelectionMemoryContext(
+            excerpts: "Stored token ghp_abcdefghijklmnopqrstuvwxyz123456",
+            sources: [])
+        let prompt = SelectionActionPrompt.userPrompt(
+            action: .reply,
+            selection: "Use key \(secret) and card \(card)",
+            memory: memory)
+        XCTAssertFalse(prompt.contains(secret))
+        XCTAssertFalse(prompt.contains(card))
+        XCTAssertFalse(prompt.contains("ghp_abcdefghijklmnopqrstuvwxyz123456"))
+        XCTAssertTrue(prompt.contains("[REDACTED_KEY]"))
+        XCTAssertTrue(prompt.contains("[REDACTED_CARD]"))
+
+        let query = SelectionActionPrompt.memoryQuery(
+            action: .reply,
+            selection: "API_KEY=supersecretvalue123 check status")
+        XCTAssertFalse(query.contains("supersecretvalue123"))
+        XCTAssertTrue(query.contains("[REDACTED]"))
+    }
 }
 
 @MainActor
@@ -259,6 +282,22 @@ final class SelectionActionsControllerTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(controller.phase, .idle, "a cancelled request never writes a result")
         XCTAssertEqual(controller.output, "")
+    }
+
+    func testControllerRedactsSelectionBeforeMemoryQueryAndModelPrompt() async {
+        let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456"
+        captured.text = "Deploy token \(secret) for release"
+        let controller = makeController()
+        controller.invoke()
+        await waitFor(controller) { $0.phase == .choosing }
+        controller.run(.reply)
+        await waitFor(controller) { $0.phase == .finished }
+        XCTAssertEqual(memoryQueries.count, 1)
+        XCTAssertFalse(memoryQueries[0].contains(secret))
+        XCTAssertTrue(memoryQueries[0].contains("[REDACTED_KEY]"))
+        XCTAssertEqual(engine.prompts.count, 1)
+        XCTAssertFalse(engine.prompts[0].contains(secret))
+        XCTAssertTrue(engine.prompts[0].contains("[REDACTED_KEY]"))
     }
 }
 

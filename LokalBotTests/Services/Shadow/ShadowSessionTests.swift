@@ -798,6 +798,20 @@ final class ShadowSessionTests: XCTestCase {
         XCTAssertEqual(inputs.current?.running, false)
     }
 
+    func testUserPromptRedactsWindowTitleAndSourceURLCredentials() {
+        var capture = sampleCapture(withImages: false)
+        capture.windowTitle = "Token sk-proj-abcdefghijklmnopqrstuvwxyz123456"
+        capture.sourceURL = "https://alice:secretpass123@example.com/path?api_key=supersecretvalue123"
+        let prompt = ShadowSession.userPrompt(
+            spokenPrompt: "What is on this screen?",
+            capture: capture,
+            usingVision: false)
+        XCTAssertFalse(prompt.contains("abcdefghijklmnopqrstuvwxyz123456"))
+        XCTAssertFalse(prompt.contains("secretpass123"))
+        XCTAssertFalse(prompt.contains("supersecretvalue123"))
+        XCTAssertTrue(prompt.contains("[REDACTED"))
+    }
+
     private func waitUntil(
         timeout: TimeInterval,
         condition: @escaping @MainActor () -> Bool

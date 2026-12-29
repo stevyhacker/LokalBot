@@ -121,4 +121,24 @@ final class CotypingRequestBuilderTests: XCTestCase {
         XCTAssertEqual(request.prefixText, text)
         XCTAssertEqual(request.prompt, text)
     }
+
+    func testBuildRedactsPrecedingTrailingAndSurfaceMetadataCredentials() throws {
+        var richField = field(
+            preceding: "Using API_KEY=supersecretvalue123 for the deployment. Next step: ",
+            trailing: "backup ghp_abcdefghijklmnopqrstuvwxyz123456 later")
+        richField.windowTitle = "Notes sk-proj-abcdefghijklmnopqrstuvwxyz123456"
+        richField.fieldPlaceholder = "token=mysecretfieldtoken99"
+        let personalization = CotypingPersonalization(
+            userName: nil, styleNote: nil, languageHint: nil, isMultiLine: false, appContextEnabled: true)
+        let request = try XCTUnwrap(CotypingRequestBuilder.build(
+            field: richField, config: .standard, personalization: personalization, generation: 1))
+        for secret in ["supersecretvalue123", "ghp_abcdefghijklmnopqrstuvwxyz123456",
+                       "sk-proj-abcdefghijklmnopqrstuvwxyz123456", "mysecretfieldtoken99"] {
+            XCTAssertFalse(request.prompt.contains(secret), secret)
+            XCTAssertFalse(request.prefixText.contains(secret), secret)
+            XCTAssertFalse(request.trailingText.contains(secret), secret)
+            XCTAssertFalse(request.conditioningPreface?.contains(secret) == true, secret)
+        }
+        XCTAssertTrue(request.prompt.contains("[REDACTED"))
+    }
 }

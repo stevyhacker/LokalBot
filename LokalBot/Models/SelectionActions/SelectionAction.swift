@@ -113,17 +113,19 @@ enum SelectionActionPrompt {
     }
 
     static func userPrompt(action: SelectionAction, selection: String, memory: SelectionMemoryContext) -> String {
-        var parts = ["Task: \(action.instruction)"]
-        let selected = clippedSelection(selection)
+        let instruction = ScreenContextPrivacy.redact(action.instruction).text
+        var parts = ["Task: \(instruction)"]
+        let selected = clippedSelection(ScreenContextPrivacy.redact(selection).text)
         if !selected.isEmpty {
             parts.append("Selected text:\n<<<\n\(selected)\n>>>")
         } else {
             parts.append("Nothing is selected. Write the text the task asks for; it will be inserted at the cursor.")
         }
         if action.usesMemory {
+            let excerpts = ScreenContextPrivacy.redact(memory.excerpts).text
             parts.append(memory.isEmpty
                 ? "Work memory: nothing relevant was found. Do not make up details."
-                : "Work memory:\n<<<\n\(memory.excerpts)\n>>>")
+                : "Work memory:\n<<<\n\(excerpts)\n>>>")
         }
         return parts.joined(separator: "\n\n")
     }
@@ -135,8 +137,9 @@ enum SelectionActionPrompt {
     }
 
     static func memoryQuery(action: SelectionAction, selection: String) -> String {
-        let selected = selection.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = selected.isEmpty ? action.instruction : selected
+        let selected = ScreenContextPrivacy.redact(selection).text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = selected.isEmpty ? ScreenContextPrivacy.redact(action.instruction).text : selected
         let collapsed = base.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return String(collapsed.prefix(memoryQueryCharacterLimit))
     }

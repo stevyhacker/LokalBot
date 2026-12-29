@@ -40,9 +40,11 @@ enum CotypingRequestBuilder {
         } else {
             effectivePrecedingText = field.precedingText
         }
-        guard allowsBlankPrefix || CotypingPrefixWindow.shouldGenerate(for: effectivePrecedingText) else { return nil }
+        let redactedPreceding = ScreenContextPrivacy.redact(effectivePrecedingText).text
+        let redactedTrailing = ScreenContextPrivacy.redact(field.trailingText).text
+        guard allowsBlankPrefix || CotypingPrefixWindow.shouldGenerate(for: redactedPreceding) else { return nil }
         let prefix = CotypingPrefixWindow.truncatedPrefix(
-            from: effectivePrecedingText,
+            from: redactedPreceding,
             maxCharacters: config.maxPrefixCharacters,
             maxWords: config.maxPrefixWords)
         let wordPrefix = CotypingMidWord.currentPartialWord(in: prefix)
@@ -55,14 +57,15 @@ enum CotypingRequestBuilder {
         if personalization.appContextEnabled,
            let surface = CotypingSurfaceComposer.compose(
                appName: field.appName, bundleID: field.bundleID,
-               windowTitle: field.windowTitle,
-               fieldPlaceholder: field.fieldPlaceholder,
+               windowTitle: field.windowTitle.map { ScreenContextPrivacy.redact($0).text },
+               fieldPlaceholder: field.fieldPlaceholder.map { ScreenContextPrivacy.redact($0).text },
                isIntegratedTerminal: field.isIntegratedTerminal) {
             surfaceLines = CotypingSurfaceComposer.prefaceLines(for: surface)
+                .map { ScreenContextPrivacy.redact($0).text }
         } else {
             surfaceLines = []
         }
-        let trailingContext = CotypingPromptRenderer.sameParagraphTrailingContext(from: field.trailingText)
+        let trailingContext = CotypingPromptRenderer.sameParagraphTrailingContext(from: redactedTrailing)
         let renderedPrompt = CotypingPromptRenderer.render(
             prefixText: prefix,
             surfaceLines: surfaceLines,
@@ -87,11 +90,11 @@ enum CotypingRequestBuilder {
         let useSmartQuotes = CotypingSmartQuotes.shouldUseSmartQuotes(
             surfaceClass: surfaceClass,
             precedingText: prefix,
-            trailingText: field.trailingText)
+            trailingText: redactedTrailing)
         return CotypingRequest(
             prompt: renderedPrompt.prompt,
             prefixText: prefix,
-            trailingText: field.trailingText,
+            trailingText: redactedTrailing,
             isMultiLine: config.currentWordOnly ? false : personalization.isMultiLine,
             maxTokens: effectiveMaxTokens,
             maxWords: effectiveMaxWords,
@@ -103,7 +106,7 @@ enum CotypingRequestBuilder {
             seed: config.seed,
             generation: generation,
             forceWordContinuation: CotypingMidWord.shouldForceContinuation(
-                precedingText: field.precedingText, trailingText: field.trailingText),
+                precedingText: redactedPreceding, trailingText: redactedTrailing),
             wordPrefixAtCaret: wordPrefix,
             wordPrefixIsValidWord: wordPrefixIsValidWord,
             conditioningPreface: renderedPrompt.conditioningPreface,

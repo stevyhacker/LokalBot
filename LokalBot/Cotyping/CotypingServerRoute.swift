@@ -308,8 +308,9 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
         case .unavailable(let reason): throw TextEngineError.unavailable(reason)
         case .onDevice: throw TextEngineError.unavailable("Autocomplete runs on this Mac.")
         }
+        let sanitizedRequest = Self.redactedForRemote(request)
         do {
-            let result = try await suggest(from: endpoint, request, onPartial)
+            let result = try await suggest(from: endpoint, sanitizedRequest, onPartial)
             report(result.suppression == .emptyGeneration
                    ? CotypingServerProblem(identity: endpoint.identity,
                                            message: "\(endpoint.model) answered with no text.")
@@ -323,6 +324,31 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
             }
             throw error
         }
+    }
+
+    nonisolated static func redactedForRemote(_ request: CotypingRequest) -> CotypingRequest {
+        CotypingRequest(
+            prompt: ScreenContextPrivacy.redact(request.prompt).text,
+            prefixText: ScreenContextPrivacy.redact(request.prefixText).text,
+            trailingText: ScreenContextPrivacy.redact(request.trailingText).text,
+            isMultiLine: request.isMultiLine,
+            maxTokens: request.maxTokens,
+            maxWords: request.maxWords,
+            temperature: request.temperature,
+            topP: request.topP,
+            topK: request.topK,
+            minP: request.minP,
+            repeatPenalty: request.repeatPenalty,
+            seed: request.seed,
+            generation: request.generation,
+            forceWordContinuation: request.forceWordContinuation,
+            wordPrefixAtCaret: ScreenContextPrivacy.redact(request.wordPrefixAtCaret).text,
+            wordPrefixIsValidWord: request.wordPrefixIsValidWord,
+            conditioningPreface: request.conditioningPreface.map { ScreenContextPrivacy.redact($0).text },
+            currentWordOnly: request.currentWordOnly,
+            useSmartQuotes: request.useSmartQuotes,
+            isRawPrompt: request.isRawPrompt,
+            logitBoosts: request.logitBoosts)
     }
 
     private func report(_ problem: CotypingServerProblem?) {

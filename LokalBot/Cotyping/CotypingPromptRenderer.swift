@@ -69,22 +69,24 @@ enum CotypingPromptRenderer {
         learnedExamples: [String] = [],
         trailingContext: String? = nil
     ) -> RenderedPrompt {
-        let prefix = prefixText
+        let prefix = ScreenContextPrivacy.redact(prefixText).text
+        let redactedSurfaceLines = surfaceLines.map { ScreenContextPrivacy.redact($0).text }
 
         let window = nonEmpty(windowContext).map {
-            "\(windowLabel)\n\(PromptContextSanitizer.sanitize($0, maxCharacters: CotypingWindowText.maximumCharacters))"
+            "\(windowLabel)\n\(PromptContextSanitizer.sanitize(ScreenContextPrivacy.redact($0).text, maxCharacters: CotypingWindowText.maximumCharacters))"
         }
         var leading: [String] = []
         let memoryLimit: Int
         if window != nil {
-            leading = surfaceLines
+            leading = redactedSurfaceLines
             memoryLimit = 180
         } else if let visible = nonEmpty(visibleContext) {
-            leading.append("Current visible text above the field: \(PromptContextSanitizer.sanitize(visible, maxCharacters: 420))")
-            leading.append(contentsOf: surfaceLines)
+            let safeVisible = ScreenContextPrivacy.redact(visible).text
+            leading.append("Current visible text above the field: \(PromptContextSanitizer.sanitize(safeVisible, maxCharacters: 420))")
+            leading.append(contentsOf: redactedSurfaceLines)
             memoryLimit = 180
         } else {
-            leading = surfaceLines
+            leading = redactedSurfaceLines
             memoryLimit = 360
         }
         var profile: [String] = []
@@ -95,7 +97,7 @@ enum CotypingPromptRenderer {
             profile.append("Notes the writer keeps in mind: \(String(notes.prefix(300)))")
         }
         let memoryLine = nonEmpty(memoryContext).map {
-            "Relevant saved facts: \(PromptContextSanitizer.sanitize($0, maxCharacters: memoryLimit))"
+            "Relevant saved facts: \(PromptContextSanitizer.sanitize(ScreenContextPrivacy.redact($0).text, maxCharacters: memoryLimit))"
         }
         var trailing: [String] = []
         for example in learnedExamples {
@@ -104,10 +106,11 @@ enum CotypingPromptRenderer {
             }
         }
         if let clip = nonEmpty(clipboardContext) {
-            trailing.append("On the clipboard: \(String(clip.prefix(maxClipboardLineCharacters)))")
+            trailing.append("On the clipboard: \(String(ScreenContextPrivacy.redact(clip).text.prefix(maxClipboardLineCharacters)))")
         }
         if let suffix = nonEmpty(trailingContext) {
-            let cleanSuffix = PromptContextSanitizer.sanitize(suffix, maxCharacters: maxTrailingContextCharacters)
+            let safeSuffix = ScreenContextPrivacy.redact(suffix).text
+            let cleanSuffix = PromptContextSanitizer.sanitize(safeSuffix, maxCharacters: maxTrailingContextCharacters)
             if !cleanSuffix.isEmpty {
                 trailing.append("\(trailingContextLabel) \(cleanSuffix)")
             }

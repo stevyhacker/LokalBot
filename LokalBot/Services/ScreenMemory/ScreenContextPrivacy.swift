@@ -14,11 +14,8 @@ enum ScreenContextPrivacy {
     }
 
     static func focusPermitsCapture(focusedSecureField: Bool?, containsSecureField: Bool) -> Bool {
-        switch focusedSecureField {
-        case false?: true
-        case true?: false
-        case nil: !containsSecureField
-        }
+        guard !containsSecureField else { return false }
+        return focusedSecureField != true
     }
 
     static func permitsContent(
@@ -36,7 +33,7 @@ enum ScreenContextPrivacy {
                 focusedSecureField: observation.focusedSecureField,
                 containsSecureField: observation.containsSecureField) else { return false }
         } else {
-            guard observation.focusedSecureField == false else { return false }
+            guard observation.focusedSecureField == false, !observation.containsSecureField else { return false }
         }
         guard !isExcluded(sourceURL: observation.sourceURL, rules: excludedDomains),
               !observation.framedURLs.contains(where: { isExcluded(sourceURL: $0, rules: excludedDomains) }) else {

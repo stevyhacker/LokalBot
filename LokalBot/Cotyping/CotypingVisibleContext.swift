@@ -28,8 +28,8 @@ enum CotypingVisibleContext {
         init(settings: AppSettings) {
             enabled = settings.cotypingEnabled && settings.cotypingUseVisibleContext
             windowText = settings.cotypingEnabled && settings.cotypingUseWindowText
-            excludedApps = settings.excludedAppList + settings.cotypingExcludedAppList
-            excludedDomains = settings.excludedScreenDomainList + settings.cotypingExcludedDomainList
+            excludedApps = settings.effectiveCotypingExcludedApps
+            excludedDomains = settings.effectiveCotypingExcludedDomains
             autocompleteExcludedDomains = settings.cotypingExcludedDomainList
         }
 
@@ -38,13 +38,16 @@ enum CotypingVisibleContext {
         }
 
         func permits(_ target: Target, source: Source = .accessibility) -> Bool {
-            guard source == .windowText ? windowText : enabled, !CotypingBrowserDomain.isHostDisabled(
+            guard source == .windowText ? windowText : enabled,
+                  !target.containsSecureField,
+                  !CotypingBrowserDomain.isHostDisabled(
                 target.sourceURL.flatMap(CotypingBrowserDomain.host(fromURLString:)),
                 excludedDomains: autocompleteExcludedDomains) else { return false }
             let observation = ScreenContextPrivacy.Observation(
                 appName: target.appName, bundleIdentifier: target.bundleID,
                 windowTitle: target.windowTitle, sourceURL: target.sourceURL,
-                focusedSecureField: target.focusedSecureField, hasWebContent: target.hasWebContent)
+                focusedSecureField: target.focusedSecureField, hasWebContent: target.hasWebContent,
+                containsSecureField: target.containsSecureField)
             guard !ScreenContextPrivacy.isBrowser(observation) && !target.hasWebContent
                     || ScreenContextPrivacy.sanitizedURL(target.sourceURL) != nil else { return false }
             guard !ScreenContextPrivacy.isPrivateWindow(title: target.windowTitle ?? "") else { return false }
@@ -66,6 +69,7 @@ enum CotypingVisibleContext {
         var windowFrame: CGRect
         var fieldFrame: CGRect
         var scopeFrame: CGRect
+        var containsSecureField: Bool = false
     }
 
     struct Region: Codable, Equatable, Sendable {

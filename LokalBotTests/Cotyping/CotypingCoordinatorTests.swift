@@ -265,7 +265,7 @@ final class CotypingCoordinatorTests: XCTestCase {
 
         let expected = CotypingAppReadPolicy(
             enabled: true,
-            excludedApps: ["Mail"],
+            excludedApps: box.value.excludedAppList + ["Mail"],
             selfBundleID: "me.dotenv.LokalBot.tests")
         XCTAssertFalse(
             CotypingAXHelper.configureAppReadPolicy(expected),
@@ -1176,5 +1176,82 @@ final class CotypingCoordinatorTests: XCTestCase {
         XCTAssertEqual(
             CotypingSynonyms.parseCandidates(from: "<think>unterminated reasoning\n2. leaked", original: "fast"),
             [])
+    }
+
+    func testGlobalExcludedAppsAndDomainsApplyAcrossCotypingPrivacySynonymsAndMonitoring() async throws {
+        defer { CotypingAXHelper.configureAppReadPolicy(CotypingAppReadPolicy()) }
+        settings.cotypingEnabled = true
+        settings.cotypingSelectionSynonyms = true
+        settings.cotypingExcludedApps = ""
+        settings.cotypingExcludedDomains = ""
+        settings.excludedApps = "SecretGlobalApp"
+        settings.excludedScreenDomains = "vault.example.com"
+
+        let privacy = CotypingPrivacySettings(settings: settings, selfBundleID: "me.dotenv.LokalBot.tests")
+        XCTAssertTrue(privacy.appReadPolicy.excludedApps.contains("SecretGlobalApp"))
+        XCTAssertTrue(privacy.excludedDomains.contains("vault.example.com"))
+        XCTAssertFalse(privacy.appReadPolicy.allows(appName: "SecretGlobalApp", bundleID: "com.example.secret"))
+
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isLowPowerModeProvider: { false },
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            stats: stats)
+        coordinator.isRunning = true
+        defer { coordinator.stop() }
+
+        let excludedAppField = CotypingField(
+            appName: "SecretGlobalApp", bundleID: "com.example.secret", processID: 42, role: "AXTextArea",
+            precedingText: "Hello ", trailingText: "", selectionLength: 0,
+            caretRect: .zero, isSecure: false, caretIsExact: true)
+        let excludedAppFocus = CotypingFocus(
+            appName: "SecretGlobalApp", bundleID: "com.example.secret",
+            capability: .supported, field: excludedAppField)
+        XCTAssertFalse(coordinator.typingCounts(in: excludedAppFocus))
+
+        let excludedDomainField = CotypingField(
+            appName: "Safari", bundleID: "com.apple.Safari", processID: 42, role: "AXTextArea",
+            precedingText: "Hello ", trailingText: "", selectionLength: 0,
+            caretRect: .zero, isSecure: false, caretIsExact: true)
+        let excludedDomainFocus = CotypingFocus(
+            appName: "Safari", bundleID: "com.apple.Safari",
+            capability: .supported, field: excludedDomainField, host: "app.vault.example.com")
+        XCTAssertFalse(coordinator.typingCounts(in: excludedDomainFocus))
+
+        let synonymSnapshot = CotypingSelectionSnapshot(
+            appName: "Safari", bundleID: "com.apple.Safari", processID: 42, role: "AXTextArea",
+            focusIdentityKey: "field-global", selectedText: "fast",
+            precedingText: "API_KEY=supersecretvalue123 this is ", trailingText: " token=ghp_abcdefghijklmnopqrstuvwxyz123456",
+            selectionRect: .zero, inputFrameRect: .zero, fieldStyle: nil, caretIsExact: true)
+        let globalExcludedDomainSelection = CotypingFocus(
+            appName: "Safari", bundleID: "com.apple.Safari", capability: .blocked("Text selected."),
+            field: nil, focusIdentityKey: "field-global", host: "vault.example.com", selection: synonymSnapshot)
+        XCTAssertEqual(
+            coordinator.synonymsDisabledReason(for: globalExcludedDomainSelection, settings: settings, forceActivated: true),
+            "Disabled on vault.example.com.")
+
+        let globalExcludedAppSelection = CotypingFocus(
+            appName: "SecretGlobalApp", bundleID: "com.example.secret", capability: .blocked("Text selected."),
+            field: nil, focusIdentityKey: "field-global", host: nil, selection: synonymSnapshot)
+        XCTAssertEqual(
+            coordinator.synonymsDisabledReason(for: globalExcludedAppSelection, settings: settings, forceActivated: true),
+            "Disabled in SecretGlobalApp.")
+
+        let allowedSelection = CotypingFocus(
+            appName: "Safari", bundleID: "com.apple.Safari", capability: .blocked("Text selected."),
+            field: nil, focusIdentityKey: "field-global", host: "docs.example.com", selection: synonymSnapshot)
+        engine.result = .success("rapid\n2. swift")
+        coordinator.requestSynonymsNow(for: allowedSelection, forceActivated: true)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while engine.requests.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let sent = try XCTUnwrap(engine.requests.first)
+        XCTAssertFalse(sent.prompt.contains("supersecretvalue123"))
+        XCTAssertFalse(sent.prompt.contains("ghp_abcdefghijklmnopqrstuvwxyz123456"))
+        XCTAssertFalse(sent.prefixText.contains("supersecretvalue123"))
+        XCTAssertFalse(sent.trailingText.contains("ghp_abcdefghijklmnopqrstuvwxyz123456"))
     }
 }

@@ -100,6 +100,17 @@ final class CotypingPromptRendererTests: XCTestCase {
         XCTAssertTrue(fullMemory.hasPrefix(noMemory + "\nRelevant saved facts: "))
         XCTAssertLessThanOrEqual(fullMemory.count, CotypingPromptRenderer.maxPrefaceCharacters)
     }
+
+    func testRendererRedactsCredentialsAcrossPrefixSurfaceAndTrailingContext() {
+        let rendered = CotypingPromptRenderer.render(
+            prefixText: "Auth Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijkl next ",
+            surfaceLines: ["Window: API_KEY=supersecretvalue123"],
+            trailingContext: "card 4111 1111 1111 1111")
+        XCTAssertFalse(rendered.prompt.contains("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"))
+        XCTAssertFalse(rendered.prompt.contains("supersecretvalue123"))
+        XCTAssertFalse(rendered.prompt.contains("4111 1111 1111 1111"))
+        XCTAssertTrue(rendered.prompt.contains("[REDACTED"))
+    }
 }
 
 final class CotypingContextPromptTests: XCTestCase {

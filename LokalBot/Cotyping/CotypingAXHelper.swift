@@ -1113,7 +1113,16 @@ enum CotypingAXHelper {
                 CotypingWindowTextCapture.log("not read: excluded app or site, private window, or unknown page")
                 return nil
             }
-            return .init(key: key, processID: processID, target: target)
+            return .init(key: key, processID: processID, target: target, revalidate: {
+                let currentPolicy = cacheState.withLock { cacheState.visibleContextPolicy }
+                guard currentPolicy == policy,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == processID else { return false }
+                let recheck = CotypingVisibleContextAXSource(
+                    field: field.element, processID: processID, appName: appName, bundleID: bundleID,
+                    focusIsCurrent: { focusedElement().map { CFEqual($0, field.element) } ?? false })
+                return CotypingWindowTextCapture.targetMatchesAfterCapture(
+                    expected: target, current: recheck.target(requiringScope: false), policy: currentPolicy)
+            })
         }
         return snapshot.flatMap { policy.permits($0) ? $0 : nil }
     }

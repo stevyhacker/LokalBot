@@ -231,7 +231,8 @@ final class ScreenAccessibilityReader: @unchecked Sendable {
     }
 
     static func resolve(processID: pid_t, reading: Reading = .text,
-                        nodeLimit: Int = 320) -> ScreenAccessibilitySnapshot? {
+                        nodeLimit: Int = 320,
+                        targetWindow: AXUIElement? = nil) -> ScreenAccessibilitySnapshot? {
         let diagnosed = reading == .text
         func fail(_ reason: String, transient: Bool = false) -> ScreenAccessibilitySnapshot? {
             noteTextReadFailure(.init(reason: reason, isTransient: transient),
@@ -242,9 +243,10 @@ final class ScreenAccessibilityReader: @unchecked Sendable {
         guard AXIsProcessTrusted() else { return fail("accessibility not trusted") }
         let app = AXUIElementCreateApplication(processID)
         AXUIElementSetMessagingTimeout(app, perElementMessagingTimeout)
-        guard let window = elementAttribute(app, kAXFocusedWindowAttribute as String) else {
+        guard let window = targetWindow ?? elementAttribute(app, kAXFocusedWindowAttribute as String) else {
             return fail("no focused window")
         }
+        AXUIElementSetMessagingTimeout(window, perElementMessagingTimeout)
         let windowTitle = textualAttribute(window, kAXTitleAttribute as String)
         let windowFrame = frame(of: window)
 
@@ -343,15 +345,24 @@ final class ScreenAccessibilityReader: @unchecked Sendable {
             }
         }
 
-        guard let currentWindow = elementAttribute(app, kAXFocusedWindowAttribute as String),
-              CFEqual(window, currentWindow) else {
-            return fail("focused window changed during read", transient: true)
-        }
-        guard textualAttribute(currentWindow, kAXTitleAttribute as String) == windowTitle else {
-            return fail("window title changed during read", transient: true)
-        }
-        guard frame(of: currentWindow) == windowFrame else {
-            return fail("window frame changed during read", transient: true)
+        if targetWindow == nil {
+            guard let currentWindow = elementAttribute(app, kAXFocusedWindowAttribute as String),
+                  CFEqual(window, currentWindow) else {
+                return fail("focused window changed during read", transient: true)
+            }
+            guard textualAttribute(currentWindow, kAXTitleAttribute as String) == windowTitle else {
+                return fail("window title changed during read", transient: true)
+            }
+            guard frame(of: currentWindow) == windowFrame else {
+                return fail("window frame changed during read", transient: true)
+            }
+        } else {
+            guard textualAttribute(window, kAXTitleAttribute as String) == windowTitle else {
+                return fail("window title changed during read", transient: true)
+            }
+            guard frame(of: window) == windowFrame else {
+                return fail("window frame changed during read", transient: true)
+            }
         }
         let finalFocus = elementAttribute(app, kAXFocusedUIElementAttribute as String)
             .flatMap(secureFieldStatus)
@@ -364,7 +375,7 @@ final class ScreenAccessibilityReader: @unchecked Sendable {
         noteTextReadFailure(nil, processID: processID, includeText: diagnosed)
         let text = parts.joined(separator: "\n")
         let address = pageAddress(document: document, webAreaURLs: webAreaURLs)
-        let selectedText = reading == .document && settledFocus.focus == false
+        let selectedText = targetWindow == nil && reading == .document && settledFocus.focus == false
             ? focused.flatMap { textualAttribute($0, kAXSelectedTextAttribute as String) }
                 .map { String($0.prefix(reading.maximumElementCharacters)) }
                 .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }

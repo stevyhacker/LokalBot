@@ -37,8 +37,8 @@ extension CotypingCoordinator {
             fieldStyle: selection.fieldStyle)
         return CotypingAvailability.disabledReason(
             enabled: settings.cotypingEnabled,
-            excludedApps: settings.cotypingExcludedAppList,
-            excludedDomains: checkBrowserDomains ? settings.cotypingExcludedDomainList : [],
+            excludedApps: settings.effectiveCotypingExcludedApps,
+            excludedDomains: checkBrowserDomains ? settings.effectiveCotypingExcludedDomains : [],
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
             appOverrides: settings.cotypingAppOverrides,
             forceActivated: forceActivated,
@@ -64,7 +64,7 @@ extension CotypingCoordinator {
         }
         let deferBrowserDomainCheck = focus.host == nil
             && CotypingSurfaceClassifier.classify(bundleID: focus.bundleID) == .browser
-            && CotypingBrowserDomain.hasConfiguredExclusions(settings.cotypingExcludedDomainList)
+            && CotypingBrowserDomain.hasConfiguredExclusions(settings.effectiveCotypingExcludedDomains)
         guard synonymsDisabledReason(
             for: focus,
             settings: settings,
@@ -144,7 +144,7 @@ extension CotypingCoordinator {
         let settings = settingsProvider()
         let activeFocus: CotypingFocus
         if refreshForURL,
-           CotypingBrowserDomain.hasConfiguredExclusions(settings.cotypingExcludedDomainList),
+           CotypingBrowserDomain.hasConfiguredExclusions(settings.effectiveCotypingExcludedDomains),
            CotypingSurfaceClassifier.classify(bundleID: focus.bundleID) == .browser {
             guard let validated = await focusTracker.probeForValidation(includeURL: true),
                   isRunning, work == synonymGeneration, !Task.isCancelled else { return }
@@ -162,15 +162,17 @@ extension CotypingCoordinator {
               selectedText == CotypingSynonyms.eligibleSelection(selection.selectedText) else {
             return
         }
+        let redactedBefore = ScreenContextPrivacy.redact(activeSelection.precedingText).text
+        let redactedAfter = ScreenContextPrivacy.redact(activeSelection.trailingText).text
         let prompt = CotypingSynonyms.prompt(
-            before: activeSelection.precedingText,
+            before: redactedBefore,
             selected: selectedText,
-            after: activeSelection.trailingText,
+            after: redactedAfter,
             limit: CotypingSynonyms.defaultLimit)
         let request = CotypingRequest(
             prompt: prompt,
-            prefixText: activeSelection.precedingText,
-            trailingText: activeSelection.trailingText,
+            prefixText: redactedBefore,
+            trailingText: redactedAfter,
             isMultiLine: true,
             maxTokens: 48,
             maxWords: 20,
