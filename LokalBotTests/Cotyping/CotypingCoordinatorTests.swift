@@ -1254,4 +1254,78 @@ final class CotypingCoordinatorTests: XCTestCase {
         XCTAssertFalse(sent.prefixText.contains("supersecretvalue123"))
         XCTAssertFalse(sent.trailingText.contains("ghp_abcdefghijklmnopqrstuvwxyz123456"))
     }
+
+    func testRevokingRemoteAutocompleteOriginCancelsInFlightWorkAndClearsSuggestion() async {
+        defer { CotypingAXHelper.configureAppReadPolicy(CotypingAppReadPolicy()) }
+        var original = AppSettings()
+        original.cotypingEnabled = true
+        original.cotypingBackend = .server
+        original.cotypingServerBaseURL = "https://complete.example.invalid/v1"
+        original.approvedRemoteAutocompleteOrigins = ["https://complete.example.invalid"]
+
+        var revoked = original
+        revoked.approvedRemoteAutocompleteOrigins = []
+        var switchedBackend = original
+        switchedBackend.cotypingBackend = .onDevice
+        var changedURL = original
+        changedURL.cotypingServerBaseURL = "https://other.example.invalid/v1"
+        var thinkServerA = original
+        thinkServerA.cotypingBackend = .thinkServer
+        thinkServerA.summarizerBackend = .openAICompatible
+        thinkServerA.openAIBaseURL = "https://think-a.example.invalid/v1"
+        var thinkServerB = thinkServerA
+        thinkServerB.openAIBaseURL = "https://think-b.example.invalid/v1"
+
+        XCTAssertNotEqual(
+            CotypingPrivacySettings(settings: original, selfBundleID: "me.dotenv.LokalBot.tests"),
+            CotypingPrivacySettings(settings: revoked, selfBundleID: "me.dotenv.LokalBot.tests"))
+        XCTAssertNotEqual(
+            CotypingPrivacySettings(settings: original, selfBundleID: "me.dotenv.LokalBot.tests"),
+            CotypingPrivacySettings(settings: switchedBackend, selfBundleID: "me.dotenv.LokalBot.tests"))
+        XCTAssertNotEqual(
+            CotypingPrivacySettings(settings: original, selfBundleID: "me.dotenv.LokalBot.tests"),
+            CotypingPrivacySettings(settings: changedURL, selfBundleID: "me.dotenv.LokalBot.tests"))
+        XCTAssertNotEqual(
+            CotypingPrivacySettings(settings: thinkServerA, selfBundleID: "me.dotenv.LokalBot.tests"),
+            CotypingPrivacySettings(settings: thinkServerB, selfBundleID: "me.dotenv.LokalBot.tests"))
+        XCTAssertTrue(AppState.cotypingLifecycleChanged(from: original, to: revoked))
+        XCTAssertTrue(AppState.cotypingLifecycleChanged(from: original, to: switchedBackend))
+        XCTAssertTrue(AppState.cotypingLifecycleChanged(from: original, to: changedURL))
+        XCTAssertTrue(AppState.cotypingLifecycleChanged(from: thinkServerA, to: thinkServerB))
+
+        settings = original
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isLowPowerModeProvider: { false },
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            stats: stats)
+        coordinator.appliedPrivacySettings = CotypingPrivacySettings(
+            settings: settings,
+            selfBundleID: "me.dotenv.LokalBot.tests")
+        let pendingGeneration = Task<Void, Never> { _ = try? await Task.sleep(for: .seconds(30)) }
+        let pendingSynonyms = Task<Void, Never> { _ = try? await Task.sleep(for: .seconds(30)) }
+        coordinator.generationTask = pendingGeneration
+        coordinator.synonymDwellTask = pendingSynonyms
+        coordinator.session = shownSession(" up", after: "I wanted to follow")
+        let previousEpoch = coordinator.contextEpoch
+        let previousGeneration = coordinator.generation
+        let previousSynonymGeneration = coordinator.synonymGeneration
+
+        settings.approvedRemoteAutocompleteOrigins = []
+        coordinator.applySettings()
+
+        XCTAssertTrue(pendingGeneration.isCancelled)
+        XCTAssertTrue(pendingSynonyms.isCancelled)
+        XCTAssertNil(coordinator.generationTask)
+        XCTAssertNil(coordinator.synonymDwellTask)
+        XCTAssertNil(coordinator.session)
+        XCTAssertNotEqual(coordinator.contextEpoch, previousEpoch)
+        XCTAssertNotEqual(coordinator.generation, previousGeneration)
+        XCTAssertNotEqual(coordinator.synonymGeneration, previousSynonymGeneration)
+        XCTAssertEqual(
+            coordinator.appliedPrivacySettings,
+            CotypingPrivacySettings(settings: settings, selfBundleID: "me.dotenv.LokalBot.tests"))
+    }
 }

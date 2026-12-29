@@ -69,15 +69,90 @@ class PublicationGateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check(jobs=lambda run: [dict(name='Build', conclusion='skipped')])
 
-    def test_only_ui_tests_accepts_an_exact_commit_dispatch(self):
+    def test_only_ui_and_path_filtered_gates_accept_an_exact_commit_dispatch(self):
         dispatched = dict(self.run, event='workflow_dispatch')
         self.assertEqual(release.successful_gate([dispatched], self.jobs, 'candidate', ['Build'],
                                                  ('push', 'workflow_dispatch')), 1)
         with self.assertRaises(ValueError):
             self.check([dispatched])
-        self.assertEqual(release.GATE_EVENTS, {'ui-tests.yml': ('push', 'workflow_dispatch')})
+        self.assertEqual(release.GATE_EVENTS, {
+            'ui-tests.yml': ('push', 'workflow_dispatch'),
+            'linux-windows.yml': ('push', 'workflow_dispatch'),
+            'companion-ios.yml': ('push', 'workflow_dispatch'),
+        })
+        for push_only in ['build.yml', 'lint.yml', 'ci-helpers.yml']:
+            self.assertEqual(release.GATE_EVENTS.get(push_only, ('push',)), ('push',))
         prepare = (ROOT / 'Scripts/release/prepare-release.sh').read_text()
         self.assertIn('gh workflow run ui-tests.yml --ref master --raw-field "candidate_sha=$sha"', prepare)
+        self.assertIn('for workflow in linux-windows.yml companion-ios.yml; do', prepare)
+        self.assertIn('python3 Scripts/ci/release-candidate.py gate-covered "$workflow"', prepare)
+        self.assertIn('gh workflow run "$workflow" --ref master', prepare)
+
+    def test_linux_windows_and_ios_gates_accept_push_and_workflow_dispatch_and_gate_covered(self):
+        all_jobs = [dict(name=name, conclusion='success') for names in release.GATES.values() for name in names]
+
+        for event in ('push', 'workflow_dispatch'):
+            with self.subTest(event=event):
+                def api(path, event=event):
+                    if path == 'git/ref/heads/master':
+                        return {'object': {'sha': 'candidate'}}
+                    if path.startswith('actions/workflows/'):
+                        wf = path.split('/')[2]
+                        requested_event = path.split('event=', 1)[1].split('&', 1)[0]
+                        expected_event = event if wf in ('linux-windows.yml', 'companion-ios.yml') else 'push'
+                        if requested_event != expected_event:
+                            return {'workflow_runs': []}
+                        return {'workflow_runs': [dict(self.run, id=11, event=expected_event)]}
+                    if path.startswith('actions/runs/'):
+                        return {'jobs': all_jobs}
+                    raise AssertionError(path)
+
+                with patch.object(release, 'command', return_value='candidate'), \
+                        patch.object(release, 'api', side_effect=api), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    release.gates()
+
+        for push_only in ('build.yml', 'lint.yml', 'ci-helpers.yml'):
+            with self.subTest(push_only=push_only):
+                def api(path, push_only=push_only):
+                    if path == 'git/ref/heads/master':
+                        return {'object': {'sha': 'candidate'}}
+                    if path.startswith('actions/workflows/'):
+                        wf = path.split('/')[2]
+                        requested_event = path.split('event=', 1)[1].split('&', 1)[0]
+                        if wf == push_only:
+                            return {'workflow_runs': [dict(self.run, event='workflow_dispatch')] if requested_event == 'workflow_dispatch' else []}
+                        return {'workflow_runs': [dict(self.run, event='push')] if requested_event == 'push' else []}
+                    if path.startswith('actions/runs/'):
+                        return {'jobs': all_jobs}
+                    raise AssertionError(path)
+
+                with patch.object(release, 'command', return_value='candidate'), \
+                        patch.object(release, 'api', side_effect=api), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(ValueError):
+                        release.gates()
+
+        def check_covered(runs, jobs=None):
+            def api(path):
+                if path.startswith('actions/workflows/linux-windows.yml/runs'):
+                    requested_event = path.split('event=', 1)[1].split('&', 1)[0]
+                    return {'workflow_runs': [run for run in runs if run['event'] == requested_event]}
+                if path.startswith('actions/runs/'):
+                    return {'jobs': all_jobs if jobs is None else jobs}
+                raise AssertionError(path)
+
+            with patch.object(release, 'api', side_effect=api):
+                return release.has_gate_run('linux-windows.yml', 'candidate')
+
+        self.assertFalse(check_covered([]))
+        self.assertTrue(check_covered([dict(self.run, event='push', status='in_progress', conclusion=None)]))
+        self.assertTrue(check_covered([dict(self.run, event='workflow_dispatch', status='queued', conclusion=None)]))
+        self.assertTrue(check_covered([dict(self.run, event='workflow_dispatch')]))
+        self.assertFalse(check_covered([dict(self.run, event='workflow_dispatch', conclusion='failure')]))
+        self.assertFalse(check_covered([dict(self.run, event='workflow_dispatch')],
+                                       jobs=[dict(name='Linux', conclusion='success')]))
+        self.assertFalse(check_covered([dict(self.run, event='workflow_dispatch', head_branch='dev')]))
 
     def test_ui_tests_no_longer_run_on_master_pushes_but_build_still_does(self):
         ui = (ROOT / '.github/workflows/ui-tests.yml').read_text()

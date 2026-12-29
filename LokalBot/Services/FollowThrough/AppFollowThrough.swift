@@ -187,16 +187,19 @@ extension AppState {
         let environment = AppFollowThroughEnvironment(app: self)
 #if LOKALBOT_UI_TEST_HOST
         if MuseUITestTransport.isEnabled {
+            recordRemoteThinkConsumer(.followThrough, origin: MetaModelAPI.origin)
             followThroughSession = FollowThroughSession(
                 target: target, briefing: briefing, model: MetaModelAPI.museWonder.id, environment: environment,
                 call: MuseUITestTransport.followThroughCall(settings: { [store = settingsStore] in store.current }))
             return
         }
 #endif
+        recordRemoteThinkConsumer(.followThrough, origin: DreamInferenceProvenance(settings: settings).origin)
         followThroughSession = FollowThroughSession(
             target: target, briefing: briefing, model: settings.thinkModelDisplayName, environment: environment,
             call: { [weak self] messages, tools in
                 guard let self else { throw CancellationError() }
+                self.recordRemoteThinkConsumer(.followThrough, origin: DreamInferenceProvenance(settings: self.settings).origin)
                 let engine = try await self.thinkExecution.makeTextEngine(
                     self.settings, priority: .interactive, purpose: "follow-through")
                 return try await ThinkChat.toolCall(from: engine, messages: messages, tools: tools,

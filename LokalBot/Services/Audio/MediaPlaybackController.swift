@@ -318,7 +318,8 @@ enum MediaPlaybackController {
         marker: String,
         excludedDomains: [String] = []
     ) -> String {
-        let javaScript = pauseHTMLMediaJavaScript(marker: marker, excludedDomains: excludedDomains)
+        let javaScript = appleScriptEscaped(
+            pauseHTMLMediaJavaScript(marker: marker, excludedDomains: excludedDomains))
         let windowCheck = chromiumNormalWindowCheck(for: bundleID)
         let handlers = browserPrivacyHandlers(excludedDomains: excludedDomains)
         return """
@@ -350,7 +351,7 @@ enum MediaPlaybackController {
         marker: String,
         excludedDomains: [String] = []
     ) -> String {
-        let javaScript = resumeHTMLMediaJavaScript(marker: marker)
+        let javaScript = appleScriptEscaped(resumeHTMLMediaJavaScript(marker: marker))
         let windowCheck = chromiumNormalWindowCheck(for: bundleID)
         let handlers = browserPrivacyHandlers(excludedDomains: excludedDomains)
         return """
@@ -377,7 +378,8 @@ enum MediaPlaybackController {
         marker: String,
         excludedDomains: [String] = []
     ) -> String {
-        let javaScript = pauseHTMLMediaJavaScript(marker: marker, excludedDomains: excludedDomains)
+        let javaScript = appleScriptEscaped(
+            pauseHTMLMediaJavaScript(marker: marker, excludedDomains: excludedDomains))
         let handlers = browserPrivacyHandlers(excludedDomains: excludedDomains)
         return """
         tell application id "com.apple.Safari"
@@ -411,7 +413,7 @@ enum MediaPlaybackController {
         marker: String,
         excludedDomains: [String] = []
     ) -> String {
-        let javaScript = resumeHTMLMediaJavaScript(marker: marker)
+        let javaScript = appleScriptEscaped(resumeHTMLMediaJavaScript(marker: marker))
         let handlers = browserPrivacyHandlers(excludedDomains: excludedDomains)
         return """
         tell application id "com.apple.Safari"
@@ -572,7 +574,6 @@ enum MediaPlaybackController {
         })()
         """
         .replacingOccurrences(of: "\n", with: " ")
-        .replacingOccurrences(of: "\"", with: "\\\"")
     }
 
     private static func resumeHTMLMediaJavaScript(marker: String) -> String {
@@ -581,7 +582,6 @@ enum MediaPlaybackController {
         (() => { for (const node of document.querySelectorAll('audio, video')) { try { if (node.dataset.lokalbotDictationPaused === '\(marker)') { delete node.dataset.lokalbotDictationPaused; node.play(); } } catch (_) {} } })()
         """
         .replacingOccurrences(of: "\n", with: " ")
-        .replacingOccurrences(of: "\"", with: "\\\"")
     }
 
     private static func appleScriptEscaped(_ value: String) -> String {

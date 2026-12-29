@@ -21,7 +21,11 @@ GATES = {
     'linux-windows.yml': ['Linux', 'Windows'],
     'companion-ios.yml': ['Kit tests, app build and end-to-end test'],
 }
-GATE_EVENTS = {'ui-tests.yml': ('push', 'workflow_dispatch')}
+GATE_EVENTS = {
+    'ui-tests.yml': ('push', 'workflow_dispatch'),
+    'linux-windows.yml': ('push', 'workflow_dispatch'),
+    'companion-ios.yml': ('push', 'workflow_dispatch'),
+}
 PULL_REQUEST_UI_JOBS = ['UI build (macOS)']
 COMPARE_FILE_LIMIT = 300
 
@@ -146,6 +150,34 @@ def gates():
         print(f"Verified {workflow} run {run_id}: {', '.join(required)}")
 
 
+def has_gate_run(workflow, sha):
+    events = GATE_EVENTS.get(workflow, ('push',))
+    runs = [run for event in events
+            for run in api(f'actions/workflows/{workflow}/runs?head_sha={sha}&event={event}&per_page=100')['workflow_runs']
+            if run['head_sha'] == sha and run['head_branch'] == 'master']
+    if not runs:
+        return False
+    latest = max(runs, key=lambda item: (item['run_number'], item.get('run_attempt', 1)))
+    if latest['status'] != 'completed':
+        return True
+    try:
+        successful_gate([latest], jobs_of, sha, GATES[workflow], events)
+    except ValueError:
+        return False
+    return True
+
+
+def gate_covered():
+    """For prepare-release.sh: succeed when a trusted master run already covers
+    the workflow for this exact commit, whether in progress or passed."""
+    if len(sys.argv) < 3 or sys.argv[2] not in GATES:
+        raise ValueError('Usage: release-candidate.py gate-covered WORKFLOW')
+    workflow = sys.argv[2]
+    sha = trusted_candidate()
+    if not has_gate_run(workflow, sha):
+        raise ValueError(f'No trusted master run covers {workflow} for {sha}.')
+
+
 def ui_covered():
     """For prepare-release.sh: succeed when the merged pull request's UI run
     already covers the candidate, so no exact-commit run is needed."""
@@ -227,6 +259,6 @@ def restore():
 if __name__ == '__main__':
     try:
         {'gates': gates, 'prepare': prepare, 'pack': pack, 'restore': restore, 'verify-app': verify_app,
-         'ui-covered': ui_covered, 'candidate': check_candidate}[sys.argv[1]]()
+         'ui-covered': ui_covered, 'gate-covered': gate_covered, 'candidate': check_candidate}[sys.argv[1]]()
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

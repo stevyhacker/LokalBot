@@ -330,6 +330,7 @@ final class LiveMeetingTranscriber: ObservableObject {
         resumeAfterHandoff = false
         lines = []
         previewStartTime = nil
+        engine = .local
         state = .off
         if resume { activate(from: .beginning) }
     }
@@ -392,6 +393,7 @@ final class LiveMeetingTranscriber: ObservableObject {
         initializedCursors = false
         lines = []
         previewStartTime = nil
+        engine = .local
         state = .off
     }
 

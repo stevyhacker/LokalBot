@@ -202,9 +202,23 @@ final class AppState: ObservableObject {
     @Published var micRecoveryNeeded = false
     @Published private(set) var dayMemoryPaused = false
 
+    private struct TrackedProjectSummaryTask {
+        let remoteOrigin: String?
+        let task: Task<Void, Never>
+    }
+
+    enum RemoteThinkConsumer: Hashable {
+        case chat, meetingRadar, followThrough, windowHandoff, selectionActions, companionAsk
+    }
+
     let settingsStore = SettingsStore()
     private let remoteInferenceConsent = RemoteInferenceConsent.Box(state: .init(approvedOrigins: []))
-    private var projectSummaryTasks: [UUID: Task<Void, Never>] = [:]
+    private var projectSummaryTasks: [UUID: TrackedProjectSummaryTask] = [:]
+    private var lastRemoteOriginByConsumer: [RemoteThinkConsumer: String] = [:]
+
+    func recordRemoteThinkConsumer(_ consumer: RemoteThinkConsumer, origin: String?) {
+        lastRemoteOriginByConsumer[consumer] = origin
+    }
 
     @Published var settings: AppSettings {
         didSet {
@@ -212,6 +226,7 @@ final class AppState: ObservableObject {
             settingsStore.current = settings
             remoteInferenceConsent.update(settings: settings)
             if let transcriber = cachedLiveTranscriber,
+               transcriber.isRunning,
                transcriber.engine == .muse,
                !settings.museLiveTextEnabled || !settings.metaModelAPIApproved {
                 transcriber.stop()
@@ -219,7 +234,7 @@ final class AppState: ObservableObject {
             let approved = Set(settings.approvedRemoteInferenceOrigins)
             let revoked = Set(oldValue.approvedRemoteInferenceOrigins).subtracting(approved)
             if !revoked.isEmpty {
-                cancelActiveRemoteInference(revokedOrigins: revoked)
+                cancelActiveRemoteInference(revokedOrigins: revoked, previousSettings: oldValue)
             }
             if settings.appTheme != oldValue.appTheme {
                 AppAppearance.apply(theme: settings.appTheme)
@@ -341,21 +356,80 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func cancelActiveRemoteInference(revokedOrigins: Set<String>) {
-        cachedPipeline?.cancelActiveRemoteInference()
-        cachedChat?.stop()
-        cachedMeetingRadar?.stop()
-        if interactive, cachedMeetingRadar != nil { liveRadarPanel.hide() }
-        followThroughSession?.cancel()
-        cachedWindowHandoff?.stop()
-        cachedSelectionActions?.stop()
-        companionHost?.cancelActiveQuestions()
-        for task in projectSummaryTasks.values { task.cancel() }
-        projectSummaryTasks.removeAll()
+    private static func thinkTargetsRevokedOrigin(
+        revokedOrigins: Set<String>,
+        settings: AppSettings,
+        previousSettings: AppSettings
+    ) -> Bool {
+        let origins = [
+            DreamInferenceProvenance(settings: previousSettings).origin,
+            DreamInferenceProvenance(settings: settings).origin,
+        ].compactMap { $0 }
+        return origins.contains { revokedOrigins.contains($0) }
+    }
+
+    private func shouldCancelRemoteThinkConsumer(
+        _ consumer: RemoteThinkConsumer,
+        revokedOrigins: Set<String>,
+        thinkOriginRevoked: Bool
+    ) -> Bool {
+        thinkOriginRevoked || lastRemoteOriginByConsumer[consumer].map(revokedOrigins.contains) == true
+    }
+
+    private func cancelActiveRemoteInference(revokedOrigins: Set<String>, previousSettings: AppSettings) {
+        cachedPipeline?.cancelActiveRemoteInference(revokedOrigins: revokedOrigins)
+        let thinkOriginRevoked = Self.thinkTargetsRevokedOrigin(
+            revokedOrigins: revokedOrigins,
+            settings: settings,
+            previousSettings: previousSettings)
+        if shouldCancelRemoteThinkConsumer(.chat, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            cachedChat?.stop()
+            lastRemoteOriginByConsumer.removeValue(forKey: .chat)
+        }
+        if shouldCancelRemoteThinkConsumer(.meetingRadar, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if cachedMeetingRadar?.isActive == true {
+                cachedMeetingRadar?.stop()
+                if interactive { liveRadarPanel.hide() }
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .meetingRadar)
+        }
+        if shouldCancelRemoteThinkConsumer(.followThrough, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if let session = followThroughSession,
+               session.state == .working || session.state == .waitingForApproval {
+                session.cancel()
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .followThrough)
+        }
+        if shouldCancelRemoteThinkConsumer(.windowHandoff, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if let handoff = cachedWindowHandoff,
+               handoff.phase == .writing || handoff.phase == .capturing {
+                handoff.stop()
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .windowHandoff)
+        }
+        if shouldCancelRemoteThinkConsumer(.selectionActions, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if let actions = cachedSelectionActions,
+               actions.phase == .generating || actions.phase == .capturing {
+                actions.stop()
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .selectionActions)
+        }
+        if shouldCancelRemoteThinkConsumer(.companionAsk, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            companionHost?.cancelActiveQuestions()
+            lastRemoteOriginByConsumer.removeValue(forKey: .companionAsk)
+        }
+        for (id, entry) in projectSummaryTasks {
+            if let origin = entry.remoteOrigin, revokedOrigins.contains(origin) {
+                entry.task.cancel()
+                projectSummaryTasks.removeValue(forKey: id)
+            }
+        }
         cachedAgentSessions?.remoteApprovalsDidChange()
         cachedShadow?.remoteApprovalsDidChange()
         if revokedOrigins.contains(MetaModelAPI.origin),
-           let transcriber = cachedLiveTranscriber, transcriber.engine == .muse {
+           let transcriber = cachedLiveTranscriber,
+           transcriber.isRunning,
+           transcriber.engine == .muse {
             transcriber.stop()
         }
     }
@@ -371,6 +445,7 @@ final class AppState: ObservableObject {
         old.cotypingEnabled != new.cotypingEnabled
             || old.cotypingBackend != new.cotypingBackend
             || old.cotypingServerBaseURL != new.cotypingServerBaseURL
+            || old.cotypingConfiguredServerURL != new.cotypingConfiguredServerURL
             || old.approvedRemoteAutocompleteOrigins != new.approvedRemoteAutocompleteOrigins
             || old.cotypingExcludedApps != new.cotypingExcludedApps
             || old.cotypingExcludedDomains != new.cotypingExcludedDomains
@@ -612,8 +687,8 @@ final class AppState: ObservableObject {
             return try await self.thinkExecution.makeTextEngine(
                 self.settings, priority: automatic ? .background : .interactive, purpose: "project summary")
         } {
-            projectSummaryTasks[id]?.cancel()
-            projectSummaryTasks[id] = task
+            projectSummaryTasks[id]?.task.cancel()
+            projectSummaryTasks[id] = TrackedProjectSummaryTask(remoteOrigin: provenance.origin, task: task)
         }
     }
 
@@ -835,6 +910,7 @@ final class AppState: ObservableObject {
                 },
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.selectionActions, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: "selection action")
                 },
@@ -874,6 +950,7 @@ final class AppState: ObservableObject {
                 },
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.windowHandoff, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: "hand off")
                 },
@@ -1401,6 +1478,7 @@ final class AppState: ObservableObject {
                 answerEnvironment: answers, settings: settings,
                 engine: { [weak self] purpose in
                     guard let self else { throw CancellationError() }
+                    self.recordRemoteThinkConsumer(.meetingRadar, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: purpose)
                 })
@@ -1457,6 +1535,7 @@ final class AppState: ObservableObject {
             ChatViewModel(
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.chat, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings,
                         priority: .interactive,
@@ -1498,6 +1577,7 @@ final class AppState: ObservableObject {
                 settings: { [store = settingsStore] in store.current },
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.companionAsk, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: "companion ask")
                 },
@@ -2161,6 +2241,16 @@ final class AppState: ObservableObject {
     func prepareRecordingForTermination() -> Bool {
         cachedRecording?.prepareForTermination() ?? true
     }
+
+#if DEBUG
+    func installPipelineForTesting(_ pipeline: ProcessingPipeline) {
+        cachedPipeline = pipeline
+    }
+
+    func installLiveTranscriberForTesting(_ transcriber: LiveMeetingTranscriber) {
+        cachedLiveTranscriber = transcriber
+    }
+#endif
 
     var instantiatedTerminationServiceNamesForTesting: Set<String> {
         var names: Set<String> = []

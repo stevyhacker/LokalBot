@@ -374,6 +374,69 @@ final class CotypingVisibleContextTests: XCTestCase {
         XCTAssertFalse(policy.permits(target, source: .accessibility))
         XCTAssertFalse(policy.permits(target, source: .windowText))
     }
+
+    func testSecureFieldWindowScanFailsClosedWhenBudgetExpires() {
+        let benignTree: [String: CotypingVisibleContextAXSource.SecureFieldScanNode<String>] = [
+            "window": .init(isHidden: false, isSecureTextEntry: false, children: ["toolbar", "body"]),
+            "toolbar": .init(isHidden: false, isSecureTextEntry: false, children: []),
+            "body": .init(isHidden: false, isSecureTextEntry: false, children: ["field"]),
+            "field": .init(isHidden: false, isSecureTextEntry: false, children: []),
+        ]
+        XCTAssertFalse(CotypingVisibleContextAXSource.scanForSecureField(
+            root: "window",
+            maxNodes: 10,
+            withinBudget: { true },
+            inspect: { benignTree[$0]! }))
+
+        var treeWithSecure = benignTree
+        treeWithSecure["field"] = .init(isHidden: false, isSecureTextEntry: true, children: [])
+        XCTAssertTrue(CotypingVisibleContextAXSource.scanForSecureField(
+            root: "window",
+            maxNodes: 10,
+            withinBudget: { true },
+            inspect: { treeWithSecure[$0]! }))
+
+        var treeWithHiddenSecure = benignTree
+        treeWithHiddenSecure["body"] = .init(isHidden: true, isSecureTextEntry: false, children: ["field"])
+        treeWithHiddenSecure["field"] = .init(isHidden: false, isSecureTextEntry: true, children: [])
+        XCTAssertFalse(CotypingVisibleContextAXSource.scanForSecureField(
+            root: "window",
+            maxNodes: 10,
+            withinBudget: { true },
+            inspect: { treeWithHiddenSecure[$0]! }))
+
+        var inspectedCount = 0
+        XCTAssertTrue(CotypingVisibleContextAXSource.scanForSecureField(
+            root: "window",
+            maxNodes: 10,
+            withinBudget: { inspectedCount < 2 },
+            inspect: { id in
+                inspectedCount += 1
+                return treeWithSecure[id]!
+            }))
+        XCTAssertEqual(inspectedCount, 2)
+
+        var expiredOnLast = false
+        XCTAssertTrue(CotypingVisibleContextAXSource.scanForSecureField(
+            root: "window",
+            maxNodes: 10,
+            withinBudget: { !expiredOnLast },
+            inspect: { id in
+                if id == "field" { expiredOnLast = true }
+                return benignTree[id]!
+            }))
+
+        var preExpiredInspected = 0
+        XCTAssertTrue(CotypingVisibleContextAXSource.scanForSecureField(
+            root: "window",
+            maxNodes: 10,
+            withinBudget: { false },
+            inspect: { id in
+                preExpiredInspected += 1
+                return benignTree[id]!
+            }))
+        XCTAssertEqual(preExpiredInspected, 0)
+    }
 }
 
 private final class LockedValue<Value>: @unchecked Sendable {

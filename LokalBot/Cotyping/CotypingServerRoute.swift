@@ -281,14 +281,14 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
     nonisolated static let deadlineSeconds: Double = 15
 
     private let route: () -> CotypingRoute
-    private let makeEngine: EngineFactory
+    private let makeEngine: EngineFactory?
     private let deadline: Duration
     private(set) var chatOnlyServers: Set<String> = []
     @Published private(set) var problem: CotypingServerProblem?
 
     init(route: @escaping () -> CotypingRoute,
          deadline: Duration = .seconds(RemoteCotypingEngine.deadlineSeconds),
-         makeEngine: @escaping EngineFactory = RemoteCotypingEngine.defaultEngine) {
+         makeEngine: EngineFactory? = nil) {
         self.route = route
         self.deadline = deadline
         self.makeEngine = makeEngine
@@ -355,6 +355,20 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
         if self.problem != problem { self.problem = problem }
     }
 
+    @discardableResult
+    private func verifyOriginStillAllowed(_ origin: String) throws -> CotypingServerEndpoint {
+        switch route() {
+        case .server(let current) where current.origin == origin:
+            return current
+        case .server:
+            throw TextEngineError.unavailable("The autocomplete server changed.")
+        case .unavailable(let reason):
+            throw TextEngineError.unavailable(reason)
+        case .onDevice:
+            throw TextEngineError.unavailable("Autocomplete runs on this Mac.")
+        }
+    }
+
     private func suggest(
         from endpoint: CotypingServerEndpoint, _ request: CotypingRequest,
         _ onPartial: @escaping @Sendable (CotypingNormalizationResult) -> Void
@@ -366,8 +380,9 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
             return try await run(endpoint, chat: false, request, onPartial)
         } catch let error where endpoint.requestStyle == .automatic && Self.rejectsTextCompletion(error) {
             chatOnlyServers.insert(endpoint.identity)
-            lokalbotLog("autocomplete server has no raw completions host=\(endpoint.baseURL.host ?? "unknown"); using chat")
-            return try await run(endpoint, chat: true, request, onPartial)
+            let resolved = try verifyOriginStillAllowed(endpoint.origin)
+            lokalbotLog("autocomplete server has no raw completions host=\(resolved.baseURL.host ?? "unknown"); using chat")
+            return try await run(resolved, chat: true, request, onPartial)
         }
     }
 
@@ -375,7 +390,15 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
         _ endpoint: CotypingServerEndpoint, chat: Bool, _ request: CotypingRequest,
         _ onPartial: @escaping @Sendable (CotypingNormalizationResult) -> Void
     ) async throws -> CotypingNormalizationResult {
-        let engine = makeEngine(endpoint, chat)
+        let engine = makeEngine?(endpoint, chat) ?? Self.defaultEngine(
+            endpoint,
+            chat: chat,
+            stillAllowed: { [weak self] origin in
+                try await MainActor.run {
+                    guard let self else { throw CancellationError() }
+                    try self.verifyOriginStillAllowed(origin)
+                }
+            })
         let timeout = TextEngineError.serverUnreachable(
             endpoint.baseURL.absoluteString, transportCode: NSURLErrorTimedOut)
         let deadline = deadline
@@ -399,7 +422,12 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
         return ["not supported", "unsupported", "chat", "does not support"].contains { lowered.contains($0) }
     }
 
-    static func defaultEngine(_ endpoint: CotypingServerEndpoint, chat: Bool) -> CotypingCompleting {
+    static func defaultEngine(
+        _ endpoint: CotypingServerEndpoint,
+        chat: Bool,
+        stillAllowed: @escaping @Sendable (String) async throws -> Void = { _ in }
+    ) -> CotypingCompleting {
+        let origin = RemoteInferenceGate.origin(for: endpoint.baseURL)
         let text: TextEngine
         if chat, AnthropicAPI.isAnthropic(endpoint.baseURL) {
             let anthropic = AnthropicEngine(
@@ -409,7 +437,8 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
             text = ChatContinuationEngine(
                 base: anthropic,
                 endpointKey: "\(anthropic.baseURL.absoluteString)|\(anthropic.model)",
-                modelName: anthropic.model)
+                modelName: anthropic.model,
+                stillAllowed: { try await stillAllowed(origin) })
         } else {
             let baseURL = chat && AnthropicAPI.isAnthropic(endpoint.baseURL)
                 ? AnthropicAPI.versionedRoot(endpoint.baseURL) : endpoint.baseURL
@@ -420,13 +449,14 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
                 sendsLlamaSamplingExtensions: endpoint.isSelfHosted,
                 chatDialect: endpoint.dialect,
                 openRouterDataPolicy: endpoint.openRouterDataPolicy)
-            text = chat ? ChatContinuationEngine(base: openAI) : openAI
+            text = chat ? ChatContinuationEngine(base: openAI, stillAllowed: { try await stillAllowed(origin) }) : openAI
         }
         let gated = GatedTextEngine(
             base: text,
-            origin: RemoteInferenceGate.origin(for: endpoint.baseURL),
+            origin: origin,
             priority: .interactive,
-            purpose: "autocomplete")
+            purpose: "autocomplete",
+            stillAllowed: stillAllowed)
         return CotypingEngine(makeEngine: { gated }, healsCaretBoundary: !chat, restoresWordSpace: chat)
     }
 }
@@ -438,17 +468,22 @@ struct ChatContinuationEngine: TextEngine {
     let base: any TextEngine
     let endpointKey: String
     let modelName: String
+    let stillAllowed: @Sendable () async throws -> Void
 
-    init(base: OpenAICompatibleEngine) {
+    init(base: OpenAICompatibleEngine,
+         stillAllowed: @escaping @Sendable () async throws -> Void = {}) {
         self.base = base
         endpointKey = "\(base.baseURL.absoluteString)|\(base.model)"
         modelName = base.model
+        self.stillAllowed = stillAllowed
     }
 
-    init(base: any TextEngine, endpointKey: String, modelName: String) {
+    init(base: any TextEngine, endpointKey: String, modelName: String,
+         stillAllowed: @escaping @Sendable () async throws -> Void = {}) {
         self.base = base
         self.endpointKey = endpointKey
         self.modelName = modelName
+        self.stillAllowed = stillAllowed
     }
 
     var displayName: String { base.displayName }
@@ -465,6 +500,7 @@ struct ChatContinuationEngine: TextEngine {
         do {
             return try await reply(request, maxTokens: phrase)
         } catch TextEngineError.outputTruncated {
+            try await stillAllowed()
             Self.reasoningModels.insert(endpointKey)
             lokalbotLog("autocomplete model reasons before replying model=\(modelName); asking with room for it")
             return try await reply(request, maxTokens: phrase + Self.reasoningRoomTokens)

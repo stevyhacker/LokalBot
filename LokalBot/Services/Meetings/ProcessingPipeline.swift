@@ -159,10 +159,18 @@ final class ProcessingPipeline: ObservableObject {
         captureActive = active
         if !active { drain() }
     }
+    private struct ActiveDayDigestTask {
+        let remoteOrigin: String?
+        let task: Task<DayDigestOverviewGeneration, Error>
+    }
+
+    typealias TextEngineFactory = @MainActor (AppSettings, InferencePriority, String) async throws -> TextEngine
+
     private var activeMeetingID: Meeting.ID?
     private var activeJob: Job?
     private var activeProcessingTask: Task<Void, Never>?
-    private var activeDayDigestTasks: [UUID: Task<DayDigestOverviewGeneration, Error>] = [:]
+    private var activeSummaryRemoteOrigin: String?
+    private var activeDayDigestTasks: [UUID: ActiveDayDigestTask] = [:]
     private var revokedMeetingIDs: Set<Meeting.ID> = []
     private enum ActivePhase {
         case transcribing
@@ -170,6 +178,7 @@ final class ProcessingPipeline: ObservableObject {
     }
     private var activePhase: ActivePhase?
     private let transcriptionStarted: ((Meeting.ID) async -> Void)?
+    private let textEngineFactory: TextEngineFactory?
     var hasActiveWork: Bool { isDraining || activeMeetingID != nil }
     var hasJobsWaitingForModels: Bool { !waitingForModelsJobs.isEmpty }
     private let diarizer = NeuralDiarizationEngine()
@@ -188,6 +197,7 @@ final class ProcessingPipeline: ObservableObject {
          },
          automationReadiness: AutomationReadiness = .live,
          transcriptionStarted: ((Meeting.ID) async -> Void)? = nil,
+         textEngineFactory: TextEngineFactory? = nil,
          speechSeconds: @escaping @Sendable (URL) async -> Double? = {
              await SpeechActivity.shared.speechSeconds(in: $0)
          }) {
@@ -205,6 +215,7 @@ final class ProcessingPipeline: ObservableObject {
             })
         self.automationReadiness = automationReadiness
         self.transcriptionStarted = transcriptionStarted
+        self.textEngineFactory = textEngineFactory
     }
 
     struct Work: Equatable {
@@ -386,6 +397,7 @@ final class ProcessingPipeline: ObservableObject {
             await activeProcessingTask.value
             self.activeProcessingTask = nil
             self.activePhase = nil
+            self.activeSummaryRemoteOrigin = nil
             self.activeJob = nil
             self.activeMeetingID = nil
         }
@@ -401,12 +413,17 @@ final class ProcessingPipeline: ObservableObject {
         revokedMeetingIDs.subtract(meetingIDs)
     }
 
-    func cancelActiveRemoteInference() {
-        if activePhase == .summarizing {
+    func cancelActiveRemoteInference(revokedOrigins: Set<String>) {
+        guard !revokedOrigins.isEmpty else { return }
+        if activePhase == .summarizing,
+           let origin = activeSummaryRemoteOrigin,
+           revokedOrigins.contains(origin) {
             activeProcessingTask?.cancel()
         }
-        for task in activeDayDigestTasks.values {
-            task.cancel()
+        for entry in activeDayDigestTasks.values {
+            if let origin = entry.remoteOrigin, revokedOrigins.contains(origin) {
+                entry.task.cancel()
+            }
         }
     }
 
@@ -498,6 +515,7 @@ final class ProcessingPipeline: ObservableObject {
                 await processingTask.value
                 activeProcessingTask = nil
                 activePhase = nil
+                activeSummaryRemoteOrigin = nil
                 activeJob = nil
                 activeMeetingID = nil
             }
@@ -652,6 +670,7 @@ final class ProcessingPipeline: ObservableObject {
             activePhase = .summarizing
             if resolvedJob.summarize {
                 let summaryConfig = settings()
+                activeSummaryRemoteOrigin = DreamInferenceProvenance(settings: summaryConfig).origin
                 if resolvedJob.origin == .automatic,
                    !automationReadiness.think(summaryConfig, storage) {
                     waitingForModelsJobs.append(Job(
@@ -781,10 +800,18 @@ final class ProcessingPipeline: ObservableObject {
                     return
                 }
             }
+            let current = settings()
+            let revokedOriginError: Error? = activeSummaryRemoteOrigin.flatMap { origin in
+                do {
+                    try RemoteInferenceConsent.check(origin: origin, against: .init(settings: current))
+                    return nil
+                } catch {
+                    return error
+                }
+            }
             if activePhase == .summarizing,
                Self.isThinkConsentWithdrawn(error)
-                || (error is CancellationError && InferencePresentation(settings: settings()).isBlocked) {
-                let current = settings()
+                || (error is CancellationError && (InferencePresentation(settings: current).isBlocked || revokedOriginError != nil)) {
                 if latestJob.origin == .automatic, !automationReadiness.think(current, storage) {
                     waitingForModelsJobs.append(Job(
                         meeting: meeting, transcribe: false, summarize: true,
@@ -799,6 +826,8 @@ final class ProcessingPipeline: ObservableObject {
                 if case .blocked(let reason) = InferencePresentation(settings: current),
                    error is CancellationError {
                     message = reason
+                } else if let revokedOriginError, error is CancellationError {
+                    message = revokedOriginError.localizedDescription
                 } else {
                     message = error.localizedDescription
                 }
@@ -1178,7 +1207,7 @@ final class ProcessingPipeline: ObservableObject {
         let started = Date()
         stages[meeting.id] = .preparingSummaryModel
         let preparing = ProcessInfo.processInfo.systemUptime
-        let engine = try await thinkExecution.makeTextEngine(
+        let engine = try await makeSummaryTextEngine(
             config, priority: .pipeline, purpose: "meeting notes")
         let contextTokens = await MeetingSummaryGenerator.contextTokenLimit(for: config, catalog: .shared)
         await budget.recordPhase("modelPreparation", seconds: ProcessInfo.processInfo.systemUptime - preparing)
@@ -1239,9 +1268,11 @@ final class ProcessingPipeline: ObservableObject {
             do {
                 try Task.checkCancellation()
                 let runID = UUID()
+                let remoteOrigin = DreamInferenceProvenance(settings: config).origin
                 let task = Task { @MainActor in
-                    let engine = try await self.thinkExecution.makeTextEngine(
+                    let engine = try await self.makeSummaryTextEngine(
                         config,
+                        priority: .background,
                         purpose: "day digest")
                     return try await self.generateDayOverview(
                         evidence: evidence,
@@ -1250,7 +1281,7 @@ final class ProcessingPipeline: ObservableObject {
                         language: language,
                         progress: progress)
                 }
-                activeDayDigestTasks[runID] = task
+                activeDayDigestTasks[runID] = ActiveDayDigestTask(remoteOrigin: remoteOrigin, task: task)
                 defer { activeDayDigestTasks.removeValue(forKey: runID) }
                 overview = try await withTaskCancellationHandler {
                     try await task.value
@@ -1278,6 +1309,20 @@ final class ProcessingPipeline: ObservableObject {
             text: text,
             url: url,
             quality: overview.quality)
+    }
+
+    private func makeSummaryTextEngine(
+        _ config: AppSettings,
+        priority: InferencePriority,
+        purpose: String
+    ) async throws -> TextEngine {
+        if let textEngineFactory {
+            return try await textEngineFactory(config, priority, purpose)
+        }
+        return try await thinkExecution.makeTextEngine(
+            config,
+            priority: priority,
+            purpose: purpose)
     }
 
     private func generateDayOverview(

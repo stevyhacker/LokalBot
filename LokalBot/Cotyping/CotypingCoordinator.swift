@@ -158,6 +158,10 @@ struct CotypingPrivacySettings: Equatable, Sendable {
     let excludedDomains: [String]
     let memoryPolicy: CotypingMemoryContext.Policy
     let visibleContextPolicy: CotypingVisibleContext.Policy
+    let cotypingBackend: CotypingBackend
+    let cotypingServerBaseURL: String
+    let configuredServerURL: String?
+    let approvedRemoteAutocompleteOrigins: [String]
 
     init(settings: AppSettings, selfBundleID: String?) {
         appReadPolicy = CotypingAppReadPolicy(
@@ -168,5 +172,9 @@ struct CotypingPrivacySettings: Equatable, Sendable {
         excludedDomains = settings.effectiveCotypingExcludedDomains
         memoryPolicy = CotypingMemoryContext.Policy(settings: settings)
         visibleContextPolicy = CotypingVisibleContext.Policy(settings: settings)
+        cotypingBackend = settings.cotypingBackend
+        cotypingServerBaseURL = settings.cotypingServerBaseURL
+        configuredServerURL = settings.cotypingConfiguredServerURL?.absoluteString
+        approvedRemoteAutocompleteOrigins = settings.approvedRemoteAutocompleteOrigins
     }
 }

@@ -13,13 +13,26 @@ if [ "$sha" != "$remote_sha" ]; then
     echo 'No UI run covers this commit, and master has moved, so one cannot be dispatched for it. Land a new candidate.' >&2
     exit 1
   }
-  printf 'Master has moved past %s, so archive preparation cannot run on it, and the tag run will build the archive itself. Wait for the Build, Lint and XcodeGen push runs before tagging.\n' "$sha"
+  for workflow in linux-windows.yml companion-ios.yml; do
+    python3 Scripts/ci/release-candidate.py gate-covered "$workflow" || {
+      echo "No $workflow run covers this commit, and master has moved, so one cannot be dispatched for it. Land a new candidate." >&2
+      exit 1
+    }
+  done
+  printf 'Master has moved past %s, so archive preparation cannot run on it, and the tag run will build the archive itself. Wait for all release gate runs before tagging.\n' "$sha"
   exit 0
 fi
 gh workflow run release.yml --ref master --raw-field "version=$version"
+dispatched="Archive preparation"
+for workflow in linux-windows.yml companion-ios.yml; do
+  if ! python3 Scripts/ci/release-candidate.py gate-covered "$workflow"; then
+    gh workflow run "$workflow" --ref master
+    dispatched="$dispatched, $workflow"
+  fi
+done
 if python3 Scripts/ci/release-candidate.py ui-covered; then
-  printf 'Archive preparation dispatched for %s. Wait for it, and the Build, Lint and XcodeGen push runs, before tagging.\n' "$sha"
+  printf '%s dispatched for %s. Wait for them, and the Build, Lint and XcodeGen push runs, before tagging.\n' "$dispatched" "$sha"
 else
   gh workflow run ui-tests.yml --ref master --raw-field "candidate_sha=$sha"
-  printf 'Archive preparation and UI Tests dispatched for %s. Wait for both, and the Build, Lint and XcodeGen push runs, before tagging.\n' "$sha"
+  printf '%s and UI Tests dispatched for %s. Wait for them, and the Build, Lint and XcodeGen push runs, before tagging.\n' "$dispatched" "$sha"
 fi
