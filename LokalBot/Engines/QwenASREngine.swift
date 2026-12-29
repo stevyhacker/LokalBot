@@ -592,7 +592,7 @@ actor QwenASREngine: TranscriptionEngine {
     nonisolated static func installedForCommands(
         preferred: TranscriptionModelChoice, root: URL = AppDirectories.applicationSupport
     ) throws -> QwenASREngine {
-        let engines: [QwenASREngine] = [.compactLokalBotV1, .accuracyLokalBotV3, .compact, .accuracy]
+        let engines: [QwenASREngine] = [.compactLokalBotV1, .accuracyLokalBotV5, .accuracyLokalBotV3, .compact, .accuracy]
         let ordered = engines.filter { $0.variant.choice == preferred } + engines
         guard let engine = ordered.first(where: { $0.variant.weights.isDownloaded(appSupport: root) }) else {
             throw ShadowControlError.missingSpeech

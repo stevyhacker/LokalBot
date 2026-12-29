@@ -207,6 +207,18 @@ final class ShadowControlTests: XCTestCase {
         } catch ShadowControlError.unsupported {}
     }
 
+    func testLocalCommandsUseTheDefaultV5SpeechModelWhenItIsTheOnlyOneInstalled() throws {
+        let root = try temporaryRoot()
+        let weights = QwenLlamaASR.accuracyLokalBotV5
+        try FileManager.default.createDirectory(at: weights.modelRoot(appSupport: root), withIntermediateDirectories: true)
+        try Data("GGUF".utf8).write(to: weights.url(for: weights.model, appSupport: root))
+        XCTAssertThrowsError(try QwenASREngine.installedForCommands(preferred: .recommended, root: root))
+
+        try Data("GGUF".utf8).write(to: weights.url(for: weights.projector, appSupport: root))
+        let engine = try QwenASREngine.installedForCommands(preferred: .recommended, root: root)
+        XCTAssertTrue(engine === QwenASREngine.accuracyLokalBotV5)
+    }
+
     func testSpeechRequiresExistingWeightsAndNoRemoteTransport() async throws {
         let root = try temporaryRoot()
         XCTAssertThrowsError(try QwenASREngine.installedForCommands(preferred: .recommended, root: root))
