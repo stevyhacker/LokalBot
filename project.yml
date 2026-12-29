@@ -56,6 +56,8 @@ packages:
     path: Vendor/lokalbot-sync
   LokalBotInferFFI:
     path: Vendor/lokalbot-infer
+  LokalBotTinyAsrFFI:
+    path: Vendor/lokalbot-tinyasr
   # Reads Codex's compressed session logs (`*.jsonl.zst`) for the timeline.
   # macOS ships no zstd decoder: the system libarchive hands zstd to an
   # external `zstd` program.
@@ -156,6 +158,8 @@ targetTemplates:
         product: LokalBotSync
       - package: LokalBotInferFFI
         product: LokalBotInferFFI
+      - package: LokalBotTinyAsrFFI
+        product: LokalBotTinyAsrFFI
       - package: zstd
         product: libzstd
       # Embed the self-contained CLI into Contents/Helpers/ and code-sign it
@@ -182,6 +186,9 @@ targetTemplates:
         basedOnDependencyAnalysis: false
       - name: Build lokalbot-infer
         script: "\"$PROJECT_DIR/Scripts/build/build-infer-xcframework.sh\""
+        basedOnDependencyAnalysis: false
+      - name: Build lokalbot-tinyasr
+        script: "\"$PROJECT_DIR/Scripts/build/build-tinyasr-xcframework.sh\""
         basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: Sign bundled native runtimes

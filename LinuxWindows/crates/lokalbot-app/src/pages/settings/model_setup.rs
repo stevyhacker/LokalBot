@@ -95,6 +95,13 @@ impl ModelPatch {
                 if lokalbot_speech::models::requires_llama_runtime(&target.transcription_model) {
                     ids.push(RUNTIME_ID.to_string());
                 }
+                if target.transcription_model == lokalbot_speech::models::TINYASR_MODEL
+                    && let Some(pack) = lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                        &target.transcription_language,
+                    )
+                {
+                    ids.push(lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id));
+                }
             }
             ids.extend(lokalbot_speech::models::supporting_ids(
                 target.multi_speaker_diarization,
@@ -153,6 +160,11 @@ impl ModelPatch {
 
     pub fn preparation_context_matches(&self, latest: &Settings, original: &Settings) -> bool {
         if original.custom_built_in_models != latest.custom_built_in_models {
+            return false;
+        }
+        if self.transcription.as_deref() == Some(lokalbot_speech::models::TINYASR_MODEL)
+            && original.transcription_language != latest.transcription_language
+        {
             return false;
         }
         if self.backend.is_some() {

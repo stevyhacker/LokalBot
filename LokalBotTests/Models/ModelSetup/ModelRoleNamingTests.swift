@@ -25,6 +25,7 @@ final class ModelStorageCopyTests: XCTestCase {
     func testTranscriptionSizesComeFromTheBlurb() {
         XCTAssertEqual(TranscriptionModelChoice.qwenASR17B.sizeLabel, "2.52 GB")
         XCTAssertEqual(TranscriptionModelChoice.parakeetV3.sizeLabel, "0.6 GB")
+        XCTAssertEqual(TranscriptionModelChoice.tinyASR.sizeLabel, "39 MB")
         XCTAssertNil(TranscriptionModelChoice.graniteSpeech.sizeLabel)
     }
 

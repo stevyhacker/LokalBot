@@ -14,6 +14,7 @@ pub enum Family {
     SenseVoice,
     Whisper,
     NemoCtc,
+    TinyAsr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +158,10 @@ impl SpeechModel {
         }
     }
 
+    pub const fn provides_word_timings(&self) -> bool {
+        matches!(self.kind, ModelKind::Transcription(Family::TinyAsr))
+    }
+
     pub const fn max_span_seconds(&self) -> f64 {
         match self.source {
             ModelSource::Llama(weights) => match weights.tier {
@@ -166,7 +171,7 @@ impl SpeechModel {
             ModelSource::Sherpa(_) | ModelSource::HuggingFace(_) => match self.kind {
                 ModelKind::Transcription(Family::Qwen3Asr | Family::PeelListen) => 15.0,
                 ModelKind::Transcription(
-                    Family::NemoTransducer | Family::SenseVoice | Family::NemoCtc,
+                    Family::NemoTransducer | Family::SenseVoice | Family::NemoCtc | Family::TinyAsr,
                 ) => 30.0,
                 ModelKind::Transcription(Family::Whisper) => 28.0,
                 _ => 15.0,
@@ -188,9 +193,17 @@ const WHISPER_LANGUAGES: &[&str] = &[
     "en", "de", "es", "fr", "it", "nl", "pt", "pl", "sv", "da", "no", "tr", "ru", "uk", "sr", "zh",
     "yue", "ja", "ko", "ar", "hi", "th", "vi",
 ];
+const TINYASR_LANGUAGES: &[&str] = &[
+    "af", "am", "ar", "as", "az", "ba", "bcms", "be", "bg", "bn", "bs", "cnr", "cs", "da", "de",
+    "el", "en", "es", "et", "fa", "fi", "fr", "gu", "he", "hi", "hr", "hu", "hy", "id", "is", "it",
+    "ja", "ka", "kk", "km", "kn", "ko", "ku", "ky", "lo", "lt", "lv", "mk", "ml", "mn", "mr", "ms",
+    "my", "nb", "nl", "nn", "no", "or", "pa", "pl", "pt", "ro", "ru", "si", "sk", "sl", "sq", "sr",
+    "sv", "ta", "te", "tg", "th", "tk", "tr", "tt", "uk", "ur", "uz", "vi", "yue", "zh",
+];
 
 pub const DEFAULT_TRANSCRIPTION_MODEL: &str = "qwen3-asr-1.7b-lokalbot-v5";
 pub const LIGHTWEIGHT_TRANSCRIPTION_MODEL: &str = "qwen3-asr-0.6b-lokalbot-v1";
+pub const TINYASR_MODEL: &str = "tinyasr";
 pub const PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIPTION_MODEL: &str = "qwen3-asr-1.7b-lokalbot-v3";
 pub const PREVIOUS_ACCURACY_TRANSCRIPTION_MODEL: &str = "qwen3-asr-1.7b";
 pub const PREVIOUS_COMPACT_TRANSCRIPTION_MODEL: &str = "qwen3-asr-0.6b";
@@ -376,6 +389,42 @@ static MODELS: &[SpeechModel] = &[
         summary: "About 100 languages. Slower on most computers.",
         license: "MIT",
         supports_prompt: false,
+        legacy: false,
+    },
+    SpeechModel {
+        id: TINYASR_MODEL,
+        display_name: "TinyASR (ultra-light CPU)",
+        kind: ModelKind::Transcription(Family::TinyAsr),
+        languages: TINYASR_LANGUAGES,
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "TelegramMessenger/TinyASR",
+            revision: "7a22af6ecb5b28aab96afb92be6b528b079a4d7d",
+            files: &[
+                PinnedFile {
+                    path: "models/silero_vad.onnx.gz",
+                    size: 1_936_861,
+                    sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                },
+                PinnedFile {
+                    path: "models/tinylid.bin.gz",
+                    size: 3_877_996,
+                    sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+                },
+                PinnedFile {
+                    path: "models/en-ru-uk.tzf.gz",
+                    size: 33_400_935,
+                    sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+                },
+            ],
+        }),
+        files: &[
+            "models/silero_vad.onnx.gz",
+            "models/tinylid.bin.gz",
+            "models/en-ru-uk.tzf.gz",
+        ],
+        summary: "75 languages in ~35 MB per pack. Fast CPU speech recognition with native word timings and vocabulary hints; single-language mode.",
+        license: "GPL-3.0-or-later",
+        supports_prompt: true,
         legacy: false,
     },
     SpeechModel {
@@ -870,7 +919,9 @@ pub fn is_installed(paths: &LibraryPaths, model: &SpeechModel) -> bool {
 
 fn files_present(paths: &LibraryPaths, model: &SpeechModel) -> bool {
     model.files.iter().all(|file| {
-        std::fs::metadata(model_file(paths, model, file)).is_ok_and(|m| m.is_file() && m.len() > 0)
+        let installed = crate::tinyasr_catalog::installed_path(file);
+        std::fs::metadata(model_file(paths, model, installed))
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
     })
 }
 
@@ -887,6 +938,14 @@ pub fn finish_install(paths: &LibraryPaths, model: &SpeechModel) -> Result<()> {
             flatten(&nested, &dir)?;
         }
     }
+    for file in model.files {
+        if file.ends_with(".gz") {
+            let gz = model_file(paths, model, file);
+            if gz.is_file() {
+                crate::tinyasr_catalog::gunzip_in_place(&gz)?;
+            }
+        }
+    }
     let samples = dir.join("test_wavs");
     if samples.is_dir() {
         let _ = std::fs::remove_dir_all(&samples);
@@ -896,7 +955,8 @@ pub fn finish_install(paths: &LibraryPaths, model: &SpeechModel) -> Result<()> {
         .iter()
         .copied()
         .filter(|file| {
-            !std::fs::metadata(model_file(paths, model, file))
+            let installed = crate::tinyasr_catalog::installed_path(file);
+            !std::fs::metadata(model_file(paths, model, installed))
                 .is_ok_and(|m| m.is_file() && m.len() > 0)
         })
         .collect();
@@ -1281,6 +1341,7 @@ mod tests {
                 "parakeet-v3",
                 "peel-listen-1",
                 "whisper-large-v3-turbo",
+                "tinyasr",
             ]
         );
         let with_installed: Vec<_> =
@@ -1295,6 +1356,7 @@ mod tests {
                 "parakeet-v3",
                 "peel-listen-1",
                 "whisper-large-v3-turbo",
+                "tinyasr",
                 "qwen3-asr-1.7b",
                 "qwen3-asr-0.6b",
             ]

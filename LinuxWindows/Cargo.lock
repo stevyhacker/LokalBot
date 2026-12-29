@@ -5110,6 +5110,7 @@ name = "lokalbot-speech"
 version = "0.17.1"
 dependencies = [
  "anyhow",
+ "flate2",
  "log",
  "lokalbot-audio",
  "lokalbot-core",
@@ -5120,6 +5121,7 @@ dependencies = [
  "sherpa-onnx",
  "tempfile",
  "thiserror 2.0.21",
+ "tinyasr",
  "unicode-normalization",
 ]
 
@@ -5146,6 +5148,17 @@ dependencies = [
  "thiserror 2.0.21",
  "uniffi",
  "uuid",
+]
+
+[[package]]
+name = "lokalbot-tinyasr-ffi"
+version = "0.17.1"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tinyasr",
 ]
 
 [[package]]
@@ -9058,6 +9071,11 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/dkaraush/tinyasr?rev=39021c5372df3d311c9968583c60331e03ab097b#39021c5372df3d311c9968583c60331e03ab097b"
 
 [[package]]
 name = "tinystr"

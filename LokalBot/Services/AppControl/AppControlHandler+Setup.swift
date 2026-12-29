@@ -24,7 +24,11 @@ extension AppControlHandler {
         case .modelsDownload:
             app.modelRoles.startCoreModelDownloads()
             let transcription = app.settings.transcriptionModel
-            if !transcription.isRemote, !TranscriptionModelStore.isDownloaded(transcription) {
+            if !transcription.isRemote,
+               !TranscriptionModelStore.isDownloaded(
+                   transcription,
+                   graniteConfiguration: app.settings.graniteSpeechModel,
+                   tinyASRLanguage: app.settings.transcriptionLanguage.code) {
                 app.modelRoles.prepareTranscriptionModel(transcription)
             }
             return Self.modelsStatus(in: app)

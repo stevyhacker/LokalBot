@@ -130,7 +130,7 @@ struct ModelSelectionPatch: Equatable {
                 == ModelCatalog.entry(id: id, custom: latest.customBuiltInModels) else { return false }
         }
         let target = applying(to: original)
-        if transcription == .appleSpeech,
+        if transcription == .appleSpeech || transcription == .tinyASR,
            original.transcriptionLanguage != latest.transcriptionLanguage { return false }
         if transcription == .graniteSpeech,
            original.graniteSpeechModel != latest.graniteSpeechModel { return false }
@@ -312,7 +312,8 @@ enum ModelSettingsPresentation {
 
     static func estimatedTranscriptionBytes(
         _ choice: TranscriptionModelChoice,
-        granite: GraniteSpeechModelConfiguration
+        granite: GraniteSpeechModelConfiguration,
+        language: String? = nil
     ) -> Int64? {
         switch choice {
         case .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_000_000
@@ -322,6 +323,8 @@ enum ModelSettingsPresentation {
         case .peelListen1: OnnxTranscriptionEngine.Model.peelListen1.pinnedFiles.reduce(Int64(0)) { $0 + $1.bytes }
         case .parakeetV2, .parakeetV3: 600_000_000
         case .whisperLarge: 1_600_000_000
+        case .tinyASR:
+            TinyASRCatalog.requiredFiles(for: language).reduce(Int64(0)) { $0 + $1.bytes }
         case .graniteSpeech:
             safeCombinedBytes(granite.model.sizeBytes, granite.projector.sizeBytes)
         case .graniteSpeech5:

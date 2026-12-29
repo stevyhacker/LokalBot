@@ -43,6 +43,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     case cohere2Nano = "cohere-transcribe-2.0-nano"
     case peelListen1 = "peel-listen-1"
     case whisperLarge = "whisper-large-v3-turbo"
+    case tinyASR = "tinyasr"
     case appleSpeech = "apple-speech"
     case qwenASR17BLokalBotV3 = "qwen3-asr-1.7b-lokalbot-v3"
     case qwenASR17B = "qwen3-asr-1.7b"
@@ -62,7 +63,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     var isLegacy: Bool {
         switch self {
         case .qwenASR17BLokalBotV5, .qwenASR06BLokalBotV1, .parakeetUltra, .cohere2Nano,
-             .peelListen1, .whisperLarge, .appleSpeech, .remoteServer:
+             .peelListen1, .whisperLarge, .tinyASR, .appleSpeech, .remoteServer:
             false
         case .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2,
              .graniteSpeech5, .graniteSpeech, .senseVoice, .gigaamRussian, .funASRNano, .cohere:
@@ -89,6 +90,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .graniteSpeech: "Granite Speech 4.1 2B"
         case .graniteSpeech5: "Granite Speech 5.0 2B"
         case .whisperLarge: "Whisper large-v3 turbo"
+        case .tinyASR: "TinyASR (ultra-light CPU)"
         case .cohere: "Cohere Transcribe (multilingual)"
         case .funASRNano: "Fun-ASR-Nano-2512"
         case .senseVoice: "SenseVoice (Chinese/Japanese/Korean)"
@@ -116,7 +118,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
 
     var acceptsVocabularyPrompt: Bool {
         switch self {
-        case .whisperLarge, .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
+        case .whisperLarge, .tinyASR, .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
              .qwenASR06BLokalBotV1, .qwenASR06B, .graniteSpeech5, .appleSpeech, .remoteServer: true
         default: false
         }
@@ -141,6 +143,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .graniteSpeech: 2_000_000_000
         case .graniteSpeech5: 3_120_000_000
         case .whisperLarge: 1_600_000_000
+        case .tinyASR: 160_000_000
         case .cohere: 2_000_000_000
         case .funASRNano, .senseVoice, .gigaamRussian: 800_000_000
         case .appleSpeech, .remoteServer: 0
@@ -162,6 +165,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .graniteSpeech: "2B parameters · Apache-2.0, local speech recognition"
         case .graniteSpeech5: "3.12 GB · English, French, German, Spanish, Portuguese, Japanese · vocabulary prompts and punctuation"
         case .whisperLarge: "1.6 GB · 99 languages, word timestamps, wide-language legacy fallback"
+        case .tinyASR: "39 MB · 75 languages (~35 MB/pack), fast CPU, word timestamps, vocab prompts, single-language"
         case .cohere: "2B params · legacy — no auto language detection, timestamps, or diarization"
         case .funASRNano: "Chinese · English · Japanese · local ONNX model folder"
         case .senseVoice: "Chinese · Japanese · Korean · Cantonese · English (ONNX, downloaded on first use)"
@@ -186,6 +190,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .graniteSpeech: GraniteSpeechEngine.shared
         case .graniteSpeech5: GraniteSpeechEngine.configured(.speech5)
         case .whisperLarge: WhisperEngine.shared
+        case .tinyASR: TinyASREngine.shared
         case .cohere: CohereEngine.shared
         case .funASRNano: FunASRNanoEngine(directory: "")
         case .senseVoice: OnnxTranscriptionEngine.senseVoice

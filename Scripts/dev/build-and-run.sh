@@ -14,6 +14,8 @@ cd "$ROOT_DIR"
 
 mkdir -p Vendor/llama-cpp Vendor/sherpa-onnx
 Scripts/build/build-sync-xcframework.sh
+Scripts/build/build-infer-xcframework.sh
+Scripts/build/build-tinyasr-xcframework.sh
 xcodegen generate >/dev/null
 xcodebuild \
   -project LokalBot.xcodeproj \

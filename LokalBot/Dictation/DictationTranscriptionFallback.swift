@@ -14,7 +14,7 @@ enum DictationTranscriptionFallback {
     static let multilingual: [TranscriptionModelChoice] = [
         .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B, .whisperLarge,
         .qwenASR06BLokalBotV1, .qwenASR06B, .parakeetV3, .parakeetUltra, .graniteSpeech5,
-        .graniteSpeech,
+        .graniteSpeech, .tinyASR,
     ]
     static let englishOnly: [TranscriptionModelChoice] = [.parakeetV2, .peelListen1]
 
@@ -31,9 +31,16 @@ enum DictationTranscriptionFallback {
         return candidates.first { $0.isLanguageSelectable(language) && isDownloaded($0) }
     }
 
-    static func localChoice(for settings: AppSettings) -> TranscriptionModelChoice? {
+    static func localChoice(
+        for settings: AppSettings,
+        environment: TranscriptionModelStore.Environment = .live
+    ) -> TranscriptionModelChoice? {
         localChoice(for: settings) { choice in
-            TranscriptionModelStore.isDownloaded(choice, graniteConfiguration: settings.graniteSpeechModel)
+            TranscriptionModelStore.isDownloaded(
+                choice,
+                environment: environment,
+                graniteConfiguration: settings.graniteSpeechModel,
+                tinyASRLanguage: settings.transcriptionLanguage.code)
         }
     }
 

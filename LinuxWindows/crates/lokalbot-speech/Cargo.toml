@@ -18,6 +18,8 @@ regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 unicode-normalization.workspace = true
+tinyasr.workspace = true
+flate2.workspace = true
 # Static libraries from the k2-fsa release (onnxruntime included); see
 # LinuxWindows/.cargo/config.toml for the Windows CRT setting they need.
 sherpa-onnx = "1.13.8"

@@ -200,7 +200,9 @@ struct OnboardingDownloadPlan: Equatable, Sendable {
                 && settings.transcriptionModel != .funASRNano
                 && !settings.transcriptionModel.isBuiltInSystem
             bytes = downloads ? ModelSettingsPresentation.estimatedTranscriptionBytes(
-                settings.transcriptionModel, granite: settings.graniteSpeechModel) : nil
+                settings.transcriptionModel,
+                granite: settings.graniteSpeechModel,
+                language: settings.transcriptionLanguage.code) : nil
         case .think:
             name = settings.thinkModelDisplayName
             downloads = settings.summarizerBackend == .builtIn

@@ -22,6 +22,7 @@ accepted = [
     "MIT-0",
     "CDLA-Permissive-2.0",
     "bzip2-1.0.6",
+    "GPL-3.0-or-later",
 ]
 # The release builds. macOS-only crates are left out.
 targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]

@@ -20,13 +20,17 @@ class ModelPinTests(unittest.TestCase):
     def test_every_source_yields_its_pins(self):
         found = pins.all_pins()
         by_source = {source: [pin for pin in found if pin.source == source]
-                     for source in (pins.KOKORO, pins.ONNX, pins.RUST)}
+                     for source in (pins.KOKORO, pins.ONNX, pins.SWIFT_TINYASR, pins.RUST, pins.RUST_TINYASR)}
         self.assertEqual([pin.asset for pin in by_source[pins.KOKORO]], ["kokoro-multi-lang-v1_0.tar.bz2"])
         self.assertEqual(len(by_source[pins.ONNX]), 8)
         self.assertTrue(all(pin.hf is not None for pin in by_source[pins.ONNX]))
+        self.assertEqual(len(by_source[pins.SWIFT_TINYASR]), 39)
+        self.assertTrue(all(pin.hf is not None for pin in by_source[pins.SWIFT_TINYASR]))
         self.assertGreaterEqual(len(by_source[pins.RUST]), 25)
         self.assertTrue(any(pin.release is not None for pin in by_source[pins.RUST]))
         self.assertTrue(any(pin.hf is not None for pin in by_source[pins.RUST]))
+        self.assertEqual(len(by_source[pins.RUST_TINYASR]), 39)
+        self.assertTrue(all(pin.hf is not None for pin in by_source[pins.RUST_TINYASR]))
         for pin in found:
             self.assertRegex(pin.sha256, r"^[0-9a-f]{64}$", pin)
             self.assertGreater(pin.size, 0, pin)

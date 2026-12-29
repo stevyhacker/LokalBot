@@ -42,6 +42,9 @@ pub fn model_name(id: &str) -> String {
     if lokalbot_speech::models::is_remote(id) {
         return lokalbot_i18n::tr("Transcription server").into();
     }
+    if let Some(pack) = lokalbot_speech::tinyasr_catalog::parse_pack_virtual_id(id) {
+        return pack.display_name.to_string();
+    }
     lokalbot_speech::models::find(id)
         .map(|m| m.display_name.to_string())
         .unwrap_or_else(|| id.to_string())
@@ -53,6 +56,13 @@ pub fn speech_needs(settings: &Settings) -> Vec<String> {
         ids.push(settings.transcription_model.clone());
         if lokalbot_speech::models::requires_llama_runtime(&settings.transcription_model) {
             ids.push(RUNTIME_ID.to_string());
+        }
+        if settings.transcription_model == lokalbot_speech::models::TINYASR_MODEL
+            && let Some(pack) = lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                &settings.transcription_language,
+            )
+        {
+            ids.push(lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id));
         }
     }
     ids.extend(lokalbot_speech::models::supporting_ids(
@@ -73,6 +83,9 @@ pub fn model_bytes(id: &str, settings: &Settings) -> u64 {
     }
     if id == lokalbot_ai::ocr::OCR_LANGUAGES_ID {
         return lokalbot_ai::ocr::languages_size();
+    }
+    if let Some(pack) = lokalbot_speech::tinyasr_catalog::parse_pack_virtual_id(id) {
+        return pack.file.size;
     }
     lokalbot_speech::models::find(id)
         .map(lokalbot_speech::models::SpeechModel::size_bytes)
@@ -115,7 +128,14 @@ pub fn models_in_use(settings: &Settings) -> Vec<String> {
 pub fn model_uses(settings: &Settings, id: &str) -> Vec<&'static str> {
     let mut uses = Vec::new();
     let transcribe_uses = (!lokalbot_speech::models::is_remote(&settings.transcription_model)
-        && settings.transcription_model == id)
+        && (settings.transcription_model == id
+            || (settings.transcription_model == lokalbot_speech::models::TINYASR_MODEL
+                && lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                    &settings.transcription_language,
+                )
+                .is_some_and(|pack| {
+                    lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id) == id
+                }))))
         || lokalbot_speech::models::supporting_ids(settings.multi_speaker_diarization)
             .iter()
             .any(|supporting| supporting == id);
@@ -178,6 +198,9 @@ pub(super) fn model_purpose(id: &str) -> &'static str {
         } else {
             lokalbot_i18n::tr("Autocomplete model")
         };
+    }
+    if lokalbot_speech::tinyasr_catalog::parse_pack_virtual_id(id).is_some() {
+        return lokalbot_i18n::tr("Transcribe model");
     }
     match lokalbot_speech::models::find(id).map(|m| m.kind) {
         Some(lokalbot_speech::models::ModelKind::Transcription(_)) => {

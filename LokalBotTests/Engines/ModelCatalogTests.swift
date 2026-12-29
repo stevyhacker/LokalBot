@@ -468,6 +468,7 @@ final class ModelCatalogTests: XCTestCase {
             .cohere2Nano,
             .peelListen1,
             .whisperLarge,
+            .tinyASR,
             .appleSpeech,
         ])
         for legacy: TranscriptionModelChoice in [

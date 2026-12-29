@@ -40,7 +40,8 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
                     graniteConfiguration: settings.graniteSpeechModel,
                     funASRNanoDirectory: settings.funASRNanoModelDirectory,
                     remoteTranscriptionReady: settings.remoteTranscription.isReady,
-                    appleSpeechAssetInstalled: appleSpeechAssetInstalled),
+                    appleSpeechAssetInstalled: appleSpeechAssetInstalled,
+                    tinyASRLanguage: settings.transcriptionLanguage.code),
                 qwenASRUpgradeMissingBytes: qwenUpgradeBytes,
                 hasLegacyAutocompleteModel: hasLegacyAutocomplete,
                 hasDefaultThinkModel: hasDefaultThink,
@@ -114,7 +115,8 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
             funASRNanoDirectory: settings.funASRNanoModelDirectory,
             remoteTranscriptionReady: settings.remoteTranscription.isReady,
             appleSpeechAssetInstalled: settings.transcriptionModel == .appleSpeech
-                && AppleSpeechAvailability.hasPreparedAsset(for: settings.transcriptionLanguage))
+                && AppleSpeechAvailability.hasPreparedAsset(for: settings.transcriptionLanguage),
+            tinyASRLanguage: settings.transcriptionLanguage.code)
     }
 
     @MainActor
@@ -142,7 +144,8 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
     static func processingReadinessChanged(from old: AppSettings,
                                            to new: AppSettings) -> Bool {
         old.transcriptionModel != new.transcriptionModel
-            || (new.transcriptionModel == .appleSpeech && old.transcriptionLanguage != new.transcriptionLanguage)
+            || ((new.transcriptionModel == .appleSpeech || new.transcriptionModel == .tinyASR)
+                && old.transcriptionLanguage != new.transcriptionLanguage)
             || old.graniteSpeechModel != new.graniteSpeechModel
             || old.funASRNanoModelDirectory != new.funASRNanoModelDirectory
             || old.remoteTranscription != new.remoteTranscription

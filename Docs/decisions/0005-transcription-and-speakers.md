@@ -49,6 +49,20 @@ Two models remain on `k2-fsa/sherpa-onnx` GitHub Releases and continue to be mon
 
 Where: `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`HuggingFaceFiles`, `earlier_archives`), `LokalBot/Engines/OnnxTranscriptionEngine.swift` (`PinnedFile`, `legacyArchiveSHA256`), `LokalBot/Engines/KokoroSpeechEngine.swift`, `Scripts/ci/check-model-pins.py`.
 
+### TinyASR runs as an opt-in desktop-only CPU engine with per-pack routing
+
+TinyASR (`dkaraush/tinyasr`, rev `39021c5372df3d311c9968583c60331e03ab097b`, API v10) ships 37 regional INT4 packs (`31-39 MB` gzipped each) plus `tinylid.bin.gz` and `silero_vad.onnx.gz`, all pinned by commit SHA and SHA-256 on `TelegramMessenger/TinyASR` (`7a22af6ecb5b28aab96afb92be6b528b079a4d7d`). In `Benchmarks/transcribe/TinyASR/2026-12-27/REPORT.md`, the `35.1 MiB` South Slavic pack scored `8.39%` pooled WER across all six full South Slavic FLEURS splits (`4,997` clips) against `15.72%` for `Qwen3-ASR-1.7B-LokalBot-v5`, Ukrainian scored `6.59%` (`750` clips), CPU throughput hit `127.7x` real time on 4 threads in `160 MiB` peak RSS, and silence hallucination was `0/74`. It stays opt-in while `Qwen3-ASR-1.7B-LokalBot-v5` remains the default because English AMI IHM/SDM WER (`14.38%` / `37.39%`) and long English dictation (`7.54%`) trail Qwen3-ASR and Cohere 2 Nano, and TinyASR v10 enforces one language per decode (no mid-meeting code-switching).
+
+Routing and runtime choices verified in the benchmark:
+- English always routes to `en-ru-uk.tzf`, never `en-es-it-pt.tzf` (`+6.36 pp` worse on AMI IHM and `+9.92 pp` worse on AMI SDM).
+- Montenegrin (`cnr`) and `bcms` route to `bs` (`9.62%` WER, `88.4%` Ijekavica preserved) instead of `sr_latn` (which rewrote `89.9%` of Montenegrin Ijekavica into Ekavica); Serbian (`sr`) routes to `sr_latn` (`6.48%` WER, `0.00%` Cyrillic) and explicit `sr-Cyrl` routes to `sr`; Ukrainian (`uk`) routes to `uk` in `en-ru-uk.tzf` (`6.59%` WER).
+- Automatic language detection runs `tinylid` once per track over up to 30 s of VAD speech, restricted to languages present in installed packs, avoiding the `15-41%` error rate of per-clip detection on short segments.
+- Upstream `tinyasr` is linked unmodified without lowering Silero VAD thresholds: a five-point ablation down to full VAD bypass (`0.00/0.00`) still left `39/200` empty AMI SDM clips (`-1.41 pp` SDM, `+0.08 pp` worse IHM), showing the far-field gap lives in the acoustic model rather than VAD.
+- TinyASR emits monotonic word timestamps natively, so macOS runs it in `.alignedWords` mode with `providesWordTimings = true` and `allowsForcedAlignment = false` (no 1.1 GB forced aligner), and Linux/Windows attribute speakers directly from those word times. Punctuation-only tokens (such as end-of-turn `...`) attach to the preceding word so word-start matching never drops a segment.
+- Desktop only (macOS via `lokalbot-tinyasr-ffi` XCFramework, Linux and Windows directly in `lokalbot-speech`). Companion apps (`Companion/ios`, `Companion/android`) do not bundle TinyASR because linking third-party `GPL-3.0-or-later` code into the iOS App Store build conflicts with GPLv3 Section 7 without an upstream exception, and shipping it on Android alone would split Companion parity.
+
+Where: `LinuxWindows/crates/lokalbot-tinyasr-ffi/src/lib.rs`, `LinuxWindows/crates/lokalbot-speech/src/tinyasr_catalog.rs`, `LinuxWindows/crates/lokalbot-speech/src/tinyasr_engine.rs`, `LokalBot/Engines/TinyASREngine.swift`, `Scripts/build/build-tinyasr-xcframework.sh`.
+
 ### Parakeet decodes a span again when its search stops early
 
 Parakeet's greedy TDT search occasionally stops emitting part-way through a span (seen on real spans, fixed by moving the start by a few hundred ms). When the words end well before the audio does, the span is decoded again behind a little silence and the fuller result is kept.
