@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use parking_lot::RwLock;
 
 use lokalbot_agent::session::TaskInput;
@@ -16,6 +16,28 @@ use lokalbot_core::Settings;
 use crate::state::AppData;
 
 const QUIT_GRACE: Duration = Duration::from_millis(1500);
+
+pub struct AgentModelHandle(pub Entity<AgentModel>);
+
+impl Global for AgentModelHandle {}
+
+pub fn global(cx: &App) -> Option<Entity<AgentModel>> {
+    cx.try_global::<AgentModelHandle>().map(|h| h.0.clone())
+}
+
+pub fn ensure_global(data: &Entity<AppData>, cx: &mut App) -> Entity<AgentModel> {
+    if let Some(model) = global(cx) {
+        return model;
+    }
+    let data = data.clone();
+    let model = cx.new(|cx| AgentModel::new(data, cx));
+    cx.set_global(AgentModelHandle(model.clone()));
+    model
+}
+
+pub fn start(data: &Entity<AppData>, cx: &mut App) {
+    let _ = ensure_global(data, cx);
+}
 
 pub struct AgentModel {
     data: Entity<AppData>,
@@ -43,9 +65,7 @@ impl AgentModel {
         let subscriptions = vec![
             cx.observe(&data, |this, data, cx| this.sync_settings(&data, cx)),
             cx.on_app_quit(|this, _| {
-                if let Some(tasks) = this.tasks.as_mut() {
-                    tasks.shutdown_all(QUIT_GRACE);
-                }
+                this.shutdown_for_quit();
                 async {}
             }),
         ];
@@ -287,6 +307,13 @@ impl AgentModel {
         .detach();
     }
 
+    pub fn shutdown_for_quit(&mut self) {
+        self.persist_task = None;
+        if let Some(tasks) = self.tasks.as_mut() {
+            tasks.shutdown_all(QUIT_GRACE);
+        }
+    }
+
     pub fn update_tasks<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -294,6 +321,7 @@ impl AgentModel {
     ) -> Option<R> {
         let tasks = self.tasks.as_mut()?;
         let result = change(tasks);
+        tasks.needs_persist = true;
         self.persist_soon(cx);
         cx.notify();
         Some(result)
@@ -333,5 +361,15 @@ impl AgentModel {
             }
         }
         cx.notify();
+    }
+}
+
+impl Drop for AgentModel {
+    fn drop(&mut self) {
+        if let Some(tasks) = self.tasks.as_mut()
+            && tasks.needs_persist
+        {
+            tasks.persist();
+        }
     }
 }

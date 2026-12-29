@@ -9,6 +9,7 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     private let platform: String
     private let clientSlot: ClientSlot<SyncClient>
     private let unpaired: UnpairedRecordingsVault
+    private let migrationGate = AsyncSerialGate()
     private let local = DispatchQueue(label: "me.dotenv.LokalBot.companion.store", qos: .userInitiated)
     private let network = DispatchQueue(label: "me.dotenv.LokalBot.companion.network", qos: .utility)
     private let uploads = DispatchQueue(label: "me.dotenv.LokalBot.companion.uploads", qos: .utility)
@@ -326,10 +327,19 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     }
 
     private func migrateUnpairedToClient() async {
+        await migrationGate.withLock {
+            await self.migrateUnpairedLocked()
+        }
+    }
+
+    private func migrateUnpairedLocked() async {
+        let canMigrate = (try? await read { try $0.pairedMac() != nil && !$0.isSample() }) ?? false
+        guard canMigrate else { return }
         let pending = await unpaired.waitingForMigration()
         guard !pending.isEmpty else { return }
         for item in pending {
-            guard FileManager.default.fileExists(atPath: item.filePath) else {
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: item.filePath)[.size] as? NSNumber)?.int64Value ?? 0
+            guard FileManager.default.fileExists(atPath: item.filePath), fileSize > 0 else {
                 try? await unpaired.discard(id: item.id)
                 continue
             }
@@ -338,16 +348,22 @@ final class RustStore: CompanionStore, @unchecked Sendable {
                     let queued = try client.beginRecordingAt(
                         title: item.title.isEmpty ? nil : item.title,
                         startedAt: CompanionJSON.formatInstant(item.startedAt))
-                    let destination = URL(fileURLWithPath: queued.filePath)
-                    try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    if FileManager.default.fileExists(atPath: destination.path) {
-                        try FileManager.default.removeItem(at: destination)
+                    do {
+                        let destination = URL(fileURLWithPath: queued.filePath)
+                        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        if FileManager.default.fileExists(atPath: destination.path) {
+                            try FileManager.default.removeItem(at: destination)
+                        }
+                        try FileManager.default.copyItem(atPath: item.filePath, toPath: destination.path)
+                        _ = try client.finishRecording(id: queued.id, durationSeconds: item.durationSeconds ?? 0)
+                    } catch {
+                        try? client.discardRecording(id: queued.id)
+                        throw error
                     }
-                    try FileManager.default.copyItem(atPath: item.filePath, toPath: destination.path)
-                    _ = try client.finishRecording(id: queued.id, durationSeconds: item.durationSeconds ?? 0)
                 }
                 try? await unpaired.discard(id: item.id)
             } catch {
+                Self.logger.error("Failed to migrate unpaired recording: \(String(describing: Swift.type(of: error)), privacy: .public)")
                 break
             }
         }
@@ -424,5 +440,28 @@ private final class DeltaListener: AskListener, @unchecked Sendable {
 
     func onDelta(text: String) {
         handler(text)
+    }
+}
+
+private actor AsyncSerialGate {
+    private var locked = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func withLock<T: Sendable>(_ operation: @Sendable () async -> T) async -> T {
+        if locked {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        } else {
+            locked = true
+        }
+        defer {
+            if waiters.isEmpty {
+                locked = false
+            } else {
+                waiters.removeFirst().resume()
+            }
+        }
+        return await operation()
     }
 }

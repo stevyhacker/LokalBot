@@ -51,7 +51,15 @@ actions!(
 const KEY_CONTEXT: &str = "Agent";
 const DEFAULT_TEXT_SIZE: f32 = 15.;
 
+struct AgentKeysBound;
+
+impl gpui_kit::Global for AgentKeysBound {}
+
 fn bind_keys(cx: &mut App) {
+    if cx.try_global::<AgentKeysBound>().is_some() {
+        return;
+    }
+    cx.set_global(AgentKeysBound);
     let context = Some(KEY_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("ctrl-n", NewTask, context),
@@ -109,8 +117,6 @@ pub struct AgentPage {
 impl AgentPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         bind_keys(cx);
-        let handle = AgentPageHandle(cx.entity().downgrade());
-        cx.set_global(handle);
         let data = AppData::global(cx);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -235,8 +241,7 @@ impl AgentPage {
         if self.model.is_some() {
             return;
         }
-        let data = self.data.clone();
-        let model = cx.new(|cx| AgentModel::new(data, cx));
+        let model = model::ensure_global(&self.data, cx);
         let subscription = cx.observe_in(&model, window, |this, _, window, cx| {
             this.take_request(window, cx);
             this.sync_composer(window, cx);
@@ -246,6 +251,9 @@ impl AgentPage {
         });
         self._subscriptions.push(subscription);
         self.model = Some(model);
+        self.sync_composer(window, cx);
+        self.follow_transcript(cx);
+        self.show_task_error(cx);
     }
 
     fn take_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -570,19 +578,12 @@ fn status_pill(status: TaskStatus, word: &'static str, cx: &App) -> impl IntoEle
         )
 }
 
-struct AgentPageHandle(gpui_kit::WeakEntity<AgentPage>);
-
-impl gpui_kit::Global for AgentPageHandle {}
-
 pub fn palette_tasks(cx: &App) -> Vec<(Uuid, String, String)> {
-    let Some(page) = cx
-        .try_global::<AgentPageHandle>()
-        .and_then(|handle| handle.0.upgrade())
-    else {
+    let Some(model) = model::global(cx) else {
         return Vec::new();
     };
-    let page = page.read(cx);
-    let Some(tasks) = page.model(cx).and_then(|model| model.tasks.as_ref()) else {
+    let model = model.read(cx);
+    let Some(tasks) = model.tasks.as_ref() else {
         return Vec::new();
     };
     tasks
@@ -717,5 +718,116 @@ mod context_trigger_tests {
         assert_eq!(context_trigger("me@example.com"), None);
         assert_eq!(context_trigger("@name"), None);
         assert_eq!(context_trigger(""), None);
+    }
+
+    #[gpui_kit::test]
+    fn closing_window_preserves_global_agent_model_and_reattaches_on_reopen(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        test.data
+            .update(cx, |data, _| data.section = crate::state::Section::Agent);
+        cx.update(|cx| super::model::start(&test.data, cx));
+
+        let (window_one, page_one) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                crate::theme::apply(true, 1.0, Some(window), cx);
+                cx.new(|cx| super::AgentPage::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+
+        let model_one_id =
+            page_one.read_with(cx, |page, _| page.model.as_ref().unwrap().entity_id());
+        let global_id = cx.update(|cx| super::model::global(cx).unwrap().entity_id());
+        assert_eq!(model_one_id, global_id);
+
+        let model = cx.update(|cx| super::model::global(cx).unwrap());
+        model.update(cx, |model, cx| {
+            model.phase = lokalbot_agent::InstallPhase::Installed;
+            let paths = test.library.paths().clone();
+            let dirs = lokalbot_agent::AgentDirectories::new(&paths);
+            let layout = lokalbot_agent::RuntimeLayout::for_library(&paths);
+            let launcher = lokalbot_agent::PiLauncher {
+                paths,
+                dirs: dirs.clone(),
+                layout: layout.clone(),
+                manifest: lokalbot_agent::RuntimeManifest::current(),
+                runtime: None,
+                api_key: std::sync::Arc::new(|| None),
+                chatgpt_account: lokalbot_ai::plans::chatgpt::shared(),
+                helpers_dir: lokalbot_agent::PiLauncher::bundled_helpers_dir(),
+                shell: None,
+            };
+            let env = std::sync::Arc::new(lokalbot_agent::AgentEnvironment {
+                library: test.library.clone(),
+                dirs,
+                layout,
+                settings: std::sync::Arc::new(parking_lot::RwLock::new(
+                    test.data.read(cx).settings.clone(),
+                )),
+                launcher: std::sync::Arc::new(launcher),
+            });
+            let (tx, _rx) = async_channel::bounded(16);
+            model.tasks = Some(lokalbot_agent::TaskList::new(env, tx));
+            model.update_tasks(cx, |tasks| {
+                let id = tasks.selected_id;
+                if let Some(session) = tasks.session_mut(id) {
+                    session.draft = "Keep running across tray hide".into();
+                }
+            });
+        });
+
+        cx.update(|cx| {
+            window_one
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        });
+        drop(page_one);
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|cx| super::model::global(cx).unwrap().entity_id()),
+            model_one_id
+        );
+        assert_eq!(cx.update(|cx| super::palette_tasks(cx).len()), 1);
+
+        let (_window_two, page_two) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                crate::theme::apply(true, 1.0, Some(window), cx);
+                cx.new(|cx| super::AgentPage::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+
+        page_two.read_with(cx, |page, cx| {
+            assert_eq!(page.model.as_ref().unwrap().entity_id(), model_one_id);
+            assert_eq!(
+                page.composer.read(cx).value().as_ref(),
+                "Keep running across tray hide"
+            );
+        });
+
+        let sessions_dir = model.read_with(cx, |model, _| {
+            model
+                .tasks
+                .as_ref()
+                .unwrap()
+                .sessions_directory()
+                .to_path_buf()
+        });
+        model.update(cx, |model, _| model.shutdown_for_quit());
+        let saved = lokalbot_agent::tasks::TaskStore::new(sessions_dir)
+            .load()
+            .unwrap();
+        assert!(
+            saved
+                .iter()
+                .any(|record| record.draft == "Keep running across tray hide")
+        );
     }
 }

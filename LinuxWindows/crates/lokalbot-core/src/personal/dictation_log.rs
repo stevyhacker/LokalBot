@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -70,7 +70,7 @@ impl DictationLog<'_> {
         if clean.is_empty() {
             return Ok(());
         }
-        let mut entries = self.current();
+        let mut entries = self.load_current()?;
         entries.push(Entry {
             id: Uuid::new_v4(),
             text: clean,
@@ -82,16 +82,20 @@ impl DictationLog<'_> {
     }
 
     pub fn entries_on(&self, day: NaiveDate) -> Vec<Entry> {
-        self.current()
+        self.load_current()
+            .unwrap_or_default()
             .into_iter()
             .filter(|entry| local_day(entry.dictated_at) == day)
             .collect()
     }
 
     pub fn remove_through(&self, day: NaiveDate) -> Result<()> {
+        if !self.path().exists() {
+            return Ok(());
+        }
         let (_, end) = local_day_bounds(day);
         let kept: Vec<Entry> = self
-            .current()
+            .load_current()?
             .into_iter()
             .filter(|entry| entry.dictated_at >= end)
             .collect();
@@ -102,7 +106,7 @@ impl DictationLog<'_> {
         if !self.path().exists() {
             return Ok(());
         }
-        let current = self.current();
+        let current = self.load_current()?;
         self.save(&current)
     }
 
@@ -113,14 +117,16 @@ impl DictationLog<'_> {
         }
     }
 
-    fn current(&self) -> Vec<Entry> {
-        let Some(contents) = fs::read(self.path()).ok().and_then(|bytes| {
-            let key = self.library.chat_key(false).ok()?;
-            let clear = sealed::open(&key, &bytes)?;
-            serde_json::from_slice::<Contents>(&clear).ok()
-        }) else {
-            return Vec::new();
+    fn load_current(&self) -> Result<Vec<Entry>> {
+        let bytes = match fs::read(self.path()) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
         };
+        let key = self.library.chat_key(false)?;
+        let clear = sealed::open(&key, &bytes)
+            .ok_or_else(|| anyhow!("could not decrypt dictation learning log"))?;
+        let contents: Contents = serde_json::from_slice(&clear)?;
         let oldest = self.now - Duration::days(MAXIMUM_AGE_DAYS);
         let mut entries: Vec<Entry> = contents
             .entries
@@ -128,7 +134,7 @@ impl DictationLog<'_> {
             .filter(|entry| entry.dictated_at >= oldest)
             .collect();
         entries.sort_by_key(|entry| entry.dictated_at);
-        entries
+        Ok(entries)
     }
 
     fn save(&self, entries: &[Entry]) -> Result<()> {
@@ -142,5 +148,82 @@ impl DictationLog<'_> {
         })?;
         write_atomic(&self.path(), &sealed::seal(&key, &bytes)?)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chrono::TimeZone as _;
+
+    use super::*;
+    use crate::LibraryPaths;
+
+    fn test_library(key: sealed::SealingKey) -> (tempfile::TempDir, Library) {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(LibraryPaths::new(dir.path())).unwrap();
+        library.set_chat_key_source(Arc::new(move |_| Ok(key)));
+        (dir, library)
+    }
+
+    #[test]
+    fn prune_preserves_log_when_keyring_is_locked() {
+        let key = [7u8; sealed::KEY_BYTES];
+        let (dir, library) = test_library(key);
+        let at = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+        let day = local_day(at);
+        library
+            .dictation_log()
+            .at(at)
+            .append("I live in Podgorica", "Editor")
+            .unwrap();
+        let path = dir.path().join("memory").join(FILE_NAME);
+        let sealed_before = fs::read(&path).unwrap();
+
+        library.set_chat_key_source(Arc::new(|_| Err(anyhow!("keyring locked"))));
+        assert!(library.dictation_log().at(at).prune().is_err());
+        assert!(path.exists());
+        assert_eq!(fs::read(&path).unwrap(), sealed_before);
+        assert!(library.dictation_log().at(at).remove_through(day).is_err());
+        assert_eq!(fs::read(&path).unwrap(), sealed_before);
+        assert!(
+            library
+                .dictation_log()
+                .at(at)
+                .append("Another line", "Editor")
+                .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), sealed_before);
+
+        library.set_chat_key_source(Arc::new(move |_| Ok(key)));
+        let restored = library.dictation_log().at(at).entries_on(day);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].text, "I live in Podgorica");
+    }
+
+    #[test]
+    fn prune_preserves_log_when_decryption_fails() {
+        let key = [7u8; sealed::KEY_BYTES];
+        let wrong_key = [9u8; sealed::KEY_BYTES];
+        let (dir, library) = test_library(key);
+        let at = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+        let day = local_day(at);
+        library
+            .dictation_log()
+            .at(at)
+            .append("Keep this entry", "Editor")
+            .unwrap();
+        let path = dir.path().join("memory").join(FILE_NAME);
+        let sealed_before = fs::read(&path).unwrap();
+
+        library.set_chat_key_source(Arc::new(move |_| Ok(wrong_key)));
+        assert!(library.dictation_log().at(at).prune().is_err());
+        assert_eq!(fs::read(&path).unwrap(), sealed_before);
+
+        library.set_chat_key_source(Arc::new(move |_| Ok(key)));
+        let restored = library.dictation_log().at(at).entries_on(day);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].text, "Keep this entry");
     }
 }

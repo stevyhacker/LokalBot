@@ -98,6 +98,7 @@ impl TrackState {
     }
 
     pub fn note_recovery(&self) {
+        self.last_audio_ms.store(NEVER, Ordering::Relaxed);
         self.recovered_at_ms.store(self.now_ms(), Ordering::Relaxed);
     }
 
@@ -610,5 +611,20 @@ mod tests {
         assert!((normalized_level(10f32.powf(-55.0 / 20.0))).abs() < 1e-4);
         assert!((normalized_level(10f32.powf(-10.0 / 20.0)) - 1.0).abs() < 1e-4);
         assert!((normalized_level(10f32.powf(-32.5 / 20.0)) - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn note_recovery_clears_stale_audio_timestamp() {
+        let origin = Instant::now() - Duration::from_secs(10);
+        let state = TrackState::new(origin);
+        let mut meter = LevelMeter::new();
+        meter.observe(&state, &chunk(origin, 1_000, 160, SAMPLE_RATE, 0.2));
+        assert!(state.since_audio_ms().is_some_and(|ms| ms >= 8_000));
+        assert!(state.has_audio());
+
+        state.note_recovery();
+        assert_eq!(state.since_audio_ms(), None);
+        assert!(!state.has_audio());
+        assert!(state.since_recovery_ms().is_some());
     }
 }

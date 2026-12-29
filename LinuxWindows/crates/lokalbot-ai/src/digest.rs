@@ -1954,13 +1954,40 @@ fn render(
     sections.join("\n\n")
 }
 
+fn lowercase_with_source_spans(text: &str) -> (String, Vec<(usize, usize)>) {
+    let lowered = text.to_lowercase();
+    let mut orig_spans: Vec<(usize, usize)> = Vec::with_capacity(lowered.len());
+    let mut lowered_chars = lowered.chars();
+    for (orig_start, ch) in text.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        let count = ch.to_lowercase().count();
+        for _ in 0..count {
+            if let Some(lch) = lowered_chars.next() {
+                for _ in 0..lch.len_utf8() {
+                    orig_spans.push((orig_start, orig_end));
+                }
+            }
+        }
+    }
+    let fallback = (text.len(), text.len());
+    for lch in lowered_chars {
+        for _ in 0..lch.len_utf8() {
+            orig_spans.push(fallback);
+        }
+    }
+    (lowered, orig_spans)
+}
+
 fn fallback_activity_title(raw: &str, app: &str) -> Option<String> {
     let mut title = clean_inline(raw, 120);
     let clean_app = clean_inline(app, 72);
     if !clean_app.is_empty() {
         let suffix = format!(" - {}", clean_app.to_lowercase());
-        if let Some(at) = title.to_lowercase().rfind(&suffix) {
-            title = title[..at].trim().to_string();
+        let (lower, orig_spans) = lowercase_with_source_spans(&title);
+        if let Some(at) = lower.rfind(&suffix)
+            && let Some(&(orig_start, _)) = orig_spans.get(at)
+        {
+            title = title[..orig_start].trim().to_string();
         }
     }
     let normalized = title.to_lowercase();
@@ -1985,10 +2012,12 @@ fn fallback_activity_title(raw: &str, app: &str) -> Option<String> {
 }
 
 fn markdown_section<'a>(name: &str, markdown: &'a str) -> Option<&'a str> {
-    let lower = markdown.to_lowercase();
     let heading = format!("## {}", name.to_lowercase());
-    let at = lower.find(&heading)? + heading.len();
-    let rest = &markdown[at..];
+    let (lower, orig_spans) = lowercase_with_source_spans(markdown);
+    let start = lower.find(&heading)?;
+    let end = start + heading.len();
+    let orig_end = orig_spans.get(end.checked_sub(1)?).map(|&(_, end)| end)?;
+    let rest = &markdown[orig_end..];
     Some(match rest.find("\n## ") {
         Some(end) => &rest[..end],
         None => rest,
@@ -2599,3 +2628,46 @@ pub fn evidence_signatures(library: &Library, day: NaiveDate) -> Result<(String,
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod unicode_tests {
+    use super::{fallback_activity_title, markdown_section};
+
+    #[test]
+    fn fallback_activity_title_handles_case_folding_length_changes() {
+        assert_eq!(
+            fallback_activity_title("İstanbul Report - Safari", "Safari").as_deref(),
+            Some("İstanbul Report")
+        );
+        assert_eq!(
+            fallback_activity_title("İİİİİİİİ - App", "App").as_deref(),
+            Some("İİİİİİİİ")
+        );
+        assert_eq!(
+            fallback_activity_title("Kelvin Notes - Editor", "Editor").as_deref(),
+            Some("Kelvin Notes")
+        );
+        assert_eq!(
+            fallback_activity_title("ΟΔΥΣΣΕΥΣ - App", "App").as_deref(),
+            Some("ΟΔΥΣΣΕΥΣ")
+        );
+    }
+
+    #[test]
+    fn markdown_section_handles_case_folding_length_changes() {
+        let turkish = "# İstanbul\n\nİİİİİİİİ\n## TL;DR\nShipped the patch.\n## Details\nMore.";
+        assert_eq!(
+            markdown_section("TL;DR", turkish).map(str::trim),
+            Some("Shipped the patch.")
+        );
+        let kelvin = "# Kelvin\n## TL;DR\nStable build.";
+        assert_eq!(
+            markdown_section("TL;DR", kelvin).map(str::trim),
+            Some("Stable build.")
+        );
+        assert_eq!(
+            markdown_section("İ", "## İ\nTurkish heading").map(str::trim),
+            Some("Turkish heading")
+        );
+    }
+}

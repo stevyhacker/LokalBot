@@ -534,14 +534,37 @@ impl Recording {
         self.shared.background_conditions_changed();
         self.shared.capture_active.store(false, Ordering::Relaxed);
         *self.shared.recording_meeting.lock() = None;
-        let mut meeting = active.meeting;
+        let meeting = active.meeting;
         let mut health = active.health;
         let stopped = active.recorder.stop();
         let write_failed = match &stopped {
-            Ok(result) => result
-                .warnings
-                .iter()
-                .any(|w| w.contains("could not finish")),
+            Ok(result) => {
+                result.write_failed
+                    || result
+                        .warnings
+                        .iter()
+                        .any(|w| w.contains("could not finish"))
+            }
+            Err(_) => true,
+        };
+        health.finish(write_failed);
+        self.finish_stopped(meeting, stopped, process_now);
+    }
+
+    fn finish_stopped(
+        &self,
+        mut meeting: Meeting,
+        stopped: Result<lokalbot_audio::RecordingResult>,
+        process_now: bool,
+    ) -> bool {
+        let write_failed = match &stopped {
+            Ok(result) => {
+                result.write_failed
+                    || result
+                        .warnings
+                        .iter()
+                        .any(|w| w.contains("could not finish"))
+            }
             Err(_) => true,
         };
         let mut warnings = match stopped {
@@ -552,7 +575,19 @@ impl Recording {
             }
             Err(err) => vec![format!("Saving the recording reported an error: {err:#}")],
         };
-        health.finish(write_failed);
+        let unfinalized = write_failed
+            && reconcile_after_write_failure(&self.shared.library, &mut meeting, &mut warnings);
+        if unfinalized {
+            let id = meeting.id;
+            self.shared
+                .emit(EngineEvent::Recording(RecordingUpdate::Stopped {
+                    meeting_id: id,
+                    warnings,
+                    saved: None,
+                }));
+            self.shared.emit(EngineEvent::LibraryChanged);
+            return false;
+        }
         let ended = lokalbot_core::time::now_seconds();
         meeting.ended_at = Some(ended);
         if let Some(recorded) = meeting.recorded_duration {
@@ -561,7 +596,7 @@ impl Recording {
                 warnings.insert(0, warning);
             }
         }
-        self.finalize(meeting, process_now, warnings);
+        self.finalize(meeting, process_now, warnings)
     }
 
     fn finalize(&self, meeting: Meeting, process_now: bool, warnings: Vec<String>) -> bool {
@@ -644,6 +679,53 @@ impl Recording {
         pending.remove(&id);
         true
     }
+}
+
+fn reconcile_after_write_failure(
+    library: &Library,
+    meeting: &mut Meeting,
+    warnings: &mut Vec<String>,
+) -> bool {
+    let folder = library.meeting_dir(meeting);
+    let mut unfinalized = false;
+    let mut longest = meeting.recorded_duration.unwrap_or(0.0);
+    let mut has_system = meeting.has_system_track;
+    for (file, is_system) in [
+        (lokalbot_audio::MIC_FILE, false),
+        (lokalbot_audio::SYSTEM_FILE, true),
+    ] {
+        let path = folder.join(file);
+        if !path.is_file() {
+            continue;
+        }
+        match lokalbot_audio::repair_wav(&path) {
+            Ok(_) => {
+                let seconds = lokalbot_audio::duration_seconds(&path).unwrap_or(0.0);
+                longest = longest.max(seconds);
+                if is_system && seconds > 0.0 {
+                    has_system = true;
+                }
+            }
+            Err(err) => {
+                log::warn!(
+                    "could not repair {} after write failure: {err}",
+                    path.display()
+                );
+                unfinalized = true;
+            }
+        }
+    }
+    meeting.has_system_track = has_system;
+    if longest > 0.0 {
+        meeting.recorded_duration = Some(longest);
+    }
+    if unfinalized {
+        warnings.push(
+            "Some audio could not be finalized because of a storage error; LokalBot will recover it on the next launch once space is available."
+                .into(),
+        );
+    }
+    unfinalized
 }
 
 fn current_metadata(library: &Library, meeting: &Meeting) -> Option<Meeting> {
@@ -1485,5 +1567,79 @@ mod tests {
             library.meeting(meeting.id).unwrap().unwrap().ended_at,
             Some(ended)
         );
+    }
+
+    #[test]
+    fn write_failure_repairs_unfinalized_wavs_when_writable() {
+        let harness = Harness::new(Settings {
+            auto_transcribe: true,
+            auto_summarize: true,
+            ..Settings::default()
+        });
+        let meeting = crashed_recording(harness.library(), 2.5, true);
+        let saved = harness.recording.finish_stopped(
+            meeting.clone(),
+            Err(anyhow::anyhow!("no space left on device")),
+            true,
+        );
+        assert!(saved);
+
+        let closed = harness.library().meeting(meeting.id).unwrap().unwrap();
+        assert!(!closed.is_live());
+        assert!(closed.has_system_track);
+        assert_eq!(closed.recorded_duration, Some(2.5));
+        let mic = harness
+            .library()
+            .meeting_dir(&meeting)
+            .join(lokalbot_audio::MIC_FILE);
+        let system = harness
+            .library()
+            .meeting_dir(&meeting)
+            .join(lokalbot_audio::SYSTEM_FILE);
+        assert_eq!(lokalbot_audio::duration_seconds(&mic).unwrap(), 2.5);
+        assert_eq!(lokalbot_audio::duration_seconds(&system).unwrap(), 2.5);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unrepairable_write_failure_keeps_meeting_live_for_startup_recovery() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let harness = Harness::new(Settings {
+            auto_transcribe: true,
+            auto_summarize: true,
+            ..Settings::default()
+        });
+        let meeting = crashed_recording(harness.library(), 2.5, true);
+        let folder = harness.library().meeting_dir(&meeting);
+        let mic = folder.join(lokalbot_audio::MIC_FILE);
+        let system = folder.join(lokalbot_audio::SYSTEM_FILE);
+        std::fs::set_permissions(&mic, std::fs::Permissions::from_mode(0o400)).unwrap();
+        std::fs::set_permissions(&system, std::fs::Permissions::from_mode(0o400)).unwrap();
+
+        let saved = harness.recording.finish_stopped(
+            meeting.clone(),
+            Err(anyhow::anyhow!("no space left on device")),
+            true,
+        );
+        assert!(!saved);
+
+        let still_live = harness.library().meeting(meeting.id).unwrap().unwrap();
+        assert!(still_live.is_live());
+        assert!(harness.library().pending_jobs().unwrap().is_empty());
+
+        std::fs::set_permissions(&mic, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&system, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            recover_unfinished_recordings(harness.library(), &harness.shared.settings()),
+            vec![meeting.id]
+        );
+        let recovered = harness.library().meeting(meeting.id).unwrap().unwrap();
+        assert!(!recovered.is_live());
+        assert!(recovered.has_system_track);
+        assert_eq!(recovered.recorded_duration, Some(2.5));
+        assert_eq!(lokalbot_audio::duration_seconds(&mic).unwrap(), 2.5);
+        assert_eq!(lokalbot_audio::duration_seconds(&system).unwrap(), 2.5);
+        assert_eq!(harness.library().pending_jobs().unwrap().len(), 1);
     }
 }

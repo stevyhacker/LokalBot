@@ -250,8 +250,13 @@ fn parse_info<R: Read + Seek>(reader: &mut R, file_len: u64) -> io::Result<WavIn
                 if channels == 0 || sample_rate == 0 {
                     return Err(invalid("WAV file has no channels or sample rate"));
                 }
+                let min_block_align = channels
+                    .checked_mul(bits_per_sample.div_ceil(8))
+                    .ok_or_else(|| invalid("WAV block_align overflow"))?;
                 let block_align = if block_align == 0 {
-                    channels * bits_per_sample.div_ceil(8)
+                    min_block_align
+                } else if block_align < min_block_align {
+                    return Err(invalid("WAV block_align is smaller than frame size"));
                 } else {
                     block_align
                 };
@@ -319,11 +324,20 @@ impl WavReader {
             return Ok(0);
         }
         let block = self.info.block_align as usize;
-        let mut bytes = vec![0u8; frames * block];
-        self.reader.read_exact(&mut bytes)?;
-        self.frames_left -= frames as u64;
         let channels = self.info.channels as usize;
         let width = (self.info.bits_per_sample as usize).div_ceil(8);
+        let Some(min_block) = channels.checked_mul(width) else {
+            return Err(invalid("WAV frame size overflow"));
+        };
+        if block < min_block || min_block == 0 {
+            return Err(invalid("WAV block_align is smaller than frame size"));
+        }
+        let Some(byte_len) = frames.checked_mul(block) else {
+            return Err(invalid("WAV read size overflow"));
+        };
+        let mut bytes = vec![0u8; byte_len];
+        self.reader.read_exact(&mut bytes)?;
+        self.frames_left -= frames as u64;
         out.reserve(frames);
         for frame in bytes.chunks_exact(block) {
             let mut sum = 0.0f32;
@@ -515,5 +529,48 @@ mod tests {
         assert_eq!(info.encoding, SampleEncoding::Int);
         assert_eq!(info.data_len, 4_800);
         assert!((info.duration_seconds() - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn malformed_block_align_is_rejected_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad-block-align.wav");
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36u32 + 16).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&64_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 16]);
+        std::fs::write(&path, &bytes).unwrap();
+
+        let err = read_info(&path).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(WavReader::open(&path).is_err());
+
+        let mut reader = WavReader {
+            reader: BufReader::new(File::open(&path).unwrap()),
+            info: WavInfo {
+                sample_rate: 16_000,
+                channels: 2,
+                bits_per_sample: 16,
+                encoding: SampleEncoding::Int,
+                block_align: 2,
+                data_offset: 44,
+                data_len: 16,
+                declared_data_len: 16,
+            },
+            frames_left: 8,
+        };
+        let mut out = Vec::new();
+        let err = reader.read_mono(4, &mut out).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 }
