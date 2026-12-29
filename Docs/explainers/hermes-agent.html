@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LokalBot · Check a decision in Hermes</title>
+<link rel="stylesheet" href="field-guide.css">
+</head>
+<body>
+<section class="page guide">
+  <header><b>LokalBot</b><span>Hermes Agent · local plugin</span></header>
+  <div>
+    <h1>Check a decision in Hermes</h1>
+    <p class="summary">Give Hermes a way to cite an earlier discussion. A suggestion near the beginning of a call can mean the opposite of the final decision.</p>
+  </div>
+  <figure>
+    <figcaption>Orders API · fixed example from /lokalbot demo</figcaption>
+    <blockquote>“Did we agree to replace ETA?”</blockquote>
+    <div class="path">
+      <span>00:56</span><p><b>Maya proposes</b> replacing ETA in version 3.</p>
+      <span class="hit">01:59</span><p><b>Maya revises the decision.</b> “ETA stays exactly as it is.”</p>
+      <span class="hit">02:15</span><p><b>Daniel confirms</b> an optional delivery window in version 2. Omit it when the value is unknown.</p>
+    </div>
+  </figure>
+  <article>
+    <em>01</em>
+    <div>
+      <h2>Try the example without sharing anything</h2>
+      <p>On the computer with your meetings, use Hermes Agent 1.1.0 or later. Follow the <a href="https://www.lokalbot.com/hermes">plugin installation guide</a> and open a new private, interactive session. Run <code>/lokalbot demo</code>. This fixed example needs no library, permissions or model.</p>
+    </div>
+  </article>
+  <article>
+    <em>02</em>
+    <div>
+      <h2>Connect your meetings</h2>
+      <p>Run <code>/lokalbot setup</code> and check <b>Settings → AI agents → Agent CLI</b> in LokalBot. On Mac, enable <b>Allow external agents to read your LokalBot data</b> and select <b>Meetings</b>. On Windows or Linux, enable reading your meeting library. This grant also applies to other external agents.</p>
+    </div>
+  </article>
+  <article>
+    <em>03</em>
+    <div>
+      <h2>Verify a live answer</h2>
+      <p>Ask Hermes to use LokalBot and cite the meeting and timestamps. Check the returned evidence. The plugin can read matching snippets, one summary or your active commitments through the local CLI. It does not request entire transcripts, screens or files.</p>
+    </div>
+  </article>
+  <aside><p><b>Before connecting.</b> Hermes can keep results and send them to its model provider. Run <code>hermes plugins disable lokalbot</code> to disconnect. Separately revoke meeting access in LokalBot to block future agent reads. Prior results may remain in Hermes.</p></aside>
+  <footer><span>lokalbot.com</span><span>Mac · Windows and Linux in alpha · private sessions only</span></footer>
+</section>
+</body>
+</html>

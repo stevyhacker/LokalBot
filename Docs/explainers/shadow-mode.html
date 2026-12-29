@@ -58,11 +58,51 @@ kbd { font-family: var(--font); font-size: 0.88em; font-weight: 600; background:
 .warn-note { font-size: 10.2px; color: var(--warn); background: var(--warn-soft); border: 1px solid rgba(251, 191, 36, 0.32); border-radius: 8px; padding: 7px 10px; line-height: 1.38; }
 .foot { margin-top: auto; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-faint); border-top: 1px solid var(--line); padding-top: 7px; }
 </style>
+<link rel="stylesheet" href="field-guide.css">
 </head>
 <body>
+<section class="page guide">
+  <header><b>LokalBot</b><span>Local Shadow · off by default</span></header>
+  <div>
+    <h1>Talk to Local Shadow</h1>
+    <p class="summary">Ask about the document in front of you, find a phrase or review a draft. Your computer runs the models. Start with Guide to keep the document read-only.</p>
+  </div>
+  <figure>
+    <figcaption>Hands-free example · a supported document editor</figcaption>
+    <blockquote>“Show me Northwind”</blockquote>
+    <div class="path">
+      <span class="hit">Find</span><p><b>Guide</b> points to a unique match in the current window.</p>
+      <span>Select</span><p><b>“Select Northwind”</b> selects the phrase only if you have allowed document changes.</p>
+      <span>Format</span><p><b>“Make this bold”</b> uses a supported formatting control. Say <b>“Stop”</b> or press Escape to finish.</p>
+    </div>
+  </figure>
+  <article>
+    <em>01</em>
+    <div>
+      <h2>Choose how to use the shortcut</h2>
+      <p>In <b>Settings → Ask</b>, turn on <b>Use Local Shadow</b>. On Mac, also enable the Shadow Mode shortcut. Press <b>Ctrl+Shift+S</b> on Mac or <b>Ctrl+Alt+J</b> on Windows or Linux X11. Tap to type or hold to speak for up to 15 seconds. These one-shot commands take no screenshots.</p>
+    </div>
+  </article>
+  <article>
+    <em>02</em>
+    <div>
+      <h2>Talk while the window changes</h2>
+      <p>Enable <b>Hands-free session</b>, focus a document and press the shortcut once. Wait for <b>Listening</b>. Voice needs a microphone and installed Qwen3-ASR. On Mac, allow Accessibility, Input Monitoring and Screen Recording. Download any missing local models in Settings. Use English commands in supported native apps.</p>
+    </div>
+  </article>
+  <article>
+    <em>03</em>
+    <div>
+      <h2>Review before inserting</h2>
+      <p><b>Allow document changes</b> enables edits. Separately enable <b>Allow meeting drafts</b> to try “Draft from meeting Northwind” at a caret. Check the source and destination. Say “Next page” until the end, then “Insert the draft” or “Cancel draft”. Nearby speech can trigger commands.</p>
+    </div>
+  </article>
+  <aside><p><b>While listening,</b> Local Shadow samples your microphone and foreground window, even during replies. Switching windows stops it. Browsers and excluded apps are blocked, but detection can miss secrets. Session audio and images stay in memory. The receiving app may save or sync inserted text.</p></aside>
+  <footer><span>lokalbot.com</span><span>Mac · Windows and Linux X11 in alpha · 1 / 2</span></footer>
+</section>
 <section class="page">
   <div class="eyebrow">LokalBot · Mac · Off by default</div>
-  <h1>Shadow Mode</h1>
+  <h1>Conversational Shadow Mode</h1>
   <p class="lede">Point at any window, hold <kbd>Ctrl+Shift+S</kbd> (<kbd>⌃⇧S</kbd>), and ask aloud. Shadow Mode reads the control under your cursor, checks your local LokalBot memory only when your question needs it, speaks a short reply with Kokoro 82M, and points to the next UI step.</p>
   <div class="chips">
     <span class="chip hi">Ctrl+Shift+S · No always-on mic</span>
@@ -137,7 +177,7 @@ kbd { font-family: var(--font); font-size: 0.88em; font-weight: 600; background:
   <div class="g3">
     <div class="step-card">
       <div class="step-head"><span class="num">1</span><h3>Enable the shortcut</h3></div>
-      <p>Open <b>Settings › Ask › Shadow Mode</b> and switch on <b>Enable Shadow Mode shortcut</b>. Pick push-to-talk (Hold) or tap-to-toggle under <b>Start and stop</b>.</p>
+      <p>In <b>Settings › Ask</b>, turn off <b>Use Local Shadow</b> and turn on <b>Enable Shadow Mode shortcut</b>. Pick push-to-talk (Hold) or tap-to-toggle under <b>Start and stop</b>.</p>
     </div>
     <div class="step-card">
       <div class="step-head"><span class="num">2</span><h3>Voice, memory &amp; vision</h3></div>
@@ -176,9 +216,9 @@ kbd { font-family: var(--font); font-size: 0.88em; font-weight: 600; background:
     <div class="tile"><h3>Permissions used</h3><p>Microphone, Accessibility, Input Monitoring, and optional Screen Recording; shown in Settings › Privacy.</p></div>
   </div>
 
-  <p class="warn-note"><b>Scope and limits:</b> Mac only (not in the Windows and Linux app yet). End-to-end live vision speed across every local projector and macOS screen-sharing setup has not been benchmarked on real meetings; start with text-only fallback or test on your own Think model first.</p>
+  <p class="warn-note"><b>Scope and limits:</b> Conversational mode is available only on Mac. End-to-end live vision speed across every local projector and macOS screen-sharing setup has not been benchmarked on real meetings; start with text-only fallback or test on your own Think model first.</p>
 
-  <div class="foot"><span>LokalBot · Shadow Mode</span><span>lokalbot.com · GPLv3 · Full details: PRIVACY.md &amp; ADR 0025</span></div>
+  <div class="foot"><span>LokalBot · Conversational Shadow · 2 / 2</span><span>lokalbot.com · GPLv3 · Full details: PRIVACY.md &amp; ADR 0025</span></div>
 </section>
 </body>
 </html>
