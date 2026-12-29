@@ -93,6 +93,7 @@ final class RecallSourceScopeTests: XCTestCase {
         ], under: root)
         let app = AppState()
         let meetings = app.storage.loadMeetings()
+        app.appendImportedMeetings(meetings)
         app.searchIndex.reindexAll(meetings, storage: app.storage)
         let screenID = try app.activityStore.insertScreenshot(
             ts: Date(), path: "/tmp/synthetic-screen.enc", app: "Editor",
