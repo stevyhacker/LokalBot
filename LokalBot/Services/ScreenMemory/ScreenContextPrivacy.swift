@@ -150,13 +150,29 @@ enum ScreenContextPrivacy {
 
     private static let redactionRules: [Rule] = [
         Rule(
-            #"\b((?:[A-Za-z0-9]+[_.-])*(?:api[\s_-]?key|access[\s_-]?token|auth[\s_-]?token|client[\s_-]?secret|password|passwd|secret|private[\s_-]?key|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|token))(\s*[:=]\s*)[\"']?(?!\[REDACTED)[^\s\"',;]{6,}"#,
+            #"\b((?:[A-Za-z0-9]+[_.-])*(?:api[\s_-]?key|access[\s_-]?token|auth[\s_-]?token|client[\s_-]?secret|password|passwd|secret|private[\s_-]?key|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?(?:key|signature)|token))(\s*[:=]\s*)[\"']?(?!\[REDACTED)[^\s\"',;]{6,}"#,
             options: [.caseInsensitive],
             replacement: "$1$2[REDACTED]"),
         Rule(
-            #"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"#,
+            #"\b((?:proxy-)?authorization\s*[:=]\s*[\"']?(?:Bearer|Basic|Token|ApiKey|API-Key|OAuth|Digest|Negotiate|Hawk|Mutual|HOBA|MAC|HMAC|SCRAM-SHA-[0-9]+)\s+)(?!\s*\[REDACTED)[^\s\"',;&}]+"#,
+            options: [.caseInsensitive],
+            replacement: "$1[REDACTED]"),
+        Rule(
+            #"\b((?:proxy-)?authorization\s*[:=]\s*[\"']?AWS4-HMAC-SHA256\s+)(?!\s*\[REDACTED)[^\r\n\"',;]+"#,
+            options: [.caseInsensitive],
+            replacement: "$1[REDACTED]"),
+        Rule(
+            #"\b((?:proxy-)?authorization\s*[:=]\s*[\"']?)(?!\s*(?:\[REDACTED|(?:Bearer|Basic|Token|ApiKey|API-Key|OAuth|Digest|Negotiate|Hawk|Mutual|HOBA|MAC|HMAC|AWS4-HMAC-SHA256|SCRAM-SHA-[0-9]+)\b))[^\r\n\"',;]+"#,
+            options: [.caseInsensitive],
+            replacement: "$1[REDACTED]"),
+        Rule(
+            #"\bBearer\s+(?!\[REDACTED)[A-Za-z0-9._~+/=-]{8,}"#,
             options: [.caseInsensitive],
             replacement: "Bearer [REDACTED]"),
+        Rule(
+            #"([?&;](?:x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|x-goog-credential|sig|signature|sharedaccesssignature|access[_-]?token|api[_-]?key|apikey)=)(?!\[REDACTED)[^&\s\"'<>#;]{8,}"#,
+            options: [.caseInsensitive],
+            replacement: "$1[REDACTED]"),
         Rule(
             #"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#,
             replacement: "[REDACTED_AWS_KEY]"),
@@ -167,6 +183,9 @@ enum ScreenContextPrivacy {
         Rule(
             #"\bsk-[A-Za-z0-9_-]{16,}\b"#,
             replacement: "[REDACTED_KEY]"),
+        Rule(#"\bgsk_[A-Za-z0-9]{20,}\b"#, replacement: "[REDACTED_KEY]"),
+        Rule(#"\bxai-[A-Za-z0-9_-]{20,}\b"#, replacement: "[REDACTED_KEY]"),
+        Rule(#"\bvck_[A-Za-z0-9_-]{20,}\b"#, replacement: "[REDACTED_KEY]"),
         Rule(#"\bgithub_pat_[A-Za-z0-9_]{22,}"#, replacement: "[REDACTED_TOKEN]"),
         Rule(#"\bglpat-[A-Za-z0-9_-]{20,}"#, replacement: "[REDACTED_TOKEN]"),
         Rule(#"\bxox[abposr]-[A-Za-z0-9-]{10,}"#, replacement: "[REDACTED_TOKEN]"),
@@ -178,8 +197,6 @@ enum ScreenContextPrivacy {
         Rule(#"\bhf_[A-Za-z0-9]{30,}"#, replacement: "[REDACTED_TOKEN]"),
         Rule(#"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"#, replacement: "[REDACTED_KEY]"),
         Rule(#"\bpypi-[A-Za-z0-9_-]{50,}"#, replacement: "[REDACTED_TOKEN]"),
-        Rule(#"\b([a-z][a-z0-9+.-]*://[^\s:/@]+):(?!\[REDACTED)[^\s@/]+@"#,
-             options: [.caseInsensitive], replacement: "$1:[REDACTED]@"),
         Rule(
             #"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"#,
             replacement: "[REDACTED_JWT]"),
@@ -199,6 +216,9 @@ enum ScreenContextPrivacy {
         guard !text.isEmpty else { return Redaction(text: "", count: 0) }
         var output = text
         var count = 0
+        let urlRedacted = redactURLCredentials(output)
+        output = urlRedacted.text
+        count += urlRedacted.count
         for rule in redactionRules {
             let range = NSRange(output.startIndex..<output.endIndex, in: output)
             let matches = rule.expression.numberOfMatches(in: output, range: range)
@@ -223,6 +243,54 @@ enum ScreenContextPrivacy {
             output = replaced as String
         }
         return Redaction(text: output, count: count)
+    }
+
+    private static func redactURLCredentials(_ text: String) -> Redaction {
+        guard text.contains("://"), text.contains("@") else { return Redaction(text: text, count: 0) }
+        var result = ""
+        result.reserveCapacity(text.count)
+        var count = 0
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index].isWhitespace {
+                result.append(text[index])
+                index = text.index(after: index)
+                continue
+            }
+            var end = index
+            while end < text.endIndex, !text[end].isWhitespace {
+                end = text.index(after: end)
+            }
+            let token = text[index..<end]
+            if let scrubbed = scrubURLCredentialToken(token) {
+                result.append(scrubbed)
+                count += 1
+            } else {
+                result.append(contentsOf: token)
+            }
+            index = end
+        }
+        return Redaction(text: result, count: count)
+    }
+
+    private static func scrubURLCredentialToken(_ token: Substring) -> String? {
+        guard let schemeEnd = token.range(of: "://") else { return nil }
+        let schemePrefix = token[..<schemeEnd.lowerBound]
+        guard let schemeStart = schemePrefix.lastIndex(where: {
+            !($0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == "." || $0 == "-"))
+        }).map({ token.index(after: $0) }) ?? Optional(token.startIndex),
+              schemeStart < schemeEnd.lowerBound,
+              token[schemeStart].isASCII && token[schemeStart].isLetter else { return nil }
+        let afterScheme = schemeEnd.upperBound
+        guard let atIndex = token[afterScheme...].lastIndex(of: "@"),
+              let colonIndex = token[afterScheme..<atIndex].firstIndex(of: ":") else { return nil }
+        let user = token[afterScheme..<colonIndex]
+        guard !user.isEmpty, !user.contains("/"), !user.contains("@") else { return nil }
+        let passwordStart = token.index(after: colonIndex)
+        guard passwordStart < atIndex else { return nil }
+        let password = token[passwordStart..<atIndex]
+        guard !password.hasPrefix("[REDACTED") else { return nil }
+        return "\(token[..<passwordStart])[REDACTED]\(token[atIndex...])"
     }
 
     static func isPaymentCardNumber(_ candidate: String) -> Bool {

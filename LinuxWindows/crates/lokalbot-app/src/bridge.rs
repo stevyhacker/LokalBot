@@ -489,6 +489,7 @@ fn apply_event(
                 meeting,
                 has_system_audio,
             } => {
+                crate::windows::shadow::revoke(cx);
                 crate::desktop::dismiss_recording_reminder(cx);
                 data.recording = RecordingState::Recording {
                     meeting,
@@ -1029,6 +1030,9 @@ fn apply_event(
             if let Some(phase) = next_phase
                 && assign(&mut data.dictation_phase, phase)
             {
+                if !crate::windows::shadow::dictation_idle(data.dictation_phase) {
+                    crate::windows::shadow::revoke(cx);
+                }
                 outcome.app_changed = true;
                 outcome.settings_ui_changed = true;
             }

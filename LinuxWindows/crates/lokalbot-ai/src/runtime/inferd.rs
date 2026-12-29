@@ -137,7 +137,7 @@ pub fn cli_role_name(role: super::Role) -> Option<&'static str> {
     }
 }
 
-fn detect_system_ram_mib() -> Option<u64> {
+pub(super) fn detect_system_ram_mib() -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
         let mut mem_bytes: u64 = 0;

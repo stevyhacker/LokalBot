@@ -314,7 +314,13 @@ struct RemoteTranscriptionEngine: TranscriptionEngine, Sendable {
                 language: language, prompt: prompt, wordTimings: wordTimings)
             let retryAfter: TimeInterval?
             do {
-                let (data, response) = try await session.data(for: request)
+                let transport = session === Self.sharedSession
+                    ? InferenceURLSession.select(
+                        for: request.url ?? endpoint,
+                        direct: InferenceURLSession.loopbackTranscription,
+                        proxied: session)
+                    : session
+                let (data, response) = try await transport.data(for: request)
                 guard let http = response as? HTTPURLResponse else {
                     throw RemoteTranscriptionError.invalidResponse
                 }
@@ -447,9 +453,10 @@ struct RemoteTranscriptionEngine: TranscriptionEngine, Sendable {
                 message = ""
             }
         } else {
-            message = String(decoding: data.prefix(300), as: UTF8.self)
+            message = String(decoding: data.prefix(2048), as: UTF8.self)
         }
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let redacted = ScreenContextPrivacy.redact(message).text
+        let trimmed = redacted.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.count > 300 ? String(trimmed.prefix(300)) + "…" : trimmed
     }
 

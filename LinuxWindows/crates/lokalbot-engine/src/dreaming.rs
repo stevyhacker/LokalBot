@@ -157,6 +157,7 @@ fn can_run(shared: &Shared, models: &Models, settings: &Settings) -> bool {
         && models.missing(&models.think_requirements()).is_empty()
         && !shared.capture_active.load(Ordering::Relaxed)
         && !shared.recording_active.load(Ordering::Relaxed)
+        && !shared.shadow_activity.active()
         && !shared.dictation_working.load(Ordering::Relaxed)
         && !shared.autocomplete_generating.load(Ordering::Relaxed)
         && !shared.pipeline_busy.load(Ordering::Relaxed)

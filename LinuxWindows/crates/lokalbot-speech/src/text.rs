@@ -3,6 +3,80 @@ use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+fn strip_delimited(input: &str, open: char, close: char, only_known_noise: bool) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find(open) {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + open.len_utf8()..];
+        let Some(end) = after_open.find(close) else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let inside = &after_open[..end];
+        let drop_tag = !only_known_noise || is_known_noise_tag(open, inside);
+        if drop_tag {
+            out.push(' ');
+        } else {
+            out.push(open);
+            out.push_str(inside);
+            out.push(close);
+        }
+        rest = &after_open[end + close.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_known_noise_tag(open: char, inside: &str) -> bool {
+    let normalized = inside
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    match open {
+        '[' => matches!(
+            normalized.as_str(),
+            "blank_audio"
+                | "blank audio"
+                | "silence"
+                | "music"
+                | "applause"
+                | "laughter"
+                | "inaudible"
+                | "no_speech"
+                | "no speech"
+                | "sound"
+                | "noise"
+        ),
+        '(' => matches!(
+            normalized.as_str(),
+            "cough"
+                | "coughs"
+                | "coughing"
+                | "music"
+                | "laughter"
+                | "applause"
+                | "silence"
+                | "sigh"
+                | "sighs"
+                | "sniffling"
+                | "throat clearing"
+                | "background noise"
+                | "blank_audio"
+                | "blank audio"
+                | "inaudible"
+                | "cheering"
+        ),
+        '*' => matches!(
+            normalized.as_str(),
+            "laugh" | "laughs" | "cough" | "coughs" | "sigh" | "sighs" | "music"
+        ),
+        _ => false,
+    }
+}
+
 pub fn normalized_text(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -18,8 +92,15 @@ pub fn normalized_text(raw: &str) -> String {
         }
     }
     out.push_str(rest);
-    let collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().any(char::is_alphanumeric) {
+    let cleaned = out.replace(['♪', '♫'], " ");
+    let cleaned = strip_delimited(&cleaned, '[', ']', true);
+    let cleaned = strip_delimited(&cleaned, '(', ')', true);
+    let cleaned = strip_delimited(&cleaned, '*', '*', true);
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let outside = strip_delimited(&collapsed, '[', ']', false);
+    let outside = strip_delimited(&outside, '(', ')', false);
+    let outside = strip_delimited(&outside, '*', '*', false);
+    if outside.chars().any(char::is_alphanumeric) {
         collapsed
     } else {
         String::new()
@@ -140,6 +221,13 @@ mod tests {
         );
         assert_eq!(normalized_text("  ... "), "");
         assert_eq!(normalized_text("<|nospeech|>"), "");
+        assert_eq!(normalized_text("[BLANK_AUDIO]"), "");
+        assert_eq!(normalized_text("(coughing) ♪"), "");
+        assert_eq!(normalized_text("[gunshot]"), "");
+        assert_eq!(
+            normalized_text("(coughing) Hello (briefly) world"),
+            "Hello (briefly) world"
+        );
         assert_eq!(normalized_text("a <|broken"), "a <|broken");
     }
 

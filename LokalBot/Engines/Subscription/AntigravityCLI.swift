@@ -18,7 +18,7 @@ enum AntigravityCLI {
     static func locate(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: String = NSHomeDirectory(),
-        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+        isExecutable: (String) -> Bool = { PlanCLIProcess.isTrustedExecutable(atPath: $0) }
     ) -> URL? {
         let pathDirectories = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         var seen: Set<String> = []
@@ -42,7 +42,7 @@ enum AntigravityCLI {
         for executable: URL,
         base: [String: String] = ProcessInfo.processInfo.environment
     ) -> [String: String] {
-        var environment = base.filter { key, _ in
+        var environment = PlanCLIProcess.strippingProviderSecrets(base).filter { key, _ in
             !nestedEnvironmentKeys.contains(key)
                 && !nestedEnvironmentPrefixes.contains(where: { key.hasPrefix($0) })
         }

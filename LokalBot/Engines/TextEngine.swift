@@ -260,14 +260,14 @@ enum TextEngineError: LocalizedError, Sendable {
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let error = json["error"] as? [String: Any],
            let message = error["message"] as? String {
-            return clipped(message)
+            return clipped(ScreenContextPrivacy.redact(message).text)
         }
         guard let text = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else {
             return "empty error response"
         }
-        return clipped(text)
+        return clipped(ScreenContextPrivacy.redact(text).text)
     }
 
     private static func clipped(_ text: String) -> String {
@@ -385,8 +385,12 @@ struct CompletionRequest: Sendable {
 private let completionSession = InferenceURLSession.make(requestTimeout: 12, resourceTimeout: 15)
 
 func cotypingCompletionSend(_ request: URLRequest, base: URL) async throws -> (Data, URLResponse) {
+    let session = InferenceURLSession.select(
+        for: request.url ?? base,
+        direct: InferenceURLSession.loopbackCompletion,
+        proxied: completionSession)
     do {
-        return try await completionSession.data(for: request)
+        return try await session.data(for: request)
     } catch let error as URLError where error.code == .cancelled {
         throw error
     } catch {
@@ -701,7 +705,11 @@ struct OllamaEngine: TextEngine {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 3
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model])
-        guard let (data, response) = try? await llmSession.data(for: request),
+        let session = InferenceURLSession.select(
+            for: request.url ?? baseURL,
+            direct: InferenceURLSession.loopbackHealth,
+            proxied: llmSession)
+        guard let (data, response) = try? await session.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let capabilities = json["capabilities"] as? [String] else { return nil }
@@ -712,7 +720,11 @@ struct OllamaEngine: TextEngine {
     static func listModels(baseURL: URL) async -> [String] {
         var request = URLRequest(url: baseURL.appendingPathComponent("api/tags"))
         request.timeoutInterval = 3
-        guard let (data, _) = try? await llmSession.data(for: request),
+        let session = InferenceURLSession.select(
+            for: request.url ?? baseURL,
+            direct: InferenceURLSession.loopbackHealth,
+            proxied: llmSession)
+        guard let (data, _) = try? await session.data(for: request),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let models = json["models"] as? [[String: Any]] else { return [] }
         return models.compactMap { $0["name"] as? String }.sorted()
@@ -748,6 +760,7 @@ struct OpenAICompatibleEngine: TextEngine {
     var displayNameOverride: String?
     var visionSupported: Bool?
     var localServer: LlamaServer?
+    var onDeviceOnly = false
 
     var displayName: String { displayNameOverride ?? "OpenAI-compatible — \(model)" }
     var checkpointIdentity: String { "\(displayName)|\(baseURL.scheme ?? "")|\(baseURL.host ?? "")|\(baseURL.port ?? 0)|\(baseURL.path)|\(chatDialect)" }
@@ -790,7 +803,7 @@ struct OpenAICompatibleEngine: TextEngine {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: ["content": text, "add_special": false])
-        let (data, response) = try await sendInferenceRequest(request, base: baseURL)
+        let (data, response) = try await sendInferenceRequest(request, base: baseURL, onDevice: onDeviceOnly)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tokens = object["tokens"] as? [Int] else {
@@ -932,10 +945,16 @@ struct OpenAICompatibleEngine: TextEngine {
         var body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
         body["stream"] = true
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let session = onDeviceOnly
+            ? try InferenceURLSession.local(for: request, base: baseURL)
+            : InferenceURLSession.select(
+                for: request.url ?? baseURL,
+                direct: InferenceURLSession.loopbackInference,
+                proxied: llmSession)
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (bytes, response) = try await llmSession.bytes(for: request)
+            (bytes, response) = try await session.bytes(for: request)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
@@ -1066,7 +1085,8 @@ struct OpenAICompatibleEngine: TextEngine {
         let started = ProcessInfo.processInfo.systemUptime
         var metric = GenerationCallTelemetry(stage: MeetingGenerationBudget.stage, outcome: "failed", wallSeconds: 0)
         do {
-            let (data, response) = try await sendInferenceRequest(request, base: baseURL)
+            let (data, response) = try await sendInferenceRequest(
+                request, base: baseURL, onDevice: onDeviceOnly)
             let httpResponse = response as? HTTPURLResponse
             guard let status = httpResponse?.statusCode, (200...299).contains(status) else {
                 let error = TextEngineError.fromHTTPResponse(httpResponse, data: data)
@@ -1504,10 +1524,14 @@ struct OpenAICompatibleEngine: TextEngine {
         var receivedTerminalEvent = false
         var stoppedByPolicy = false
         do {
+            let session = InferenceURLSession.select(
+                for: urlRequest.url ?? baseURL,
+                direct: InferenceURLSession.loopbackCompletion,
+                proxied: completionSession)
             let bytes: URLSession.AsyncBytes
             let response: URLResponse
             do {
-                (bytes, response) = try await completionSession.bytes(for: urlRequest)
+                (bytes, response) = try await session.bytes(for: urlRequest)
             } catch is CancellationError {
                 throw CancellationError()
             } catch let error as URLError where error.code == .cancelled {
@@ -1574,9 +1598,17 @@ struct OpenAICompatibleEngine: TextEngine {
     }
 }
 
-func sendInferenceRequest(_ request: URLRequest, base: URL) async throws -> (Data, URLResponse) {
+func sendInferenceRequest(
+    _ request: URLRequest, base: URL, onDevice: Bool = false
+) async throws -> (Data, URLResponse) {
+    let session = onDevice
+        ? try InferenceURLSession.local(for: request, base: base)
+        : InferenceURLSession.select(
+            for: request.url ?? base,
+            direct: InferenceURLSession.loopbackInference,
+            proxied: llmSession)
     do {
-        return try await llmSession.data(for: request)
+        return try await session.data(for: request)
     } catch is CancellationError {
         throw CancellationError()
     } catch let error as URLError where error.code == .cancelled {

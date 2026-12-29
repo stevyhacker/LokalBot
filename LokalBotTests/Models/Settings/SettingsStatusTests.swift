@@ -107,6 +107,25 @@ final class SettingsStatusTests: XCTestCase {
         XCTAssertFalse(status.needs.contains { $0.id == "permission.screenRecording" })
     }
 
+    func testLocalShadowDoesNotRequestScreenRecordingOrDisableIndependentCaptureNeeds() {
+        var value = input {
+            $0.settings.shadowEnabled = true
+            $0.settings.screenContextCaptureMode = .activityOnly
+            $0.granted[.screenRecording] = false
+        }
+        XCTAssertEqual(SettingsStatus(value).features(using: .screenRecording), [.shadow])
+        value.settings.shadowLocalEnabled = true
+        let local = SettingsStatus(value)
+        XCTAssertEqual(local.access(.screenRecording), .notNeeded)
+        XCTAssertTrue(local.features(using: .accessibility).contains(.shadow))
+        XCTAssertTrue(local.features(using: .inputMonitoring).contains(.shadow))
+        value.settings.shadowLiveEnabled = true
+        XCTAssertEqual(SettingsStatus(value).features(using: .screenRecording), [.shadow])
+        value.settings.shadowLiveEnabled = false
+        value.settings.screenContextCaptureMode = .visualContext
+        XCTAssertEqual(SettingsStatus(value).features(using: .screenRecording), [.screenText])
+    }
+
     func testScreenRecordingIsNeededForScreenshotsAndForDictationReadingTheWindow() {
         let screenshots = status {
             $0.settings.screenContextCaptureMode = .visualContext

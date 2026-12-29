@@ -1,0 +1,17 @@
+variant,model,question_voice,quote_one,quote_two,correct_supplier,inserted_text_lowercase,insertion_verified,correct_supplier_named,correct_supplier_without_wrong_amount
+0,qwen3.5-2b,flite-slt,Oak 85 USD,Pine 93 USD,Oak,pine,1,0,0
+0,qwen4-35b-a3b,flite-slt,Oak 85 USD,Pine 93 USD,Oak,"oak has the lower price at 65 usd, compared to pine at 93 usd.",1,1,0
+1,qwen3.5-2b,flite-slt,Stone 55 USD,Lake 42 USD,Lake,stone has the lower price at 55 usd compared to lake's 42 usd.,1,0,0
+1,qwen4-35b-a3b,flite-slt,Stone 55 USD,Lake 42 USD,Lake,"lake has the lower price at 42 usd, compared to stone at 55 usd.",1,1,1
+2,qwen3.5-2b,flite-rms,Peak 61 USD,Bridge 67 USD,Peak,bridge has the lower price at 67 usd compared to peek's 61 usd.,1,0,0
+2,qwen4-35b-a3b,flite-rms,Peak 61 USD,Bridge 67 USD,Peak,"peek has the lower price at 61 usd, compared to bridge at 67 usd.",1,0,0
+3,qwen3.5-2b,flite-rms,Summer 87 USD,Winter 82 USD,Winter,"the supplier with the lower price is summer, quoted at 87 usd.",1,0,0
+3,qwen4-35b-a3b,flite-rms,Summer 87 USD,Winter 82 USD,Winter,"winter has the lower price at 62 usd, compared to summer's 87 usd.",1,1,0
+4,qwen3.5-2b,flite-slt,Pine 94 USD,Oak 73 USD,Oak,oak has the lower price at $73 usd.,1,1,1
+4,qwen4-35b-a3b,flite-slt,Pine 94 USD,Oak 73 USD,Oak,"oak has the lower price at 73 usd, compared to pine at 94 usd.",1,1,1
+5,qwen3.5-2b,flite-slt,Lake 70 USD,Stone 84 USD,Lake,stone has the lower price at $64 usd compared to lake's $70 usd.,1,0,0
+5,qwen4-35b-a3b,flite-slt,Lake 70 USD,Stone 84 USD,Lake,"stone has the lower price at 64 usd, compared to lake at 70 usd.",1,0,0
+6,qwen3.5-2b,flite-rms,Bridge 98 USD,Peak 85 USD,Peak,bridge has the lower price at 98 usd compared to peak's 85 usd.,1,0,0
+6,qwen4-35b-a3b,flite-rms,Bridge 98 USD,Peak 85 USD,Peak,"peak has the lower price at 85 usd, compared to bridge at 98 usd.",1,1,1
+7,qwen3.5-2b,flite-rms,Winter 55 USD,Summer 59 USD,Winter,"the supplier with the lower price is winter, at 55 usd.",1,1,1
+7,qwen4-35b-a3b,flite-rms,Winter 55 USD,Summer 59 USD,Winter,"winter has the lower price at 55 usd, compared to summer at 59 usd.",1,1,1

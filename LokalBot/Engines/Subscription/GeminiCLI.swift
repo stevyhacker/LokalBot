@@ -17,7 +17,7 @@ enum GeminiCLI {
     static func locate(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: String = NSHomeDirectory(),
-        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+        isExecutable: (String) -> Bool = { PlanCLIProcess.isTrustedExecutable(atPath: $0) }
     ) -> URL? {
         let pathDirectories = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         var seen: Set<String> = []
@@ -40,7 +40,7 @@ enum GeminiCLI {
         systemPromptPath: String? = nil,
         systemSettingsPath: String? = nil
     ) -> [String: String] {
-        var environment = base
+        var environment = PlanCLIProcess.strippingProviderSecrets(base)
         environment.removeValue(forKey: "GEMINI_HOME")
         environment["NO_COLOR"] = "1"
         if let systemPromptPath {

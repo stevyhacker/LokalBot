@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum InferenceEndpointPolicy {
@@ -30,12 +31,12 @@ enum InferenceEndpointPolicy {
     }
 
     static func isLoopback(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
+        guard let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
+        let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
         return host == "localhost"
             || host.hasSuffix(".localhost")
-            || host == "::1"
-            || host == "0:0:0:0:0:0:0:1"
             || isIPv4Loopback(host)
+            || isIPv6Loopback(host)
     }
 
     static func requiresApproval(_ url: URL) -> Bool {
@@ -126,5 +127,19 @@ enum InferenceEndpointPolicy {
             values.append(value)
         }
         return values[0] == 127
+    }
+
+    private static func isIPv6Loopback(_ host: String) -> Bool {
+        guard host.contains(":") else { return false }
+        let stripped = host.split(separator: "%", maxSplits: 1).first.map(String.init) ?? host
+        var addr = in6_addr()
+        guard stripped.withCString({ inet_pton(AF_INET6, $0, &addr) }) == 1 else { return false }
+        return withUnsafeBytes(of: &addr) { bytes in
+            guard bytes.count == 16 else { return false }
+            let isV6 = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
+            let isV4Mapped = bytes[0..<10].allSatisfy { $0 == 0 }
+                && bytes[10] == 0xFF && bytes[11] == 0xFF && bytes[12] == 127
+            return isV6 || isV4Mapped
+        }
     }
 }

@@ -276,6 +276,16 @@ final class AppState: ObservableObject {
                     applyWindowHandoffSetting(replacing: oldValue.windowHandoffShortcut)
                 }
                 if settings.shadowEnabled != oldValue.shadowEnabled
+                    || settings.shadowLocalEnabled != oldValue.shadowLocalEnabled
+                    || settings.shadowLiveEnabled != oldValue.shadowLiveEnabled
+                    || settings.shadowLiveModel != oldValue.shadowLiveModel
+                    || settings.shadowControlEnabled != oldValue.shadowControlEnabled
+                    || settings.shadowMeetingsEnabled != oldValue.shadowMeetingsEnabled
+                    || settings.excludedApps != oldValue.excludedApps
+                    || settings.excludedScreenDomains != oldValue.excludedScreenDomains
+                    || settings.dictationMicrophoneID != oldValue.dictationMicrophoneID
+                    || settings.transcriptionModel != oldValue.transcriptionModel
+                    || settings.builtInModelID != oldValue.builtInModelID
                     || settings.shadowShortcut != oldValue.shadowShortcut
                     || settings.shadowTriggerMode != oldValue.shadowTriggerMode {
                     applyShadowSetting()
@@ -649,6 +659,11 @@ final class AppState: ObservableObject {
         navSection = .meetings
     }
 
+    func openMeetingNotes(_ id: Meeting.ID) {
+        meetingWorkspaceTabs[id] = .notes
+        openMeeting(id)
+    }
+
     var canSearchSelectedMeeting: Bool {
         navSection == .meetings && selectedMeeting?.endedAt != nil
     }
@@ -903,7 +918,37 @@ final class AppState: ObservableObject {
                         self?.openMeeting(meetingID)
                         WindowAccess.shared.open("main")
                     },
-                    onError: { [weak self] message in self?.lastError = message }))
+                    onError: { [weak self] message in self?.lastError = message },
+                    localAllowed: { [weak self] in self?.dayMemoryPaused == false },
+                    localOpenNotes: { [weak self] id in
+                        guard let self, self.libraryReady, !self.dayMemoryPaused,
+                              self.meetings.contains(where: { $0.id == id }) else { return }
+                        self.openMeetingNotes(id)
+                        WindowAccess.shared.open("main")
+                    },
+                    localModel: { [weak self] preference in
+                        guard let self else { return nil }
+                        return ShadowLiveRouter.shared.resolve(preference, storage: self.storage)
+                    },
+                    localScreen: { [weak self] scene, question, prior, model in
+                        guard let self, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
+                        return try await scene.answer(
+                            question: question, prior: prior, settings: self.settings, storage: self.storage, model: model)
+                    },
+                    localDraft: { [weak self] query, yesterday, model in
+                        guard let self, self.libraryReady, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
+                        return try await ShadowLocalDraft.make(
+                            query: query, yesterday: yesterday, settings: self.settings,
+                            meetings: self.meetings, storage: self.storage, model: model)
+                    },
+                    localRevision: { [weak self] draft, instruction, model, onGenerate in
+                        guard let self, !self.dayMemoryPaused, draft.source == nil || self.libraryReady else {
+                            throw ShadowControlError.restricted
+                        }
+                        return try await draft.revise(
+                            instruction, settings: self.settings, storage: self.storage,
+                            model: model, onGenerate: onGenerate)
+                    }))
             coordinator.attachOverlay(shadowOverlay)
             return coordinator
         }
@@ -935,7 +980,7 @@ final class AppState: ObservableObject {
                         && self.cachedRecording?.isStarting != true
                         && self.cachedDictation?.isStarting != true
                         && self.cachedDictation?.state.isWorking != true
-                        && self.cachedShadow?.phase.isBusy != true
+                        && self.cachedShadow?.isBusy != true
                         && !cotypingGenerating
                         && !self.pipeline.hasActiveWork
                 })
@@ -1202,11 +1247,11 @@ final class AppState: ObservableObject {
                     return self.cachedRecording?.isRecording != true
                         && self.cachedRecording?.isStarting != true
                         && self.pendingRecordingStart == nil
-                        && self.cachedShadow?.phase.isListening != true
+                        && self.cachedShadow?.blocksDictation != true
                 },
                 onBusy: { [weak self] in
                     guard let self else { return }
-                    if self.cachedShadow?.phase.isListening == true {
+                    if self.cachedShadow?.blocksDictation == true {
                         self.lastError = "Finish Shadow Mode before starting dictation."
                     } else {
                         self.lastError = "Stop the current meeting recording before starting dictation."
@@ -1699,6 +1744,7 @@ final class AppState: ObservableObject {
         }
         dayMemoryPauseObserver = sampler.$isPaused.removeDuplicates().sink { [weak self] paused in
             if self?.dayMemoryPaused != paused { self?.dayMemoryPaused = paused }
+            if paused { self?.cachedShadow?.cancelLocal() }
         }
         if Self.isUITesting && !Self.runsBackgroundWorkInUITests { return }
         interactive = true
@@ -3096,6 +3142,7 @@ final class AppState: ObservableObject {
                     && !self.dictation.isStarting
                     && !self.dictation.state.isWorking
                     && !cotypingGenerating
+                    && self.cachedShadow?.isBusy != true
                     && !self.pipeline.hasActiveWork
             },
             onError: { [weak self] message in
@@ -3324,6 +3371,7 @@ final class AppState: ObservableObject {
                     && !self.dictation.isStarting
                     && !self.dictation.state.isWorking
                     && !cotypingGenerating
+                    && self.cachedShadow?.isBusy != true
                     && !self.pipeline.hasActiveWork
                 guard lokalBotIsIdle else { return false }
                 return DreamScheduler.powerAllowsDreaming(

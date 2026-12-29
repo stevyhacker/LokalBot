@@ -114,6 +114,9 @@ final class ShadowCaptureTests: XCTestCase {
     }
 
     func testCaptureSkipsExcludedAppSitePrivateWindowAndSecureField() async {
+        let hovered = ShadowAXElement(
+            id: "HOVER", role: "AXTextField", title: "Secret", value: "top-secret-password",
+            frame: CGRect(x: 10, y: 10, width: 120, height: 24), normalizedBox: nil)
         let probe = ShadowPointerProbe(
             cursorAppKitPoint: CGPoint(x: 100, y: 200),
             cursorTopLeftPoint: CGPoint(x: 100, y: 700),
@@ -122,8 +125,8 @@ final class ShadowCaptureTests: XCTestCase {
                 primaryDisplayHeight: 900,
                 backingScaleFactor: 2),
             targetSource: SelectionSource(processID: 42, bundleID: "com.google.Chrome", appName: "Google Chrome"),
-            hoveredElement: nil,
-            elements: [])
+            hoveredElement: hovered,
+            elements: [hovered])
 
         func deps(snapshot: ScreenAccessibilitySnapshot) -> ShadowCapturer.Dependencies {
             ShadowCapturer.Dependencies(
@@ -145,6 +148,8 @@ final class ShadowCaptureTests: XCTestCase {
             dependencies: deps(snapshot: ScreenAccessibilitySnapshot(text: "Hello", windowTitle: "Docs")))
         XCTAssertEqual(excludedApp.issue, .excludedApp)
         XCTAssertFalse(excludedApp.hasContent)
+        XCTAssertNil(excludedApp.hoveredElement)
+        XCTAssertTrue(excludedApp.elements.isEmpty)
 
         let privateWin = await ShadowCapturer.capture(
             excludedApps: [],
@@ -152,6 +157,8 @@ final class ShadowCaptureTests: XCTestCase {
             dependencies: deps(snapshot: ScreenAccessibilitySnapshot(
                 text: "Secret", sourceURL: "https://example.com", windowTitle: "Tab — Incognito")))
         XCTAssertEqual(privateWin.issue, .privateWindow)
+        XCTAssertNil(privateWin.hoveredElement)
+        XCTAssertTrue(privateWin.elements.isEmpty)
 
         let excludedSite = await ShadowCapturer.capture(
             excludedApps: [],
@@ -160,6 +167,8 @@ final class ShadowCaptureTests: XCTestCase {
                 text: "Balance", sourceURL: "https://bank.example.com/home",
                 focusedSecureField: false, windowTitle: "Bank", hasWebContent: true)))
         XCTAssertEqual(excludedSite.issue, .excludedSite)
+        XCTAssertNil(excludedSite.hoveredElement)
+        XCTAssertTrue(excludedSite.elements.isEmpty)
 
         let secureField = await ShadowCapturer.capture(
             excludedApps: [],
@@ -168,6 +177,8 @@ final class ShadowCaptureTests: XCTestCase {
                 text: "Login", sourceURL: "https://example.com",
                 focusedSecureField: true, windowTitle: "Sign in", containsSecureField: true)))
         XCTAssertEqual(secureField.issue, .secureField)
+        XCTAssertNil(secureField.hoveredElement)
+        XCTAssertTrue(secureField.elements.isEmpty)
     }
 
     func testCaptureDropsPixelsWhenRedactionsOccurAndMasksExcludedNeighborsOtherwise() async throws {

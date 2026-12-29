@@ -5,14 +5,26 @@ final class InferenceEndpointPolicyTests: XCTestCase {
     func testLoopbackEndpointsDoNotRequireApproval() throws {
         for value in [
             "http://localhost:11434",
+            "http://localhost.:11434",
+            "http://api.localhost.:8080",
             "http://127.0.0.1:8080",
             "http://127.42.10.8:8080",
             "http://[::1]:9000",
+            "http://[::ffff:127.0.0.1]:9000",
+            "http://[::ffff:7f00:1]:9000",
+            "http://[0:0:0:0:0:ffff:127.0.0.1]:9000",
         ] {
             let url = try XCTUnwrap(URL(string: value))
             XCTAssertTrue(InferenceEndpointPolicy.isAllowed(url, approvedOrigins: []), value)
             XCTAssertNoThrow(try InferenceEndpointPolicy.validate(url, approvedOrigins: []), value)
+            let selected = InferenceURLSession.select(
+                for: url,
+                direct: InferenceURLSession.loopbackHealth,
+                proxied: URLSession.shared)
+            XCTAssertTrue(selected === InferenceURLSession.loopbackHealth, value)
         }
+        let nonLoopbackMapped = try XCTUnwrap(URL(string: "http://[::ffff:10.0.0.1]:9000"))
+        XCTAssertFalse(InferenceEndpointPolicy.isLoopback(nonLoopbackMapped))
     }
 
     func testUnspecifiedAddressIsNotTreatedAsLoopback() throws {

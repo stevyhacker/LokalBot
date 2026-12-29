@@ -745,7 +745,8 @@ fn manual_job(kind: MemoryRoutineKind) -> Job {
 }
 
 fn can_run(shared: &Shared) -> bool {
-    !shared.capture_active.load(Ordering::Relaxed)
+    !shared.shadow_activity.active()
+        && !shared.capture_active.load(Ordering::Relaxed)
         && !shared.recording_active.load(Ordering::Relaxed)
 }
 

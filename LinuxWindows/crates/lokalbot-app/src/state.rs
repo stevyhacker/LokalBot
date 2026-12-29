@@ -767,6 +767,9 @@ impl AppData {
 
     pub fn set_day_memory_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         if self.day_memory_paused != paused {
+            if paused {
+                crate::windows::shadow::revoke(cx);
+            }
             self.day_memory_paused = paused;
             self.settings_ui_revision += 1;
             cx.notify();
@@ -783,6 +786,9 @@ impl AppData {
 
     pub fn set_shortcut_recording(&mut self, recording: bool, cx: &mut Context<Self>) {
         if self.shortcut_recording != recording {
+            if recording {
+                crate::windows::shadow::revoke(cx);
+            }
             self.shortcut_recording = recording;
             self.settings_ui_revision += 1;
             cx.notify();
@@ -1368,6 +1374,19 @@ impl AppData {
             .normalize_dreaming_boundary(chrono::Local::now().date_naive());
         if self.settings == before {
             return;
+        }
+        if before.shadow_local_enabled != self.settings.shadow_local_enabled
+            || before.shadow_live_enabled != self.settings.shadow_live_enabled
+            || before.shadow_live_model != self.settings.shadow_live_model
+            || before.shadow_control_enabled != self.settings.shadow_control_enabled
+            || before.shadow_meetings_enabled != self.settings.shadow_meetings_enabled
+            || before.microphone_device != self.settings.microphone_device
+            || before.transcription_model != self.settings.transcription_model
+            || before.built_in_model_id != self.settings.built_in_model_id
+            || before.excluded_apps != self.settings.excluded_apps
+            || before.excluded_screen_domains != self.settings.excluded_screen_domains
+        {
+            crate::windows::shadow::revoke(cx);
         }
         self.settings_revision += 1;
         self.settings_ui_revision += 1;

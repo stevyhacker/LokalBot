@@ -5,6 +5,7 @@ pub mod screen_image;
 pub mod selection_actions;
 pub mod settings;
 pub mod settings_approval;
+pub mod shadow;
 
 use gpui_kit::{AnyWindowHandle, App, Global, WeakEntity};
 

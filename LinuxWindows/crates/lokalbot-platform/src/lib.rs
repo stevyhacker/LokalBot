@@ -20,6 +20,7 @@ pub mod process_usage;
 pub mod screen;
 pub mod selection;
 pub mod session;
+pub mod shadow;
 pub mod shortcuts;
 pub mod tray;
 

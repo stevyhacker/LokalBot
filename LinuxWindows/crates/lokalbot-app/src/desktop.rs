@@ -19,6 +19,8 @@ use crate::state::{AppData, AppEvent, DictationPhase, MeetingTab, SettingsCatego
 
 const DICTATION_ID: &str = "dictation";
 const QUICK_RECALL_ID: &str = "quick-recall";
+const SHADOW_ID: &str = "shadow-local";
+const SHADOW_KEY: &str = "Ctrl+Alt+J";
 const SELECTION_ACTIONS_ID: &str = "selection-actions";
 const AUTOCOMPLETE_FORCE_ID: &str = "autocomplete-force";
 const DICTATION_CANCEL_ID: &str = "dictation-cancel";
@@ -74,6 +76,7 @@ pub fn refusal_answer(refusal: Refusal, refused: &str, working: Option<&str>) ->
 struct WantedShortcuts {
     dictation: Option<Shortcut>,
     quick_recall: Option<Shortcut>,
+    shadow: Option<Shortcut>,
     selection_actions: Option<Shortcut>,
     autocomplete_force: Option<Shortcut>,
     mode: DictationTriggerMode,
@@ -357,6 +360,11 @@ pub fn sync_shortcuts_later(cx: &mut App) {
     let selection_actions = (data.settings.selection_actions_enabled && !paused)
         .then(|| Shortcut::parse(&data.settings.selection_actions_shortcut).ok())
         .flatten();
+    let shadow = (data.settings.shadow_local_enabled
+        && !paused
+        && !lokalbot_platform::session::is_wayland())
+    .then(|| Shortcut::parse(SHADOW_KEY).ok())
+    .flatten();
     let autocomplete_force = (data.settings.cotyping_force_activate_enabled && !paused)
         .then(|| Shortcut::parse(&data.settings.cotyping_force_activate_shortcut).ok())
         .flatten();
@@ -368,6 +376,13 @@ pub fn sync_shortcuts_later(cx: &mut App) {
         selection_actions
             .as_ref()
             .and_then(|s| s.selection_actions_problem(dictation.as_ref(), quick_recall.as_ref())),
+        shadow.as_ref().and_then(|s| {
+            s.selection_actions_problem(dictation.as_ref(), quick_recall.as_ref())
+                .or_else(|| {
+                    (Some(*s) == selection_actions)
+                        .then_some(lokalbot_platform::ShortcutProblem::UsedBySelectionActions)
+                })
+        }),
         autocomplete_force
             .as_ref()
             .and_then(|s| s.selection_actions_problem(dictation.as_ref(), quick_recall.as_ref())),
@@ -381,6 +396,7 @@ pub fn sync_shortcuts_later(cx: &mut App) {
         dictation,
         quick_recall,
         selection_actions,
+        shadow,
         autocomplete_force,
         mode,
         paused,
@@ -408,6 +424,7 @@ pub fn sync_shortcuts_later(cx: &mut App) {
             (DICTATION_ID, dictation),
             (QUICK_RECALL_ID, quick_recall),
             (SELECTION_ACTIONS_ID, selection_actions),
+            (SHADOW_ID, shadow),
             (AUTOCOMPLETE_FORCE_ID, autocomplete_force),
         ]
         .into_iter()
@@ -468,6 +485,7 @@ fn shortcuts_applied(data: &Entity<AppData>, outcomes: Vec<ShortcutOutcome>, cx:
                 messages::dictation_registration_failed_message(&outcome.shortcut)
             }
             QUICK_RECALL_ID => messages::ask_registration_failed_message(&outcome.shortcut),
+            SHADOW_ID => format!("{} · Ctrl+Alt+J", lokalbot_i18n::tr("Shortcut unavailable")),
             _ => messages::selection_actions_registration_failed_message(&outcome.shortcut),
         };
         if desktop
@@ -478,7 +496,9 @@ fn shortcuts_applied(data: &Entity<AppData>, outcomes: Vec<ShortcutOutcome>, cx:
         {
             said.push(message);
         }
-        if outcome.id != DICTATION_ID {
+        if outcome.id == SHADOW_ID {
+            answers.push((SHADOW_ID, RefusalAnswer::TurnOff));
+        } else if outcome.id != DICTATION_ID {
             let working = desktop.working_shortcuts.lock().get(outcome.id).cloned();
             answers.push((
                 outcome.id,
@@ -506,6 +526,7 @@ fn shortcuts_applied(data: &Entity<AppData>, outcomes: Vec<ShortcutOutcome>, cx:
                     |s| match id {
                         QUICK_RECALL_ID => s.quick_recall_enabled = false,
                         AUTOCOMPLETE_FORCE_ID => s.cotyping_force_activate_enabled = false,
+                        SHADOW_ID => s.shadow_local_enabled = false,
                         _ => s.selection_actions_enabled = false,
                     },
                     cx,
@@ -522,10 +543,11 @@ pub fn sync_dictation_cancel_keys(cx: &mut App) {
     let data = AppData::global(cx);
     let data = data.read(cx);
     let wanted = !lokalbot_platform::session::is_wayland()
-        && matches!(
-            data.dictation_phase,
-            DictationPhase::Starting | DictationPhase::Listening
-        );
+        && (crate::windows::shadow::active(cx)
+            || matches!(
+                data.dictation_phase,
+                DictationPhase::Starting | DictationPhase::Listening
+            ));
     if desktop.dictation_cancel_keys.swap(wanted, Ordering::SeqCst) == wanted {
         return;
     }
@@ -665,6 +687,7 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
         },
         DesktopEvent::Shortcut(event) => match event.id.as_str() {
             QUICK_RECALL_ID if event.pressed => crate::windows::quick_recall::open(cx),
+            SHADOW_ID => crate::windows::shadow::shortcut(event.pressed, cx),
             SELECTION_ACTIONS_ID if event.pressed => invoke_selection_actions(data, cx),
             AUTOCOMPLETE_FORCE_ID if event.pressed => {
                 if let Some(autocomplete) = crate::autocomplete::global(cx) {
@@ -672,6 +695,7 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
                 }
             }
             DICTATION_CANCEL_ID | DICTATION_CANCEL_HELD_ID if event.pressed => {
+                crate::windows::shadow::stop(cx);
                 crate::bridge::send(Command::Dictation(DictationCommand::Cancel), cx)
             }
             DICTATION_ID => match event.chord {
@@ -933,6 +957,7 @@ mod tests {
             dictation: Some(Shortcut::parse(dictation).unwrap()),
             quick_recall: None,
             selection_actions: None,
+            shadow: None,
             autocomplete_force: None,
             mode: DictationTriggerMode::PushToTalk,
             paused: false,

@@ -55,6 +55,7 @@ final class SpanAudioReader {
         guard let converter = AVAudioConverter(from: source.format, to: outputFormat) else {
             throw ReaderError.formatUnavailable
         }
+        AudioChannelMapping.configureDiscreteInput(on: converter, from: source.format)
         converter.primeMethod = .none
         var fed = false
         let input: AVAudioConverterInputBlock = { _, status in

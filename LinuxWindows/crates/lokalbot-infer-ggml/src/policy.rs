@@ -6,36 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hardware::{ComputeKind, HardwareProfile};
 
-const GPU_VRAM_HEADROOM_MIB: u64 = 1_280;
-const MIN_MOE_CACHE_MIB: u64 = 1_024;
-const MOE_CACHE_GRANULARITY_MIB: u64 = 512;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MoeProfile {
-    pub full_offload_mib: u64,
-    pub base_resident_mib: u64,
-}
-
-pub fn moe_profile(model_id: &str) -> Option<MoeProfile> {
-    match model_id {
-        "qwen4-35b-a3b" => Some(MoeProfile {
-            full_offload_mib: 22_000,
-            base_resident_mib: 4_096,
-        }),
-        "qwen3.6-35b-a3b" | "inkling-2-mini" => Some(MoeProfile {
-            full_offload_mib: 19_500,
-            base_resident_mib: 3_584,
-        }),
-        _ => None,
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MoePlacement {
-    FullGpu,
-    CpuMoe { cache_mib: Option<u64> },
-    CpuOnly,
-}
+pub use lokalbot_infer_core::moe::{MoePlacement, MoeProfile, moe_profile};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GgmlLaunchPlan {
@@ -57,32 +28,19 @@ pub fn recommended_moe_placement(
         return None;
     }
     let profile = moe_profile(model_id)?;
-    let usable_mib = match hardware.compute {
-        ComputeKind::Metal => {
+    Some(match hardware.compute {
+        ComputeKind::Metal => MoePlacement::for_budget(
+            profile,
             hardware
                 .system_ram_mib
                 .saturating_mul(MACOS_WIRED_CAP_PERCENT)
-                / 100
+                / 100,
+        ),
+        ComputeKind::Cuda | ComputeKind::Vulkan => {
+            MoePlacement::for_discrete_gpu(model_id, hardware.total_vram_mib)?
         }
-        ComputeKind::Cuda | ComputeKind::Vulkan => match hardware.total_vram_mib {
-            Some(vram) if vram > 0 => vram.saturating_sub(GPU_VRAM_HEADROOM_MIB),
-            _ => return Some(MoePlacement::CpuMoe { cache_mib: None }),
-        },
         ComputeKind::Cpu => return None,
-    };
-    if usable_mib >= profile.full_offload_mib {
-        Some(MoePlacement::FullGpu)
-    } else if usable_mib >= profile.base_resident_mib.saturating_add(MIN_MOE_CACHE_MIB) {
-        let raw = usable_mib.saturating_sub(profile.base_resident_mib);
-        let aligned = (raw / MOE_CACHE_GRANULARITY_MIB) * MOE_CACHE_GRANULARITY_MIB;
-        Some(MoePlacement::CpuMoe {
-            cache_mib: Some(aligned.max(MIN_MOE_CACHE_MIB)),
-        })
-    } else if usable_mib >= profile.base_resident_mib {
-        Some(MoePlacement::CpuMoe { cache_mib: None })
-    } else {
-        Some(MoePlacement::CpuOnly)
-    }
+    })
 }
 
 pub fn recommended_moe_cache_mib(model_id: &str, hardware: &HardwareProfile) -> Option<u64> {
@@ -248,6 +206,33 @@ pub fn build_launch_plan_with_draft(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qwen4_experts_stay_on_cpu_on_small_gpus() {
+        for compute in [ComputeKind::Cuda, ComputeKind::Vulkan] {
+            let mut gpu = HardwareProfile::from_list_devices_line(
+                compute,
+                "GPU (8176 MiB, 7900 MiB free)",
+                32_768,
+            );
+            let plan = build_launch_plan(Role::Think, "qwen4-35b-a3b", &gpu, false);
+            assert!(plan.cpu_moe);
+            assert_eq!(plan.moe_cache_mib, None);
+            assert!(plan.cli_args.iter().any(|arg| arg == "--cpu-moe"));
+            assert!(!plan.cli_args.iter().any(|arg| arg == "--moe-cache-mib"));
+            assert_eq!(plan.spec_mode, SpecMode::NgramMod);
+            gpu.total_vram_mib = Some(16_384);
+            let plan = build_launch_plan(Role::Think, "qwen4-35b-a3b", &gpu, false);
+            assert_eq!(plan.moe_cache_mib, Some(10_752));
+            gpu.total_vram_mib = None;
+            let plan = build_launch_plan(Role::Think, "qwen4-35b-a3b", &gpu, false);
+            assert!(plan.cpu_moe);
+            assert_eq!(plan.moe_cache_mib, None);
+        }
+        let mac = HardwareProfile::metal("Apple Silicon", 8_192);
+        let plan = build_launch_plan(Role::Think, "qwen4-35b-a3b", &mac, false);
+        assert_eq!(plan.moe_cache_mib, Some(1_536));
+    }
 
     #[test]
     fn think_plan_matches_phase0_empirical_defaults() {

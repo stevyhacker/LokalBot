@@ -5091,6 +5091,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tray-icon",
+ "unicode-normalization",
  "unicode-segmentation",
  "ureq 3.6.0",
  "url",

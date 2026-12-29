@@ -68,6 +68,7 @@ impl DigestScheduler {
                     }
                     if !lokalbot_ai::think::allows_automatic_main_inference(&settings)
                         || shared.capture_active.load(Ordering::Relaxed)
+                        || shared.shadow_activity.active()
                         || shared.dictation_working.load(Ordering::Relaxed)
                         || shared.autocomplete_generating.load(Ordering::Relaxed)
                         || shared.pipeline_busy.load(Ordering::Relaxed)

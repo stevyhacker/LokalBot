@@ -429,6 +429,44 @@ mod tests {
     }
 
     #[test]
+    fn sanitized_base_environment_strips_host_secrets_and_proxies() {
+        let env = sanitized_base_environment(
+            [
+                ("PATH", "/usr/bin"),
+                ("HOME", "/home/test"),
+                ("LC_ALL", "en_US.UTF-8"),
+                ("XDG_CONFIG_HOME", "/home/test/.config"),
+                ("LOKALBOT_TEST_FLAG", "1"),
+                ("OPENAI_API_KEY", "sk-secret"),
+                ("ANTHROPIC_API_KEY", "sk-ant-secret"),
+                ("AWS_SECRET_ACCESS_KEY", "aws-secret"),
+                ("GITHUB_TOKEN", "ghp_secret"),
+                ("HTTP_PROXY", "http://proxy.internal:8080"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect(),
+        );
+        assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin"));
+        assert_eq!(env.get("HOME").map(String::as_str), Some("/home/test"));
+        assert_eq!(env.get("LC_ALL").map(String::as_str), Some("en_US.UTF-8"));
+        assert_eq!(
+            env.get("XDG_CONFIG_HOME").map(String::as_str),
+            Some("/home/test/.config")
+        );
+        assert_eq!(env.get("LOKALBOT_TEST_FLAG").map(String::as_str), Some("1"));
+        for stripped in [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "AWS_SECRET_ACCESS_KEY",
+            "GITHUB_TOKEN",
+            "HTTP_PROXY",
+        ] {
+            assert!(!env.contains_key(stripped), "{stripped}");
+        }
+    }
+
+    #[test]
     fn arguments_match_the_contract() {
         assert_eq!(
             make(Options::default()).arguments,

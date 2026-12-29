@@ -50,8 +50,12 @@ final class ThinkExecution {
         priority: InferencePriority = .background,
         purpose: String = "summary",
         broker: InferenceBroker = .shared,
-        prefersVision: Bool = false
+        prefersVision: Bool = false,
+        onDeviceOnly: Bool = false
     ) async throws -> TextEngine {
+        guard !onDeviceOnly || settings.summarizerBackend == .builtIn else {
+            throw ThinkExecutionError.invalidConfiguration
+        }
         switch settings.summarizerBackend {
         case .builtIn:
             let entry = try builtInEntry(settings)
@@ -83,7 +87,7 @@ final class ThinkExecution {
                 reasoningSupport: support,
                 displayNameOverride: "Built-in — \(entry.displayName)",
                 visionSupported: projectorURL != nil,
-                localServer: server)
+                localServer: server, onDeviceOnly: onDeviceOnly)
             guard let role = server.role.flatMap(InferenceRole.init(serverRole:)) else {
                 try await server.ensureRunning(modelAt: modelURL, projectorAt: projectorURL)
                 return engine

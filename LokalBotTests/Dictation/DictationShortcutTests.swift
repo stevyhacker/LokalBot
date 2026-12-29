@@ -211,9 +211,10 @@ final class DictationShortcutTests: XCTestCase {
         XCTAssertEqual(stops, 0)
         XCTAssertTrue(monitor.handle(type: .keyUp, event: try keyEvent(.shadowDefault, down: false)))
 
-        let escapeEvent = try XCTUnwrap(CGEvent(
-            keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Escape), keyDown: true))
-        XCTAssertTrue(monitor.handle(type: .keyDown, event: escapeEvent))
+        let escape = CGKeyCode(kVK_Escape)
+        XCTAssertFalse(monitor.handle(type: .keyDown, event: try key(escape, .maskCommand)))
+        XCTAssertEqual(escapes, 0)
+        XCTAssertTrue(monitor.handle(type: .keyDown, event: try key(escape, [])))
         XCTAssertEqual(escapes, 1)
     }
 

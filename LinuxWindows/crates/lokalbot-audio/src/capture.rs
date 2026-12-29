@@ -254,15 +254,39 @@ where
     if channels <= 1 {
         return data.iter().map(|s| f32::from_sample_(*s)).collect();
     }
-    let scale = 1.0 / channels as f32;
+    let active_channels = if channels > 2 {
+        let mut peaks = vec![0.0f32; channels];
+        for frame in data.chunks_exact(channels) {
+            for (peak, sample) in peaks.iter_mut().zip(frame) {
+                *peak = peak.max(f32::from_sample_(*sample).abs());
+            }
+        }
+        let active = peaks.iter().filter(|&&peak| peak > 1e-4).count();
+        if active > 0 { active } else { channels }
+    } else {
+        channels
+    };
+    let scale = 1.0 / active_channels as f32;
     data.chunks_exact(channels)
-        .map(|frame| frame.iter().map(|s| f32::from_sample_(*s)).sum::<f32>() * scale)
+        .map(|frame| {
+            (frame.iter().map(|s| f32::from_sample_(*s)).sum::<f32>() * scale).clamp(-1.0, 1.0)
+        })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multichannel_single_active_mic_is_not_attenuated() {
+        let mut data = vec![0.0f32; 8 * 4];
+        for frame in 0..4 {
+            data[frame * 8] = 0.25;
+        }
+        let mono = mix_to_mono(&data, 8);
+        assert_eq!(mono, vec![0.25; 4]);
+    }
 
     #[test]
     fn hides_monitors_and_alsa_plumbing() {

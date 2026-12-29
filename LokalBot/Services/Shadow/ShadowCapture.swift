@@ -245,8 +245,8 @@ enum ShadowCapturer {
             cursorTopLeftPoint: probe.cursorTopLeftPoint,
             geometry: probe.geometry,
             source: probe.targetSource,
-            hoveredElement: probe.hoveredElement,
-            elements: probe.elements)
+            hoveredElement: nil,
+            elements: [])
 
         guard let source = probe.targetSource else {
             result.issue = .unreadable
@@ -289,7 +289,7 @@ enum ShadowCapturer {
             result.selection = redactedSelection.text
             result.redactions += redactedSelection.count
         }
-        if var hovered = result.hoveredElement {
+        if var hovered = probe.hoveredElement {
             if let title = hovered.title {
                 let redacted = ScreenContextPrivacy.redact(title)
                 hovered.title = redacted.text
@@ -302,10 +302,18 @@ enum ShadowCapturer {
             }
             result.hoveredElement = hovered
         }
-        result.elements = result.elements.map { element in
+        result.elements = probe.elements.map { element in
             var copy = element
-            if let title = copy.title { copy.title = ScreenContextPrivacy.redact(title).text }
-            if let value = copy.value { copy.value = ScreenContextPrivacy.redact(value).text }
+            if let title = copy.title {
+                let redacted = ScreenContextPrivacy.redact(title)
+                copy.title = redacted.text
+                result.redactions += redacted.count
+            }
+            if let value = copy.value {
+                let redacted = ScreenContextPrivacy.redact(value)
+                copy.value = redacted.text
+                result.redactions += redacted.count
+            }
             return copy
         }
 
@@ -448,7 +456,6 @@ private enum ShadowAccessibilityProbe {
 
         return await Task.detached(priority: .userInitiated) {
             let systemWide = AXUIElementCreateSystemWide()
-            AXUIElementSetMessagingTimeout(systemWide, 0.05)
             var hitElement: AXUIElement?
             let hitStatus = AXUIElementCopyElementAtPosition(
                 systemWide,
@@ -513,6 +520,9 @@ private enum ShadowAccessibilityProbe {
             let current = queue[cursor]
             cursor += 1
             visited += 1
+            if ScreenAccessibilityReader.secureFieldStatus(current) == true {
+                continue
+            }
             if let element = describeElement(
                 current,
                 id: "E\(results.count + 1)",
@@ -538,6 +548,7 @@ private enum ShadowAccessibilityProbe {
         requireInteractive: Bool = false
     ) -> ShadowAXElement? {
         AXUIElementSetMessagingTimeout(element, 0.015)
+        guard ScreenAccessibilityReader.secureFieldStatus(element) == false else { return nil }
         let role = copyStringAttribute(element, attribute: kAXRoleAttribute) ?? ""
         if requireInteractive, !interactiveRoles.contains(role) { return nil }
         guard let frame = copyRect(element), !frame.isNull, !frame.isEmpty,

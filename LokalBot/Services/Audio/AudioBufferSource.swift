@@ -15,7 +15,11 @@ protocol MicrophoneInput: AnyObject {
 final class EngineMicrophoneInput: MicrophoneInput {
     let engine = AVAudioEngine()
 
-    var inputFormat: AVAudioFormat { engine.inputNode.outputFormat(forBus: 0) }
+    var inputFormat: AVAudioFormat {
+        let hardware = engine.inputNode.inputFormat(forBus: 0)
+        if hardware.sampleRate > 0, hardware.channelCount > 0 { return hardware }
+        return engine.inputNode.outputFormat(forBus: 0)
+    }
     var isRunning: Bool { engine.isRunning }
 
     func installTap(bufferSize: AVAudioFrameCount, block: @escaping AVAudioNodeTapBlock) {

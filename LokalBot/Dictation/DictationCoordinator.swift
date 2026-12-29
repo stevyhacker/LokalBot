@@ -649,38 +649,40 @@ final class DictationCoordinator: ObservableObject {
         let config = activeConfig ?? settingsProvider()
         let choice = config.transcriptionModel
         let engine = services.transcriptionEngine(config)
-        beginModelPreparation()
-        do {
-            try await engine.prepare { [weak self] update in
-                self?.receiveModelPreparation(update, generation: session)
+        if !choice.isRemote {
+            beginModelPreparation()
+            do {
+                try await engine.prepare { [weak self] update in
+                    self?.receiveModelPreparation(update, generation: session)
+                }
+                try Task.checkCancellation()
+                guard generation == session else { return }
+                resetModelPreparation()
+            } catch is CancellationError {
+                guard generation == session else { return }
+                complete()
+                return
+            } catch {
+                guard generation == session else { return }
+                preserveAudioForRetry = true
+                pendingTranscriptionRetry = .init(
+                    audioURL: audioURL,
+                    startedAt: startedAt,
+                    source: source,
+                    generation: session)
+                modelPreparationStatus = nil
+                modelPreparationProgress = nil
+                modelPreparationError = Self.modelPreparationFailureMessage
+                onError(
+                    "Dictation is paused while its speech model needs attention. "
+                        + "Choose Retry in the dictation panel or press "
+                        + "\(settingsStore.current.dictationShortcut.displayLabel).")
+                lokalbotLog(
+                    "dictation model preparation FAILED model=\(choice.rawValue): "
+                        + error.localizedDescription)
+                refreshOverlay()
+                return
             }
-            try Task.checkCancellation()
-            guard generation == session else { return }
-            resetModelPreparation()
-        } catch is CancellationError {
-            guard generation == session else { return }
-            complete()
-            return
-        } catch {
-            guard generation == session else { return }
-            preserveAudioForRetry = true
-            pendingTranscriptionRetry = .init(
-                audioURL: audioURL,
-                startedAt: startedAt,
-                source: source,
-                generation: session)
-            modelPreparationStatus = nil
-            modelPreparationProgress = nil
-            modelPreparationError = Self.modelPreparationFailureMessage
-            onError(
-                "Dictation is paused while its speech model needs attention. "
-                    + "Choose Retry in the dictation panel or press "
-                    + "\(settingsStore.current.dictationShortcut.displayLabel).")
-            lokalbotLog(
-                "dictation model preparation FAILED model=\(choice.rawValue): "
-                    + error.localizedDescription)
-            refreshOverlay()
-            return
         }
         let contextTask = screenContextTask
         var usedScreenPrompt = false
@@ -711,6 +713,9 @@ final class DictationCoordinator: ObservableObject {
             let spoken = try await DictationTranscriptionFallback.transcribe(
                 settings: asrConfig,
                 selected: {
+                    if choice.isRemote {
+                        try await engine.prepare(progress: nil)
+                    }
                     let outcome = try await transcribeSerialized(
                         audioURL, config: asrConfig, retriesWithoutVocabulary: true)
                     usedVocabularyPrompt = outcome.usedVocabularyPrompt
@@ -1929,12 +1934,16 @@ final class DictationCoordinator: ObservableObject {
         }
         switch health.recoveryState {
         case .healthy:
-            if health.isEngineRunning {
+            if health.isEngineRunning,
+               current.timeIntervalSince(health.lastAudioWriteAt ?? startedAt) < 6 {
                 captureStatus = Self.idleMicrophoneStatus(
                     lastAudioWriteAt: health.lastAudioWriteAt, startedAt: startedAt, now: current)
             } else {
                 captureStatus = "Reconnecting microphone"
-                recorder.recoverCapture(reason: "The microphone stopped.")
+                recorder.recoverCapture(
+                    reason: health.isEngineRunning
+                        ? "No audio arrived from the microphone."
+                        : "The microphone stopped.")
             }
         case .recovering(let attempt):
             captureStatus = attempt == 0

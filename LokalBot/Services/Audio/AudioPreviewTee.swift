@@ -1,4 +1,16 @@
+import AudioToolbox
 import AVFoundation
+
+enum AudioChannelMapping {
+    static func configureDiscreteInput(on converter: AVAudioConverter, from format: AVAudioFormat) {
+        guard format.channelCount > 1,
+              let tag = format.channelLayout?.layoutTag,
+              tag == (kAudioChannelLayoutTag_DiscreteInOrder | format.channelCount) else { return }
+        let outChannels = Int(max(1, converter.outputFormat.channelCount))
+        let inMax = Int(format.channelCount) - 1
+        converter.channelMap = (0..<outChannels).map { NSNumber(value: min($0, inMax)) }
+    }
+}
 
 enum AudioTimelinePadding {
     static func write(frames: Int64, format: AVAudioFormat,
@@ -42,6 +54,7 @@ final class AudioPreviewTee {
               let converter = AVAudioConverter(from: sourceFormat, to: teeFormat) else {
             return nil
         }
+        AudioChannelMapping.configureDiscreteInput(on: converter, from: sourceFormat)
         self.teeFormat = teeFormat
         self.converter = converter
         do { journal = try AudioRecoveryJournal(previewURL: url, format: teeFormat) } catch {

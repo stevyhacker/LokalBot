@@ -26,12 +26,54 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
         .filter(|p| p.is_absolute())
 }
 
+pub(crate) const PROVIDER_SECRET_ENV_KEYS: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_CLOUD_API_KEY",
+    "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "GROQ_API_KEY",
+    "XAI_API_KEY",
+    "VERCEL_AI_GATEWAY_API_KEY",
+];
+
+pub(crate) fn strip_provider_secrets(command: &mut Command) {
+    for key in PROVIDER_SECRET_ENV_KEYS {
+        command.env_remove(key);
+    }
+}
+
 pub(crate) fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let uid = unsafe { libc::geteuid() };
+        let safe_entry = |entry: &Path| {
+            entry.metadata().is_ok_and(|meta| {
+                let owner_ok = meta.uid() == 0 || meta.uid() == uid;
+                let not_world_writable = meta.permissions().mode() & 0o002 == 0;
+                owner_ok && not_world_writable
+            })
+        };
+        let Some(meta) = path.metadata().ok() else {
+            return false;
+        };
+        if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        let Ok(resolved) = path.canonicalize() else {
+            return false;
+        };
+        let Some(resolved_parent) = resolved.parent() else {
+            return false;
+        };
+        safe_entry(parent) && safe_entry(&resolved) && safe_entry(resolved_parent)
     }
     #[cfg(not(unix))]
     path.is_file()
@@ -63,6 +105,7 @@ pub(crate) fn locate_with_login_shell(command_name: &str) -> Option<PathBuf> {
         .filter(|s| s.is_absolute() && is_executable(s))
         .unwrap_or_else(|| PathBuf::from("/bin/sh"));
     let mut command = Command::new(shell);
+    strip_provider_secrets(&mut command);
     command.args(["-lc", &format!("command -v {command_name}")]);
     let output = crate::process::run_capture(command, Duration::from_secs(5)).ok()?;
     let path = PathBuf::from(output.stdout.lines().last()?.trim());
@@ -143,6 +186,7 @@ impl Launch {
     pub fn command(&self, arguments: &[String]) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.prefix).args(arguments);
+        strip_provider_secrets(&mut command);
         let mut path = vec![self.folder.clone()];
         if let Some(existing) = std::env::var_os("PATH") {
             path.extend(std::env::split_paths(&existing));
