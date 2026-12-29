@@ -7,6 +7,11 @@ import me.dotenv.lokalbot.companion.data.model.Transcript
 
 object LocalSearch {
 
+    private val questionWords = setOf("what", "when", "where", "which", "who", "why", "how")
+    private val questionFillers = questionWords + setOf("about", "came", "did", "do", "in", "the", "up", "we", "with")
+
+    private data class Match(val score: Int, val titleMatch: Boolean, val hit: SearchHit)
+
     fun search(
         query: String,
         meetings: List<Meeting>,
@@ -14,15 +19,20 @@ object LocalSearch {
         days: List<DayRecord>,
         limit: Int,
     ): List<SearchHit> {
-        val terms = terms(query)
-        if (terms.isEmpty()) return emptyList()
-        val hits = mutableListOf<Pair<Int, SearchHit>>()
-        fun consider(text: String, hit: () -> SearchHit) {
+        val words = terms(query)
+        if (limit <= 0 || words.isEmpty()) return emptyList()
+        val terms = if (words.first() in questionWords) {
+            words.filterNot { it in questionFillers }.ifEmpty { words }
+        } else {
+            words
+        }
+        val hits = mutableListOf<Match>()
+        fun consider(text: String, titleMatch: Boolean = false, hit: () -> SearchHit) {
             val score = score(text, terms)
-            if (score > 0) hits += score to hit()
+            if (score > 0) hits += Match(score, titleMatch, hit())
         }
         for (meeting in meetings) {
-            consider(meeting.title) {
+            consider(meeting.title, titleMatch = true) {
                 SearchHit(SearchHitKind.Meeting, meeting.id, meeting.id, meeting.title, meeting.appName ?: "", date = meeting.day)
             }
             meeting.summaryMarkdown?.let { summary ->
@@ -61,10 +71,14 @@ object LocalSearch {
             }
         }
         return hits
-            .distinctBy { (_, hit) -> Triple(hit.kind, hit.key, hit.at) }
-            .sortedWith(compareByDescending<Pair<Int, SearchHit>> { it.first }.thenByDescending { it.second.date ?: "" })
+            .sortedWith(
+                compareByDescending<Match> { it.score }
+                    .thenByDescending { it.titleMatch }
+                    .thenByDescending { it.hit.date.orEmpty() }
+            )
+            .distinctBy { (_, _, hit) -> Triple(hit.kind, hit.key, hit.at) }
             .take(limit)
-            .map { it.second }
+            .map { it.hit }
     }
 
     fun terms(query: String): List<String> =

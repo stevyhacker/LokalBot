@@ -24,7 +24,7 @@ const STOP_WORDS: &[&str] = &[
     "does", "did", "doing", "have", "has", "had", "what", "when", "where", "who", "whom", "which",
     "why", "how", "we", "i", "you", "he", "she", "it", "they", "me", "us", "them", "my", "our",
     "your", "this", "that", "these", "those", "can", "could", "would", "should", "will", "shall",
-    "may", "might", "must", "any", "some", "there",
+    "may", "might", "must", "any", "some", "there", "up",
 ];
 
 struct Document {

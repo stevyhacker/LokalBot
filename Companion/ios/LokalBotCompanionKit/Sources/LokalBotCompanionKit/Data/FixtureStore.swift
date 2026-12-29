@@ -177,12 +177,13 @@ public actor FixtureStore: CompanionStore {
             }
             return requireAll ? terms.allSatisfy(contains) : terms.contains(where: contains)
         }
+        let meetings = allMeetings
         var hits: [SearchHit] = []
-        for meeting in allMeetings {
-            if matches(meeting.title) {
-                hits.append(SearchHit(kind: "meeting", key: meeting.id, meetingId: meeting.id, title: meeting.title,
-                                      snippet: [meeting.appName, LBFormat.meetingDuration(meeting.durationSeconds)].compactMap { $0 }.joined(separator: " · ")))
-            }
+        for meeting in meetings where matches(meeting.title) {
+            hits.append(SearchHit(kind: "meeting", key: meeting.id, meetingId: meeting.id, title: meeting.title,
+                                  snippet: [meeting.appName, LBFormat.meetingDuration(meeting.durationSeconds)].compactMap { $0 }.joined(separator: " · ")))
+        }
+        for meeting in meetings {
             for action in meeting.actions where matches(action.text) {
                 hits.append(SearchHit(kind: "action", key: meeting.id, meetingId: meeting.id, title: meeting.title,
                                       snippet: action.text, at: action.citations.first?.start))
