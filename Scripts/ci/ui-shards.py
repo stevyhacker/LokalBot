@@ -111,9 +111,13 @@ def selected_tests(selector):
     return selected
 
 
-def gate(build, first, matrix, selector=''):
+def gate(build, first, matrix, selector='', vm_suite=''):
     if build != 'success' or first != 'success':
         raise ValueError('Build and the critical or focused tests must succeed')
+    if vm_suite not in ('', 'skipped'):
+        if selector or vm_suite != 'success' or matrix != 'skipped':
+            raise ValueError('The full VM suite must succeed with no hosted shards or filter')
+        return
     if selector:
         selected_tests(selector)
         if matrix != 'skipped':
@@ -136,8 +140,9 @@ def reduce_motion(enabled):
 
 
 def execute(phase, selected=None):
-    if phase in GROUPS:
-        codes = [execute(member) for member in runner_phases(phase)]
+    if phase == 'all' or phase in GROUPS:
+        phases = grouped_phases() if phase == 'all' else runner_phases(phase)
+        codes = [execute(member) for member in phases]
         return next((code for code in codes if code), 0)
     if phase == 'visual':
         codes = [execute(f'visual-{size}') for size in SIZES]

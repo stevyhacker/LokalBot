@@ -1,15 +1,18 @@
 # Mac CI in a VM on the maintainer's Mac
 
 GitHub's Mac runners are sometimes so short that a job waits 15 minutes and is
-then dropped ("The job was not acquired by Runner"). Three jobs can use a
+then dropped ("The job was not acquired by Runner"). These workflows can use a
 virtual machine on the maintainer's own Mac when it is available.
 
 - **Build** runs `xcodebuild (macOS)` and `xcodebuild test (macOS)` in separate
   VMs. The test job checks the compiled products, runs the unit suite and
   exercises a synthetic workday. GitHub reports the workday result separately.
 - **Companion iOS** runs `Kit tests, app build and end-to-end test`.
+- **UI Tests** can compile in one VM and run XCUITest in a fresh VM. The
+  test job uses the guest's own desktop. It never drives the host Mac.
 
-UI tests, nightly runs and every release job stay on GitHub.
+Scheduled UI runs, the macOS 15 compatibility run, nightly runs and release
+jobs stay on GitHub-hosted runners.
 
 ## Using it
 
@@ -26,7 +29,7 @@ battery. It keeps the Mac awake while it runs, but closing the lid still puts th
 Mac to sleep and fails the job. Run `stop` before unplugging the VM's drive:
 unplugging it ends the VM and fails the job it was running.
 
-Build picks a runner for the unit tests after compilation succeeds. If the VM
+Build and UI Tests pick a runner for tests after compilation succeeds. If the VM
 compiled the app, the picker checks every 15 seconds for up to 90 seconds
 while the next VM starts. After a GitHub build it checks once. If no VM is
 idle, the tests run on GitHub. You can stop the service during compilation
@@ -41,6 +44,27 @@ without committing the tests to a runner that will be offline.
 `SELF_HOSTED_RUNNERS` set to `off` sends everything to GitHub, as for the
 [Linux and Windows machines](../../../LinuxWindows/scripts/ci/runners/README.md).
 The same `RUNNER_STATUS_TOKEN` lets the picker see whether the VM is idle.
+
+## UI tests
+
+The UI workflow prefers an idle VM on same-repository pull requests and
+when dispatched with `Scripts/test/ui-tests.sh --remote`. In GitHub Actions,
+select **Use the isolated Mac VM when idle** to opt in on a manual run.
+The visual matrix is a separate option. Release preparation leaves the VM
+option off. Forks, missing runner credentials and failed lookups use GitHub.
+
+Each clone starts with a fixed 1920×1080 display. After network isolation
+passes, the service checks the console user, active display and unattended
+Automation Mode setting as `runner`. Only a ready desktop gets the extra
+`lokalbot-mac-ui` label. An older runner can still compile. Restart the
+service to pick up the new checks. The existing VM image can be reused.
+No Accessibility or Automation grant is needed on the host.
+
+The VM runs the four groups in order in one job, including the background
+and Reduce Motion tests. A focused dispatch runs just the selected test.
+If the VM is unavailable at selection, GitHub runs the usual parallel
+groups. Test failures stay visible on either path. Both paths check the same
+test inventory and, when requested, all 78 visual captures.
 
 ## Setting it up
 

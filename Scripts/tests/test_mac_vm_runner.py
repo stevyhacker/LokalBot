@@ -25,6 +25,7 @@ vm_network = mac_vm.vm_network
 
 HOSTED = '"macos-26"'
 OWN = '["self-hosted","lokalbot-mac"]'
+UI = '["self-hosted","lokalbot-mac","lokalbot-mac-ui"]'
 
 
 def job(workflow, name):
@@ -53,7 +54,7 @@ class PickerTests(unittest.TestCase):
             (folder / 'replacement.json').write_text(json.dumps(dict(runners=replacement or [])))
             environment = dict(os.environ, PATH=f'{folder}:{os.environ["PATH"]}', GITHUB_REPOSITORY='owner/repository',
                                GITHUB_OUTPUT=str(folder / 'output'), GITHUB_STEP_SUMMARY=str(folder / 'summary'),
-                               GH_TOKEN='token', FROM_FORK='false', SWITCH='', AFTER_VM_BUILD='false') | variables
+                               GH_TOKEN='token', FROM_FORK='false', SWITCH='', AFTER_VM_BUILD='false', UI='false') | variables
             subprocess.run(['bash', '-e', '-c', script], check=True, capture_output=True, env=environment, cwd=folder, timeout=10)
             delays = (folder / 'waits').read_text().splitlines() if (folder / 'waits').exists() else []
             self.assertEqual(delays, ['15'] * waits)
@@ -64,6 +65,17 @@ class PickerTests(unittest.TestCase):
 
     def test_an_idle_vm_gets_the_job(self):
         self.assertEqual(self.pick([self.runner()]), OWN)
+
+    def test_ui_requires_all_labels_on_the_same_idle_vm(self):
+        ready = dict(self.runner(), labels=[dict(name=label) for label in mac_vm.runner_request('vm', True)['labels']])
+        self.assertEqual(self.pick([ready], UI='true'), UI)
+        self.assertEqual(self.pick([ready]), OWN)
+        self.assertEqual(self.pick([self.runner()], UI='true', AFTER_VM_BUILD='true', replacement=[ready], waits=1), UI)
+        for runners in [[], [self.runner()], [self.runner(), self.runner(label=mac_vm.UI_LABEL)],
+                        [self.runner(), dict(ready, busy=True)], [dict(ready, status='offline')]]:
+            self.assertEqual(self.pick(runners, UI='true'), HOSTED)
+        for env in [dict(FROM_FORK='true'), dict(GH_TOKEN=''), dict(SWITCH='off'), dict(fails=True)]:
+            self.assertEqual(self.pick([ready], UI='true', **env), HOSTED)
 
     def test_only_a_vm_build_gives_the_replacement_time_to_register(self):
         self.assertEqual(self.pick(replacement=[self.runner()]), HOSTED)
@@ -88,9 +100,10 @@ class PickerTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    picked = {('build.yml', 'build'): 'pick', ('build.yml', 'tests'): 'pick-tests', ('companion-ios.yml', 'ios'): 'pick'}
+    picked = {('build.yml', 'build'): 'pick', ('build.yml', 'tests'): 'pick-tests', ('companion-ios.yml', 'ios'): 'pick',
+              ('ui-tests.yml', 'build'): 'pick', ('ui-tests.yml', 'build-smoke'): 'pick-tests'}
 
-    def test_only_the_three_jobs_without_secrets_can_reach_the_mac(self):
+    def test_only_the_selected_jobs_without_secrets_can_reach_the_mac(self):
         users = {path.name for path in WORKFLOWS.glob('*.yml') if 'uses: ./.github/workflows/pick-mac-runner.yml' in path.read_text()}
         self.assertEqual(users, {workflow for workflow, _ in self.picked})
         for path in WORKFLOWS.glob('*.yml'):
@@ -101,7 +114,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertCountEqual(routes, [picker for (path, _), picker in self.picked.items() if path == workflow])
         for (workflow, name), picker in self.picked.items():
             text = job(workflow, name)
-            self.assertIn("runs-on: ${{ fromJSON(needs." + picker + ".outputs.runner || '\"macos-26\"') }}", text)
+            override = ''
+            if workflow == 'ui-tests.yml':
+                override = 'inputs.build_runner || ' if name == 'build' else 'inputs.runner || '
+            self.assertIn("runs-on: ${{ " + override + "fromJSON(needs." + picker + ".outputs.runner || '\"macos-26\"') }}", text)
             self.assertIn("uses: ./.github/workflows/pick-mac-runner.yml", job(workflow, picker))
             self.assertNotIn('secrets.', text)
 
@@ -119,6 +135,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.relevant == 'true' }}", job('build.yml', 'build'))
         self.assertIn('if: ${{ !cancelled() }}', job('companion-ios.yml', 'ios'))
 
+    def test_ui_fallback_after_build_and_hosted_only_runs(self):
+        self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.relevant == 'true' }}", job('ui-tests.yml', 'build'))
+        for picker in ('pick', 'pick-tests'):
+            text = job('ui-tests.yml', picker)
+            self.assertIn("github.event_name == 'pull_request' || inputs.prefer_vm", text)
+            self.assertIn("RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}", text)
+        tests = job('ui-tests.yml', 'pick-tests')
+        self.assertIn("after_vm_build: ${{ contains(needs.pick.outputs.runner, 'self-hosted') }}", tests)
+        self.assertIn("ui: true", tests)
+        for name in ('pick-tests', 'build-smoke', 'shards'):
+            self.assertIn("!cancelled() && needs.build.result == 'success'", job('ui-tests.yml', name))
+        self.assertIn('--raw-field "prefer_vm=true"', (ROOT / 'Scripts/test/ui-tests.sh').read_text())
+        self.assertNotIn('prefer_vm=true', (ROOT / 'Scripts/release/prepare-release.sh').read_text())
+
     def test_the_vm_never_writes_a_cache_that_a_release_restores(self):
         texts = [job(*picked) for picked in self.picked]
         texts += [(ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text() for name in ('sync', 'infer')]
@@ -128,13 +158,13 @@ class WorkflowTests(unittest.TestCase):
                 if 'uses: actions/cache@' in step or 'uses: actions/cache/save@' in step:
                     writers += 1
                     self.assertRegex(step, r"if: .*runner\.environment == 'github-hosted'", step)
-        self.assertEqual(writers, 7)
+        self.assertEqual(writers, 10)
 
     def test_the_vm_restores_what_github_saved(self):
         def inputs(step):
             return step.split('with:\n', 1)[1].split('\n\n')[0].rstrip()
 
-        texts = [job('build.yml', 'build')]
+        texts = [job('build.yml', 'build'), job('ui-tests.yml', 'build')]
         texts += [(ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text() for name in ('sync', 'infer')]
         for text in texts:
             hosted = [step for step in steps(text) if 'uses: actions/cache@' in step]
@@ -144,7 +174,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual([inputs(step) for step in hosted], [inputs(step) for step in own])
 
     def test_a_cache_hit_counts_the_same_on_both_kinds_of_runner(self):
-        for text in (job('build.yml', 'build'), *((ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text()
+        for text in (job('build.yml', 'build'), job('ui-tests.yml', 'build'), *((ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text()
                                                  for name in ('sync', 'infer'))):
             defined = set(re.findall(r'\bid: ([\w-]+)', text))
             for step in steps(text):
@@ -166,7 +196,12 @@ class PinTests(unittest.TestCase):
     def test_pins_match_the_workflows(self):
         self.assertRegex(mac_vm.IMAGE, r'@sha256:[0-9a-f]{64}$')
         for workflow, name in WorkflowTests.picked:
-            self.assertIn(f'xcode-version: "{mac_vm.PINS["XCODE_VERSION"]}"', job(workflow, name))
+            version = mac_vm.PINS['XCODE_VERSION']
+            if workflow == 'ui-tests.yml':
+                pin = 'build_xcode' if name == 'build' else 'xcode'
+                self.assertIn("xcode-version: ${{ inputs." + pin + " || '" + version + "' }}", job(workflow, name))
+            else:
+                self.assertIn(f'xcode-version: "{version}"', job(workflow, name))
         action = (ROOT / '.github/actions/lokalbot-sync/action.yml').read_text()
         self.assertIn(mac_vm.PINS['RUSTUP_SHA256'], action)
         self.assertIn(f'rustup/archive/{mac_vm.PINS["RUSTUP_VERSION"]}/', action)
@@ -339,9 +374,14 @@ class FakeTart:
     def names(self):
         return set(self.kept)
 
-    def check(self, command, *arguments):
+    def check(self, command, *arguments, **options):
         self.events.append(command)
-        self.kept.add(arguments[1])
+        if command == 'clone':
+            self.kept.add(arguments[1])
+        elif command == 'set':
+            self.display = arguments
+        elif command == 'exec':
+            return 'UI ready'
 
     def boot(self, name, output):
         return FakeProcess()
@@ -409,7 +449,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_a_vm_that_is_not_isolated_never_registers_and_is_deleted(self):
         github = FakeGitHub()
-        github.register = lambda name: self.fail('registered an exposed VM')
+        github.register = lambda *args: self.fail('registered an exposed VM')
         tart = FakeTart()
         with patch.object(mac_vm, 'isolate', side_effect=mac_vm.Failure('a job can reach the router')), \
                 patch.object(mac_vm, 'require_space'), self.assertRaises(mac_vm.Failure):
@@ -417,9 +457,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(tart.kept, {'lokalbot-ci'})
         self.assertEqual(tart.events[-2:], ['shut down', 'discard'])
 
+    def test_ui_label_is_optional_and_the_probe_runs_as_the_job_account(self):
+        tart = FakeTart()
+        for error in (mac_vm.Failure('locked'), subprocess.TimeoutExpired('probe', 15)):
+            with patch.object(tart, 'check', side_effect=error) as call:
+                self.assertFalse(mac_vm.ui_ready(tart, 'vm'))
+                self.assertEqual(call.call_args.args[:4], ('exec', 'vm', mac_vm.GUEST + '/run-as-runner.sh', 'python3'))
+                self.assertNotIn(mac_vm.UI_LABEL, mac_vm.runner_request('vm', False)['labels'])
+        self.assertTrue(mac_vm.ui_ready(tart, 'vm'))
+
     def test_unplugging_the_drive_ends_the_vm_and_the_service(self):
         github = FakeGitHub(busy=1000)
-        github.register = lambda name: (7, 'configuration')
+        github.register = lambda name, ui: (7, 'configuration')
         tart = FakeTart()
         machine, listener = FakeProcess(), FakeProcess(lines=['Running job: ios'])
         listener.stdin = io.StringIO()
@@ -436,6 +485,7 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(service.serve(), 1)
         self.assertTrue(listener.terminated)
         self.assertTrue(machine.terminated)
+        self.assertEqual(tart.display[1:], ('--display', '1920x1080', '--no-display-refit'))
         self.assertNotIn('discard', tart.events)
 
     def test_repeated_failures_stop_the_service(self):

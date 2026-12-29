@@ -38,6 +38,8 @@ CONFIG = Path.home() / "Library/Application Support/LokalBot CI VM/home"
 
 REPOSITORY = "stevyhacker/LokalBot"
 LABEL = "lokalbot-mac"
+UI_LABEL = "lokalbot-mac-ui"
+UI_DISPLAY = "1920x1080"
 IMAGE = ("ghcr.io/cirruslabs/macos-tahoe-xcode"
          "@sha256:e329b2ea9634c3e72e20b0c3e5a75b8591de899638c4720a466a0fb55dec5b71")
 PINS = {
@@ -71,8 +73,11 @@ def run_arguments(name, network):
     return ["run", name, "--no-graphics", "--no-audio", "--no-clipboard", "--no-usb-accessories", f"--net-fd={network}"]
 
 
-def runner_request(name):
-    return {"name": name, "runner_group_id": 1, "labels": ["self-hosted", "macOS", "ARM64", LABEL],
+def runner_request(name, ui_ready=False):
+    labels = ["self-hosted", "macOS", "ARM64", LABEL]
+    if ui_ready:
+        labels.append(UI_LABEL)
+    return {"name": name, "runner_group_id": 1, "labels": labels,
             "work_folder": "../work"}
 
 
@@ -102,8 +107,8 @@ class GitHub:
             raise Failure(f"GitHub refused {path}: {done.stderr.strip()}")
         return json.loads(done.stdout)
 
-    def register(self, name):
-        done = self.call("POST", "actions/runners/generate-jitconfig", runner_request(name))
+    def register(self, name, ui_ready=False):
+        done = self.call("POST", "actions/runners/generate-jitconfig", runner_request(name, ui_ready))
         if done.returncode:
             raise Failure(f"GitHub did not register the runner: {done.stderr.strip()}")
         answer = json.loads(done.stdout)
@@ -277,6 +282,17 @@ def isolate(tart, name, *options):
     guest(tart, name, f"{GUEST}/check-isolation.sh", *options, *probes)
 
 
+def ui_ready(tart, name):
+    try:
+        probe = Path(__file__).with_name("check-ui.py").read_text()
+        result = tart.check("exec", name, f"{GUEST}/run-as-runner.sh", "python3", "-c", probe, UI_DISPLAY, timeout=15)
+    except (Failure, OSError, subprocess.TimeoutExpired) as error:
+        log(f"UI jobs stay on GitHub: {error}")
+        return False
+    log(result.strip())
+    return True
+
+
 class hold:
     def __init__(self, home):
         self.path = home / "lock"
@@ -372,6 +388,7 @@ class Service:
         self.tart.check("clone", GOLDEN, name)
         output = open(self.home / "logs/vm.log", "a")
         try:
+            self.tart.check("set", name, "--display", UI_DISPLAY, "--no-display-refit")
             process = self.tart.boot(name, output)
         except Failure:
             self.tart.discard(name)
@@ -380,7 +397,7 @@ class Service:
         try:
             self.tart.wait_for_guest(name, process)
             isolate(self.tart, name)
-            runner, configuration = self.github.register(f"{LABEL}-{name[4:]}")
+            runner, configuration = self.github.register(f"{LABEL}-{name[4:]}", ui_ready(self.tart, name))
             job = subprocess.Popen(["tart", "exec", "-i", name, f"{GUEST}/run-job.sh"], env=self.tart.environment,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             job.stdin.write(configuration + "\n")

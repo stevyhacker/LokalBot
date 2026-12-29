@@ -39,7 +39,7 @@ UI_PATTERNS = [
     "LokalBotTests/Fixtures/stub-openai.ts",
     ".agents/skills/lokalbot-cli/SKILL.md",
     "LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md", "LICENSES/**",
-    ".github/workflows/ui-tests.yml",
+    ".github/workflows/ui-tests.yml", ".github/workflows/pick-mac-runner.yml",
 ]
 SIZE_WARNING_FILES = 60
 

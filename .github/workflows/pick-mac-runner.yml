@@ -6,6 +6,9 @@ on:
       after_vm_build:
         type: boolean
         default: false
+      ui:
+        type: boolean
+        default: false
     secrets:
       RUNNER_STATUS_TOKEN:
         required: false
@@ -30,6 +33,7 @@ jobs:
           FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           SWITCH: ${{ vars.SELF_HOSTED_RUNNERS }}
           AFTER_VM_BUILD: ${{ inputs.after_vm_build }}
+          UI: ${{ inputs.ui }}
         run: |
           runner='"macos-26"'
           if [ "$FROM_FORK" = true ]; then
@@ -39,19 +43,21 @@ jobs:
           elif [ -z "$GH_TOKEN" ]; then
             why="no RUNNER_STATUS_TOKEN secret"
           else
+            required='["self-hosted","lokalbot-mac"]'
+            if [ "$UI" = true ]; then required='["self-hosted","lokalbot-mac","lokalbot-mac-ui"]'; fi
             retries=0
             if [ "$AFTER_VM_BUILD" = true ]; then retries=6; fi
             for ((attempt=0; attempt<=retries; attempt++)); do
               if [ "$attempt" -gt 0 ]; then sleep 15; fi
               if ! idle=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners" \
-                  --jq '[.runners[] | select(.status == "online" and (.busy | not)) | .labels[].name]' 2>&1); then
+                  --jq '[.runners[] | select(.status == "online" and (.busy | not)) | [.labels[].name]]' 2>&1); then
                 why="couldn't list runners: $idle"
                 echo "::warning::$why"
                 break
               fi
               why="labels of idle self-hosted runners: $idle"
-              if jq -e 'index("lokalbot-mac")' <<<"$idle" >/dev/null; then
-                runner='["self-hosted","lokalbot-mac"]'
+              if jq -e --argjson required "$required" 'any(.[]; ($required - .) == [])' <<<"$idle" >/dev/null; then
+                runner="$required"
                 break
               fi
             done

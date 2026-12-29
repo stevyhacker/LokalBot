@@ -147,6 +147,7 @@ if [ "$MODE" = "remote" ]; then
   fi
 
   gh workflow run ui-tests.yml --ref "$UPSTREAM_BRANCH" \
+    --raw-field "prefer_vm=true" \
     --raw-field "filter=${ONLY[0]:-}" \
     --raw-field "candidate_sha=$HEAD_SHA"
   echo "Dispatched UI tests for exact candidate $HEAD_SHA"

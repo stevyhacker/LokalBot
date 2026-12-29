@@ -479,16 +479,17 @@ class CompleteCoverageTests(unittest.TestCase):
 
 
 class ParallelGateTests(unittest.TestCase):
-    def test_critical_job_and_matrix_depend_only_on_build(self):
+    def test_critical_job_and_matrix_share_the_post_build_runner_decision(self):
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         for job in ['build-smoke', 'shards']:
             block = workflow.split(f'  {job}:\n', 1)[1].split('    steps:', 1)[0]
-            self.assertIn('    needs: build\n', block)
+            self.assertIn('    needs: [build, pick-tests]\n', block)
+            self.assertIn("!cancelled() && needs.build.result == 'success'", block)
         self.assertIn('needs: [changes, build, build-smoke, shards]', workflow)
         self.assertNotIn('  reduced-motion:\n', workflow)
         build_block = workflow.split('  build:\n', 1)[1].split('    steps:', 1)[0]
-        self.assertIn("    needs: changes\n", build_block)
-        self.assertIn("if: needs.changes.outputs.relevant == 'true'", build_block)
+        self.assertIn("    needs: [changes, pick]\n", build_block)
+        self.assertIn("!cancelled() && needs.changes.outputs.relevant == 'true'", build_block)
         self.assertIn('cancel-in-progress: true', workflow)
         self.assertIn('name: UI build and critical tests', workflow)
         self.assertIn('XCUITest (macOS)', workflow)
@@ -501,6 +502,30 @@ class ParallelGateTests(unittest.TestCase):
                 values[index] = bad
                 with self.subTest(index=index, bad=bad), self.assertRaises(ValueError):
                     shards.gate(*values)
+
+    def test_only_a_successful_full_vm_suite_can_replace_the_matrix(self):
+        shards.gate('success', 'success', 'skipped', '', 'success')
+        shards.gate('success', 'success', 'success', '', 'skipped')
+        for args in [('success', 'success', 'skipped', '', status) for status in ('', 'skipped', 'failure', 'cancelled')] + [
+                ('success', 'failure', 'skipped', '', 'success'),
+                ('failure', 'success', 'skipped', '', 'success'),
+                ('success', 'success', 'success', '', 'success'),
+                ('success', 'success', 'skipped', 'Suite/testOne', 'success')]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                shards.gate(*args)
+
+    def test_full_vm_runs_all_selected_groups_even_after_a_failure(self):
+        for visual in (False, True):
+            calls = []
+            def phase(name, selected):
+                calls.append(name)
+                return 17 if name == 'functional-1' else 0
+            with patch.dict(os.environ, CI='true', UI_INCLUDE_VISUAL=str(visual).lower()), \
+                    patch.object(shards, 'run_phase', side_effect=phase), patch.object(shards, 'reduce_motion'), \
+                    patch.object(shards.Path, 'glob', return_value=[]):
+                self.assertEqual(shards.execute('all'), 17)
+            self.assertEqual(calls, shards.grouped_phases(visual))
+            self.assertCountEqual(calls, shards.plan(visual))
 
     def test_filtered_run_requires_selected_job_and_skips_matrix(self):
         with patch.object(shards, 'inventory', return_value=['Suite/testOne', 'Suite/testTwo']):
@@ -537,7 +562,12 @@ class ParallelGateTests(unittest.TestCase):
         matrix = workflow.split('\n  shards:\n', 1)[1].split('\n  complete:\n', 1)[0]
         self.assertIn('python3 Scripts/ci/ui-shards.py run runner-1\n', first)
         self.assertIn('fail-fast: false', matrix)
-        self.assertIn("if: github.event_name != 'workflow_dispatch' || inputs.filter == ''", matrix)
+        self.assertIn("inputs.filter == '' && !contains(needs.pick-tests.outputs.runner, 'self-hosted')", matrix)
+        self.assertIn("runner.environment == 'self-hosted' && inputs.filter == ''", first)
+        self.assertIn('python3 Scripts/ci/ui-shards.py run all', first)
+        self.assertIn('vm_suite: ${{ steps.vm-suite.outcome }}', first)
+        self.assertIn('VM_SUITE: ${{ needs.build-smoke.outputs.vm_suite }}', workflow)
+        self.assertIn('python3 Scripts/ci/ui-shards.py verify .build/evidence', workflow)
         groups = re.search(r'group: \[([^]]+)\]', matrix).group(1).split(', ')
         self.assertEqual(len(groups), 3)
         self.assertCountEqual(['runner-1', *groups], shards.GROUPS.keys())
@@ -900,13 +930,16 @@ class TestArtifactTests(unittest.TestCase):
     def test_required_ui_gate_builds_and_tests_on_macos_26(self):
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         build = workflow.split('\n  build:\n', 1)[1].split('\n  build-smoke:\n', 1)[0]
-        self.assertIn("runs-on: ${{ inputs.build_runner || 'macos-26' }}", build)
+        self.assertIn("runs-on: ${{ inputs.build_runner || fromJSON(needs.pick.outputs.runner || '\"macos-26\"') }}", build)
         self.assertIn("xcode-version: ${{ inputs.build_xcode || '26.4.1' }}", build)
         self.assertIn("xcode${{ inputs.build_xcode || '26.4.1' }}", build)
         for job in ['build-smoke', 'shards']:
             block = workflow.split(f'\n  {job}:\n', 1)[1].split('      - name: Verify and restore compiled UI tests', 1)[0]
             with self.subTest(job=job):
-                self.assertIn("runs-on: ${{ inputs.runner || 'macos-26' }}", block)
+                if job == 'build-smoke':
+                    self.assertIn("runs-on: ${{ inputs.runner || fromJSON(needs.pick-tests.outputs.runner || '\"macos-26\"') }}", block)
+                else:
+                    self.assertIn("runs-on: ${{ inputs.runner || 'macos-26' }}", block)
                 self.assertIn("xcode-version: ${{ inputs.xcode || '26.4.1' }}", block)
         macos15 = (ROOT / '.github/workflows/ui-tests-macos15.yml').read_text()
         self.assertIn('runner: macos-15', macos15)

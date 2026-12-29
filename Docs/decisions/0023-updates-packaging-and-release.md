@@ -323,11 +323,19 @@ Where: `LinuxWindows/scripts/ci/runners/setup-linux-runner.sh` (`DENY`).
 
 ### Mac jobs run on the maintainer's Mac only inside a throwaway VM
 
-GitHub dropped 24 of 111 Mac jobs between 2026-12-20 and 2026-12-25 because no runner was free. The Mac that could take them is the maintainer's everyday laptop, so a runner installed on it directly would hand pull-request code their files, Keychain and Tailscale network. Each job gets its own copy of a Tart VM and a runner registered for that job only, and the copy is deleted afterwards. Build's compile and unit-test jobs and Companion iOS can use it. None needs a repository secret or produces release artifacts. UI tests, nightly runs and release jobs stay on GitHub.
+GitHub dropped 24 of 111 Mac jobs between 2026-12-20 and 2026-12-25 because no runner was free. The Mac that could take them is the maintainer's everyday laptop, so a runner installed on it directly would hand pull-request code their files, Keychain and Tailscale network. Each job gets its own copy of a Tart VM and a runner registered for that job only, and the copy is deleted afterwards. Build, UI Tests and Companion iOS can use it. None of the VM jobs needs a repository secret or produces release artifacts. Nightly runs and release jobs stay on GitHub.
 
 Build checks availability again after compilation because the laptop may have gone on battery or the maintainer may have stopped the service. A fresh VM takes about a minute to register, so after a VM build the picker retries six times at 15-second intervals before falling back to GitHub. Either runner verifies the same `unit-products` artifact against the commit, run, toolchain and digest before running the unit suite and synthetic workday.
 
 Where: `Scripts/ci/mac-vm/mac-vm.py`, `.github/workflows/pick-mac-runner.yml`, `Scripts/tests/test_mac_vm_runner.py`.
+
+### One isolated desktop runs the full UI suite
+
+The service offers one Mac job at a time. Sending four UI jobs to the same idle runner would leave three waiting for new VMs, even if the laptop went offline. The UI workflow checks availability again after compilation and requires the additional `lokalbot-mac-ui` label for execution. Only a guest with a logged-in runner, an active 1920×1080 desktop and unattended automation enabled qualifies. The host desktop is never a test target.
+
+One qualified guest runs the four groups sequentially. Otherwise four GitHub-hosted Macs run them in parallel. The aggregate gate accepts a skipped matrix only for a focused run or a successful full VM step, then verifies the full run's reports against the same inventory. Hosted and VM reports use distinct artifact names so reruns cannot combine evidence from different execution modes.
+
+Where: `Scripts/ci/mac-vm/check-ui.py`, `.github/workflows/ui-tests.yml`, `Scripts/ci/ui-shards.py`.
 
 ### The Mac VM's network filter runs on the Mac, where a job cannot reach it
 
