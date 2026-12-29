@@ -2,6 +2,36 @@ use super::*;
 use chrono::TimeZone;
 
 #[test]
+fn learned_retraction_requires_every_source_to_be_usable() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let input = tmp.path().join("facts.json");
+    let output = tmp.path().join("results.json");
+    let run = |second: &str| -> Result<()> {
+        let suite = json!({
+            "facts": [], "distractors": [],
+            "learned_meetings": [
+                {"id":"a", "topic":"launch", "older":"The launch is on Monday.", "stale":"Monday", "question":"When?"},
+                {"id":"b", "topic":"lead", "older":second, "stale":"Priya", "question":"Who?"}
+            ]
+        });
+        std::fs::write(&input, suite.to_string())?;
+        cmd_gbrain_facts(&[input.display().to_string(), output.display().to_string()])
+    };
+    run("Priya owns the migration.")?;
+    let result: Value = serde_json::from_slice(&std::fs::read(output.as_path())?)?;
+    let rows = result["learned_retraction"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r["leaked_after_delete"] == false));
+    assert!(
+        run("The launch is on Monday.")
+            .unwrap_err()
+            .to_string()
+            .contains("Missing usable claim for b")
+    );
+    Ok(())
+}
+
+#[test]
 fn fact_credit_requires_the_right_meeting_and_rank() {
     let query = CommitmentQuery {
         question_id: "q".into(),

@@ -1225,7 +1225,6 @@ fn cmd_gbrain_facts(args: &[String]) -> Result<()> {
         let library = open_isolated_library(tmp.path())?;
         let base_day: DateTime<Utc> = "2026-10-01T10:00:00Z".parse()?;
         let mut created = Vec::new();
-        let mut candidates = Vec::new();
         for (i, item) in suite.learned_meetings.iter().enumerate() {
             let at = base_day + Duration::days(i as i64);
             let mut m = library.create_meeting(&format!("Learned {}", item.id), "Zoom", at)?;
@@ -1237,7 +1236,7 @@ fn cmd_gbrain_facts(args: &[String]) -> Result<()> {
                     segments: vec![Segment {
                         start: 0.0,
                         end: 9.0,
-                        speaker: "Ivana".into(),
+                        speaker: "Me".into(),
                         text: item.older.clone(),
                         confidence: None,
                         timing_precision: None,
@@ -1246,14 +1245,20 @@ fn cmd_gbrain_facts(args: &[String]) -> Result<()> {
                     ..Default::default()
                 },
             )?;
-            let day = at.format("%Y-%m-%d").to_string();
+            created.push((item, m));
+        }
+        let revision = evidence::current_revision(library.paths().root())
+            .context("Missing revision for learned meeting fixtures")?;
+        let mut candidates = Vec::new();
+        for (item, m) in &created {
+            let day = m.started_at.format("%Y-%m-%d").to_string();
             let prov = Provenance {
                 sources: vec![EvidenceSource {
                     kind: "meeting".into(),
                     id: m.id.hyphenated().to_string().to_uppercase(),
                     day_key: day.clone(),
                 }],
-                revision: evidence::current_revision(library.paths().root()).unwrap_or(0),
+                revision,
                 includes_unattributed_context: false,
             };
             candidates.push(LearningCandidate {
@@ -1267,7 +1272,6 @@ fn cmd_gbrain_facts(args: &[String]) -> Result<()> {
                 evidence: Some(prov),
                 needs_review: false,
             });
-            created.push((item, m));
         }
         let personal = library.personal();
         let outcome = personal.learn(&candidates, None);
@@ -1284,6 +1288,7 @@ fn cmd_gbrain_facts(args: &[String]) -> Result<()> {
         for (item, m) in &created {
             if !before.iter().any(|claim| {
                 claim.text == item.older
+                    && claim.text.contains(&item.stale)
                     && matches!(claim.origin, Origin::Learned { meeting_id, .. } if meeting_id == m.id)
             }) {
                 bail!("Missing usable claim for {} before deletion", item.id);
@@ -1293,8 +1298,11 @@ fn cmd_gbrain_facts(args: &[String]) -> Result<()> {
             library.delete_meeting(m)?;
         }
         let remaining = personal.usable_claims(true);
-        for (item, _) in &created {
-            let leaked = remaining.iter().any(|c| c.text.contains(&item.stale));
+        for (item, meeting) in &created {
+            let leaked = remaining.iter().any(|c| {
+                c.text.contains(&item.stale)
+                    || matches!(c.origin, Origin::Learned { meeting_id, .. } if meeting_id == meeting.id)
+            });
             learned_retraction_rows.push(json!({
                 "id": item.id,
                 "topic": item.topic,
