@@ -427,9 +427,11 @@
     <string name="welcome_held_recordings_confirm_message">ఇవి ఏ కంప్యూటర్‌కూ చేరలేదు, కాబట్టి తిరిగి పొందలేరు.</string>
     <string name="asr_title">పరికరంలో లిప్యంతరీకరణ</string>
     <string name="asr_language">మాట్లాడిన భాష</string>
-    <string name="asr_download">TinyASR డౌన్‌లోడ్ చేయండి (37 MiB)</string>
-    <string name="asr_remove">TinyASR తీసివేయండి</string>
-    <string name="asr_privacy">TinyASR దక్షిణ స్లావిక్ భాషల ప్యాక్‌ను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది.</string>
+    <string name="asr_find_language">భాషలను వెతకండి</string>
+    <string name="asr_download">TinyASR డౌన్‌లోడ్ చేయండి (%1$d MiB)</string>
+    <string name="asr_downloaded">డౌన్‌లోడ్ అయింది</string>
+    <string name="asr_remove">భాషా ప్యాక్‌ను తీసివేయండి</string>
+    <string name="asr_privacy">TinyASR భాషా ప్యాక్‌ను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది.</string>
     <string name="asr_start">లిప్యంతరీకరించండి</string>
     <string name="asr_search">లిప్యంతరీకరణలో వెతకండి</string>
     <string name="asr_empty">ఫలితాలు లేవు</string>

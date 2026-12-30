@@ -408,9 +408,11 @@
     <string name="welcome_held_recordings_confirm_message">它们尚未到达任何电脑，因此无法恢复。</string>
     <string name="asr_title">设备端转录</string>
     <string name="asr_language">语音语言</string>
-    <string name="asr_download">下载 TinyASR (37 MiB)</string>
-    <string name="asr_remove">移除 TinyASR</string>
-    <string name="asr_privacy">TinyASR 会从 Hugging Face 下载南斯拉夫语支语言包。转录文本保留在本机，直到录音被传输或删除。</string>
+    <string name="asr_find_language">搜索语言</string>
+    <string name="asr_download">下载 TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">已下载</string>
+    <string name="asr_remove">移除语言包</string>
+    <string name="asr_privacy">TinyASR 会从 Hugging Face 下载语言包。转录文本保留在本机，直到录音被传输或删除。</string>
     <string name="asr_start">转录</string>
     <string name="asr_search">搜索转录文本</string>
     <string name="asr_empty">无匹配结果</string>

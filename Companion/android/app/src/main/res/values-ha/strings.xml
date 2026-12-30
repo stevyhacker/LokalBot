@@ -427,9 +427,11 @@
     <string name="welcome_held_recordings_confirm_message">Ba su kai ga wata kwamfuta ba, don haka ba za a iya dawo da su ba.</string>
     <string name="asr_title">Mayar da magana rubutu a na’urar nan</string>
     <string name="asr_language">Harshen magana</string>
-    <string name="asr_download">Sauke TinyASR (37 MiB)</string>
-    <string name="asr_remove">Cire TinyASR</string>
-    <string name="asr_privacy">TinyASR na sauke kunshin harsunan Slavic na kudanci daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin.</string>
+    <string name="asr_find_language">Nemo harshe</string>
+    <string name="asr_download">Sauke TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">An sauke</string>
+    <string name="asr_remove">Cire kunshin harshe</string>
+    <string name="asr_privacy">TinyASR na sauke kunshin harshe daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin.</string>
     <string name="asr_start">Mayar da magana rubutu</string>
     <string name="asr_search">Nema a rubutun</string>
     <string name="asr_empty">Ba a sami komai ba</string>

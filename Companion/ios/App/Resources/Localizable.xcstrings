@@ -28149,145 +28149,288 @@
         }
       }
     },
-    "Download TinyASR (37 MiB)" : {
+    "Download TinyASR (%lld MiB)" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تنزيل TinyASR (37 MiB)"
+            "value" : "تنزيل TinyASR (%lld MiB)"
           }
         },
         "bn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR ডাউনলোড করুন (37 MiB)"
+            "value" : "TinyASR ডাউনলোড করুন (%lld MiB)"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR laden (37 MiB)"
+            "value" : "TinyASR laden (%lld MiB)"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Descargar TinyASR (37 MiB)"
+            "value" : "Descargar TinyASR (%lld MiB)"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Télécharger TinyASR (37 MiB)"
+            "value" : "Télécharger TinyASR (%lld MiB)"
           }
         },
         "ha" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sauke TinyASR (37 MiB)"
+            "value" : "Sauke TinyASR (%lld MiB)"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR डाउनलोड करें (37 MiB)"
+            "value" : "TinyASR डाउनलोड करें (%lld MiB)"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Unduh TinyASR (37 MiB)"
+            "value" : "Unduh TinyASR (%lld MiB)"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scarica TinyASR (37 MiB)"
+            "value" : "Scarica TinyASR (%lld MiB)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR をダウンロード (37 MiB)"
+            "value" : "TinyASR をダウンロード (%lld MiB)"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR 다운로드(37 MiB)"
+            "value" : "TinyASR 다운로드(%lld MiB)"
           }
         },
         "mr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR डाउनलोड करा (37 MiB)"
+            "value" : "TinyASR डाउनलोड करा (%lld MiB)"
           }
         },
         "pcm" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Download TinyASR (37 MiB)"
+            "value" : "Download TinyASR (%lld MiB)"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Baixar TinyASR (37 MiB)"
+            "value" : "Baixar TinyASR (%lld MiB)"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Скачать TinyASR (37 МиБ)"
+            "value" : "Скачать TinyASR (%lld МиБ)"
           }
         },
         "sr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Preuzmi TinyASR (37 MiB)"
+            "value" : "Preuzmi TinyASR (%lld MiB)"
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Preuzmi TinyASR (37 MiB)"
+            "value" : "Preuzmi TinyASR (%lld MiB)"
           }
         },
         "sw" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pakua TinyASR (37 MiB)"
+            "value" : "Pakua TinyASR (%lld MiB)"
           }
         },
         "te" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR డౌన్‌లోడ్ చేయండి (37 MiB)"
+            "value" : "TinyASR డౌన్‌లోడ్ చేయండి (%lld MiB)"
           }
         },
         "ur" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "\u200fTinyASR ڈاؤن لوڈ کریں (37 MiB)"
+            "value" : "\u200fTinyASR ڈاؤن لوڈ کریں (%lld MiB)"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tải TinyASR (37 MiB)"
+            "value" : "Tải TinyASR (%lld MiB)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下载 TinyASR (37 MiB)"
+            "value" : "下载 TinyASR (%lld MiB)"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下載 TinyASR (37 MiB)"
+            "value" : "下載 TinyASR (%lld MiB)"
+          }
+        }
+      }
+    },
+    "Downloaded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم التنزيل"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ডাউনলোড করা হয়েছে"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heruntergeladen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléchargé"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An sauke"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डाउनलोड हो गया"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diunduh"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scaricato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드됨"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डाउनलोड केले"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E don download"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baixado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загружено"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzeto"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzeto"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imepakuliwa"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "డౌన్‌లోడ్ అయింది"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ڈاؤن لوڈ ہو گیا"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tải xuống"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已下载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已下載"
           }
         }
       }
@@ -60666,6 +60809,149 @@
         }
       }
     },
+    "Remove language pack" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إزالة حزمة اللغة"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভাষা প্যাক সরান"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprachpaket entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar paquete de idiomas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer le pack de langues"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cire kunshin harshe"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा पैक हटाएँ"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hapus paket bahasa"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi pacchetto lingue"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語パックを削除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어 팩 삭제"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा पॅक काढा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove language pack"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover pacote de idiomas"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить языковой пакет"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukloni jezički paket"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukloni jezički paket"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ondoa kifurushi cha lugha"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషా ప్యాక్‌ను తీసివేయండి"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان کا پیک ہٹائیں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa gói ngôn ngữ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除语言包"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除語言套件"
+          }
+        }
+      }
+    },
     "Remove this device" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -60948,149 +61234,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除此裝置？"
-          }
-        }
-      }
-    },
-    "Remove TinyASR" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "إزالة TinyASR"
-          }
-        },
-        "bn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TinyASR সরান"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TinyASR entfernen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eliminar TinyASR"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Supprimer TinyASR"
-          }
-        },
-        "ha" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cire TinyASR"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TinyASR हटाएँ"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hapus TinyASR"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rimuovi TinyASR"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TinyASR を削除"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TinyASR 삭제"
-          }
-        },
-        "mr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TinyASR काढा"
-          }
-        },
-        "pcm" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Comot TinyASR"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remover TinyASR"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Удалить TinyASR"
-          }
-        },
-        "sr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ukloni TinyASR"
-          }
-        },
-        "sr-Latn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ukloni TinyASR"
-          }
-        },
-        "sw" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ondoa TinyASR"
-          }
-        },
-        "te" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TinyASR తీసివేయండి"
-          }
-        },
-        "ur" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "\u200fTinyASR ہٹائیں"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xóa TinyASR"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除 TinyASR"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除 TinyASR"
           }
         }
       }
@@ -63808,6 +63951,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新掃描"
+          }
+        }
+      }
+    },
+    "Search languages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث عن لغة"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভাষা খুঁজুন"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprachen suchen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar idiomas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechercher une langue"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nemo harshe"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषाएँ खोजें"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cari bahasa"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca lingue"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語を検索"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어 검색"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा शोधा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find language"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar idiomas"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск языков"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretraži jezike"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretraži jezike"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tafuta lugha"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషలను వెతకండి"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان تلاش کریں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tìm ngôn ngữ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索语言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜尋語言"
           }
         }
       }
@@ -76738,145 +77024,145 @@
         }
       }
     },
-    "TinyASR downloads the South Slavic pack from Hugging Face. The transcript stays here until the recording is transferred or deleted." : {
+    "TinyASR downloads a language pack from Hugging Face. The transcript stays here until the recording is transferred or deleted." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ينزّل TinyASR حزمة اللغات السلافية الجنوبية من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه."
+            "value" : "ينزّل TinyASR حزمة لغة من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه."
           }
         },
         "bn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR Hugging Face থেকে দক্ষিণ স্লাভিক ভাষার প্যাক ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।"
+            "value" : "TinyASR Hugging Face থেকে ভাষা প্যাক ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR lädt das südslawische Sprachpaket von Hugging Face. Das Transkript bleibt hier, bis die Aufnahme übertragen oder gelöscht wird."
+            "value" : "TinyASR lädt ein Sprachpaket von Hugging Face. Das Transkript bleibt hier, bis die Aufnahme übertragen oder gelöscht wird."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR descarga el paquete de lenguas eslavas del sur de Hugging Face. La transcripción se guarda aquí hasta que se transfiera o elimine la grabación."
+            "value" : "TinyASR descarga un paquete de idiomas de Hugging Face. La transcripción se guarda aquí hasta que se transfiera o elimine la grabación."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR télécharge le pack de langues slaves du Sud depuis Hugging Face. La transcription reste ici jusqu’au transfert ou à la suppression de l’enregistrement."
+            "value" : "TinyASR télécharge un pack de langues depuis Hugging Face. La transcription reste ici jusqu’au transfert ou à la suppression de l’enregistrement."
           }
         },
         "ha" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR na sauke kunshin harsunan Slavic na kudanci daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin."
+            "value" : "TinyASR na sauke kunshin harshe daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR, Hugging Face से दक्षिण स्लाव भाषाओं का पैक डाउनलोड करता है। रिकॉर्डिंग भेजने या मिटाने तक लिप्यंतरण यहीं रहता है।"
+            "value" : "TinyASR, Hugging Face से एक भाषा पैक डाउनलोड करता है। रिकॉर्डिंग भेजने या मिटाने तक लिप्यंतरण यहीं रहता है।"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR mengunduh paket bahasa Slavia Selatan dari Hugging Face. Transkrip tetap di sini sampai rekaman ditransfer atau dihapus."
+            "value" : "TinyASR mengunduh paket bahasa dari Hugging Face. Transkrip tetap di sini sampai rekaman ditransfer atau dihapus."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR scarica il pacchetto delle lingue slave meridionali da Hugging Face. La trascrizione resta qui finché la registrazione non viene trasferita o eliminata."
+            "value" : "TinyASR scarica un pacchetto lingue da Hugging Face. La trascrizione resta qui finché la registrazione non viene trasferita o eliminata."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR は Hugging Face から南スラブ語群のパックをダウンロードします。文字起こしは録音を転送または削除するまでこのデバイスに残ります。"
+            "value" : "TinyASR は Hugging Face から言語パックをダウンロードします。文字起こしは録音を転送または削除するまでこのデバイスに残ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR은 Hugging Face에서 남슬라브어 팩을 다운로드합니다. 녹음을 전송하거나 삭제할 때까지 변환된 텍스트는 이 기기에 보관됩니다."
+            "value" : "TinyASR은 Hugging Face에서 언어 팩을 다운로드합니다. 녹음을 전송하거나 삭제할 때까지 변환된 텍스트는 이 기기에 보관됩니다."
           }
         },
         "mr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR, Hugging Face वरून दक्षिण स्लाव्हिक भाषांचा पॅक डाउनलोड करते. रेकॉर्डिंग पाठवेपर्यंत किंवा हटवेपर्यंत लिप्यंतरण इथेच राहते."
+            "value" : "TinyASR, Hugging Face वरून भाषा पॅक डाउनलोड करते. रेकॉर्डिंग पाठवेपर्यंत किंवा हटवेपर्यंत लिप्यंतरण इथेच राहते."
           }
         },
         "pcm" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR dey download South Slavic language pack from Hugging Face. Di text go stay here until you send or delete di recording."
+            "value" : "TinyASR dey download language pack from Hugging Face. Di text go stay here until you send or delete di recording."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O TinyASR baixa o pacote de línguas eslavas do sul do Hugging Face. A transcrição fica aqui até a gravação ser transferida ou excluída."
+            "value" : "O TinyASR baixa um pacote de idiomas do Hugging Face. A transcrição fica aqui até a gravação ser transferida ou excluída."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR скачивает пакет южнославянских языков с Hugging Face. Расшифровка хранится здесь до передачи или удаления записи."
+            "value" : "TinyASR скачивает языковой пакет с Hugging Face. Расшифровка хранится здесь до передачи или удаления записи."
           }
         },
         "sr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR preuzima paket južnoslovenskih jezika sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
+            "value" : "TinyASR preuzima jezički paket sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR preuzima paket južnoslovenskih jezika sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
+            "value" : "TinyASR preuzima jezički paket sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
           }
         },
         "sw" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR hupakua kifurushi cha lugha za Kislavoni za Kusini kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe."
+            "value" : "TinyASR hupakua kifurushi cha lugha kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe."
           }
         },
         "te" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR దక్షిణ స్లావిక్ భాషల ప్యాక్‌ను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది."
+            "value" : "TinyASR భాషా ప్యాక్‌ను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది."
           }
         },
         "ur" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "\u200fTinyASR جنوبی سلاوی زبانوں کا پیک Hugging Face سے ڈاؤن لوڈ کرتا ہے۔ ریکارڈنگ منتقل یا حذف ہونے تک تحریر یہاں رہتی ہے۔"
+            "value" : "\u200fTinyASR زبان کا پیک Hugging Face سے ڈاؤن لوڈ کرتا ہے۔ ریکارڈنگ منتقل یا حذف ہونے تک تحریر یہاں رہتی ہے۔"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR tải gói ngôn ngữ Slav Nam từ Hugging Face. Bản chép lời được giữ tại đây cho đến khi bản ghi được chuyển đi hoặc xóa."
+            "value" : "TinyASR tải gói ngôn ngữ từ Hugging Face. Bản chép lời được giữ tại đây cho đến khi bản ghi được chuyển đi hoặc xóa."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR 会从 Hugging Face 下载南斯拉夫语支语言包。转录文本保留在本机，直到录音被传输或删除。"
+            "value" : "TinyASR 会从 Hugging Face 下载语言包。转录文本保留在本机，直到录音被传输或删除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR 會從 Hugging Face 下載南斯拉夫語支語言套件。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。"
+            "value" : "TinyASR 會從 Hugging Face 下載語言套件。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。"
           }
         }
       }

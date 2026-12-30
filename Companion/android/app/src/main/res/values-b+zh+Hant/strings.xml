@@ -408,9 +408,11 @@
     <string name="welcome_held_recordings_confirm_message">它們尚未到達任何電腦，因此無法復原。</string>
     <string name="asr_title">裝置端轉錄</string>
     <string name="asr_language">語音語言</string>
-    <string name="asr_download">下載 TinyASR (37 MiB)</string>
-    <string name="asr_remove">移除 TinyASR</string>
-    <string name="asr_privacy">TinyASR 會從 Hugging Face 下載南斯拉夫語支語言套件。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。</string>
+    <string name="asr_find_language">搜尋語言</string>
+    <string name="asr_download">下載 TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">已下載</string>
+    <string name="asr_remove">移除語言套件</string>
+    <string name="asr_privacy">TinyASR 會從 Hugging Face 下載語言套件。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。</string>
     <string name="asr_start">轉錄</string>
     <string name="asr_search">搜尋轉錄文字</string>
     <string name="asr_empty">沒有符合的結果</string>

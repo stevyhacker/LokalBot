@@ -446,9 +446,11 @@
     <string name="welcome_held_recordings_confirm_message">Nisu stigli ni na jedan računar, pa ne mogu da se vrate.</string>
     <string name="asr_title">Transkripcija na uređaju</string>
     <string name="asr_language">Jezik govora</string>
-    <string name="asr_download">Preuzmi TinyASR (37 MiB)</string>
-    <string name="asr_remove">Ukloni TinyASR</string>
-    <string name="asr_privacy">TinyASR preuzima paket južnoslovenskih jezika sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše.</string>
+    <string name="asr_find_language">Pretraži jezike</string>
+    <string name="asr_download">Preuzmi TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">Preuzeto</string>
+    <string name="asr_remove">Ukloni jezički paket</string>
+    <string name="asr_privacy">TinyASR preuzima jezički paket sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše.</string>
     <string name="asr_start">Transkribuj</string>
     <string name="asr_search">Pretraži transkript</string>
     <string name="asr_empty">Nema rezultata</string>

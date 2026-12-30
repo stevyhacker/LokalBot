@@ -408,9 +408,11 @@
     <string name="welcome_held_recordings_confirm_message">コンピュータに届いていないため、復元できません。</string>
     <string name="asr_title">デバイス上で文字起こし</string>
     <string name="asr_language">話されている言語</string>
-    <string name="asr_download">TinyASR をダウンロード (37 MiB)</string>
-    <string name="asr_remove">TinyASR を削除</string>
-    <string name="asr_privacy">TinyASR は Hugging Face から南スラブ語群のパックをダウンロードします。文字起こしは録音を転送または削除するまでこのデバイスに残ります。</string>
+    <string name="asr_find_language">言語を検索</string>
+    <string name="asr_download">TinyASR をダウンロード (%1$d MiB)</string>
+    <string name="asr_downloaded">ダウンロード済み</string>
+    <string name="asr_remove">言語パックを削除</string>
+    <string name="asr_privacy">TinyASR は Hugging Face から言語パックをダウンロードします。文字起こしは録音を転送または削除するまでこのデバイスに残ります。</string>
     <string name="asr_start">文字起こし</string>
     <string name="asr_search">文字起こしを検索</string>
     <string name="asr_empty">一致する結果はありません</string>

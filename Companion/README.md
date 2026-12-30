@@ -71,18 +71,31 @@ Protocol references live in [protocol.md](protocol/protocol.md),
 
 ## Transcribe a recording without a computer
 
-On the welcome screen or in Settings, tap **On-device transcription** and
-**Download TinyASR (37 MiB)**. You can also start from a saved recording.
-The download needs internet access and about 100 MiB of free space during
-installation. The pack takes about 41 MiB once installed.
+You can transcribe saved recordings in more than 70 languages. This also
+works before you pair the app with a computer.
 
-1. Save a recording and tap **On-device transcription** under its title.
-2. Choose Serbian (Latin), Croatian, Bosnian, Montenegrin (uses the Bosnian
-   decoder), Slovenian, Macedonian or Bulgarian. Tap **Transcribe**.
-3. Keep the sheet open until the text appears. You can search and select the
-   transcript offline. Closing the sheet during processing cancels the job.
+1. Tap **On-device transcription** under a saved recording. To download a
+   pack before you record, start on the welcome screen or in Settings.
+2. Open **Spoken language**. Search for a language by its native or English
+   name. The app starts with your device language when supported and remembers
+   your choice. Select one language per transcription.
+3. Tap **Download TinyASR** if prompted. The first download is 31–40 MiB
+   including the shared voice detector. Allow about 100 MiB free for installation.
+4. Tap **Transcribe** and keep the sheet open until the text appears. You can
+   search and select the transcript offline. Closing the sheet cancels the job.
 
-**Remove TinyASR** frees the model space and keeps the recordings and text.
+Some packs cover several languages. For example, downloading Spanish also
+makes English, Italian and Portuguese available offline. Installed choices
+appear first. You can keep several packs and switch between them. **Remove
+language pack** shows which languages share that pack before you confirm.
+Removing a pack keeps your recordings and text.
+
+The [catalog](../LinuxWindows/crates/lokalbot-sync/src/phone_asr/catalog.rs)
+includes Serbian in Latin and Cyrillic, both Mandarin scripts, Cantonese and
+regional Arabic. Montenegrin uses the Bosnian decoder. The language picker
+includes script and dialect variants, so the number of choices is higher
+than the number of languages.
+
 Transcripts stay on this device until you delete the recording or the paired
 computer confirms receipt of its audio. Transfer still starts automatically
 when available. The computer generates its own meeting and summary.
@@ -191,6 +204,17 @@ beside it. The test checks the pack and repeats the clip 16 times. It runs offli
 ```sh
 cd LinuxWindows
 LOKALBOT_PHONE_ASR_FIXTURES=/path/to/scratch cargo test --locked -p lokalbot-sync --features phone-asr --lib serbian_aac_repeats -- --ignored
+```
+
+To verify all 37 packs, put the compressed `.tzf.gz` files and
+`silero_vad.onnx.gz` from that revision in the scratch folder. The test
+installs each pack through the mobile API, checks the decoder codes against
+the actual weights and removes the packs. It uses a second temporary
+directory for expanded files. Allow 3 GiB for the downloads and test.
+
+```sh
+cd LinuxWindows
+LOKALBOT_PHONE_ASR_FIXTURES=/path/to/scratch cargo test --release --locked -p lokalbot-sync --features phone-asr --lib all_downloads_verify -- --ignored
 ```
 
 ## End-to-end tests

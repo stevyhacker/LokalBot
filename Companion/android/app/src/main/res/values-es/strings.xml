@@ -446,9 +446,11 @@
     <string name="welcome_held_recordings_confirm_message">No han llegado a ningún ordenador, así que no se pueden recuperar.</string>
     <string name="asr_title">Transcripción en el dispositivo</string>
     <string name="asr_language">Idioma hablado</string>
-    <string name="asr_download">Descargar TinyASR (37 MiB)</string>
-    <string name="asr_remove">Eliminar TinyASR</string>
-    <string name="asr_privacy">TinyASR descarga el paquete de lenguas eslavas del sur de Hugging Face. La transcripción se guarda aquí hasta que se transfiera o elimine la grabación.</string>
+    <string name="asr_find_language">Buscar idiomas</string>
+    <string name="asr_download">Descargar TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">Descargado</string>
+    <string name="asr_remove">Eliminar paquete de idiomas</string>
+    <string name="asr_privacy">TinyASR descarga un paquete de idiomas de Hugging Face. La transcripción se guarda aquí hasta que se transfiera o elimine la grabación.</string>
     <string name="asr_start">Transcribir</string>
     <string name="asr_search">Buscar en la transcripción</string>
     <string name="asr_empty">Sin coincidencias</string>

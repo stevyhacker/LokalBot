@@ -427,9 +427,11 @@
     <string name="welcome_held_recordings_confirm_message">Hazijafika kwenye kompyuta yoyote, kwa hivyo haziwezi kurejeshwa.</string>
     <string name="asr_title">Unukuzi kwenye kifaa</string>
     <string name="asr_language">Lugha inayozungumzwa</string>
-    <string name="asr_download">Pakua TinyASR (37 MiB)</string>
-    <string name="asr_remove">Ondoa TinyASR</string>
-    <string name="asr_privacy">TinyASR hupakua kifurushi cha lugha za Kislavoni za Kusini kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe.</string>
+    <string name="asr_find_language">Tafuta lugha</string>
+    <string name="asr_download">Pakua TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">Imepakuliwa</string>
+    <string name="asr_remove">Ondoa kifurushi cha lugha</string>
+    <string name="asr_privacy">TinyASR hupakua kifurushi cha lugha kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe.</string>
     <string name="asr_start">Nukuu sauti</string>
     <string name="asr_search">Tafuta katika nakala</string>
     <string name="asr_empty">Hakuna matokeo</string>

@@ -427,9 +427,11 @@
     <string name="welcome_held_recordings_confirm_message">Dem never reach any computer, so dem no go fit come back.</string>
     <string name="asr_title">Turn talk to text for dis device</string>
     <string name="asr_language">Language wey dem speak</string>
-    <string name="asr_download">Download TinyASR (37 MiB)</string>
-    <string name="asr_remove">Comot TinyASR</string>
-    <string name="asr_privacy">TinyASR dey download South Slavic language pack from Hugging Face. Di text go stay here until you send or delete di recording.</string>
+    <string name="asr_find_language">Find language</string>
+    <string name="asr_download">Download TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">E don download</string>
+    <string name="asr_remove">Remove language pack</string>
+    <string name="asr_privacy">TinyASR dey download language pack from Hugging Face. Di text go stay here until you send or delete di recording.</string>
     <string name="asr_start">Turn talk to text</string>
     <string name="asr_search">Search di text</string>
     <string name="asr_empty">Nothing match</string>

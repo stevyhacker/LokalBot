@@ -1,6 +1,36 @@
 # On-device transcription in Companion
 
-30 December 2026. The same saved recording is open on the welcome screen at
+## Language selection and offline use
+
+30 December 2026. I searched for Spanish in both apps, selected Español and
+downloaded the 33 MiB pack. English, Italian and Portuguese became available
+without another request. I downloaded French and German together, then removed
+that pack. Each device kept the first pack and the shared voice detector.
+Both apps remembered Español and showed the saved text after an app upgrade.
+
+| Device | Installed languages | Spanish transcript |
+| --- | --- | --- |
+| iPhone 17 simulator, iOS 27.2 | ![iPhone language selection](iOS-languages.png) | ![iPhone Spanish transcript](iOS-spanish.png) |
+| Android 16 emulator, x86_64 | ![Android language selection](Android-languages.png) | ![Android Spanish transcript](Android-spanish.png) |
+
+Both apps transcribed the same 48 kHz mono ADTS AAC sample of synthesized
+Spanish speech. Android was in airplane mode with Wi-Fi and mobile data off.
+The iPhone simulator had network access. Neither app was paired.
+
+On Linux, the shared mobile code verified the 37 compressed language packs
+and Silero VAD against the pinned digests, checked every expanded file and
+started a decoder for every advertised code. Each decoder received a second
+of silence. This tests compatibility.
+
+I also passed speech through ten settings in that code. I used synthesized
+English, Spanish, French, German, Japanese, Mandarin and Arabic and the public
+Serbian sample below. Both Mandarin scripts and both Serbian scripts produced
+text in the requested script. The transcripts contained some word errors.
+These short samples do not establish accuracy across languages or speakers.
+
+## Initial recording flow
+
+In the first build, the same saved recording is open on the welcome screen at
 `d4de9bd1a` and with on-device transcription enabled. Both apps kept the
 recording across an upgrade. The new control sits under the recording.
 The last column shows the result after a model download and a tap on Transcribe.
@@ -10,7 +40,7 @@ The last column shows the result after a model download and a tap on Transcribe.
 | iPhone 17 simulator, iOS 27.2 | ![Saved recording on iPhone](iOS-before.png) | ![iPhone transcription action](iOS-after.png) | ![Searchable text on iPhone](iOS-result.png) |
 | Android 16 emulator, x86_64 | ![Saved recording on Android](Android-before.png) | ![Android transcription action](Android-after.png) | ![Searchable text in airplane mode](Android-result.png) |
 
-## Checks
+### Serbian checks
 
 - Both apps downloaded the pack, produced the same Serbian sentence, found
   `kamping` and returned no matches for an absent word. The Android emulator

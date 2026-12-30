@@ -24,10 +24,15 @@ fn protocol_version() -> u32                     // 1
 ## On-device speech
 
 The `phone-asr` build feature adds local calls without changing the wire
-protocol. `phone_pack_sources` gives the HTTPS URLs and sizes. The app passes
-the temporary files in that order to `install_phone_pack`, then removes them.
-`phone_pack_ready` verifies both files. `remove_phone_pack` deletes the model
-files. `transcribe_on_device` reads a finished AAC file and returns the text.
+protocol. `default_phone_language` maps a device locale to a supported choice.
+`phone_pack_status` takes a local directory and a language code. It lists the
+language choices, the selected pack's contents, the rounded download size and
+the HTTPS sources still needed. An empty source list means the selected pack
+and voice detector both passed verification. The app passes the same code and
+temporary files in source order to `install_phone_pack`, then deletes the
+temporary files. `remove_phone_pack` removes only that pack and removes the
+detector with the last pack. `transcribe_on_device` checks the files again,
+reads a finished AAC recording and returns the text.
 An empty result means no speech was detected. `phone_transcript` reads a saved
 preview while the recording exists. Installation and transcription accept a
 `CancelToken`. All paths are app-private.

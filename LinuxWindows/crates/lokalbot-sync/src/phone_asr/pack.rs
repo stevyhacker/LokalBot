@@ -1,36 +1,22 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
-
-use super::{CancelToken, Result, SyncError, acquire, check};
-use flate2::read::GzDecoder;
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+use flate2::read::GzDecoder;
+use sha2::{Digest, Sha256};
+
+use super::catalog::{LANGUAGES, PACKS, VAD};
+use super::{CancelToken, Result, SyncError, acquire, check};
+
 const REVISION: &str = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
-pub(super) const MODELS: [Asset<'static>; 2] = [
-    Asset {
-        name: "bg-sr-hr-bs-sl-mk.tzf",
-        bytes: 41_178_617,
-        digest: "e368b3d48c6cf6d33f7b601eda3eed32c29240ac84ee03950daedcc41e4f9eb3",
-        compressed_bytes: 36_792_910,
-        compressed_digest: "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189",
-    },
-    Asset {
-        name: "silero_vad.onnx",
-        bytes: 2_204_103,
-        digest: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
-        compressed_bytes: 1_936_861,
-        compressed_digest: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
-    },
-];
 
 pub(super) struct Asset<'a> {
     pub(super) name: &'static str,
-    bytes: u64,
-    digest: &'a str,
-    compressed_bytes: u64,
-    compressed_digest: &'a str,
+    pub(super) bytes: u64,
+    pub(super) digest: &'a str,
+    pub(super) compressed_bytes: u64,
+    pub(super) compressed_digest: &'a str,
 }
 
 fn matches(path: &Path, size: u64, expected: &str) -> bool {
@@ -45,13 +31,28 @@ fn matches(path: &Path, size: u64, expected: &str) -> bool {
         && format!("{:x}", hash.finalize()) == expected
 }
 
-pub(super) fn ready(dir: &Path) -> bool {
-    MODELS
-        .iter()
-        .all(|m| matches(&dir.join(m.name), m.bytes, m.digest))
-}
-
 impl Asset<'_> {
+    fn present(&self, dir: &Path) -> bool {
+        dir.join(self.name)
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == self.bytes)
+    }
+
+    fn verified(&self, dir: &Path) -> bool {
+        matches(&dir.join(self.name), self.bytes, self.digest)
+    }
+
+    fn remove(&self, dir: &Path) -> Result<()> {
+        for suffix in ["", ".partial"] {
+            if let Err(e) = fs::remove_file(dir.join(format!("{}{suffix}", self.name)))
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+
     fn install(&self, dir: &Path, compressed: &Path, cancel: &CancelToken) -> Result<()> {
         check(Some(cancel))?;
         if !matches(compressed, self.compressed_bytes, self.compressed_digest) {
@@ -75,6 +76,64 @@ impl Asset<'_> {
     }
 }
 
+pub(super) struct Pack {
+    pub(super) codes: &'static [&'static str],
+    pub(super) model: Asset<'static>,
+}
+
+pub(super) fn decoder(language: &str) -> &str {
+    if language == "cnr" { "bs" } else { language }
+}
+
+pub(super) fn select(dir: &Path, language: &str) -> Result<&'static Pack> {
+    let mut options = PACKS
+        .iter()
+        .filter(|pack| pack.codes.contains(&decoder(language)));
+    let preferred = options
+        .next()
+        .ok_or_else(|| SyncError::invalid("Unsupported language"))?;
+    if preferred.model.present(dir) {
+        return Ok(preferred);
+    }
+    Ok(options
+        .find(|pack| pack.model.present(dir))
+        .unwrap_or(preferred))
+}
+
+impl Pack {
+    fn missing(&self, dir: &Path) -> Vec<&Asset<'static>> {
+        [&self.model, &VAD]
+            .into_iter()
+            .filter(|asset| !asset.verified(dir))
+            .collect()
+    }
+
+    pub(super) fn load(&self, dir: &Path) -> Result<super::Models> {
+        if !self.missing(dir).is_empty() {
+            return Err(SyncError::invalid("Missing speech model"));
+        }
+        super::Models::load_file(dir.join(self.model.name), dir.join(VAD.name))
+            .map_err(SyncError::invalid)
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct PhoneSpeechLanguage {
+    pub code: String,
+    pub name: String,
+    pub english: String,
+    pub downloaded: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct PhonePackStatus {
+    pub languages: Vec<PhoneSpeechLanguage>,
+    pub contents: Vec<String>,
+    pub sources: Vec<PhonePackSource>,
+    pub download_mib: u64,
+    pub removable: bool,
+}
+
 #[derive(uniffi::Record)]
 pub struct PhonePackSource {
     pub url: String,
@@ -82,9 +141,78 @@ pub struct PhonePackSource {
 }
 
 #[uniffi::export]
-pub fn phone_pack_sources() -> Vec<PhonePackSource> {
-    MODELS
+pub fn default_phone_language(locale: String) -> String {
+    let normalized = locale.replace('_', "-").to_lowercase();
+    let parts: Vec<_> = normalized.split('-').collect();
+    let base = parts[0];
+    let code = match base {
+        "sr" if parts.contains(&"latn") => "sr_latn",
+        "zh" if parts.contains(&"hant")
+            || !parts.contains(&"hans")
+                && parts.iter().any(|p| matches!(*p, "tw" | "hk" | "mo")) =>
+        {
+            "zh-Hant"
+        }
+        "zh" => "zh-Hans",
+        "uz" if parts.contains(&"cyrl") => "uz-Cyrl",
+        "uz" => "uz-Latn",
+        "nb" | "no" => "no-Bokmål",
+        "nn" => "no-Nynorsk",
+        "ckb" => "ku-Sorani",
+        "kmr" | "ku" => "ku-Kurmanji",
+        "iw" => "he",
+        "in" => "id",
+        _ => LANGUAGES
+            .iter()
+            .find(|(code, _, _)| code.eq_ignore_ascii_case(&normalized))
+            .or_else(|| LANGUAGES.iter().find(|(code, _, _)| *code == base))
+            .map_or("en", |(code, _, _)| *code),
+    };
+    code.to_owned()
+}
+
+#[uniffi::export]
+pub fn phone_pack_status(directory: String, language: String) -> Result<PhonePackStatus> {
+    let dir = Path::new(&directory);
+    let pack = select(dir, &language)?;
+    let missing = pack.missing(dir);
+    let mut downloaded = std::collections::HashSet::new();
+    if !missing.iter().any(|asset| asset.name == VAD.name) {
+        for candidate in PACKS {
+            if candidate.model.present(dir)
+                && !missing
+                    .iter()
+                    .any(|asset| asset.name == candidate.model.name)
+            {
+                downloaded.extend(candidate.codes.iter().copied());
+            }
+        }
+    }
+    let mut contents = Vec::new();
+    let mut languages: Vec<_> = LANGUAGES
         .iter()
+        .map(|&(code, name, english)| {
+            if pack.codes.contains(&decoder(code)) {
+                let label = name.split(" (").next().unwrap_or(name).to_owned();
+                if !contents.contains(&label) {
+                    contents.push(label);
+                }
+            }
+            PhoneSpeechLanguage {
+                code: code.into(),
+                name: name.into(),
+                english: english.into(),
+                downloaded: downloaded.contains(decoder(code)),
+            }
+        })
+        .collect();
+    languages.sort_by_key(|language| !language.downloaded);
+    let bytes = missing
+        .iter()
+        .map(|asset| asset.compressed_bytes)
+        .sum::<u64>();
+    let sources = missing
+        .into_iter()
         .map(|model| PhonePackSource {
             url: format!(
                 "https://huggingface.co/TelegramMessenger/TinyASR/resolve/{REVISION}/models/{}.gz",
@@ -92,44 +220,50 @@ pub fn phone_pack_sources() -> Vec<PhonePackSource> {
             ),
             bytes: model.compressed_bytes,
         })
-        .collect()
-}
-
-#[uniffi::export]
-pub fn phone_pack_ready(directory: String) -> bool {
-    ready(Path::new(&directory))
+        .collect();
+    Ok(PhonePackStatus {
+        languages,
+        contents,
+        sources,
+        download_mib: bytes.div_ceil(1_048_576),
+        removable: dir.join(pack.model.name).is_file()
+            || (dir.join(VAD.name).is_file() && !has_models(dir)),
+    })
 }
 
 #[uniffi::export]
 pub fn install_phone_pack(
     directory: String,
+    language: String,
     downloads: Vec<String>,
     cancel: Arc<CancelToken>,
 ) -> Result<()> {
     let _guard = acquire()?;
-    if downloads.len() != MODELS.len() {
+    check(Some(&cancel))?;
+    let dir = Path::new(&directory);
+    let pack = select(dir, &language)?;
+    let missing = pack.missing(dir);
+    if downloads.len() != missing.len() {
         return Err(SyncError::invalid("Incomplete speech pack"));
     }
-    let dir = Path::new(&directory);
     fs::create_dir_all(dir)?;
-    for (model, path) in MODELS.iter().zip(downloads) {
+    for (model, path) in missing.into_iter().zip(downloads) {
         model.install(dir, Path::new(&path), &cancel)?;
     }
     Ok(())
 }
 
+fn has_models(dir: &Path) -> bool {
+    PACKS.iter().any(|pack| dir.join(pack.model.name).is_file())
+}
+
 #[uniffi::export]
-pub fn remove_phone_pack(directory: String) -> Result<()> {
+pub fn remove_phone_pack(directory: String, language: String) -> Result<()> {
     let _guard = acquire()?;
-    for model in MODELS {
-        for suffix in ["", ".partial"] {
-            let path = Path::new(&directory).join(format!("{}{suffix}", model.name));
-            if let Err(e) = fs::remove_file(path)
-                && e.kind() != io::ErrorKind::NotFound
-            {
-                return Err(e.into());
-            }
-        }
+    let dir = Path::new(&directory);
+    select(dir, &language)?.model.remove(dir)?;
+    if !has_models(dir) {
+        VAD.remove(dir)?;
     }
     Ok(())
 }

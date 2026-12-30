@@ -2,20 +2,23 @@ package me.dotenv.lokalbot.companion.ui.recording
 
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,9 +29,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import java.io.File
@@ -42,22 +47,15 @@ import me.dotenv.lokalbot.companion.data.DeviceRecording
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 import me.dotenv.lokalbot.sync.CancelToken
+import me.dotenv.lokalbot.sync.PhonePackSource
+import me.dotenv.lokalbot.sync.PhonePackStatus
+import me.dotenv.lokalbot.sync.PhoneSpeechLanguage
+import me.dotenv.lokalbot.sync.defaultPhoneLanguage
 import me.dotenv.lokalbot.sync.installPhonePack
-import me.dotenv.lokalbot.sync.phonePackReady
-import me.dotenv.lokalbot.sync.phonePackSources
+import me.dotenv.lokalbot.sync.phonePackStatus
 import me.dotenv.lokalbot.sync.phoneTranscript
 import me.dotenv.lokalbot.sync.removePhonePack
 import me.dotenv.lokalbot.sync.transcribeOnDevice
-
-private val languages = linkedMapOf(
-    "sr_latn" to "Srpski (latinica)",
-    "hr" to "Hrvatski",
-    "bs" to "Bosanski",
-    "cnr" to "Crnogorski (Bosanski)",
-    "sl" to "Slovenščina",
-    "mk" to "Македонски",
-    "bg" to "Български",
-)
 
 private enum class SpeechTask { Load, Download, Remove, Transcribe }
 
@@ -76,7 +74,7 @@ internal fun PhoneTranscriptButton(recording: DeviceRecording? = null) {
     }
 }
 
-private data class SpeechState(val ready: Boolean = false, val files: Boolean = false, val text: String = "")
+private data class SpeechState(val pack: PhonePackStatus? = null, val text: String = "")
 
 @Composable
 private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) {
@@ -84,7 +82,12 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
     var task by remember { mutableStateOf<SpeechTask?>(SpeechTask.Load) }
     var state by remember { mutableStateOf(SpeechState()) }
     var error by remember { mutableStateOf<Int?>(null) }
-    var language by remember { mutableStateOf("sr_latn") }
+    val preferences = remember { context.getSharedPreferences("speech", Context.MODE_PRIVATE) }
+    var language by remember {
+        val locale = context.resources.configuration.locales[0].toLanguageTag()
+        mutableStateOf(preferences.getString("language", null) ?: defaultPhoneLanguage(locale))
+    }
+    var removing by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf<CancelToken?>(null) }
 
     DisposableEffect(Unit) { onDispose { token?.cancel() } }
@@ -93,25 +96,24 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         val cancel = CancelToken()
         token = cancel
         error = null
+        val path = File(context.noBackupFilesDir, "recordings/TinyASR").absolutePath
         try {
             val result = withContext(Dispatchers.IO) {
-                val dir = File(context.noBackupFilesDir, "recordings/TinyASR")
-                val path = dir.absolutePath
                 val text = when (work) {
                     SpeechTask.Download -> {
-                        downloadPack(context, path, cancel)
+                        downloadPack(context, path, language, requireNotNull(state.pack).sources, cancel)
                         state.text
                     }
                     SpeechTask.Remove -> {
-                        removePhonePack(path)
+                        removePhonePack(path, language)
                         state.text
                     }
                     SpeechTask.Transcribe -> transcribeOnDevice(
-                        path, requireNotNull(recording).filePath, if (language == "cnr") "bs" else language, cancel,
+                        path, requireNotNull(recording).filePath, language, cancel,
                     )
                     SpeechTask.Load -> recording?.filePath?.let { phoneTranscript(it) }.orEmpty()
                 }
-                SpeechState(phonePackReady(path), !dir.list().isNullOrEmpty(), text)
+                SpeechState(phonePackStatus(path, language), text)
             }
             if (work == SpeechTask.Transcribe && result.text.isBlank()) {
                 error = R.string.asr_silence
@@ -121,12 +123,34 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            val current = withContext(Dispatchers.IO) { runCatching { phonePackStatus(path, language) }.getOrNull() }
+            state = state.copy(pack = current)
             error = R.string.asr_failure
         } finally {
             token = null
             cancel.close()
             task = null
         }
+    }
+
+    val pack = state.pack
+    if (removing && pack != null) {
+        AlertDialog(
+            onDismissRequest = { removing = false },
+            title = { Text(stringResource(R.string.asr_remove)) },
+            text = { Text(pack.contents.joinToString(" · ")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    removing = false
+                    task = SpeechTask.Remove
+                }) {
+                    Text(stringResource(R.string.asr_remove), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removing = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -137,10 +161,15 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         ) {
             recording?.let { Text(it.title.ifBlank { stringResource(R.string.recording_default_title) }, style = LokalBotType.body) }
             Text(stringResource(R.string.asr_privacy), style = LokalBotType.secondary, color = LokalBotTheme.supportingText)
-            if (recording != null) {
-                LanguageMenu(language, task == null) { language = it }
-            } else {
-                Text(languages.values.joinToString(" · "))
+            if (pack != null) {
+                LanguageMenu(pack.languages, language, task == null) { code ->
+                    preferences.edit().putString("language", code).apply()
+                    language = code
+                    task = SpeechTask.Load
+                }
+                if (pack.contents.size > 1) {
+                    Text(pack.contents.joinToString(" · "), style = LokalBotType.caption, color = LokalBotTheme.supportingText)
+                }
             }
             when (task) {
                 SpeechTask.Load, SpeechTask.Remove -> LinearProgressIndicator()
@@ -149,19 +178,20 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
                     LinearProgressIndicator()
                 }
                 null -> when {
-                    !state.ready -> Button(onClick = { task = SpeechTask.Download }) {
-                        Text(stringResource(R.string.asr_download))
+                    pack == null -> Unit
+                    pack.sources.isNotEmpty() -> Button(onClick = { task = SpeechTask.Download }) {
+                        Text(stringResource(R.string.asr_download, pack.downloadMib.toInt()))
                     }
                     recording != null -> Button(onClick = { task = SpeechTask.Transcribe }) {
                         Text(stringResource(R.string.asr_start))
                     }
-                    else -> Text("✓ TinyASR")
+                    else -> Text(stringResource(R.string.asr_downloaded))
                 }
             }
             error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
             if (state.text.isNotEmpty()) TranscriptText(state.text)
-            if (task == null && state.files) {
-                TextButton(onClick = { task = SpeechTask.Remove }) {
+            if (task == null && pack?.removable == true) {
+                TextButton(onClick = { removing = true }) {
                     Text(stringResource(R.string.asr_remove), color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -173,24 +203,79 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
 }
 
 @Composable
-private fun LanguageMenu(selection: String, enabled: Boolean, onSelect: (String) -> Unit) {
+private fun LanguageMenu(
+    languages: List<PhoneSpeechLanguage>,
+    selection: String,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Column {
         Text(stringResource(R.string.asr_language), style = LokalBotType.caption)
-        Box {
-            TextButton(enabled = enabled, onClick = { open = true }) {
-                Text(languages.getValue(selection) + " ▾")
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                languages.forEach { (key, name) ->
-                    DropdownMenuItem(text = { Text(name) }, onClick = {
-                        onSelect(key)
-                        open = false
-                    })
-                }
-            }
+        TextButton(enabled = enabled, onClick = { open = true }) {
+            Text((languages.firstOrNull { it.code == selection }?.name ?: selection) + " ▾")
         }
     }
+    if (!open) return
+    var query by remember { mutableStateOf("") }
+    val matches = remember(languages, query) {
+        val search = query.trim()
+        languages.filter {
+            it.name.contains(search, ignoreCase = true) || it.english.contains(search, ignoreCase = true) ||
+                it.code.contains(search, ignoreCase = true)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.asr_language)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(stringResource(R.string.asr_find_language)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (matches.isEmpty()) Text(stringResource(R.string.asr_empty))
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(matches, key = { it.code }) { option ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().selectable(
+                                selected = option.code == selection,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    open = false
+                                    onSelect(option.code)
+                                },
+                            ).padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            RadioButton(selected = option.code == selection, onClick = null)
+                            Column(Modifier.weight(1f)) {
+                                Text(option.name, style = LokalBotType.body)
+                                if (option.name != option.english) {
+                                    Text(option.english, style = LokalBotType.caption)
+                                }
+                            }
+                            if (option.downloaded) {
+                                Text(
+                                    stringResource(R.string.asr_downloaded),
+                                    style = LokalBotType.caption,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(0.9f, fill = false),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { open = false }) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -213,10 +298,16 @@ private fun TranscriptText(text: String) {
     }
 }
 
-private fun downloadPack(context: Context, directory: String, cancel: CancelToken) {
+private fun downloadPack(
+    context: Context,
+    directory: String,
+    language: String,
+    sources: List<PhonePackSource>,
+    cancel: CancelToken,
+) {
     val files = mutableListOf<File>()
     try {
-        for (source in phonePackSources()) {
+        for (source in sources) {
             val file = File.createTempFile("speech", ".gz", context.cacheDir)
             files.add(file)
             val connection = URL(source.url).openConnection() as HttpsURLConnection
@@ -244,7 +335,7 @@ private fun downloadPack(context: Context, directory: String, cancel: CancelToke
                 connection.disconnect()
             }
         }
-        installPhonePack(directory, files.map { it.absolutePath }, cancel)
+        installPhonePack(directory, language, files.map { it.absolutePath }, cancel)
     } finally {
         files.forEach { it.delete() }
     }

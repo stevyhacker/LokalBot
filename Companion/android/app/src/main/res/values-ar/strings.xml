@@ -503,9 +503,11 @@
     <string name="welcome_held_recordings_confirm_message">لم تصل إلى أي حاسوب، لذا لا يمكن استعادتها.</string>
     <string name="asr_title">النسخ على الجهاز</string>
     <string name="asr_language">اللغة المنطوقة</string>
-    <string name="asr_download">تنزيل TinyASR (37 MiB)</string>
-    <string name="asr_remove">إزالة TinyASR</string>
-    <string name="asr_privacy">ينزّل TinyASR حزمة اللغات السلافية الجنوبية من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه.</string>
+    <string name="asr_find_language">البحث عن لغة</string>
+    <string name="asr_download">تنزيل TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">تم التنزيل</string>
+    <string name="asr_remove">إزالة حزمة اللغة</string>
+    <string name="asr_privacy">ينزّل TinyASR حزمة لغة من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه.</string>
     <string name="asr_start">نسخ التسجيل</string>
     <string name="asr_search">البحث في النص</string>
     <string name="asr_empty">لا توجد نتائج</string>

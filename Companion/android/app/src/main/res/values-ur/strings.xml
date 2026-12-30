@@ -427,9 +427,11 @@
     <string name="welcome_held_recordings_confirm_message">یہ کسی کمپیوٹر تک نہیں پہنچیں، اس لیے انہیں بحال نہیں کیا جا سکتا۔</string>
     <string name="asr_title">ڈیوائس پر آواز کو تحریر میں بدلیں</string>
     <string name="asr_language">بولی گئی زبان</string>
-    <string name="asr_download">\u200fTinyASR ڈاؤن لوڈ کریں (37 MiB)</string>
-    <string name="asr_remove">\u200fTinyASR ہٹائیں</string>
-    <string name="asr_privacy">\u200fTinyASR جنوبی سلاوی زبانوں کا پیک Hugging Face سے ڈاؤن لوڈ کرتا ہے۔ ریکارڈنگ منتقل یا حذف ہونے تک تحریر یہاں رہتی ہے۔</string>
+    <string name="asr_find_language">زبان تلاش کریں</string>
+    <string name="asr_download">\u200fTinyASR ڈاؤن لوڈ کریں (%1$d MiB)</string>
+    <string name="asr_downloaded">ڈاؤن لوڈ ہو گیا</string>
+    <string name="asr_remove">زبان کا پیک ہٹائیں</string>
+    <string name="asr_privacy">\u200fTinyASR زبان کا پیک Hugging Face سے ڈاؤن لوڈ کرتا ہے۔ ریکارڈنگ منتقل یا حذف ہونے تک تحریر یہاں رہتی ہے۔</string>
     <string name="asr_start">تحریر میں بدلیں</string>
     <string name="asr_search">تحریر میں تلاش کریں</string>
     <string name="asr_empty">کوئی نتیجہ نہیں</string>

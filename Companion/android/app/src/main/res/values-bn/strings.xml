@@ -427,9 +427,11 @@
     <string name="welcome_held_recordings_confirm_message">এগুলো কোনো কম্পিউটারে পৌঁছায়নি, তাই ফেরানো যাবে না।</string>
     <string name="asr_title">ডিভাইসেই কথার প্রতিলিপি</string>
     <string name="asr_language">কথার ভাষা</string>
-    <string name="asr_download">TinyASR ডাউনলোড করুন (37 MiB)</string>
-    <string name="asr_remove">TinyASR সরান</string>
-    <string name="asr_privacy">TinyASR Hugging Face থেকে দক্ষিণ স্লাভিক ভাষার প্যাক ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।</string>
+    <string name="asr_find_language">ভাষা খুঁজুন</string>
+    <string name="asr_download">TinyASR ডাউনলোড করুন (%1$d MiB)</string>
+    <string name="asr_downloaded">ডাউনলোড করা হয়েছে</string>
+    <string name="asr_remove">ভাষা প্যাক সরান</string>
+    <string name="asr_privacy">TinyASR Hugging Face থেকে ভাষা প্যাক ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।</string>
     <string name="asr_start">প্রতিলিপি তৈরি করুন</string>
     <string name="asr_search">প্রতিলিপিতে খুঁজুন</string>
     <string name="asr_empty">কিছু মেলেনি</string>

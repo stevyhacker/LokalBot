@@ -458,9 +458,11 @@
     <string name="welcome_held_recordings_confirm_message">They haven\'t reached a computer, so they can\'t be recovered.</string>
     <string name="asr_title">On-device transcription</string>
     <string name="asr_language">Spoken language</string>
-    <string name="asr_download">Download TinyASR (37 MiB)</string>
-    <string name="asr_remove">Remove TinyASR</string>
-    <string name="asr_privacy">TinyASR downloads the South Slavic pack from Hugging Face. The transcript stays here until the recording is transferred or deleted.</string>
+    <string name="asr_find_language">Search languages</string>
+    <string name="asr_download">Download TinyASR (%1$d MiB)</string>
+    <string name="asr_downloaded">Downloaded</string>
+    <string name="asr_remove">Remove language pack</string>
+    <string name="asr_privacy">TinyASR downloads a language pack from Hugging Face. The transcript stays here until the recording is transferred or deleted.</string>
     <string name="asr_start">Transcribe</string>
     <string name="asr_search">Search transcript</string>
     <string name="asr_empty">No matches</string>

@@ -1,3 +1,4 @@
+mod catalog;
 mod pack;
 
 use std::fs::{self, File};
@@ -14,7 +15,8 @@ use symphonia::default::{get_codecs, get_probe};
 use crate::cancel::{CancelToken, check};
 use crate::error::{Result, SyncError};
 pub use pack::{
-    PhonePackSource, install_phone_pack, phone_pack_ready, phone_pack_sources, remove_phone_pack,
+    PhonePackSource, PhonePackStatus, PhoneSpeechLanguage, default_phone_language,
+    install_phone_pack, phone_pack_status, remove_phone_pack,
 };
 
 fn acquire() -> Result<MutexGuard<'static, ()>> {
@@ -68,6 +70,22 @@ fn decode(file: File, cancel: &CancelToken, mut push: impl FnMut(&[f32])) -> Res
     check(Some(cancel))
 }
 
+fn append_word(text: &mut String, paragraph: &mut usize, word: &str, join: bool) {
+    if !text.is_empty() && !word.starts_with('\n') && !text.ends_with('\n') {
+        if text.len() - *paragraph >= 240
+            && text.ends_with([
+                '.', '?', '!', '。', '？', '！', '؟', '۔', '।', '።', '။', '។', '։',
+            ])
+        {
+            text.push('\n');
+            *paragraph = text.len();
+        } else if !join {
+            text.push(' ');
+        }
+    }
+    text.push_str(word);
+}
+
 fn save(audio: &Path, text: &str, cancel: &CancelToken) -> Result<()> {
     let pending = audio.with_extension("txt.partial");
     let output = audio.with_extension("txt");
@@ -104,46 +122,22 @@ pub fn transcribe_on_device(
 ) -> Result<String> {
     let _guard = acquire()?;
     check(Some(&cancel))?;
-    if !matches!(
-        language.as_str(),
-        "sr_latn" | "hr" | "bs" | "sl" | "bg" | "mk"
-    ) {
-        return Err(SyncError::invalid("Unsupported language"));
-    }
+    let dir = Path::new(&directory);
+    let pack = pack::select(dir, &language)?;
     let audio = Path::new(&recording);
     if audio.extension().is_none_or(|ext| ext != "aac") {
         return Err(SyncError::invalid("Expected AAC"));
     }
     let file = File::open(audio)?;
-    let dir = Path::new(&directory);
-    if !pack::ready(dir) {
-        return Err(SyncError::invalid("Missing speech model"));
-    }
-    let mut model = Models::load_file(
-        dir.join(pack::MODELS[0].name),
-        dir.join(pack::MODELS[1].name),
-    )
-    .map_err(SyncError::invalid)?;
+    let mut model = pack.load(dir)?;
     model.set_threads(2);
-    let mut job = Transcription::new(&model, &language, 1)
+    let mut job = Transcription::new(&model, pack::decoder(&language), 1)
         .map_err(|_| SyncError::invalid("Could not start transcription"))?;
     let mut text = String::new();
     let mut paragraph = 0;
     let mut drain = |job: &mut Transcription<'_>| {
         for word in job.by_ref().flatten() {
-            if !text.is_empty()
-                && !word.join
-                && !word.text.starts_with('\n')
-                && !text.ends_with('\n')
-            {
-                if text.len() - paragraph >= 240 && text.ends_with(['.', '?', '!']) {
-                    text.push('\n');
-                    paragraph = text.len();
-                } else {
-                    text.push(' ');
-                }
-            }
-            text.push_str(&word.text);
+            append_word(&mut text, &mut paragraph, &word.text, word.join);
         }
     };
     decode(file, &cancel, |samples| {
