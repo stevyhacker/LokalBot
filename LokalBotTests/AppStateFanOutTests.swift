@@ -549,6 +549,223 @@ final class AppStateFanOutTests: XCTestCase {
         await app.finishSearchIndexingForTesting()
     }
 
+    func testRecallSearchWaitsForBackgroundSearchIndexingBeforeQueryingReadOnlyIndex() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-search-reindex-wait-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let app = AppState(storage: storage)
+        let releaseReindex = DispatchSemaphore(value: 0)
+        let databaseURL = root.appendingPathComponent("lokalbotv3.sqlite")
+        let queue = SearchIndexWorkQueue(databaseURL: databaseURL, rootURL: root) { _ in
+            _ = releaseReindex.wait(timeout: .now() + 2)
+        }
+        app.installSearchIndexWorkQueueForTesting(queue)
+
+        let meeting = Meeting(
+            id: UUID(),
+            title: "Design Review",
+            appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_120),
+            relativePath: "meetings/design-review",
+            hasSystemTrack: false,
+            recordedDuration: 120)
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try storage.saveMeta(meeting)
+        let transcript = Transcript(
+            segments: [
+                .init(start: 2, end: 8, speaker: "me", text: "failoverqueueprobe plan ready", confidence: nil),
+            ],
+            engine: "test")
+        try JSONEncoder().encode(transcript).write(to: folder.appendingPathComponent("transcript.json"))
+
+        app.appendImportedMeetings([meeting])
+        app.reindexLibraryInBackground([meeting])
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(120)) {
+            releaseReindex.signal()
+        }
+
+        var state = RecallWorkspaceState()
+        state.sources = [.meetings]
+        let result = await RecallSearch.search("failoverqueueprobe", state: state, dateScope: nil, app: app)
+
+        XCTAssertEqual(result.meetings.map(\.id), [meeting.id])
+        let readOnly = SearchIndex(databaseURL: databaseURL, readOnly: true)
+        XCTAssertEqual(readOnly.search("failoverqueueprobe").map(\.meetingID), [meeting.id])
+        await app.finishSearchIndexingForTesting()
+    }
+
+    func testSearchIndexDrainNotifiesWithoutRepublishingAppState() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("search-drain-fanout-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let app = AppState(storage: storage)
+        let meeting = Meeting(
+            id: UUID(),
+            title: "Drain Signal",
+            appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_060),
+            relativePath: "meetings/drain-signal",
+            hasSystemTrack: false,
+            recordedDuration: 60)
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try storage.saveMeta(meeting)
+        let transcript = Transcript(
+            segments: [.init(start: 1, end: 4, speaker: "me", text: "drainsignalprobe", confidence: nil)],
+            engine: "test")
+        try JSONEncoder().encode(transcript).write(to: folder.appendingPathComponent("transcript.json"))
+
+        var appUpdates = 0
+        var searchUpdates = 0
+        let drained = expectation(description: "search index update published")
+        let appObserver = app.objectWillChange.sink { appUpdates += 1 }
+        let searchObserver = app.searchIndexDidUpdate.sink {
+            searchUpdates += 1
+            drained.fulfill()
+        }
+
+        app.reindexLibraryInBackground([meeting])
+        await app.waitForSearchIndexing()
+        await fulfillment(of: [drained], timeout: 2)
+
+        XCTAssertEqual(appUpdates, 0)
+        XCTAssertEqual(searchUpdates, 1)
+        let databaseURL = root.appendingPathComponent("lokalbotv3.sqlite")
+        let readOnly = SearchIndex(databaseURL: databaseURL, readOnly: true)
+        XCTAssertEqual(readOnly.search("drainsignalprobe").map(\.meetingID), [meeting.id])
+        withExtendedLifetime((appObserver, searchObserver)) {}
+        await app.finishSearchIndexingForTesting()
+    }
+
+    func testWaitForSearchIndexingDrainsReindexEnqueuedDuringWaitUntilIdle() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wait-search-enqueued-mid-drain-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let app = AppState(storage: storage)
+        let first = Meeting(
+            id: UUID(),
+            title: "First Sync",
+            appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_060),
+            relativePath: "meetings/first-sync",
+            hasSystemTrack: false,
+            recordedDuration: 60)
+        let second = Meeting(
+            id: UUID(),
+            title: "Second Sync",
+            appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_100),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_160),
+            relativePath: "meetings/second-sync",
+            hasSystemTrack: false,
+            recordedDuration: 60)
+        for (meeting, token) in [(first, "firstdrainprobe"), (second, "seconddrainprobe")] {
+            let folder = meeting.folderURL(in: storage)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try storage.saveMeta(meeting)
+            let transcript = Transcript(
+                segments: [.init(start: 1, end: 4, speaker: "me", text: token, confidence: nil)],
+                engine: "test")
+            try JSONEncoder().encode(transcript).write(to: folder.appendingPathComponent("transcript.json"))
+        }
+
+        let firstEntered = expectation(description: "first reindex started")
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let databaseURL = root.appendingPathComponent("lokalbotv3.sqlite")
+        let queue = SearchIndexWorkQueue(databaseURL: databaseURL, rootURL: root) { meetingID in
+            if meetingID == first.id {
+                firstEntered.fulfill()
+                _ = releaseFirst.wait(timeout: .now() + 2)
+            }
+        }
+        app.installSearchIndexWorkQueueForTesting(queue)
+
+        app.reindexLibraryInBackground([first])
+        let waiter = Task { @MainActor in
+            await app.waitForSearchIndexing()
+        }
+        await fulfillment(of: [firstEntered], timeout: 2)
+        app.reindexLibraryInBackground([second])
+        releaseFirst.signal()
+        await waiter.value
+
+        let readOnly = SearchIndex(databaseURL: databaseURL, readOnly: true)
+        XCTAssertEqual(readOnly.search("firstdrainprobe").map(\.meetingID), [first.id])
+        XCTAssertEqual(readOnly.search("seconddrainprobe").map(\.meetingID), [second.id])
+        await app.finishSearchIndexingForTesting()
+    }
+
+    func testHeadlessWaitForPipelineDrainsSearchIndexingBeforeExit() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headless-pipeline-search-drain-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let app = AppState(storage: storage)
+        let releaseReindex = DispatchSemaphore(value: 0)
+        let databaseURL = root.appendingPathComponent("lokalbotv3.sqlite")
+        let queue = SearchIndexWorkQueue(databaseURL: databaseURL, rootURL: root) { _ in
+            _ = releaseReindex.wait(timeout: .now() + 3)
+        }
+        app.installSearchIndexWorkQueueForTesting(queue)
+
+        let meeting = Meeting(
+            id: UUID(),
+            title: "Headless Drain",
+            appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_060),
+            relativePath: "meetings/headless-drain",
+            hasSystemTrack: false,
+            recordedDuration: 60)
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try storage.saveMeta(meeting)
+        let transcript = Transcript(
+            segments: [.init(start: 1, end: 4, speaker: "me", text: "headlessdrainprobe verified", confidence: nil)],
+            engine: "test")
+        try JSONEncoder().encode(transcript).write(to: folder.appendingPathComponent("transcript.json"))
+
+        var exitCode: Int32?
+        var hitsAtExit: [Meeting.ID] = []
+        let exited = expectation(description: "headless runner exited")
+        let previousOnExit = HeadlessCommandRunner.onExit
+        HeadlessCommandRunner.onExit = { code in
+            exitCode = code
+            hitsAtExit = SearchIndex(databaseURL: databaseURL, readOnly: true)
+                .search("headlessdrainprobe")
+                .map(\.meetingID)
+            exited.fulfill()
+        }
+        defer { HeadlessCommandRunner.onExit = previousOnExit }
+
+        app.reindexLibraryInBackground([meeting])
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(750)) {
+            releaseReindex.signal()
+        }
+        HeadlessCommandRunner(app: app).run(.process(folder: folder, transcribe: false, summarize: false))
+
+        await fulfillment(of: [exited], timeout: 5)
+        XCTAssertEqual(exitCode, 0)
+        XCTAssertEqual(hitsAtExit, [meeting.id])
+        await app.pipeline.forget(meetingIDs: [meeting.id])
+        await app.finishSearchIndexingForTesting()
+    }
+
     private func drainMainQueue() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }

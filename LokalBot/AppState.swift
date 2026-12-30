@@ -1754,12 +1754,18 @@ final class AppState: ObservableObject {
         source: String,
         systemAudioPolicy: RecordingSystemAudioPolicy
     )?
+    let searchIndexDidUpdate = PassthroughSubject<Void, Never>()
     private var cachedSearchIndexWorkQueue: SearchIndexWorkQueue?
     private var searchIndexWorkQueue: SearchIndexWorkQueue {
         cached(&cachedSearchIndexWorkQueue) {
             SearchIndexWorkQueue(
                 databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"),
-                rootURL: storage.rootURL)
+                rootURL: storage.rootURL,
+                onDrainComplete: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.searchIndexDidUpdate.send()
+                    }
+                })
         }
     }
     private var searchIndexEnqueueTask: Task<Void, Never>?
@@ -2182,15 +2188,26 @@ final class AppState: ObservableObject {
     }
 
     func waitForSearchIndexing() async {
-        while let task = searchIndexEnqueueTask {
-            await task.value
-            if searchIndexEnqueueTask == task {
-                searchIndexEnqueueTask = nil
-                break
+        while !Task.isCancelled {
+            if let loadTask = libraryLoadTask {
+                await loadTask.value
+                if libraryLoadTask == loadTask {
+                    libraryLoadTask = nil
+                }
+                continue
             }
-        }
-        if let worker = cachedSearchIndexWorkQueue {
+            if let task = searchIndexEnqueueTask {
+                await task.value
+                if searchIndexEnqueueTask == task {
+                    searchIndexEnqueueTask = nil
+                }
+                continue
+            }
+            guard let worker = cachedSearchIndexWorkQueue else { return }
             await worker.waitUntilIdle()
+            if libraryLoadTask == nil, searchIndexEnqueueTask == nil {
+                return
+            }
         }
     }
 

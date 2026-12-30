@@ -363,13 +363,15 @@ struct HeadlessCommandRunner {
                 try? await Task.sleep(for: .milliseconds(500))
                 switch app.pipeline.stages[id] {
                 case .none:
-                    print("LokalBot \(label): done → \(folder.path)")
                     await LlamaServer.shared.stop()
+                    await app.waitForSearchIndexing()
+                    print("LokalBot \(label): done → \(folder.path)")
                     finish(0)
                     return
                 case .failed(let message):
-                    print("LokalBot \(label): FAILED — \(message)")
                     await LlamaServer.shared.stop()
+                    await app.waitForSearchIndexing()
+                    print("LokalBot \(label): FAILED — \(message)")
                     finish(1)
                     return
                 default:

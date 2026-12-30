@@ -474,6 +474,7 @@ actor SearchIndexWorkQueue {
     private let databaseURL: URL
     private let rootURL: URL
     private let onReindex: (@Sendable (Meeting.ID) -> Void)?
+    private let onDrainComplete: (@Sendable () -> Void)?
     private var index: SearchIndex?
     private var storage: StorageManager?
     private var pending: [Meeting.ID: Meeting] = [:]
@@ -485,11 +486,13 @@ actor SearchIndexWorkQueue {
     init(
         databaseURL: URL,
         rootURL: URL,
-        onReindex: (@Sendable (Meeting.ID) -> Void)? = nil
+        onReindex: (@Sendable (Meeting.ID) -> Void)? = nil,
+        onDrainComplete: (@Sendable () -> Void)? = nil
     ) {
         self.databaseURL = databaseURL
         self.rootURL = rootURL
         self.onReindex = onReindex
+        self.onDrainComplete = onDrainComplete
     }
 
     func enqueue(_ meeting: Meeting) {
@@ -586,14 +589,19 @@ actor SearchIndexWorkQueue {
     }
 
     private func drain() async {
+        var didReindex = false
         while !Task.isCancelled, !stopped, !pendingOrder.isEmpty {
             let meetingID = pendingOrder.removeFirst()
             guard let meeting = pending.removeValue(forKey: meetingID) else { continue }
             onReindex?(meeting.id)
             searchIndex.reindex(meeting, storage: workerStorage)
+            didReindex = true
             await Task.yield()
         }
         drainTask = nil
         startDrainIfNeeded()
+        if didReindex, !stopped, drainTask == nil {
+            onDrainComplete?()
+        }
     }
 }
