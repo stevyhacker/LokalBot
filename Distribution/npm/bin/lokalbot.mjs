@@ -13,9 +13,13 @@ import { renderTerminal } from '../src/terminal.mjs';
 import { defaultYear, wrapped } from '../src/wrapped.mjs';
 
 const REPOSITORY = 'https://github.com/stevyhacker/LokalBot';
+const RELEASES = `${REPOSITORY}/releases/latest`;
 const WEBSITE = 'https://www.lokalbot.com';
 
-const HELP = `lokalbot: Agent Wrapped: your year with coding agents, counted locally
+const HELP = `lokalbot (npm): LokalBot Agent Wrapped (local coding-agent recap generator)
+
+This npm package runs LokalBot Agent Wrapped only. It is not the LokalBot
+desktop memory CLI or MCP server (lokalbot-cli).
 
 Usage
   npx lokalbot [options]
@@ -51,6 +55,12 @@ What it reads
   Reads local session logs from Claude Code, Codex, Cursor, Pi, OMP, OpenCode,
   Antigravity, and Gemini CLI on this computer. It makes no network requests,
   and it never keeps what you or the agents wrote, only how much and when.
+
+Installing lokalbot-cli (LokalBot desktop memory CLI and MCP server)
+  Install the LokalBot desktop app, then open Settings > AI agents to install
+  lokalbot-cli:
+  - macOS (Homebrew): brew install --cask stevyhacker/tap/lokalbot
+  - macOS, Windows, Linux: ${RELEASES}
 
 LokalBot gives your coding agents local memory of your meetings (no bot,
 free, GPLv3): ${WEBSITE} · ${REPOSITORY}
@@ -119,8 +129,8 @@ async function main() {
   }
   if (command !== undefined && command !== 'wrapped') {
     process.stderr.write(
-      `lokalbot: "${command}" is not a command here. This package runs Agent Wrapped (npx lokalbot).\n`
-      + `For LokalBot's desktop CLI and MCP server, install the app: ${REPOSITORY}\n`);
+      `lokalbot: "${command}" is not a command here. This npm package runs LokalBot Agent Wrapped (npx lokalbot), not lokalbot-cli.\n`
+      + `For LokalBot's desktop memory CLI and MCP server (lokalbot-cli), install the app via Homebrew (brew install --cask stevyhacker/tap/lokalbot) or ${RELEASES}, then open Settings > AI agents.\n`);
     process.exitCode = 2;
     return;
   }

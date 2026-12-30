@@ -101,3 +101,20 @@ Companion/android/.idea/
 Companion/android/local.properties
 Companion/android/**/build/
 Companion/android/sync/build/rust/
+
+# Large benchmark archives, archived video media, and model weights belong in
+# GitHub Releases, R2, or Local/ rather than Git (see ADR 0026).
+Benchmarks/**/*.tar.gz
+Benchmarks/**/*.tgz
+Benchmarks/**/*.zip
+Benchmarks/**/*.mp4
+Benchmarks/**/*.mov
+Benchmarks/**/*.wav
+Benchmarks/**/*.gguf
+Video/archive/**/*.mp4
+Video/archive/**/*.mov
+Video/archive/**/*.wav
+Video/archive/**/*.tar.gz
+Video/archive/**/*.tgz
+Video/archive/**/*.zip
+Video/archive/**/*.gguf
