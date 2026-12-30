@@ -161,8 +161,8 @@
     <string name="recording_stop">Dừng</string>
     <string name="recording_discard">Hủy bỏ</string>
     <string name="recording_caption">Hãy cho mọi người biết bạn đang ghi âm.</string>
-    <string name="recording_caption_unpaired">Hãy cho mọi người biết bạn đang ghi âm. Đã lưu trên thiết bị này. Ghép đôi với LokalBot trên Mac, Windows hoặc Linux qua Wi-Fi hoặc Tailscale để chép lời và tóm tắt.</string>
-    <string name="recording_unpaired_prompt">Đã lưu trên thiết bị này. Ghép đôi với LokalBot trên Mac, Windows hoặc Linux qua Wi-Fi hoặc Tailscale để chép lời và tóm tắt.</string>
+    <string name="recording_caption_unpaired">Hãy cho mọi người biết bạn đang ghi âm. Bản ghi được lưu trên thiết bị này cho đến khi bạn ghép đôi.</string>
+    <string name="recording_unpaired_prompt">Bản ghi được lưu trên thiết bị này cho đến khi bạn ghép đôi.</string>
     <string name="recording_discard_title">Hủy bỏ bản ghi này?</string>
     <string name="recording_discard_message">Phần bạn đã ghi đến giờ sẽ bị xóa và không đến máy tính của bạn.</string>
     <string name="recording_problem_start">Hiện micrô không thể ghi âm. Có thể ứng dụng khác đang dùng.</string>
@@ -406,4 +406,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Bản ghi chưa đến máy tính nào nên không thể khôi phục.</string>
     <string name="welcome_held_recordings_confirm_title">Xóa các bản ghi này?</string>
     <string name="welcome_held_recordings_confirm_message">Các bản ghi chưa đến máy tính nào nên không thể khôi phục.</string>
+    <string name="asr_title">Chép lời trên thiết bị</string>
+    <string name="asr_language">Ngôn ngữ nói</string>
+    <string name="asr_download">Tải TinyASR (37 MiB)</string>
+    <string name="asr_remove">Xóa TinyASR</string>
+    <string name="asr_privacy">TinyASR tải gói ngôn ngữ Slav Nam từ Hugging Face. Bản chép lời được giữ tại đây cho đến khi bản ghi được chuyển đi hoặc xóa.</string>
+    <string name="asr_start">Chép lời</string>
+    <string name="asr_search">Tìm trong bản chép lời</string>
+    <string name="asr_empty">Không có kết quả</string>
+    <string name="asr_silence">Không phát hiện lời nói.</string>
+    <string name="asr_failure">Không thể hoàn tất. Hãy thử lại.</string>
+    <string name="asr_downloading">Đang tải…</string>
+    <string name="asr_transcribing">Đang chép lời…</string>
 </resources>

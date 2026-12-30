@@ -7,6 +7,8 @@ mod keys;
 mod messages;
 mod net;
 mod pairing;
+#[cfg(feature = "phone-asr")]
+pub mod phone_asr;
 mod records;
 mod retrieval;
 mod server;

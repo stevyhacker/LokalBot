@@ -95,6 +95,7 @@ android {
 
 androidComponents {
     onVariants { variant ->
+        variant.sources.assets?.addStaticSourceDirectory("../../licenses")
         variant.sources.assets?.addGeneratedSourceDirectory(copySampleLibrary, CopySampleLibrary::outputDir)
     }
 }

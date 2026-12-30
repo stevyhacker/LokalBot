@@ -5134,7 +5134,7 @@ dependencies = [
  "sherpa-onnx",
  "tempfile",
  "thiserror 2.0.21",
- "tinyasr",
+ "tinyasr 0.1.0 (git+https://github.com/dkaraush/tinyasr?rev=39021c5372df3d311c9968583c60331e03ab097b)",
  "unicode-normalization",
 ]
 
@@ -5158,8 +5158,10 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "snow",
+ "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "tinyasr 0.1.0 (git+https://github.com/dkaraush/tinyasr?rev=ded454fb883c967cbb970a866170ada4b7f85fc9)",
  "uniffi",
  "uuid",
 ]
@@ -5172,7 +5174,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tinyasr",
+ "tinyasr 0.1.0 (git+https://github.com/dkaraush/tinyasr?rev=39021c5372df3d311c9968583c60331e03ab097b)",
 ]
 
 [[package]]
@@ -9090,6 +9092,11 @@ dependencies = [
 name = "tinyasr"
 version = "0.1.0"
 source = "git+https://github.com/dkaraush/tinyasr?rev=39021c5372df3d311c9968583c60331e03ab097b#39021c5372df3d311c9968583c60331e03ab097b"
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/dkaraush/tinyasr?rev=ded454fb883c967cbb970a866170ada4b7f85fc9#ded454fb883c967cbb970a866170ada4b7f85fc9"
 
 [[package]]
 name = "tinystr"

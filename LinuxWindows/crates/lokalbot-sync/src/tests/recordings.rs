@@ -105,6 +105,8 @@ fn a_recording_reaches_the_mac_and_leaves_the_phone() {
     let recording = recorded(&phone, &bytes);
     assert_eq!(recording.state, "waiting");
     assert_eq!(recording.byte_count, 5000);
+    let transcript = PathBuf::from(&recording.file_path).with_extension("txt");
+    std::fs::write(&transcript, "Private phone text").unwrap();
 
     let progress = Progress::default();
     let seen = Arc::clone(&progress.0);
@@ -119,6 +121,8 @@ fn a_recording_reaches_the_mac_and_leaves_the_phone() {
     let received = host.delegate.recordings.lock();
     let (description, data) = &received[0];
     assert_eq!(data, &bytes);
+    assert!(!description.to_string().contains("Private phone text"));
+    assert!(!transcript.exists());
     assert_eq!(description["id"], recording.id.as_str());
     assert_eq!(description["title"], "Hallway chat");
     assert_eq!(description["format"], "aac-adts");

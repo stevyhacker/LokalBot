@@ -120,7 +120,7 @@ class UnpairedRecordingsStore(
             synchronized(lock) {
                 ensureLoadedLocked()
                 entries.removeAll { it.id == id }
-                audioFile(id).delete()
+                deleteFiles(id)
                 if (indexFile.exists() || entries.isNotEmpty()) saveLocked()
                 publishLocked()
             }
@@ -159,7 +159,7 @@ class UnpairedRecordingsStore(
             entries.clear()
             directory.deleteRecursively()
         } else {
-            entries.filter { it.state != STATE_RECORDING }.forEach { audioFile(it.id).delete() }
+            entries.filter { it.state != STATE_RECORDING }.forEach { deleteFiles(it.id) }
             entries.retainAll { it.state == STATE_RECORDING }
             saveLocked()
         }
@@ -174,6 +174,12 @@ class UnpairedRecordingsStore(
         entries.addAll(loadFromDisk())
         loaded = true
         publishLocked()
+    }
+
+    private fun deleteFiles(id: String) {
+        audioFile(id).delete()
+        File(directory, "$id.txt").delete()
+        File(directory, "$id.txt.partial").delete()
     }
 
     private fun audioFile(id: String): File = File(directory, "$id.aac")

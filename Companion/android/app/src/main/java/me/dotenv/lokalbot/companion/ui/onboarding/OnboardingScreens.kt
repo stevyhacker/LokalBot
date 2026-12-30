@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.ZoneId
 import me.dotenv.lokalbot.companion.R
+import me.dotenv.lokalbot.companion.ui.recording.PhoneTranscriptButton
 import me.dotenv.lokalbot.companion.data.DeviceRecording
 import me.dotenv.lokalbot.companion.data.RecordingState
 import me.dotenv.lokalbot.companion.ui.components.accentButtonColors
@@ -140,6 +141,7 @@ fun WelcomeScreen(
             OutlinedButton(onClick = onTrySample, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.welcome_try_sample))
             }
+            PhoneTranscriptButton()
             Text(stringResource(R.string.welcome_requirement), style = LokalBotType.caption, color = LokalBotTheme.supportingText, textAlign = TextAlign.Center)
         }
     }
@@ -188,6 +190,9 @@ private fun HeldRecordings(
                         )
                     }
                 }
+            }
+            if (recording.filePath.isNotBlank() && recording.state in listOf(RecordingState.Waiting, RecordingState.Failed)) {
+                PhoneTranscriptButton(recording)
             }
         }
         if (recordings.size > 1 && recordings.none { it.state == RecordingState.Recording }) {

@@ -167,8 +167,8 @@
     <string name="recording_stop">ఆపండి</string>
     <string name="recording_discard">వదిలివేయండి</string>
     <string name="recording_caption">మీరు రికార్డ్ చేస్తున్నారని అందరికీ తెలియజేయండి.</string>
-    <string name="recording_caption_unpaired">మీరు రికార్డ్ చేస్తున్నారని అందరికీ తెలియజేయండి. ఈ పరికరంలో సేవ్ అయింది. ట్రాన్స్‌క్రిప్ట్, సారాంశం కోసం Wi-Fi లేదా Tailscale ద్వారా Mac, Windows లేదా Linuxలోని LokalBotతో జత చేయండి.</string>
-    <string name="recording_unpaired_prompt">ఈ పరికరంలో సేవ్ అయింది. ట్రాన్స్‌క్రిప్ట్, సారాంశం కోసం Wi-Fi లేదా Tailscale ద్వారా Mac, Windows లేదా Linuxలోని LokalBotతో జత చేయండి.</string>
+    <string name="recording_caption_unpaired">మీరు రికార్డ్ చేస్తున్నారని అందరికీ తెలియజేయండి. జత చేసే వరకు రికార్డింగ్‌లు ఈ పరికరంలోనే ఉంటాయి.</string>
+    <string name="recording_unpaired_prompt">జత చేసే వరకు రికార్డింగ్‌లు ఈ పరికరంలోనే ఉంటాయి.</string>
     <string name="recording_discard_title">ఈ రికార్డింగ్‌ను వదిలివేయాలా?</string>
     <string name="recording_discard_message">ఇప్పటివరకు మీరు రికార్డ్ చేసినది తొలగించబడుతుంది, మీ కంప్యూటర్‌కు చేరదు.</string>
     <string name="recording_problem_start">మైక్రోఫోన్ ఇప్పుడు రికార్డ్ చేయలేదు. మరో యాప్ దాన్ని ఉపయోగిస్తూ ఉండవచ్చు.</string>
@@ -425,4 +425,16 @@
     <string name="welcome_held_recordings_confirm_single_message">ఇది ఏ కంప్యూటర్‌కూ చేరలేదు, కాబట్టి తిరిగి పొందలేరు.</string>
     <string name="welcome_held_recordings_confirm_title">ఈ రికార్డింగ్‌లను తొలగించాలా?</string>
     <string name="welcome_held_recordings_confirm_message">ఇవి ఏ కంప్యూటర్‌కూ చేరలేదు, కాబట్టి తిరిగి పొందలేరు.</string>
+    <string name="asr_title">పరికరంలో లిప్యంతరీకరణ</string>
+    <string name="asr_language">మాట్లాడిన భాష</string>
+    <string name="asr_download">TinyASR డౌన్‌లోడ్ చేయండి (37 MiB)</string>
+    <string name="asr_remove">TinyASR తీసివేయండి</string>
+    <string name="asr_privacy">TinyASR దక్షిణ స్లావిక్ భాషల ప్యాక్‌ను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది.</string>
+    <string name="asr_start">లిప్యంతరీకరించండి</string>
+    <string name="asr_search">లిప్యంతరీకరణలో వెతకండి</string>
+    <string name="asr_empty">ఫలితాలు లేవు</string>
+    <string name="asr_silence">మాటలు గుర్తించబడలేదు.</string>
+    <string name="asr_failure">పూర్తి కాలేదు. మళ్లీ ప్రయత్నించండి.</string>
+    <string name="asr_downloading">డౌన్‌లోడ్ అవుతోంది…</string>
+    <string name="asr_transcribing">లిప్యంతరీకరణ జరుగుతోంది…</string>
 </resources>

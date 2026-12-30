@@ -161,8 +161,8 @@
     <string name="recording_stop">停止</string>
     <string name="recording_discard">捨棄</string>
     <string name="recording_caption">請告知所有人你正在錄音。</string>
-    <string name="recording_caption_unpaired">請告知所有人你正在錄音。已儲存在此裝置上。透過 Wi-Fi 或 Tailscale 與 Mac、Windows 或 Linux 上的 LokalBot 配對，即可取得逐字稿和摘要。</string>
-    <string name="recording_unpaired_prompt">已儲存在此裝置上。透過 Wi-Fi 或 Tailscale 與 Mac、Windows 或 Linux 上的 LokalBot 配對，即可取得逐字稿和摘要。</string>
+    <string name="recording_caption_unpaired">請告知所有人你正在錄音。配對前，錄音會保留在此裝置上。</string>
+    <string name="recording_unpaired_prompt">配對前，錄音會保留在此裝置上。</string>
     <string name="recording_discard_title">捨棄此錄音？</string>
     <string name="recording_discard_message">目前已錄製的內容會被刪除，不會到達你的電腦。</string>
     <string name="recording_problem_start">麥克風目前無法錄音。可能有其他 App 正在使用。</string>
@@ -406,4 +406,16 @@
     <string name="welcome_held_recordings_confirm_single_message">它尚未到達任何電腦，因此無法復原。</string>
     <string name="welcome_held_recordings_confirm_title">刪除這些錄音？</string>
     <string name="welcome_held_recordings_confirm_message">它們尚未到達任何電腦，因此無法復原。</string>
+    <string name="asr_title">裝置端轉錄</string>
+    <string name="asr_language">語音語言</string>
+    <string name="asr_download">下載 TinyASR (37 MiB)</string>
+    <string name="asr_remove">移除 TinyASR</string>
+    <string name="asr_privacy">TinyASR 會從 Hugging Face 下載南斯拉夫語支語言套件。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。</string>
+    <string name="asr_start">轉錄</string>
+    <string name="asr_search">搜尋轉錄文字</string>
+    <string name="asr_empty">沒有符合的結果</string>
+    <string name="asr_silence">未偵測到語音。</string>
+    <string name="asr_failure">無法完成，請再試一次。</string>
+    <string name="asr_downloading">正在下載…</string>
+    <string name="asr_transcribing">正在轉錄…</string>
 </resources>

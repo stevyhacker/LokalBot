@@ -167,8 +167,8 @@
     <string name="recording_stop">Simamisha</string>
     <string name="recording_discard">Tupa</string>
     <string name="recording_caption">Wajulishe wote kwamba unarekodi.</string>
-    <string name="recording_caption_unpaired">Wajulishe wote kwamba unarekodi. Imehifadhiwa kwenye kifaa hiki. Oanisha na LokalBot kwenye Mac, Windows au Linux kupitia Wi-Fi au Tailscale ili kupata nakala ya sauti na muhtasari.</string>
-    <string name="recording_unpaired_prompt">Imehifadhiwa kwenye kifaa hiki. Oanisha na LokalBot kwenye Mac, Windows au Linux kupitia Wi-Fi au Tailscale ili kupata nakala ya sauti na muhtasari.</string>
+    <string name="recording_caption_unpaired">Wajulishe wote kwamba unarekodi. Rekodi hubaki kwenye kifaa hiki hadi utakapokioanisha.</string>
+    <string name="recording_unpaired_prompt">Rekodi hubaki kwenye kifaa hiki hadi utakapokioanisha.</string>
     <string name="recording_discard_title">Utupe rekodi hii?</string>
     <string name="recording_discard_message">Ulichorekodi hadi sasa kitafutwa na hakitafika kwenye kompyuta yako.</string>
     <string name="recording_problem_start">Maikrofoni haiwezi kurekodi sasa hivi. Huenda programu nyingine inaitumia.</string>
@@ -425,4 +425,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Haijafika kwenye kompyuta yoyote, kwa hivyo haiwezi kurejeshwa.</string>
     <string name="welcome_held_recordings_confirm_title">Ufute rekodi hizi?</string>
     <string name="welcome_held_recordings_confirm_message">Hazijafika kwenye kompyuta yoyote, kwa hivyo haziwezi kurejeshwa.</string>
+    <string name="asr_title">Unukuzi kwenye kifaa</string>
+    <string name="asr_language">Lugha inayozungumzwa</string>
+    <string name="asr_download">Pakua TinyASR (37 MiB)</string>
+    <string name="asr_remove">Ondoa TinyASR</string>
+    <string name="asr_privacy">TinyASR hupakua kifurushi cha lugha za Kislavoni za Kusini kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe.</string>
+    <string name="asr_start">Nukuu sauti</string>
+    <string name="asr_search">Tafuta katika nakala</string>
+    <string name="asr_empty">Hakuna matokeo</string>
+    <string name="asr_silence">Hakuna usemi uliotambuliwa.</string>
+    <string name="asr_failure">Haikuweza kukamilika. Jaribu tena.</string>
+    <string name="asr_downloading">Inapakua…</string>
+    <string name="asr_transcribing">Inanukuu…</string>
 </resources>

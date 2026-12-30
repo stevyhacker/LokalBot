@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.dotenv.lokalbot.companion.R
+import me.dotenv.lokalbot.companion.ui.recording.PhoneTranscriptButton
 import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.data.MacRoute
 import me.dotenv.lokalbot.companion.data.RecordingState
@@ -189,6 +190,8 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
                     }
 
                     WorkspaceSection(stringResource(R.string.settings_this_device)) {
+                        PhoneTranscriptButton()
+                        RowDivider()
                         SettingLine(stringResource(R.string.settings_storage), Formatter.formatShortFileSize(context, storageBytes))
                         RowDivider()
                         Row(
@@ -265,7 +268,8 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
         val text by produceState(initialValue = "") {
             value = withContext(Dispatchers.IO) {
                 runCatchingNonCancellation {
-                    context.assets.open("licenses/Inter-LICENSE.txt").bufferedReader().use { it.readText() }
+                    val files = listOf("licenses/Inter-LICENSE.txt", "TinyASR/TinyASR.txt", "TinyASR/Apache-2.0.txt", "TinyASR/Silero.txt")
+                    files.joinToString("\n\n") { name -> context.assets.open(name).bufferedReader().use { it.readText() } }
                 }.getOrDefault("")
             }
         }

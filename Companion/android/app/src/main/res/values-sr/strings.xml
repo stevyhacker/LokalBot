@@ -173,8 +173,8 @@
     <string name="recording_stop">Zaustavi</string>
     <string name="recording_discard">Odbaci</string>
     <string name="recording_caption">Recite svima da snimate.</string>
-    <string name="recording_caption_unpaired">Recite svima da snimate. Sačuvano na ovom uređaju. Uparite ga sa LokalBotom na sistemu Mac, Windows ili Linux preko Wi-Fi-ja ili Tailscale mreže radi transkripcije i sažimanja.</string>
-    <string name="recording_unpaired_prompt">Sačuvano na ovom uređaju. Uparite ga sa LokalBotom na sistemu Mac, Windows ili Linux preko Wi-Fi-ja ili Tailscale mreže radi transkripcije i sažimanja.</string>
+    <string name="recording_caption_unpaired">Recite svima da snimate. Snimci ostaju na ovom uređaju dok ga ne uparite.</string>
+    <string name="recording_unpaired_prompt">Snimci ostaju na ovom uređaju dok ga ne uparite.</string>
     <string name="recording_discard_title">Odbaciti ovaj snimak?</string>
     <string name="recording_discard_message">Ono što ste do sada snimili se briše i neće stići na vaš računar.</string>
     <string name="recording_problem_start">Mikrofon trenutno ne može da snima. Možda ga koristi druga aplikacija.</string>
@@ -444,4 +444,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Nije stigao ni na jedan računar, pa ne može da se vrati.</string>
     <string name="welcome_held_recordings_confirm_title">Izbrisati ove snimke?</string>
     <string name="welcome_held_recordings_confirm_message">Nisu stigli ni na jedan računar, pa ne mogu da se vrate.</string>
+    <string name="asr_title">Transkripcija na uređaju</string>
+    <string name="asr_language">Jezik govora</string>
+    <string name="asr_download">Preuzmi TinyASR (37 MiB)</string>
+    <string name="asr_remove">Ukloni TinyASR</string>
+    <string name="asr_privacy">TinyASR preuzima paket južnoslovenskih jezika sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše.</string>
+    <string name="asr_start">Transkribuj</string>
+    <string name="asr_search">Pretraži transkript</string>
+    <string name="asr_empty">Nema rezultata</string>
+    <string name="asr_silence">Govor nije prepoznat.</string>
+    <string name="asr_failure">Nije moguće završiti. Pokušaj ponovo.</string>
+    <string name="asr_downloading">Preuzimanje…</string>
+    <string name="asr_transcribing">Transkripcija…</string>
 </resources>

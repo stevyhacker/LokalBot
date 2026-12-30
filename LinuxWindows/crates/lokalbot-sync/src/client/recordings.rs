@@ -52,6 +52,12 @@ fn recording_path(directory: &Path, id: &str) -> PathBuf {
     directory.join(format!("{id}.aac"))
 }
 
+fn delete_recording_files(audio: &Path) {
+    let _ = fs::remove_file(audio);
+    let _ = fs::remove_file(audio.with_extension("txt"));
+    let _ = fs::remove_file(audio.with_extension("txt.partial"));
+}
+
 pub(super) fn delete_all_files(directory: &Path) {
     let _ = fs::remove_dir_all(directory);
 }
@@ -129,7 +135,7 @@ impl SyncClient {
         let byte_count = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if byte_count == 0 {
             store.delete_recording(&id)?;
-            let _ = fs::remove_file(&path);
+            delete_recording_files(&path);
             return Err(SyncError::invalid("Nothing was recorded."));
         }
         if row.state == RECORDING_ACTIVE {
@@ -151,7 +157,7 @@ impl SyncClient {
             let byte_count = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             if byte_count == 0 {
                 store.delete_recording(&row.id)?;
-                let _ = fs::remove_file(&path);
+                delete_recording_files(&path);
             } else {
                 store.finish_recording(&row.id, None, byte_count)?;
                 kept += 1;
@@ -162,7 +168,7 @@ impl SyncClient {
 
     pub fn discard_recording(&self, id: String) -> Result<()> {
         self.store.lock().delete_recording(&id)?;
-        let _ = fs::remove_file(recording_path(&self.recordings_dir, &id));
+        delete_recording_files(&recording_path(&self.recordings_dir, &id));
         Ok(())
     }
 
@@ -308,7 +314,7 @@ impl SyncClient {
                 Trip::Uploaded => {
                     store.mark_recording_uploaded(&row.id, &now_iso())?;
                     drop(store);
-                    let _ = fs::remove_file(recording_path(&self.recordings_dir, &row.id));
+                    delete_recording_files(&recording_path(&self.recordings_dir, &row.id));
                     uploaded += 1;
                 }
                 Trip::Deferred(message) => {

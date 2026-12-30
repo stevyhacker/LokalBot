@@ -173,8 +173,8 @@
     <string name="recording_stop">Arrêter</string>
     <string name="recording_discard">Abandonner</string>
     <string name="recording_caption">Prévenez tout le monde que vous enregistrez.</string>
-    <string name="recording_caption_unpaired">Prévenez tout le monde que vous enregistrez. Enregistré sur cet appareil. Jumelez-le avec LokalBot sur Mac, Windows ou Linux via le Wi-Fi ou Tailscale pour transcrire et résumer.</string>
-    <string name="recording_unpaired_prompt">Enregistré sur cet appareil. Jumelez-le avec LokalBot sur Mac, Windows ou Linux via le Wi-Fi ou Tailscale pour transcrire et résumer.</string>
+    <string name="recording_caption_unpaired">Prévenez tout le monde que vous enregistrez. Les enregistrements restent sur cet appareil jusqu’au jumelage.</string>
+    <string name="recording_unpaired_prompt">Les enregistrements restent sur cet appareil jusqu’au jumelage.</string>
     <string name="recording_discard_title">Abandonner cet enregistrement ?</string>
     <string name="recording_discard_message">Ce que vous avez enregistré jusqu’ici est supprimé et n’arrivera pas sur votre ordinateur.</string>
     <string name="recording_problem_start">Le microphone ne peut pas enregistrer pour le moment. Une autre app l’utilise peut-être.</string>
@@ -444,4 +444,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Il n’est arrivé sur aucun ordinateur et ne pourra donc pas être récupéré.</string>
     <string name="welcome_held_recordings_confirm_title">Supprimer ces enregistrements ?</string>
     <string name="welcome_held_recordings_confirm_message">Ils ne sont arrivés sur aucun ordinateur et ne pourront donc pas être récupérés.</string>
+    <string name="asr_title">Transcription sur cet appareil</string>
+    <string name="asr_language">Langue parlée</string>
+    <string name="asr_download">Télécharger TinyASR (37 MiB)</string>
+    <string name="asr_remove">Supprimer TinyASR</string>
+    <string name="asr_privacy">TinyASR télécharge le pack de langues slaves du Sud depuis Hugging Face. La transcription reste ici jusqu’au transfert ou à la suppression de l’enregistrement.</string>
+    <string name="asr_start">Transcrire</string>
+    <string name="asr_search">Rechercher dans la transcription</string>
+    <string name="asr_empty">Aucun résultat</string>
+    <string name="asr_silence">Aucune parole détectée.</string>
+    <string name="asr_failure">Impossible de terminer. Réessayez.</string>
+    <string name="asr_downloading">Téléchargement…</string>
+    <string name="asr_transcribing">Transcription…</string>
 </resources>

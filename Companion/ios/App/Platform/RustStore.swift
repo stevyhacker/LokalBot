@@ -338,13 +338,24 @@ final class RustStore: CompanionStore, @unchecked Sendable {
                     let queued = try client.beginRecordingAt(
                         title: item.title.isEmpty ? nil : item.title,
                         startedAt: CompanionJSON.formatInstant(item.startedAt))
-                    let destination = URL(fileURLWithPath: queued.filePath)
-                    try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    if FileManager.default.fileExists(atPath: destination.path) {
-                        try FileManager.default.removeItem(at: destination)
+                    do {
+                        let source = URL(fileURLWithPath: item.filePath)
+                        let destination = URL(fileURLWithPath: queued.filePath)
+                        let files = FileManager.default
+                        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        if files.fileExists(atPath: destination.path) {
+                            try files.removeItem(at: destination)
+                        }
+                        try files.copyItem(at: source, to: destination)
+                        let transcript = source.deletingPathExtension().appendingPathExtension("txt")
+                        if files.fileExists(atPath: transcript.path) {
+                            try files.copyItem(at: transcript, to: destination.deletingPathExtension().appendingPathExtension("txt"))
+                        }
+                        _ = try client.finishRecording(id: queued.id, durationSeconds: item.durationSeconds ?? 0)
+                    } catch {
+                        try? client.discardRecording(id: queued.id)
+                        throw error
                     }
-                    try FileManager.default.copyItem(atPath: item.filePath, toPath: destination.path)
-                    _ = try client.finishRecording(id: queued.id, durationSeconds: item.durationSeconds ?? 0)
                 }
                 try? await unpaired.discard(id: item.id)
             } catch {

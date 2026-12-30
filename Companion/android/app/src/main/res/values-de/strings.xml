@@ -167,8 +167,8 @@
     <string name="recording_stop">Stoppen</string>
     <string name="recording_discard">Verwerfen</string>
     <string name="recording_caption">Sag allen, dass du aufnimmst.</string>
-    <string name="recording_caption_unpaired">Sag allen, dass du aufnimmst. Auf diesem Gerät gespeichert. Kopple es über WLAN oder Tailscale mit LokalBot auf Mac, Windows oder Linux, um sie zu transkribieren und zusammenzufassen.</string>
-    <string name="recording_unpaired_prompt">Auf diesem Gerät gespeichert. Kopple es über WLAN oder Tailscale mit LokalBot auf Mac, Windows oder Linux, um sie zu transkribieren und zusammenzufassen.</string>
+    <string name="recording_caption_unpaired">Sag allen, dass du aufnimmst. Aufnahmen bleiben bis zur Kopplung auf diesem Gerät.</string>
+    <string name="recording_unpaired_prompt">Aufnahmen bleiben bis zur Kopplung auf diesem Gerät.</string>
     <string name="recording_discard_title">Diese Aufnahme verwerfen?</string>
     <string name="recording_discard_message">Das bisher Aufgenommene wird gelöscht und kommt nicht auf deinen Computer.</string>
     <string name="recording_problem_start">Das Mikrofon kann gerade nicht aufnehmen. Vielleicht wird es von einer anderen App verwendet.</string>
@@ -425,4 +425,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Sie ist noch auf keinem Computer angekommen und kann daher nicht wiederhergestellt werden.</string>
     <string name="welcome_held_recordings_confirm_title">Diese Aufnahmen löschen?</string>
     <string name="welcome_held_recordings_confirm_message">Sie sind noch auf keinem Computer angekommen und können daher nicht wiederhergestellt werden.</string>
+    <string name="asr_title">Transkription auf diesem Gerät</string>
+    <string name="asr_language">Gesprochene Sprache</string>
+    <string name="asr_download">TinyASR laden (37 MiB)</string>
+    <string name="asr_remove">TinyASR entfernen</string>
+    <string name="asr_privacy">TinyASR lädt das südslawische Sprachpaket von Hugging Face. Das Transkript bleibt hier, bis die Aufnahme übertragen oder gelöscht wird.</string>
+    <string name="asr_start">Transkribieren</string>
+    <string name="asr_search">Transkript durchsuchen</string>
+    <string name="asr_empty">Keine Treffer</string>
+    <string name="asr_silence">Keine Sprache erkannt.</string>
+    <string name="asr_failure">Vorgang fehlgeschlagen. Versuche es erneut.</string>
+    <string name="asr_downloading">Wird geladen…</string>
+    <string name="asr_transcribing">Wird transkribiert…</string>
 </resources>

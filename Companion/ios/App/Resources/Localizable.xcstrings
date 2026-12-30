@@ -24387,6 +24387,149 @@
         }
       }
     },
+    "Couldn’t finish. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر الإكمال. حاول مرة أخرى."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "শেষ করা যায়নি। আবার চেষ্টা করুন।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorgang fehlgeschlagen. Versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo completar. Inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de terminer. Réessayez."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An kasa kammalawa. Sake gwadawa."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पूरा नहीं हुआ। फिर कोशिश करें।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidak dapat diselesaikan. Coba lagi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Operazione non completata. Riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了できませんでした。もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "완료할 수 없습니다. 다시 시도하세요."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पूर्ण झाले नाही. पुन्हा प्रयत्न करा."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E no finish. Try again."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível concluir. Tente novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось завершить. Повторите попытку."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nije moguće završiti. Pokušaj ponovo."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nije moguće završiti. Pokušaj ponovo."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haikuweza kukamilika. Jaribu tena."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "పూర్తి కాలేదు. మళ్లీ ప్రయత్నించండి."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مکمل نہیں ہو سکا۔ دوبارہ کوشش کریں۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể hoàn tất. Hãy thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法完成，请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法完成，請再試一次。"
+          }
+        }
+      }
+    },
     "Couldn’t save the new title. Try renaming the meeting again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28002,6 +28145,292 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已完成和已延期"
+          }
+        }
+      }
+    },
+    "Download TinyASR (37 MiB)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنزيل TinyASR (37 MiB)"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR ডাউনলোড করুন (37 MiB)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR laden (37 MiB)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargar TinyASR (37 MiB)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Télécharger TinyASR (37 MiB)"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sauke TinyASR (37 MiB)"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR डाउनलोड करें (37 MiB)"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unduh TinyASR (37 MiB)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scarica TinyASR (37 MiB)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR をダウンロード (37 MiB)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR 다운로드(37 MiB)"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR डाउनलोड करा (37 MiB)"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download TinyASR (37 MiB)"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baixar TinyASR (37 MiB)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скачать TinyASR (37 МиБ)"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzmi TinyASR (37 MiB)"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzmi TinyASR (37 MiB)"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pakua TinyASR (37 MiB)"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR డౌన్‌లోడ్ చేయండి (37 MiB)"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\u200fTinyASR ڈاؤن لوڈ کریں (37 MiB)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tải TinyASR (37 MiB)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载 TinyASR (37 MiB)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載 TinyASR (37 MiB)"
+          }
+        }
+      }
+    },
+    "Downloading…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ التنزيل…"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ডাউনলোড হচ্ছে…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird geladen…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléchargement…"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana saukewa…"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डाउनलोड हो रहा है…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mengunduh…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download in corso…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드 중…"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डाउनलोड होत आहे…"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E dey download…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baixando…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузка…"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzimanje…"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzimanje…"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inapakua…"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "డౌన్‌లోడ్ అవుతోంది…"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ڈاؤن لوڈ ہو رہا ہے…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tải…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下载…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載…"
           }
         }
       }
@@ -36058,145 +36487,145 @@
         }
       }
     },
-    "Let everyone know you're recording. Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize." : {
+    "Let everyone know you're recording. Recordings stay on this device until you pair." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أخبر الجميع بأنك تسجّل. محفوظ على هذا الجهاز. اقترن مع LokalBot على Mac أو Windows أو Linux عبر Wi-Fi أو Tailscale للتفريغ والتلخيص."
+            "value" : "أخبر الجميع بأنك تسجّل. تبقى التسجيلات على هذا الجهاز حتى تقرنه بجهاز الكمبيوتر."
           }
         },
         "bn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "সবাইকে জানান যে আপনি রেকর্ড করছেন। এই ডিভাইসে সংরক্ষিত। প্রতিলিপি ও সারাংশের জন্য Wi-Fi বা Tailscale দিয়ে Mac, Windows বা Linux-এর LokalBot-এর সঙ্গে পেয়ার করুন।"
+            "value" : "সবাইকে জানান যে আপনি রেকর্ড করছেন। পেয়ার করার আগ পর্যন্ত রেকর্ডিং এই ডিভাইসেই থাকে।"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sag allen, dass du aufnimmst. Auf diesem Gerät gespeichert. Kopple es über WLAN oder Tailscale mit LokalBot auf Mac, Windows oder Linux, um sie zu transkribieren und zusammenzufassen."
+            "value" : "Sag allen, dass du aufnimmst. Aufnahmen bleiben bis zur Kopplung auf diesem Gerät."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avisa a todos de que estás grabando. Guardado en este dispositivo. Vincúlalo con LokalBot en Mac, Windows o Linux por Wi-Fi o Tailscale para transcribir y resumir."
+            "value" : "Avisa a todos de que estás grabando. Las grabaciones se quedan en este dispositivo hasta que lo vincules."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prévenez tout le monde que vous enregistrez. Enregistré sur cet appareil. Jumelez-le avec LokalBot sur Mac, Windows ou Linux via le Wi-Fi ou Tailscale pour transcrire et résumer."
+            "value" : "Prévenez tout le monde que vous enregistrez. Les enregistrements restent sur cet appareil jusqu’au jumelage."
           }
         },
         "ha" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sanar da kowa cewa kana yin rikodi. An adana a kan wannan na'ura. Haɗa da LokalBot a kan Mac, Windows ko Linux ta Wi-Fi ko Tailscale don samun rubutun magana da taƙaitawa."
+            "value" : "Sanar da kowa cewa kana yin rikodi. Rikodi zai kasance a wannan na’urar har sai ka haɗa ta da kwamfuta."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "सबको बताएँ कि आप रिकॉर्ड कर रहे हैं। इस डिवाइस पर सहेजा गया। लिप्यंतरण और सार के लिए Wi-Fi या Tailscale से Mac, Windows या Linux पर LokalBot से पेयर करें।"
+            "value" : "सबको बताएँ कि आप रिकॉर्ड कर रहे हैं। पेयर करने तक रिकॉर्डिंग इसी डिवाइस पर रहती हैं।"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Beri tahu semua orang bahwa Anda sedang merekam. Disimpan di perangkat ini. Pasangkan dengan LokalBot di Mac, Windows, atau Linux melalui Wi-Fi atau Tailscale untuk transkripsi dan ringkasan."
+            "value" : "Beri tahu semua orang bahwa Anda sedang merekam. Rekaman tetap di perangkat ini hingga Anda memasangkannya."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fai sapere a tutti che stai registrando. Salvata su questo dispositivo. Abbinalo a LokalBot su Mac, Windows o Linux tramite Wi-Fi o Tailscale per trascrivere e riassumere."
+            "value" : "Fai sapere a tutti che stai registrando. Le registrazioni restano su questo dispositivo fino all’abbinamento."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "録音していることを全員に伝えてください。このデバイスに保存しました。文字起こしと要約を行うには、Wi-Fi または Tailscale で Mac、Windows、Linux の LokalBot とペアリングしてください。"
+            "value" : "録音していることを全員に伝えてください。ペアリングするまで、録音はこのデバイスに保存されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "녹음 중임을 모두에게 알리세요. 이 기기에 저장되었습니다. 전사하고 요약하려면 Wi-Fi 또는 Tailscale로 Mac, Windows 또는 Linux의 LokalBot과 페어링하세요."
+            "value" : "녹음 중임을 모두에게 알리세요. 페어링할 때까지 녹음은 이 기기에 보관됩니다."
           }
         },
         "mr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "तुम्ही रेकॉर्ड करत आहात हे सर्वांना सांगा. या डिव्हाइसवर जतन केले. प्रतिलेखन आणि सारांशासाठी Wi-Fi किंवा Tailscale वरून Mac, Windows किंवा Linux वरील LokalBot शी पेअर करा."
+            "value" : "तुम्ही रेकॉर्ड करत आहात हे सर्वांना सांगा. पेअर करेपर्यंत रेकॉर्डिंग या डिव्हाइसवर राहतात."
           }
         },
         "pcm" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make everybody know say you dey record. E don save for this device. Pair with LokalBot for Mac, Windows or Linux through Wi-Fi or Tailscale to transcribe and summarize."
+            "value" : "Make everybody know say you dey record. Di recordings go stay for dis device until you pair am."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avise a todos que você está gravando. Salvo neste dispositivo. Faça o pareamento com o LokalBot no Mac, Windows ou Linux por Wi-Fi ou Tailscale para transcrever e resumir."
+            "value" : "Avise a todos que você está gravando. As gravações ficam neste dispositivo até o pareamento."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Предупредите всех, что вы ведёте запись. Сохранено на этом устройстве. Создайте пару с LokalBot на Mac, Windows или Linux по Wi-Fi или Tailscale, чтобы получить расшифровку и сводку."
+            "value" : "Предупредите всех, что вы ведёте запись. Записи остаются на этом устройстве до сопряжения."
           }
         },
         "sr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recite svima da snimate. Sačuvano na ovom uređaju. Uparite ga sa LokalBotom na sistemu Mac, Windows ili Linux preko Wi-Fi-ja ili Tailscale mreže radi transkripcije i sažimanja."
+            "value" : "Recite svima da snimate. Snimci ostaju na ovom uređaju dok ga ne uparite."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recite svima da snimate. Sačuvano na ovom uređaju. Uparite ga sa LokalBotom na sistemu Mac, Windows ili Linux preko Wi-Fi-ja ili Tailscale mreže radi transkripcije i sažimanja."
+            "value" : "Recite svima da snimate. Snimci ostaju na ovom uređaju dok ga ne uparite."
           }
         },
         "sw" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wajulishe wote kwamba unarekodi. Imehifadhiwa kwenye kifaa hiki. Oanisha na LokalBot kwenye Mac, Windows au Linux kupitia Wi-Fi au Tailscale ili kupata nakala ya sauti na muhtasari."
+            "value" : "Wajulishe wote kwamba unarekodi. Rekodi hubaki kwenye kifaa hiki hadi utakapokioanisha."
           }
         },
         "te" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "మీరు రికార్డ్ చేస్తున్నారని అందరికీ తెలియజేయండి. ఈ పరికరంలో సేవ్ అయింది. ట్రాన్స్‌క్రిప్ట్, సారాంశం కోసం Wi-Fi లేదా Tailscale ద్వారా Mac, Windows లేదా Linuxలోని LokalBotతో జత చేయండి."
+            "value" : "మీరు రికార్డ్ చేస్తున్నారని అందరికీ తెలియజేయండి. జత చేసే వరకు రికార్డింగ్‌లు ఈ పరికరంలోనే ఉంటాయి."
           }
         },
         "ur" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "سب کو بتائیں کہ آپ ریکارڈ کر رہے ہیں۔ اس آلے پر محفوظ ہے۔ متن اور خلاصہ بنانے کے لیے Wi-Fi یا Tailscale کے ذریعے Mac، Windows یا Linux پر LokalBot کے ساتھ جوڑیں۔"
+            "value" : "سب کو بتائیں کہ آپ ریکارڈ کر رہے ہیں۔ پیئر کرنے تک ریکارڈنگز اسی ڈیوائس پر رہتی ہیں۔"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hãy cho mọi người biết bạn đang ghi âm. Đã lưu trên thiết bị này. Ghép đôi với LokalBot trên Mac, Windows hoặc Linux qua Wi-Fi hoặc Tailscale để chép lời và tóm tắt."
+            "value" : "Hãy cho mọi người biết bạn đang ghi âm. Bản ghi được lưu trên thiết bị này cho đến khi bạn ghép đôi."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请告知所有人你正在录音。已保存在此设备上。通过 Wi-Fi 或 Tailscale 与 Mac、Windows 或 Linux 上的 LokalBot 配对，即可转写和总结。"
+            "value" : "请告知所有人你正在录音。配对前，录音会保留在此设备上。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請告知所有人你正在錄音。已儲存在此裝置上。透過 Wi-Fi 或 Tailscale 與 Mac、Windows 或 Linux 上的 LokalBot 配對，即可取得逐字稿和摘要。"
+            "value" : "請告知所有人你正在錄音。配對前，錄音會保留在此裝置上。"
           }
         }
       }
@@ -44358,6 +44787,149 @@
         }
       }
     },
+    "No matches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد نتائج"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "কিছু মেলেনি"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Treffer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin coincidencias"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun résultat"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ba a sami komai ba"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कोई मिलान नहीं"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidak ada hasil"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun risultato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一致する結果はありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일치하는 항목 없음"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "काही जुळले नाही"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing match"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum resultado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Совпадений нет"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nema rezultata"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nema rezultata"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hakuna matokeo"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ఫలితాలు లేవు"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "کوئی نتیجہ نہیں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có kết quả"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无匹配结果"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有符合的結果"
+          }
+        }
+      }
+    },
     "No matching actions" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -45784,6 +46356,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚無問題"
+          }
+        }
+      }
+    },
+    "No speech detected." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم اكتشاف كلام."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "কোনো কথা শনাক্ত হয়নি।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Sprache erkannt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se detectó voz."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune parole détectée."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ba a ji magana ba."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बोली का पता नहीं चला।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidak ada ucapan yang terdeteksi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna voce rilevata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声が検出されませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성이 감지되지 않았습니다."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बोलणे आढळले नाही."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We no hear any talk."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma fala detectada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Речь не обнаружена."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Govor nije prepoznat."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Govor nije prepoznat."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hakuna usemi uliotambuliwa."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "మాటలు గుర్తించబడలేదు."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "گفتگو کا پتہ نہیں چلا۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không phát hiện lời nói."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到语音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未偵測到語音。"
           }
         }
       }
@@ -49931,6 +50646,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "透過你的 Wi-Fi 或 Tailscale"
+          }
+        }
+      }
+    },
+    "On-device transcription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النسخ على الجهاز"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ডিভাইসেই কথার প্রতিলিপি"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkription auf diesem Gerät"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcripción en el dispositivo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcription sur cet appareil"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mayar da magana rubutu a na’urar nan"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिवाइस पर लिप्यंतरण"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkripsi di perangkat"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascrizione sul dispositivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイス上で文字起こし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기에서 음성 텍스트 변환"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिव्हाइसवर लिप्यंतरण"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn talk to text for dis device"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcrição no dispositivo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Расшифровка на устройстве"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkripcija na uređaju"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkripcija na uređaju"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unukuzi kwenye kifaa"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "పరికరంలో లిప్యంతరీకరణ"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ڈیوائس پر آواز کو تحریر میں بدلیں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chép lời trên thiết bị"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备端转录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置端轉錄"
           }
         }
       }
@@ -59379,145 +60237,145 @@
         }
       }
     },
-    "Recordings stay strictly on this device until you pair with LokalBot on your computer to transcribe and summarize." : {
+    "Recordings stay on this device until you pair." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تبقى التسجيلات على هذا الجهاز فقط إلى أن تُقرنه مع LokalBot على حاسوبك لتفريغها وتلخيصها."
+            "value" : "تبقى التسجيلات على هذا الجهاز حتى تقرنه بجهاز الكمبيوتر."
           }
         },
         "bn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "প্রতিলিপি ও সারাংশের জন্য আপনার কম্পিউটারে LokalBot-এর সঙ্গে পেয়ার না করা পর্যন্ত রেকর্ডিং শুধু এই ডিভাইসেই থাকে।"
+            "value" : "পেয়ার করার আগ পর্যন্ত রেকর্ডিং এই ডিভাইসেই থাকে।"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aufnahmen bleiben ausschließlich auf diesem Gerät, bis du es mit LokalBot auf deinem Computer koppelst, um sie zu transkribieren und zusammenzufassen."
+            "value" : "Aufnahmen bleiben bis zur Kopplung auf diesem Gerät."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las grabaciones se quedan solo en este dispositivo hasta que lo vincules con LokalBot en tu ordenador para transcribirlas y resumirlas."
+            "value" : "Las grabaciones se quedan en este dispositivo hasta que lo vincules."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les enregistrements restent uniquement sur cet appareil jusqu’à ce que vous le jumeliez avec LokalBot sur votre ordinateur pour les transcrire et les résumer."
+            "value" : "Les enregistrements restent sur cet appareil jusqu’au jumelage."
           }
         },
         "ha" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rikodi suna zama a kan wannan na'ura kawai har sai ka haɗa da LokalBot a kwamfutarka don samun rubutun magana da taƙaitawa."
+            "value" : "Rikodi zai kasance a wannan na’urar har sai ka haɗa ta da kwamfuta."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "जब तक आप लिप्यंतरण और सार के लिए अपने कंप्यूटर पर LokalBot से पेयर नहीं करते, रिकॉर्डिंग केवल इसी डिवाइस पर रहती हैं।"
+            "value" : "पेयर करने तक रिकॉर्डिंग इसी डिवाइस पर रहती हैं।"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rekaman hanya tersimpan di perangkat ini sampai Anda memasangkannya dengan LokalBot di komputer untuk ditranskripsi dan diringkas."
+            "value" : "Rekaman tetap di perangkat ini hingga Anda memasangkannya."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le registrazioni restano solo su questo dispositivo finché non lo abbini a LokalBot sul tuo computer per trascriverle e riassumerle."
+            "value" : "Le registrazioni restano su questo dispositivo fino all’abbinamento."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "文字起こしと要約のためにコンピュータの LokalBot とペアリングするまで、録音はこのデバイスにだけ保存されます。"
+            "value" : "ペアリングするまで、録音はこのデバイスに保存されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "전사와 요약을 위해 컴퓨터의 LokalBot과 페어링할 때까지 녹음은 이 기기에만 보관됩니다."
+            "value" : "페어링할 때까지 녹음은 이 기기에 보관됩니다."
           }
         },
         "mr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "प्रतिलेखन आणि सारांशासाठी तुमच्या संगणकावरील LokalBot शी पेअर करेपर्यंत रेकॉर्डिंग फक्त याच डिव्हाइसवर राहतात."
+            "value" : "पेअर करेपर्यंत रेकॉर्डिंग या डिव्हाइसवर राहतात."
           }
         },
         "pcm" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recordings go stay only for this device until you pair with LokalBot for your computer to transcribe and summarize."
+            "value" : "Di recordings go stay for dis device until you pair am."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As gravações ficam somente neste dispositivo até você parear com o LokalBot no seu computador para transcrever e resumir."
+            "value" : "As gravações ficam neste dispositivo até o pareamento."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Записи остаются только на этом устройстве, пока вы не создадите пару с LokalBot на компьютере для расшифровки и сводок."
+            "value" : "Записи остаются на этом устройстве до сопряжения."
           }
         },
         "sr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Snimci ostaju isključivo na ovom uređaju dok ga ne uparite sa LokalBotom na računaru radi transkripcije i sažimanja."
+            "value" : "Snimci ostaju na ovom uređaju dok ga ne uparite."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Snimci ostaju isključivo na ovom uređaju dok ga ne uparite sa LokalBotom na računaru radi transkripcije i sažimanja."
+            "value" : "Snimci ostaju na ovom uređaju dok ga ne uparite."
           }
         },
         "sw" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rekodi hubaki kwenye kifaa hiki pekee hadi utakapooanisha na LokalBot kwenye kompyuta yako ili kupata nakala ya sauti na muhtasari."
+            "value" : "Rekodi hubaki kwenye kifaa hiki hadi utakapokioanisha."
           }
         },
         "te" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ట్రాన్స్‌క్రిప్ట్, సారాంశం కోసం మీ కంప్యూటర్‌లోని LokalBotతో జత చేసే వరకు రికార్డింగ్‌లు ఈ పరికరంలో మాత్రమే ఉంటాయి."
+            "value" : "జత చేసే వరకు రికార్డింగ్‌లు ఈ పరికరంలోనే ఉంటాయి."
           }
         },
         "ur" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ریکارڈنگز صرف اسی آلے پر رہتی ہیں جب تک آپ انہیں متن میں بدلنے اور خلاصے کے لیے اپنے کمپیوٹر پر LokalBot کے ساتھ نہیں جوڑتے۔"
+            "value" : "پیئر کرنے تک ریکارڈنگز اسی ڈیوائس پر رہتی ہیں۔"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bản ghi chỉ ở trên thiết bị này cho đến khi bạn ghép đôi với LokalBot trên máy tính để chép lời và tóm tắt."
+            "value" : "Bản ghi được lưu trên thiết bị này cho đến khi bạn ghép đôi."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在你与电脑上的 LokalBot 配对以进行转写和总结之前，录音只会保留在此设备上。"
+            "value" : "配对前，录音会保留在此设备上。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在你與電腦上的 LokalBot 配對以取得逐字稿和摘要之前，錄音只會保留在此裝置上。"
+            "value" : "配對前，錄音會保留在此裝置上。"
           }
         }
       }
@@ -60090,6 +60948,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除此裝置？"
+          }
+        }
+      }
+    },
+    "Remove TinyASR" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إزالة TinyASR"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR সরান"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar TinyASR"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer TinyASR"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cire TinyASR"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR हटाएँ"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hapus TinyASR"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi TinyASR"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR を削除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR 삭제"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR काढा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comot TinyASR"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover TinyASR"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить TinyASR"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukloni TinyASR"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukloni TinyASR"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ondoa TinyASR"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR తీసివేయండి"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\u200fTinyASR ہٹائیں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa TinyASR"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 TinyASR"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 TinyASR"
           }
         }
       }
@@ -62525,149 +63526,6 @@
         }
       }
     },
-    "Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "محفوظ على هذا الجهاز. اقترن مع LokalBot على Mac أو Windows أو Linux عبر Wi-Fi أو Tailscale للتفريغ والتلخيص."
-          }
-        },
-        "bn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "এই ডিভাইসে সংরক্ষিত। প্রতিলিপি ও সারাংশের জন্য Wi-Fi বা Tailscale দিয়ে Mac, Windows বা Linux-এর LokalBot-এর সঙ্গে পেয়ার করুন।"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auf diesem Gerät gespeichert. Kopple es über WLAN oder Tailscale mit LokalBot auf Mac, Windows oder Linux, um sie zu transkribieren und zusammenzufassen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guardado en este dispositivo. Vincúlalo con LokalBot en Mac, Windows o Linux por Wi-Fi o Tailscale para transcribir y resumir."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistré sur cet appareil. Jumelez-le avec LokalBot sur Mac, Windows ou Linux via le Wi-Fi ou Tailscale pour transcrire et résumer."
-          }
-        },
-        "ha" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "An adana a kan wannan na'ura. Haɗa da LokalBot a kan Mac, Windows ko Linux ta Wi-Fi ko Tailscale don samun rubutun magana da taƙaitawa."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "इस डिवाइस पर सहेजा गया। लिप्यंतरण और सार के लिए Wi-Fi या Tailscale से Mac, Windows या Linux पर LokalBot से पेयर करें।"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disimpan di perangkat ini. Pasangkan dengan LokalBot di Mac, Windows, atau Linux melalui Wi-Fi atau Tailscale untuk transkripsi dan ringkasan."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Salvata su questo dispositivo. Abbinalo a LokalBot su Mac, Windows o Linux tramite Wi-Fi o Tailscale per trascrivere e riassumere."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このデバイスに保存しました。文字起こしと要約を行うには、Wi-Fi または Tailscale で Mac、Windows、Linux の LokalBot とペアリングしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 기기에 저장되었습니다. 전사하고 요약하려면 Wi-Fi 또는 Tailscale로 Mac, Windows 또는 Linux의 LokalBot과 페어링하세요."
-          }
-        },
-        "mr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "या डिव्हाइसवर जतन केले. प्रतिलेखन आणि सारांशासाठी Wi-Fi किंवा Tailscale वरून Mac, Windows किंवा Linux वरील LokalBot शी पेअर करा."
-          }
-        },
-        "pcm" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "E don save for this device. Pair with LokalBot for Mac, Windows or Linux through Wi-Fi or Tailscale to transcribe and summarize."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Salvo neste dispositivo. Faça o pareamento com o LokalBot no Mac, Windows ou Linux por Wi-Fi ou Tailscale para transcrever e resumir."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сохранено на этом устройстве. Создайте пару с LokalBot на Mac, Windows или Linux по Wi-Fi или Tailscale, чтобы получить расшифровку и сводку."
-          }
-        },
-        "sr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sačuvano na ovom uređaju. Uparite ga sa LokalBotom na sistemu Mac, Windows ili Linux preko Wi-Fi-ja ili Tailscale mreže radi transkripcije i sažimanja."
-          }
-        },
-        "sr-Latn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sačuvano na ovom uređaju. Uparite ga sa LokalBotom na sistemu Mac, Windows ili Linux preko Wi-Fi-ja ili Tailscale mreže radi transkripcije i sažimanja."
-          }
-        },
-        "sw" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Imehifadhiwa kwenye kifaa hiki. Oanisha na LokalBot kwenye Mac, Windows au Linux kupitia Wi-Fi au Tailscale ili kupata nakala ya sauti na muhtasari."
-          }
-        },
-        "te" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ఈ పరికరంలో సేవ్ అయింది. ట్రాన్స్‌క్రిప్ట్, సారాంశం కోసం Wi-Fi లేదా Tailscale ద్వారా Mac, Windows లేదా Linuxలోని LokalBotతో జత చేయండి."
-          }
-        },
-        "ur" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اس آلے پر محفوظ ہے۔ متن اور خلاصہ بنانے کے لیے Wi-Fi یا Tailscale کے ذریعے Mac، Windows یا Linux پر LokalBot کے ساتھ جوڑیں۔"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã lưu trên thiết bị này. Ghép đôi với LokalBot trên Mac, Windows hoặc Linux qua Wi-Fi hoặc Tailscale để chép lời và tóm tắt."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已保存在此设备上。通过 Wi-Fi 或 Tailscale 与 Mac、Windows 或 Linux 上的 LokalBot 配对，即可转写和总结。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已儲存在此裝置上。透過 Wi-Fi 或 Tailscale 與 Mac、Windows 或 Linux 上的 LokalBot 配對，即可取得逐字稿和摘要。"
-          }
-        }
-      }
-    },
     "Scan again" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -63379,6 +64237,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜尋此裝置"
+          }
+        }
+      }
+    },
+    "Search transcript" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث في النص"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "প্রতিলিপিতে খুঁজুন"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkript durchsuchen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar en la transcripción"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechercher dans la transcription"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nema a rubutun"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "लिप्यंतरण में खोजें"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cari di transkrip"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca nella trascrizione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字起こしを検索"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변환된 텍스트 검색"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "लिप्यंतरणात शोधा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search di text"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pesquisar na transcrição"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск по расшифровке"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretraži transkript"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretraži transkript"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tafuta katika nakala"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "లిప్యంతరీకరణలో వెతకండి"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحریر میں تلاش کریں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tìm trong bản chép lời"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索转录文本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜尋轉錄文字"
           }
         }
       }
@@ -65810,6 +66811,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "來源："
+          }
+        }
+      }
+    },
+    "Spoken language" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اللغة المنطوقة"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "কথার ভাষা"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesprochene Sprache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma hablado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langue parlée"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Harshen magana"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बोली गई भाषा"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bahasa lisan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lingua parlata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "話されている言語"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 언어"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बोललेली भाषा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language wey dem speak"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma falado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Язык речи"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jezik govora"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jezik govora"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lugha inayozungumzwa"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "మాట్లాడిన భాష"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بولی گئی زبان"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ngôn ngữ nói"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音语言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音語言"
           }
         }
       }
@@ -75594,6 +76738,149 @@
         }
       }
     },
+    "TinyASR downloads the South Slavic pack from Hugging Face. The transcript stays here until the recording is transferred or deleted." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينزّل TinyASR حزمة اللغات السلافية الجنوبية من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR Hugging Face থেকে দক্ষিণ স্লাভিক ভাষার প্যাক ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR lädt das südslawische Sprachpaket von Hugging Face. Das Transkript bleibt hier, bis die Aufnahme übertragen oder gelöscht wird."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR descarga el paquete de lenguas eslavas del sur de Hugging Face. La transcripción se guarda aquí hasta que se transfiera o elimine la grabación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR télécharge le pack de langues slaves du Sud depuis Hugging Face. La transcription reste ici jusqu’au transfert ou à la suppression de l’enregistrement."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR na sauke kunshin harsunan Slavic na kudanci daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR, Hugging Face से दक्षिण स्लाव भाषाओं का पैक डाउनलोड करता है। रिकॉर्डिंग भेजने या मिटाने तक लिप्यंतरण यहीं रहता है।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR mengunduh paket bahasa Slavia Selatan dari Hugging Face. Transkrip tetap di sini sampai rekaman ditransfer atau dihapus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR scarica il pacchetto delle lingue slave meridionali da Hugging Face. La trascrizione resta qui finché la registrazione non viene trasferita o eliminata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR は Hugging Face から南スラブ語群のパックをダウンロードします。文字起こしは録音を転送または削除するまでこのデバイスに残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR은 Hugging Face에서 남슬라브어 팩을 다운로드합니다. 녹음을 전송하거나 삭제할 때까지 변환된 텍스트는 이 기기에 보관됩니다."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR, Hugging Face वरून दक्षिण स्लाव्हिक भाषांचा पॅक डाउनलोड करते. रेकॉर्डिंग पाठवेपर्यंत किंवा हटवेपर्यंत लिप्यंतरण इथेच राहते."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR dey download South Slavic language pack from Hugging Face. Di text go stay here until you send or delete di recording."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O TinyASR baixa o pacote de línguas eslavas do sul do Hugging Face. A transcrição fica aqui até a gravação ser transferida ou excluída."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR скачивает пакет южнославянских языков с Hugging Face. Расшифровка хранится здесь до передачи или удаления записи."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR preuzima paket južnoslovenskih jezika sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR preuzima paket južnoslovenskih jezika sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR hupakua kifurushi cha lugha za Kislavoni za Kusini kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR దక్షిణ స్లావిక్ భాషల ప్యాక్‌ను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\u200fTinyASR جنوبی سلاوی زبانوں کا پیک Hugging Face سے ڈاؤن لوڈ کرتا ہے۔ ریکارڈنگ منتقل یا حذف ہونے تک تحریر یہاں رہتی ہے۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR tải gói ngôn ngữ Slav Nam từ Hugging Face. Bản chép lời được giữ tại đây cho đến khi bản ghi được chuyển đi hoặc xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR 会从 Hugging Face 下载南斯拉夫语支语言包。转录文本保留在本机，直到录音被传输或删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TinyASR 會從 Hugging Face 下載南斯拉夫語支語言套件。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。"
+          }
+        }
+      }
+    },
     "Title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -77020,6 +78307,292 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已追蹤"
+          }
+        }
+      }
+    },
+    "Transcribe" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نسخ التسجيل"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "প্রতিলিপি তৈরি করুন"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkribieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcribir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcrire"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mayar da magana rubutu"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "लिप्यंतरण करें"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkripsikan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascrivi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字起こし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트로 변환"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "लिप्यंतरण करा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn talk to text"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcrever"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Расшифровать"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkribuj"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkribuj"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nukuu sauti"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "లిప్యంతరీకరించండి"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحریر میں بدلیں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chép lời"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轉錄"
+          }
+        }
+      }
+    },
+    "Transcribing…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ النسخ…"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "প্রতিলিপি তৈরি হচ্ছে…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird transkribiert…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcribiendo…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcription…"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana rubuta magana…"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "लिप्यंतरण हो रहा है…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mentranskripsikan…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascrizione in corso…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字起こし中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트로 변환 중…"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "लिप्यंतरण होत आहे…"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E dey turn talk to text…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcrevendo…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Расшифровка…"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkripcija…"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkripcija…"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inanukuu…"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "లిప్యంతరీకరణ జరుగుతోంది…"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحریر بن رہی ہے…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chép lời…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在转录…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在轉錄…"
           }
         }
       }

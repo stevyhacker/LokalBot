@@ -49,7 +49,7 @@ Two models remain on `k2-fsa/sherpa-onnx` GitHub Releases and continue to be mon
 
 Where: `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`HuggingFaceFiles`, `earlier_archives`), `LokalBot/Engines/OnnxTranscriptionEngine.swift` (`PinnedFile`, `legacyArchiveSHA256`), `LokalBot/Engines/KokoroSpeechEngine.swift`, `Scripts/ci/check-model-pins.py`.
 
-### TinyASR runs as an opt-in desktop-only CPU engine with per-pack routing
+### Desktop TinyASR uses an opt-in CPU engine with per-pack routing
 
 TinyASR (`dkaraush/tinyasr`, rev `39021c5372df3d311c9968583c60331e03ab097b`, API v10) ships 37 regional INT4 packs (`31-39 MB` gzipped each) plus `tinylid.bin.gz` and `silero_vad.onnx.gz`, all pinned by commit SHA and SHA-256 on `TelegramMessenger/TinyASR` (`7a22af6ecb5b28aab96afb92be6b528b079a4d7d`). In `Benchmarks/transcribe/TinyASR/2026-12-27/REPORT.md`, the `35.1 MiB` South Slavic pack scored `8.39%` pooled WER across all six full South Slavic FLEURS splits (`4,997` clips) against `15.72%` for `Qwen3-ASR-1.7B-LokalBot-v5`, Ukrainian scored `6.59%` (`750` clips), CPU throughput hit `127.7x` real time on 4 threads in `160 MiB` peak RSS, and silence hallucination was `0/74`. It stays opt-in while `Qwen3-ASR-1.7B-LokalBot-v5` remains the default because English AMI IHM/SDM WER (`14.38%` / `37.39%`) and long English dictation (`7.54%`) trail Qwen3-ASR and Cohere 2 Nano, and TinyASR v10 enforces one language per decode (no mid-meeting code-switching).
 
@@ -59,7 +59,7 @@ Routing and runtime choices verified in the benchmark:
 - Automatic language detection runs `tinylid` once per track over up to 30 s of VAD speech, restricted to languages present in installed packs, avoiding the `15-41%` error rate of per-clip detection on short segments.
 - Upstream `tinyasr` is linked unmodified without lowering Silero VAD thresholds: a five-point ablation down to full VAD bypass (`0.00/0.00`) still left `39/200` empty AMI SDM clips (`-1.41 pp` SDM, `+0.08 pp` worse IHM), showing the far-field gap lives in the acoustic model rather than VAD.
 - TinyASR emits monotonic word timestamps natively, so macOS runs it in `.alignedWords` mode with `providesWordTimings = true` and `allowsForcedAlignment = false` (no 1.1 GB forced aligner), and Linux/Windows attribute speakers directly from those word times. Punctuation-only tokens (such as end-of-turn `...`) attach to the preceding word so word-start matching never drops a segment.
-- Desktop only (macOS via `lokalbot-tinyasr-ffi` XCFramework, Linux and Windows directly in `lokalbot-speech`). Companion apps (`Companion/ios`, `Companion/android`) do not bundle TinyASR because linking third-party `GPL-3.0-or-later` code into the iOS App Store build conflicts with GPLv3 Section 7 without an upstream exception, and shipping it on Android alone would split Companion parity.
+- macOS uses the `lokalbot-tinyasr-ffi` XCFramework. Linux and Windows use `lokalbot-speech` directly. Companion uses the independent pin below.
 
 Where: `LinuxWindows/crates/lokalbot-tinyasr-ffi/src/lib.rs`, `LinuxWindows/crates/lokalbot-speech/src/tinyasr_catalog.rs`, `LinuxWindows/crates/lokalbot-speech/src/tinyasr_engine.rs`, `LokalBot/Engines/TinyASREngine.swift`, `Scripts/build/build-tinyasr-xcframework.sh`.
 
@@ -580,3 +580,15 @@ Where: `LokalBot/Models/Meetings/MeetingDetailPresentation.swift`, `LokalBot/Mod
 - Many numbers here (Qwen window lengths, language shares, the 1 s word tolerance, echo gains, the cluster threshold, voice-match scores) come from named runs under `Benchmarks/transcribe/` or from real calls; changing one means measuring again, not tuning by feel.
 - Text leaves a transcript only on strong timed or waveform evidence, or through the shared definitions for prompt echoes, stock phrases, loops and silence; anything uncertain is marked or withheld, never deleted.
 - Voice evidence and profiles are private, sealed per install and tied to one voice model, and never reach the transcript, search, exports, the CLI or prompts; a human decision always outranks an automatic one, and voice-memory failures never fail transcription.
+
+### Companion transcribes saved recordings on demand
+
+The mobile build uses the Apache-2.0 [TinyASR runtime](https://github.com/dkaraush/tinyasr/tree/ded454fb883c967cbb970a866170ada4b7f85fc9) and [model revision](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239). The `phone-asr` feature in `lokalbot-sync` keeps those pins independent of desktop speech recognition. The Apple sync package needs identical UniFFI symbols in its macOS, iOS and simulator slices.
+
+The two apps request the same South Slavic model and Silero VAD over HTTPS after a tap. The shared core verifies compressed lengths and SHA-256 digests, limits decompression and checks the expanded files before loading. Each device runs one job at a time on a worker thread. The language is explicit. Serbian uses Latin script and Montenegrin uses the Bosnian decoder. There is no language detection download.
+
+Decode the recorder's original mono ADTS AAC in small blocks, resample to 16 kHz and drain the streaming decoder. On a stress case with 16 consecutive copies of Serbian FLEURS clip `10293592125004386044.wav`, beam width 4 lost most repetitions. Greedy decoding recovered all 16. This checks for omissions on repetitive input. Accuracy on natural meetings can vary.
+
+The transcript is a local preview. Save it next to the audio, carry it along when pairing moves the recording to the upload queue and delete it on discard or confirmed receipt. Only the audio and existing metadata cross the encrypted link. Desktop transcription and summary settings stay authoritative. A cancelled job cannot recreate a deleted recording.
+
+The shared implementation lives in `LinuxWindows/crates/lokalbot-sync/src/phone_asr/`. The two screens are `PhoneTranscript.swift` and `PhoneTranscript.kt`.

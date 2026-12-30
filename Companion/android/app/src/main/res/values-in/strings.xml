@@ -161,8 +161,8 @@
     <string name="recording_stop">Hentikan</string>
     <string name="recording_discard">Buang</string>
     <string name="recording_caption">Beri tahu semua orang bahwa Anda sedang merekam.</string>
-    <string name="recording_caption_unpaired">Beri tahu semua orang bahwa Anda sedang merekam. Disimpan di perangkat ini. Pasangkan dengan LokalBot di Mac, Windows, atau Linux melalui Wi-Fi atau Tailscale untuk transkripsi dan ringkasan.</string>
-    <string name="recording_unpaired_prompt">Disimpan di perangkat ini. Pasangkan dengan LokalBot di Mac, Windows, atau Linux melalui Wi-Fi atau Tailscale untuk transkripsi dan ringkasan.</string>
+    <string name="recording_caption_unpaired">Beri tahu semua orang bahwa Anda sedang merekam. Rekaman tetap di perangkat ini hingga Anda memasangkannya.</string>
+    <string name="recording_unpaired_prompt">Rekaman tetap di perangkat ini hingga Anda memasangkannya.</string>
     <string name="recording_discard_title">Buang rekaman ini?</string>
     <string name="recording_discard_message">Yang sudah Anda rekam akan dihapus dan tidak sampai ke komputer Anda.</string>
     <string name="recording_problem_start">Mikrofon tidak dapat merekam saat ini. Mungkin aplikasi lain sedang memakainya.</string>
@@ -406,4 +406,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Rekaman ini belum sampai ke komputer mana pun, jadi tidak dapat dipulihkan.</string>
     <string name="welcome_held_recordings_confirm_title">Hapus rekaman-rekaman ini?</string>
     <string name="welcome_held_recordings_confirm_message">Rekaman-rekaman ini belum sampai ke komputer mana pun, jadi tidak dapat dipulihkan.</string>
+    <string name="asr_title">Transkripsi di perangkat</string>
+    <string name="asr_language">Bahasa lisan</string>
+    <string name="asr_download">Unduh TinyASR (37 MiB)</string>
+    <string name="asr_remove">Hapus TinyASR</string>
+    <string name="asr_privacy">TinyASR mengunduh paket bahasa Slavia Selatan dari Hugging Face. Transkrip tetap di sini sampai rekaman ditransfer atau dihapus.</string>
+    <string name="asr_start">Transkripsikan</string>
+    <string name="asr_search">Cari di transkrip</string>
+    <string name="asr_empty">Tidak ada hasil</string>
+    <string name="asr_silence">Tidak ada ucapan yang terdeteksi.</string>
+    <string name="asr_failure">Tidak dapat diselesaikan. Coba lagi.</string>
+    <string name="asr_downloading">Mengunduh…</string>
+    <string name="asr_transcribing">Mentranskripsikan…</string>
 </resources>

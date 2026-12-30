@@ -4,7 +4,7 @@ RECORD MEETINGS RIGHT AWAY
 Start recording an in-person meeting or voice memo immediately after install, even before pairing with a computer.
 - Runs a microphone foreground service with a persistent notification so capture keeps going with the screen locked.
 - Streams directly to a crash-safe ADTS AAC file in private app storage excluded from cloud backups.
-- Sends zero network traffic while unpaired. Review, rename, or delete saved recordings on your device anytime.
+- Keeps recordings on this device until you pair. Download the optional TinyASR pack once to transcribe and search saved recordings offline in seven South Slavic languages.
 - Pair with LokalBot on Mac, Windows, or Linux whenever you are ready. Saved recordings automatically upload over an end-to-end encrypted direct connection, get transcribed and summarized locally on your computer, and leave your phone once your computer confirms receipt.
 
 DIRECT, END-TO-END ENCRYPTED DESKTOP SYNC

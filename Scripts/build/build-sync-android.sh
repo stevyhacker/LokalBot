@@ -113,7 +113,7 @@ for abi in "${ABIS[@]}"; do
 done
 log "building ${ABIS[*]}"
 cargo ndk "${abi_args[@]}" --platform "$MIN_SDK" -o "$work/jniLibs" \
-  build --release --locked -p lokalbot-sync --lib
+  build --release --locked -p lokalbot-sync --features phone-asr --lib
 for abi in "${ABIS[@]}"; do
   if [ ! -s "$work/jniLibs/$abi/$LIB" ]; then
     log "cargo-ndk did not produce $abi/$LIB"

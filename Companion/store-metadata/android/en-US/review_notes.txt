@@ -14,3 +14,6 @@ Desktop pairing and Data Safety:
 - Pairing connects directly to the user's own LokalBot desktop app (macOS, Windows, or Linux) over LAN or Tailscale using Noise Protocol end-to-end encryption.
 - Camera permission is used only for QR pairing codes.
 - LokalBot operates no backend server and collects or shares zero user data with third parties.
+
+
+To try on-device transcription, save a recording in Serbian, Croatian, Bosnian, Montenegrin, Slovenian, Macedonian or Bulgarian. Tap "On-device transcription" below the recording. Download TinyASR (37 MiB) from Hugging Face, choose the language and tap "Transcribe". The download needs internet access. Transcription and search work offline without pairing.

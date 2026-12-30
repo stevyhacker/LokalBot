@@ -381,6 +381,10 @@ class RustRepository(
                         val destination = File(created.filePath)
                         destination.parentFile?.mkdirs()
                         source.copyTo(destination, overwrite = true)
+                        val transcript = File(source.parentFile, "${item.id}.txt")
+                        if (transcript.isFile) {
+                            transcript.copyTo(File(destination.parentFile, "${created.id}.txt"))
+                        }
                         client.finishRecording(created.id, item.durationSeconds ?: 0.0)
                     } catch (error: Throwable) {
                         runCatchingNonCancellation { client.discardRecording(created.id) }

@@ -191,8 +191,8 @@
     <string name="recording_stop">إيقاف</string>
     <string name="recording_discard">تجاهل</string>
     <string name="recording_caption">أخبر الجميع بأنك تسجّل.</string>
-    <string name="recording_caption_unpaired">أخبر الجميع بأنك تسجّل. محفوظ على هذا الجهاز. اقترن مع LokalBot على Mac أو Windows أو Linux عبر Wi-Fi أو Tailscale للتفريغ والتلخيص.</string>
-    <string name="recording_unpaired_prompt">محفوظ على هذا الجهاز. اقترن مع LokalBot على Mac أو Windows أو Linux عبر Wi-Fi أو Tailscale للتفريغ والتلخيص.</string>
+    <string name="recording_caption_unpaired">أخبر الجميع بأنك تسجّل. تبقى التسجيلات على هذا الجهاز حتى تقرنه بجهاز الكمبيوتر.</string>
+    <string name="recording_unpaired_prompt">تبقى التسجيلات على هذا الجهاز حتى تقرنه بجهاز الكمبيوتر.</string>
     <string name="recording_discard_title">هل تريد تجاهل هذا التسجيل؟</string>
     <string name="recording_discard_message">يُحذف ما سجّلته حتى الآن ولن يصل إلى حاسوبك.</string>
     <string name="recording_problem_start">لا يمكن للميكروفون التسجيل الآن. قد يكون تطبيق آخر يستخدمه.</string>
@@ -501,4 +501,16 @@
     <string name="welcome_held_recordings_confirm_single_message">لم يصل إلى أي حاسوب، لذا لا يمكن استعادته.</string>
     <string name="welcome_held_recordings_confirm_title">هل تريد حذف هذه التسجيلات؟</string>
     <string name="welcome_held_recordings_confirm_message">لم تصل إلى أي حاسوب، لذا لا يمكن استعادتها.</string>
+    <string name="asr_title">النسخ على الجهاز</string>
+    <string name="asr_language">اللغة المنطوقة</string>
+    <string name="asr_download">تنزيل TinyASR (37 MiB)</string>
+    <string name="asr_remove">إزالة TinyASR</string>
+    <string name="asr_privacy">ينزّل TinyASR حزمة اللغات السلافية الجنوبية من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه.</string>
+    <string name="asr_start">نسخ التسجيل</string>
+    <string name="asr_search">البحث في النص</string>
+    <string name="asr_empty">لا توجد نتائج</string>
+    <string name="asr_silence">لم يتم اكتشاف كلام.</string>
+    <string name="asr_failure">تعذر الإكمال. حاول مرة أخرى.</string>
+    <string name="asr_downloading">جارٍ التنزيل…</string>
+    <string name="asr_transcribing">جارٍ النسخ…</string>
 </resources>

@@ -279,6 +279,13 @@ are used under MIT ([`LICENSES/MIT.txt`](LICENSES/MIT.txt)):
 | core-foundation-sys 0.8.7 | macOS, iOS and iPadOS | MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation | https://github.com/servo/core-foundation-rs |
 | android_system_properties 0.1.7 | Android | MIT OR Apache-2.0. Copyright (c) 2013 Nicolas Silva | https://github.com/nical/android_system_properties |
 
+The companion sync builds include Symphonia 0.6.1 for AAC (MPL-2.0, unmodified)
+and [tinyasr 0.1.0 at ded454f](https://github.com/dkaraush/tinyasr/tree/ded454fb883c967cbb970a866170ada4b7f85fc9)
+(Apache-2.0). This pin is independent of the desktop transcription engine.
+The [South Slavic speech pack](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239)
+(Apache-2.0) and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT)
+download only on request. Both apps include their [notices](Companion/licenses/TinyASR/).
+
 The iPhone and iPad app otherwise uses only Apple's SDKs. The Android app
 also includes:
 

@@ -51,7 +51,7 @@ def main():
     failed = False
     for target in TARGETS:
         tree = subprocess.run(
-            ["cargo", "tree", "--locked", "-p", "lokalbot-sync", "--target", target,
+            ["cargo", "tree", "--locked", "-p", "lokalbot-sync", "--features", "phone-asr", "--target", target,
              "-e", "normal,build", "--prefix", "none", "--format", "{p}"],
             cwd=ROOT / "LinuxWindows", check=True, capture_output=True, text=True).stdout
         crates = tree_crates(tree)

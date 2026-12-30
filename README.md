@@ -267,6 +267,8 @@ The same window (**⌃⇧ Space**, or **Ctrl+Shift+Space** on Windows and Linux,
 
 #### On your phone and tablet (iOS & Android)
 
+You can [transcribe saved recordings on your device](Companion/README.md#transcribe-a-recording-without-a-computer) in seven South Slavic languages. Download the optional TinyASR pack once, then transcribe and search offline without pairing.
+
 > [!TIP]
 > **LokalBot is on the [App Store](https://apps.apple.com/app/id6836773709) for iPhone & iPad and on [Google Play](https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion) for Android.** Read and search your meetings, actions, and Day Digests offline, ask your computer questions, and record meetings from your phone or tablet. It syncs straight from your computer, end-to-end encrypted, with no LokalBot server in between.
 

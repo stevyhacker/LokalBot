@@ -317,7 +317,10 @@ struct UnpairedRecordingsVaultTests {
         try await reopened.setTitle(id: crashed.id, title: "Recovered notes")
         #expect(await reopened.recordings().first?.title == "Recovered notes")
 
+        let transcript = URL(fileURLWithPath: first.filePath).deletingPathExtension().appendingPathExtension("txt")
+        try Data("Local text".utf8).write(to: transcript)
         try await reopened.discard(id: first.id)
+        #expect(!FileManager.default.fileExists(atPath: transcript.path))
         #expect(!FileManager.default.fileExists(atPath: first.filePath))
         #expect(await reopened.recordings().map(\.id) == [crashed.id])
 

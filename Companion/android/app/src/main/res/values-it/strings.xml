@@ -173,8 +173,8 @@
     <string name="recording_stop">Interrompi</string>
     <string name="recording_discard">Scarta</string>
     <string name="recording_caption">Fai sapere a tutti che stai registrando.</string>
-    <string name="recording_caption_unpaired">Fai sapere a tutti che stai registrando. Salvata su questo dispositivo. Abbinalo a LokalBot su Mac, Windows o Linux tramite Wi-Fi o Tailscale per trascrivere e riassumere.</string>
-    <string name="recording_unpaired_prompt">Salvata su questo dispositivo. Abbinalo a LokalBot su Mac, Windows o Linux tramite Wi-Fi o Tailscale per trascrivere e riassumere.</string>
+    <string name="recording_caption_unpaired">Fai sapere a tutti che stai registrando. Le registrazioni restano su questo dispositivo fino all’abbinamento.</string>
+    <string name="recording_unpaired_prompt">Le registrazioni restano su questo dispositivo fino all’abbinamento.</string>
     <string name="recording_discard_title">Scartare questa registrazione?</string>
     <string name="recording_discard_message">Quanto hai registrato finora viene eliminato e non arriverà al tuo computer.</string>
     <string name="recording_problem_start">Il microfono non può registrare in questo momento. Un’altra app potrebbe usarlo.</string>
@@ -444,4 +444,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Non è arrivata a nessun computer, quindi non può essere recuperata.</string>
     <string name="welcome_held_recordings_confirm_title">Eliminare queste registrazioni?</string>
     <string name="welcome_held_recordings_confirm_message">Non sono arrivate a nessun computer, quindi non possono essere recuperate.</string>
+    <string name="asr_title">Trascrizione sul dispositivo</string>
+    <string name="asr_language">Lingua parlata</string>
+    <string name="asr_download">Scarica TinyASR (37 MiB)</string>
+    <string name="asr_remove">Rimuovi TinyASR</string>
+    <string name="asr_privacy">TinyASR scarica il pacchetto delle lingue slave meridionali da Hugging Face. La trascrizione resta qui finché la registrazione non viene trasferita o eliminata.</string>
+    <string name="asr_start">Trascrivi</string>
+    <string name="asr_search">Cerca nella trascrizione</string>
+    <string name="asr_empty">Nessun risultato</string>
+    <string name="asr_silence">Nessuna voce rilevata.</string>
+    <string name="asr_failure">Operazione non completata. Riprova.</string>
+    <string name="asr_downloading">Download in corso…</string>
+    <string name="asr_transcribing">Trascrizione in corso…</string>
 </resources>

@@ -21,6 +21,17 @@ fn parse_pairing_payload(payload: string) -> PairingInfo   // { mac_name, mac_ke
 fn protocol_version() -> u32                     // 1
 ```
 
+## On-device speech
+
+The `phone-asr` build feature adds local calls without changing the wire
+protocol. `phone_pack_sources` gives the HTTPS URLs and sizes. The app passes
+the temporary files in that order to `install_phone_pack`, then removes them.
+`phone_pack_ready` verifies both files. `remove_phone_pack` deletes the model
+files. `transcribe_on_device` reads a finished AAC file and returns the text.
+An empty result means no speech was detected. `phone_transcript` reads a saved
+preview while the recording exists. Installation and transcription accept a
+`CancelToken`. All paths are app-private.
+
 ## Local meeting export
 
 `render_meeting_share(meeting: MeetingShare, format: ShareFormat, include_attribution: bool) -> MeetingShareContent`

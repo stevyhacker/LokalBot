@@ -11,8 +11,8 @@ Your computer stays the source of truth. A phone or tablet holds an end-to-end
 encrypted, allowlisted copy that it gets straight from your computer over your
 local network or your Tailscale network. There is no LokalBot server and no
 cloud in between. Before you pair, you can still record meetings directly onto
-your device; those recordings stay in private on-device storage with zero
-network traffic until you pair. The plan and its decisions are in
+your device. Recordings stay in private storage until you pair. Downloading
+the optional speech pack contacts Hugging Face. The plan and its decisions are in
 [Docs/plans/companion-apps-plan-2026-10-30.md](../Docs/plans/companion-apps-plan-2026-10-30.md).
 
 [Local Shadow](../Docs/decisions/0025-shadow-mode.md#local-shadow) runs on the computer. Pairing an iPhone, iPad or Android device does not grant desktop control. Hands-free sessions stay on the active desktop. The companion protocol carries no Shadow audio, window frames, transcripts, commands, targets, previews or approvals. A paired device cannot start listening or confirm an insertion. Existing meeting sharing remains independent.
@@ -41,7 +41,7 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    and tap **Record a meeting** (or record while exploring the sample library).
    Audio streams directly to a crash-safe ADTS AAC file in private on-device
    storage excluded from device backups, continuing with the screen locked.
-   Nothing is transmitted over the network while unpaired. Held recordings show
+   Recording works without an internet connection. Held recordings show
    their title, timestamp, and duration, and can be renamed or deleted on the
    device at any time.
 2. **Pair with Mac, Windows, or Linux.** On your computer, open LokalBot
@@ -69,6 +69,24 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    or dead battery loses only the last moments; a cut-short recording is
    recovered automatically at the next launch.
 
+## Transcribe a recording without a computer
+
+On the welcome screen or in Settings, tap **On-device transcription** and
+**Download TinyASR (37 MiB)**. You can also start from a saved recording.
+The download needs internet access and about 100 MiB of free space during
+installation. The pack takes about 41 MiB once installed.
+
+1. Save a recording and tap **On-device transcription** under its title.
+2. Choose Serbian (Latin), Croatian, Bosnian, Montenegrin (uses the Bosnian
+   decoder), Slovenian, Macedonian or Bulgarian. Tap **Transcribe**.
+3. Keep the sheet open until the text appears. You can search and select the
+   transcript offline. Closing the sheet during processing cancels the job.
+
+**Remove TinyASR** frees the model space and keeps the recordings and text.
+Transcripts stay on this device until you delete the recording or the paired
+computer confirms receipt of its audio. Transfer still starts automatically
+when available. The computer generates its own meeting and summary.
+
 ## Share a meeting or Day Digest
 
 Open a meeting and tap **Share**. The preview starts with the recap. Choose
@@ -94,7 +112,7 @@ Everything needs Rust (`rustup`; the toolchain is pinned in
 
 ```sh
 # Shared Rust core: tests
-cd LinuxWindows && cargo test -p lokalbot-sync
+cd LinuxWindows && cargo test --locked -p lokalbot-sync --features phone-asr --lib
 
 # Swift package for the Mac app and the iOS app (writes Vendor/lokalbot-sync/)
 Scripts/build/build-sync-xcframework.sh
@@ -158,6 +176,22 @@ folder. Type `pair` for a new code, `devices`, `remove <id>`,
 apps also have **Record a meeting** on the welcome screen (for immediate
 offline recording) and **Try it without a computer**, which loads the same
 sample library on the device.
+
+## Repeat the long speech check
+
+[View the iPhone and Android validation screenshots](../Docs/reports/validation/companion-tinyasr/README.md).
+
+The optional test uses public Google FLEURS Serbian audio
+(`sr_rs/10293592125004386044.wav`). In a scratch folder, encode that clip as
+`sample.aac` with `ffmpeg -i 10293592125004386044.wav -ac 1 -ar 48000 -c:a aac -b:a 64k -f adts sample.aac`.
+Place the original compressed `bg-sr-hr-bs-sl-mk.tzf.gz` and `silero_vad.onnx.gz`
+from the [pinned revision](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models)
+beside it. The test checks the pack and repeats the clip 16 times. It runs offline.
+
+```sh
+cd LinuxWindows
+LOKALBOT_PHONE_ASR_FIXTURES=/path/to/scratch cargo test --locked -p lokalbot-sync --features phone-asr --lib serbian_aac_repeats -- --ignored
+```
 
 ## End-to-end tests
 

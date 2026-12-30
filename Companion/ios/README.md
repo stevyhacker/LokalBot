@@ -142,8 +142,8 @@ or add them under the scheme's Arguments.
   (Release, team `3N8B4562P4`), then Distribute App → App Store Connect, and
   add testers in App Store Connect.
 - App Review can test recording immediately on the welcome screen via **Record
-  a Meeting** (recordings stay strictly on-device with zero network traffic
-  until paired), and can tap **Try It Without a Computer** to browse the
+  a Meeting**. The optional [speech pack](../README.md#transcribe-a-recording-without-a-computer)
+  downloads from Hugging Face. Tap **Try It Without a Computer** to browse the
   built-in sample library. Review notes live in
   [Companion/store-metadata/ios/en-US/review_notes.txt](../store-metadata/ios/en-US/review_notes.txt).
 - Store listing metadata and the 10-shot screenshot plan live in

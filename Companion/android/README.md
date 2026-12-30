@@ -138,7 +138,8 @@ adb shell am start -a android.intent.action.VIEW -d "lokalbot://pair?d=…" me.d
 A person can record a meeting on the phone immediately after install (before
 pairing) as well as while exploring the sample library or while paired. Before
 pairing, `UnpairedRecordingsStore` keeps the ADTS AAC files and metadata inside
-`noBackupFilesDir/unpaired-recordings/` with zero network access; once paired,
+`noBackupFilesDir/unpaired-recordings/`. You can [transcribe saved audio](../README.md#transcribe-a-recording-without-a-computer)
+offline after downloading the optional speech pack. When paired,
 they migrate into the Rust core (`Companion/protocol/ffi.md`), upload over the
 end-to-end encrypted link, and delete from the phone after the computer confirms
 receipt. The app owns the microphone:

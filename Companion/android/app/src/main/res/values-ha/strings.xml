@@ -167,8 +167,8 @@
     <string name="recording_stop">Tsaya</string>
     <string name="recording_discard">Yi watsi</string>
     <string name="recording_caption">Sanar da kowa cewa kana yin rikodi.</string>
-    <string name="recording_caption_unpaired">Sanar da kowa cewa kana yin rikodi. An adana a kan wannan na\'ura. Haɗa da LokalBot a kan Mac, Windows ko Linux ta Wi-Fi ko Tailscale don samun rubutun magana da taƙaitawa.</string>
-    <string name="recording_unpaired_prompt">An adana a kan wannan na\'ura. Haɗa da LokalBot a kan Mac, Windows ko Linux ta Wi-Fi ko Tailscale don samun rubutun magana da taƙaitawa.</string>
+    <string name="recording_caption_unpaired">Sanar da kowa cewa kana yin rikodi. Rikodi zai kasance a wannan na’urar har sai ka haɗa ta da kwamfuta.</string>
+    <string name="recording_unpaired_prompt">Rikodi zai kasance a wannan na’urar har sai ka haɗa ta da kwamfuta.</string>
     <string name="recording_discard_title">A yi watsi da wannan rikodi?</string>
     <string name="recording_discard_message">Za a goge abin da ka naɗa zuwa yanzu kuma ba zai kai ga kwamfutarka ba.</string>
     <string name="recording_problem_start">Makirufo ba zai iya yin rikodi yanzu ba. Wataƙila wata manhaja tana amfani da shi.</string>
@@ -425,4 +425,16 @@
     <string name="welcome_held_recordings_confirm_single_message">Bai kai ga wata kwamfuta ba, don haka ba za a iya dawo da shi ba.</string>
     <string name="welcome_held_recordings_confirm_title">A goge waɗannan rikodi?</string>
     <string name="welcome_held_recordings_confirm_message">Ba su kai ga wata kwamfuta ba, don haka ba za a iya dawo da su ba.</string>
+    <string name="asr_title">Mayar da magana rubutu a na’urar nan</string>
+    <string name="asr_language">Harshen magana</string>
+    <string name="asr_download">Sauke TinyASR (37 MiB)</string>
+    <string name="asr_remove">Cire TinyASR</string>
+    <string name="asr_privacy">TinyASR na sauke kunshin harsunan Slavic na kudanci daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin.</string>
+    <string name="asr_start">Mayar da magana rubutu</string>
+    <string name="asr_search">Nema a rubutun</string>
+    <string name="asr_empty">Ba a sami komai ba</string>
+    <string name="asr_silence">Ba a ji magana ba.</string>
+    <string name="asr_failure">An kasa kammalawa. Sake gwadawa.</string>
+    <string name="asr_downloading">Ana saukewa…</string>
+    <string name="asr_transcribing">Ana rubuta magana…</string>
 </resources>

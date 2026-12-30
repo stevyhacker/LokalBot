@@ -167,8 +167,8 @@
     <string name="recording_stop">থামান</string>
     <string name="recording_discard">বাতিল করে দিন</string>
     <string name="recording_caption">সবাইকে জানান যে আপনি রেকর্ড করছেন।</string>
-    <string name="recording_caption_unpaired">সবাইকে জানান যে আপনি রেকর্ড করছেন। এই ডিভাইসে সংরক্ষিত। প্রতিলিপি ও সারাংশের জন্য Wi-Fi বা Tailscale দিয়ে Mac, Windows বা Linux-এর LokalBot-এর সঙ্গে পেয়ার করুন।</string>
-    <string name="recording_unpaired_prompt">এই ডিভাইসে সংরক্ষিত। প্রতিলিপি ও সারাংশের জন্য Wi-Fi বা Tailscale দিয়ে Mac, Windows বা Linux-এর LokalBot-এর সঙ্গে পেয়ার করুন।</string>
+    <string name="recording_caption_unpaired">সবাইকে জানান যে আপনি রেকর্ড করছেন। পেয়ার করার আগ পর্যন্ত রেকর্ডিং এই ডিভাইসেই থাকে।</string>
+    <string name="recording_unpaired_prompt">পেয়ার করার আগ পর্যন্ত রেকর্ডিং এই ডিভাইসেই থাকে।</string>
     <string name="recording_discard_title">এই রেকর্ডিং বাতিল করে দেবেন?</string>
     <string name="recording_discard_message">এ পর্যন্ত আপনি যা রেকর্ড করেছেন তা মুছে যাবে এবং আপনার কম্পিউটারে পৌঁছাবে না।</string>
     <string name="recording_problem_start">মাইক্রোফোন এখন রেকর্ড করতে পারছে না। হয়তো অন্য কোনো অ্যাপ এটি ব্যবহার করছে।</string>
@@ -425,4 +425,16 @@
     <string name="welcome_held_recordings_confirm_single_message">এটি কোনো কম্পিউটারে পৌঁছায়নি, তাই ফেরানো যাবে না।</string>
     <string name="welcome_held_recordings_confirm_title">এই রেকর্ডিংগুলো মুছবেন?</string>
     <string name="welcome_held_recordings_confirm_message">এগুলো কোনো কম্পিউটারে পৌঁছায়নি, তাই ফেরানো যাবে না।</string>
+    <string name="asr_title">ডিভাইসেই কথার প্রতিলিপি</string>
+    <string name="asr_language">কথার ভাষা</string>
+    <string name="asr_download">TinyASR ডাউনলোড করুন (37 MiB)</string>
+    <string name="asr_remove">TinyASR সরান</string>
+    <string name="asr_privacy">TinyASR Hugging Face থেকে দক্ষিণ স্লাভিক ভাষার প্যাক ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।</string>
+    <string name="asr_start">প্রতিলিপি তৈরি করুন</string>
+    <string name="asr_search">প্রতিলিপিতে খুঁজুন</string>
+    <string name="asr_empty">কিছু মেলেনি</string>
+    <string name="asr_silence">কোনো কথা শনাক্ত হয়নি।</string>
+    <string name="asr_failure">শেষ করা যায়নি। আবার চেষ্টা করুন।</string>
+    <string name="asr_downloading">ডাউনলোড হচ্ছে…</string>
+    <string name="asr_transcribing">প্রতিলিপি তৈরি হচ্ছে…</string>
 </resources>

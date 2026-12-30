@@ -24,6 +24,9 @@ targets:
     platform: iOS
     sources:
       - path: ../../LokalBot/Views/Meetings/MeetingShareSheet.swift
+      - path: ../licenses/TinyASR
+        type: folder
+        buildPhase: resources
       - path: App
         excludes:
           - Info.plist

@@ -167,8 +167,8 @@
     <string name="recording_stop">रोकें</string>
     <string name="recording_discard">छोड़ दें</string>
     <string name="recording_caption">सबको बताएँ कि आप रिकॉर्ड कर रहे हैं।</string>
-    <string name="recording_caption_unpaired">सबको बताएँ कि आप रिकॉर्ड कर रहे हैं। इस डिवाइस पर सहेजा गया। लिप्यंतरण और सार के लिए Wi-Fi या Tailscale से Mac, Windows या Linux पर LokalBot से पेयर करें।</string>
-    <string name="recording_unpaired_prompt">इस डिवाइस पर सहेजा गया। लिप्यंतरण और सार के लिए Wi-Fi या Tailscale से Mac, Windows या Linux पर LokalBot से पेयर करें।</string>
+    <string name="recording_caption_unpaired">सबको बताएँ कि आप रिकॉर्ड कर रहे हैं। पेयर करने तक रिकॉर्डिंग इसी डिवाइस पर रहती हैं।</string>
+    <string name="recording_unpaired_prompt">पेयर करने तक रिकॉर्डिंग इसी डिवाइस पर रहती हैं।</string>
     <string name="recording_discard_title">यह रिकॉर्डिंग छोड़ दें?</string>
     <string name="recording_discard_message">अब तक की रिकॉर्डिंग हटा दी जाएगी और आपके कंप्यूटर तक नहीं पहुँचेगी।</string>
     <string name="recording_problem_start">माइक्रोफ़ोन अभी रिकॉर्ड नहीं कर सकता। हो सकता है कोई दूसरा ऐप इसे इस्तेमाल कर रहा हो।</string>
@@ -425,4 +425,16 @@
     <string name="welcome_held_recordings_confirm_single_message">यह किसी कंप्यूटर तक नहीं पहुँची है, इसलिए इसे वापस नहीं लाया जा सकता।</string>
     <string name="welcome_held_recordings_confirm_title">ये रिकॉर्डिंग हटाएँ?</string>
     <string name="welcome_held_recordings_confirm_message">ये किसी कंप्यूटर तक नहीं पहुँची हैं, इसलिए इन्हें वापस नहीं लाया जा सकता।</string>
+    <string name="asr_title">डिवाइस पर लिप्यंतरण</string>
+    <string name="asr_language">बोली गई भाषा</string>
+    <string name="asr_download">TinyASR डाउनलोड करें (37 MiB)</string>
+    <string name="asr_remove">TinyASR हटाएँ</string>
+    <string name="asr_privacy">TinyASR, Hugging Face से दक्षिण स्लाव भाषाओं का पैक डाउनलोड करता है। रिकॉर्डिंग भेजने या मिटाने तक लिप्यंतरण यहीं रहता है।</string>
+    <string name="asr_start">लिप्यंतरण करें</string>
+    <string name="asr_search">लिप्यंतरण में खोजें</string>
+    <string name="asr_empty">कोई मिलान नहीं</string>
+    <string name="asr_silence">बोली का पता नहीं चला।</string>
+    <string name="asr_failure">पूरा नहीं हुआ। फिर कोशिश करें।</string>
+    <string name="asr_downloading">डाउनलोड हो रहा है…</string>
+    <string name="asr_transcribing">लिप्यंतरण हो रहा है…</string>
 </resources>
