@@ -78,6 +78,7 @@ pub(crate) enum NotesStatus {
 pub(crate) struct NotesEditor {
     pub input: Entity<TextareaState>,
     pub meeting: Option<Uuid>,
+    pub target: Option<Meeting>,
     pub saved: String,
     pub status: NotesStatus,
     pub save_task: Option<Task<()>>,
@@ -123,6 +124,8 @@ pub struct MeetingsPage {
     find: FindBar,
     notes: NotesEditor,
     live_notes: NotesEditor,
+    notes_write_lock: std::sync::Arc<parking_lot::Mutex<()>>,
+    notes_write_seq: std::sync::Arc<parking_lot::Mutex<std::collections::HashMap<Uuid, u64>>>,
     live_scroll: gpui_kit::ScrollHandle,
     live_follow: bool,
     live_seen_lines: usize,
@@ -148,7 +151,15 @@ pub struct MeetingsPage {
 
 actions!(meetings, [FindOnMeetingPage]);
 
+struct MeetingsKeysBound;
+
+impl gpui_kit::Global for MeetingsKeysBound {}
+
 fn bind_find(cx: &mut App) {
+    if cx.try_global::<MeetingsKeysBound>().is_some() {
+        return;
+    }
+    cx.set_global(MeetingsKeysBound);
     fn request(cx: &mut App) {
         let main = crate::desktop::desktop(cx).and_then(|d| *d.main_window.lock());
         if let (Some(main), Some(active)) = (main, cx.active_window())
@@ -261,6 +272,13 @@ impl MeetingsPage {
                 }
             },
         ));
+        subscriptions.push(cx.on_release(|this, cx| {
+            this.flush_notes_sync(cx);
+        }));
+        subscriptions.push(cx.on_app_quit(|this, cx| {
+            this.flush_notes_sync(cx);
+            async {}
+        }));
 
         let include_recap_attribution =
             recap::load_include_attribution(data.read(cx).library.paths().root());
@@ -302,6 +320,7 @@ impl MeetingsPage {
             notes: NotesEditor {
                 input: notes_input,
                 meeting: None,
+                target: None,
                 saved: String::new(),
                 status: NotesStatus::Saved,
                 save_task: None,
@@ -310,11 +329,16 @@ impl MeetingsPage {
             live_notes: NotesEditor {
                 input: live_input,
                 meeting: None,
+                target: None,
                 saved: String::new(),
                 status: NotesStatus::Saved,
                 save_task: None,
                 loading: false,
             },
+            notes_write_lock: std::sync::Arc::new(parking_lot::Mutex::new(())),
+            notes_write_seq: std::sync::Arc::new(parking_lot::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             live_scroll: gpui_kit::ScrollHandle::new(),
             live_follow: true,
             live_seen_lines: 0,
@@ -352,6 +376,11 @@ impl MeetingsPage {
 
     fn on_data_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_requested_follow_up(window, cx);
+        let active_live = self.data.read(cx).recording.meeting().map(|m| m.id);
+        if self.live_notes.meeting.is_some() && self.live_notes.meeting != active_live {
+            self.flush_editor_sync(true, cx);
+            self.reset_editor(true, window, cx);
+        }
         let focus = self.data.update(cx, |data, _| data.meeting_focus.take());
         if let Some(focus) = focus {
             self.tab = focus.tab;
@@ -360,6 +389,9 @@ impl MeetingsPage {
             self.selection = vec![focus.meeting_id];
             self.selection_anchor = Some(focus.meeting_id);
             if self.selected != Some(focus.meeting_id) {
+                self.flush_notes_sync(cx);
+                self.reset_editor(false, window, cx);
+                self.reset_editor(true, window, cx);
                 self.selected = Some(focus.meeting_id);
                 self.doc_loading = true;
                 self.load_doc(window, cx);
@@ -396,7 +428,11 @@ impl MeetingsPage {
             .selected
             .is_some_and(|id| data.meeting(id).is_some() || Some(id) == live);
         if !exists {
-            self.selected = live.or_else(|| data.meetings.first().map(|m| m.id));
+            let next = live.or_else(|| data.meetings.first().map(|m| m.id));
+            self.flush_notes_sync(cx);
+            self.reset_editor(false, window, cx);
+            self.reset_editor(true, window, cx);
+            self.selected = next;
             self.selection = self.selected.into_iter().collect();
             self.selection_anchor = self.selected;
             self.doc = None;
@@ -491,7 +527,9 @@ impl MeetingsPage {
         if self.selected == Some(id) {
             return;
         }
-        self.flush_notes(cx);
+        self.flush_notes_sync(cx);
+        self.reset_editor(false, window, cx);
+        self.reset_editor(true, window, cx);
         self.remember_playback();
         self.stop_playback();
         self.stop_spoken_summary(cx);
@@ -531,13 +569,15 @@ impl MeetingsPage {
                 let audio_changed = this.doc.as_ref().is_some_and(|d| {
                     d.meeting.ended_at != doc.meeting.ended_at || d.has_audio != doc.has_audio
                 });
+                let live = this.is_live_selected(cx);
+                let needs_notes = switched || this.notes_editor_needs_load(live, doc.meeting.id);
                 let doc = Rc::new(doc);
                 if switched || this.transcript_state.item_count() != doc.rows.len() + 1 {
                     this.transcript_state.reset(doc.rows.len() + 1);
                 }
                 this.doc = Some(doc);
                 this.doc_loading = false;
-                if switched {
+                if needs_notes {
                     this.load_notes_editor(window, cx);
                 }
                 if switched || audio_changed {
@@ -653,8 +693,45 @@ impl MeetingsPage {
         }));
     }
 
+    fn notes_editor_needs_load(&self, live: bool, meeting_id: Uuid) -> bool {
+        let editor = if live { &self.live_notes } else { &self.notes };
+        editor.meeting != Some(meeting_id)
+    }
+
+    fn next_notes_seq(&self, meeting_id: Uuid) -> u64 {
+        let mut seqs = self.notes_write_seq.lock();
+        let entry = seqs.entry(meeting_id).or_insert(0);
+        *entry += 1;
+        *entry
+    }
+
+    fn reset_editor(&mut self, live: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = if live {
+            &mut self.live_notes
+        } else {
+            &mut self.notes
+        };
+        editor.meeting = None;
+        editor.target = None;
+        editor.saved.clear();
+        editor.status = NotesStatus::Saved;
+        editor.save_task = None;
+        editor.loading = true;
+        editor
+            .input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let editor = if live {
+            &mut self.live_notes
+        } else {
+            &mut self.notes
+        };
+        editor.loading = false;
+    }
+
     fn load_notes_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+        let Some(doc) = selected_document(self.doc.as_ref(), self.selected).cloned() else {
+            return;
+        };
         let live = self.is_live_selected(cx);
         let editor = if live {
             &mut self.live_notes
@@ -662,9 +739,17 @@ impl MeetingsPage {
             &mut self.notes
         };
         if editor.meeting == Some(doc.meeting.id) {
+            editor.target = Some(doc.meeting.clone());
             return;
         }
+        self.flush_editor_sync(live, cx);
+        let editor = if live {
+            &mut self.live_notes
+        } else {
+            &mut self.notes
+        };
         editor.meeting = Some(doc.meeting.id);
+        editor.target = Some(doc.meeting.clone());
         editor.saved = doc.notes.clone();
         editor.status = NotesStatus::Saved;
         editor.save_task = None;
@@ -682,16 +767,32 @@ impl MeetingsPage {
     }
 
     fn schedule_notes_save(&mut self, live: bool, cx: &mut Context<Self>) {
+        let (loading, editor_meeting, saved, text) = {
+            let editor = if live { &self.live_notes } else { &self.notes };
+            (
+                editor.loading,
+                editor.meeting,
+                editor.saved.clone(),
+                editor.input.read(cx).value().to_string(),
+            )
+        };
+        if loading
+            || active_notes_target(
+                self.selected,
+                self.is_live_selected(cx),
+                live,
+                editor_meeting,
+            )
+            .is_none()
+        {
+            return;
+        }
         let editor = if live {
             &mut self.live_notes
         } else {
             &mut self.notes
         };
-        if editor.loading {
-            return;
-        }
-        let text = editor.input.read(cx).value().to_string();
-        if text == editor.saved {
+        if text == saved {
             editor.status = NotesStatus::Saved;
             editor.save_task = None;
             cx.notify();
@@ -709,33 +810,51 @@ impl MeetingsPage {
     }
 
     fn save_notes(&mut self, live: bool, cx: &mut Context<Self>) {
-        let editor = if live {
-            &mut self.live_notes
-        } else {
-            &mut self.notes
+        let (editor_meeting, editor_target, text) = {
+            let editor = if live {
+                &mut self.live_notes
+            } else {
+                &mut self.notes
+            };
+            editor.save_task = None;
+            (
+                editor.meeting,
+                editor.target.clone(),
+                editor.input.read(cx).value().to_string(),
+            )
         };
-        let Some(meeting_id) = editor.meeting else {
+        let Some(meeting_id) = active_notes_target(
+            self.selected,
+            self.is_live_selected(cx),
+            live,
+            editor_meeting,
+        ) else {
             return;
         };
-        let text = editor.input.read(cx).value().to_string();
         let data = self.data.read(cx);
         let meeting = data
             .recording
             .meeting()
             .filter(|m| m.id == meeting_id)
             .cloned()
-            .or_else(|| data.meeting(meeting_id).cloned());
+            .or_else(|| data.meeting(meeting_id).cloned())
+            .or_else(|| editor_target.filter(|m| m.id == meeting_id));
         let Some(meeting) = meeting else { return };
         let library = data.library.clone();
-        let editor = if live {
-            &mut self.live_notes
-        } else {
-            &mut self.notes
-        };
-        editor.save_task = Some(cx.spawn(async move |this, cx| {
+        let seq = self.next_notes_seq(meeting_id);
+        let write_lock = self.notes_write_lock.clone();
+        let write_seq = self.notes_write_seq.clone();
+        cx.spawn(async move |this, cx| {
             let saved_text = text.clone();
             let result = cx
-                .background_spawn(async move { library.save_notes(&meeting, &text) })
+                .background_spawn(async move {
+                    let _guard = write_lock.lock();
+                    if write_seq.lock().get(&meeting_id).copied() != Some(seq) {
+                        return Ok(false);
+                    }
+                    library.save_notes(&meeting, &text)?;
+                    Ok::<bool, anyhow::Error>(true)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let editor = if live {
@@ -743,25 +862,85 @@ impl MeetingsPage {
                 } else {
                     &mut this.notes
                 };
+                if editor.meeting != Some(meeting_id) {
+                    return;
+                }
                 match result {
-                    Ok(()) => {
-                        editor.saved = saved_text;
-                        editor.status = NotesStatus::Saved;
+                    Ok(true) => {
+                        editor.saved = saved_text.clone();
+                        if editor.input.read(cx).value().as_ref() == saved_text.as_str() {
+                            editor.status = NotesStatus::Saved;
+                        }
                     }
+                    Ok(false) => {}
                     Err(err) => editor.status = NotesStatus::Failed(format!("{err:#}").into()),
                 }
                 cx.notify();
             });
-        }));
+        })
+        .detach();
     }
 
-    fn flush_notes(&mut self, cx: &mut Context<Self>) {
-        for live in [false, true] {
-            let editor = if live { &self.live_notes } else { &self.notes };
-            if editor.status == NotesStatus::Saving {
-                self.save_notes(live, cx);
-            }
+    fn flush_editor_sync(&mut self, live: bool, cx: &App) {
+        let (meeting_id, editor_target, text, dirty) = {
+            let editor = if live {
+                &mut self.live_notes
+            } else {
+                &mut self.notes
+            };
+            editor.save_task = None;
+            let Some(meeting_id) = editor.meeting else {
+                return;
+            };
+            let text = editor.input.read(cx).value().to_string();
+            let dirty = editor.status == NotesStatus::Saving || text != editor.saved;
+            (meeting_id, editor.target.clone(), text, dirty)
+        };
+        if !dirty {
+            return;
         }
+        let data = self.data.read(cx);
+        let meeting = data
+            .recording
+            .meeting()
+            .filter(|m| m.id == meeting_id)
+            .cloned()
+            .or_else(|| data.meeting(meeting_id).cloned())
+            .or_else(|| editor_target.filter(|m| m.id == meeting_id))
+            .or_else(|| {
+                self.doc
+                    .as_ref()
+                    .filter(|doc| doc.meeting.id == meeting_id)
+                    .map(|doc| doc.meeting.clone())
+            });
+        let Some(meeting) = meeting else { return };
+        let library = data.library.clone();
+        let seq = self.next_notes_seq(meeting_id);
+        let result = {
+            let _guard = self.notes_write_lock.lock();
+            if self.notes_write_seq.lock().get(&meeting_id).copied() == Some(seq) {
+                library.save_notes(&meeting, &text)
+            } else {
+                Ok(())
+            }
+        };
+        let editor = if live {
+            &mut self.live_notes
+        } else {
+            &mut self.notes
+        };
+        match result {
+            Ok(()) => {
+                editor.saved = text;
+                editor.status = NotesStatus::Saved;
+            }
+            Err(err) => editor.status = NotesStatus::Failed(format!("{err:#}").into()),
+        }
+    }
+
+    fn flush_notes_sync(&mut self, cx: &App) {
+        self.flush_editor_sync(false, cx);
+        self.flush_editor_sync(true, cx);
     }
 
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1069,6 +1248,15 @@ fn selected_document(
     selected: Option<Uuid>,
 ) -> Option<&Rc<MeetingDoc>> {
     doc.filter(|doc| Some(doc.meeting.id) == selected)
+}
+
+fn active_notes_target(
+    selected: Option<Uuid>,
+    is_live_selected: bool,
+    editor_live: bool,
+    editor_meeting: Option<Uuid>,
+) -> Option<Uuid> {
+    (editor_live == is_live_selected && editor_meeting == selected).then_some(selected?)
 }
 
 fn doc_has_journal(doc: &Option<Rc<MeetingDoc>>) -> bool {
@@ -1501,7 +1689,10 @@ impl Render for MeetingsPage {
         }
         let recording = self.data.read(cx).recording.is_active();
         self.sync_tick(recording, cx);
-        if live {
+        if let Some(doc) = selected_document(self.doc.as_ref(), self.selected)
+            && !self.doc_loading
+            && doc.meeting.is_live() == live
+        {
             self.load_notes_editor(window, cx);
         }
 
@@ -1599,5 +1790,206 @@ mod tests {
         let (x, segment) = tabs_geometry(page(1215.), None);
         let tabs = segmented_tabs::width(TABS.len(), segment);
         assert_eq!(x, px(225.) + px(1215.) / 2. - tabs / 2.);
+    }
+
+    #[test]
+    fn notes_target_requires_matching_meeting_and_mode() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        assert_eq!(active_notes_target(Some(a), false, false, Some(a)), Some(a));
+        assert_eq!(active_notes_target(Some(b), false, false, Some(a)), None);
+        assert_eq!(active_notes_target(Some(b), true, false, Some(b)), None);
+        assert_eq!(active_notes_target(Some(b), false, true, Some(b)), None);
+        assert_eq!(active_notes_target(Some(b), true, true, Some(b)), Some(b));
+        assert_eq!(active_notes_target(None, false, false, Some(a)), None);
+    }
+
+    #[gpui_kit::test]
+    fn stopping_live_meeting_rebinds_notes_and_never_overwrites_previous_meeting(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        let meeting_a = test.library.meeting(Uuid::from_u128(1)).unwrap().unwrap();
+        test.library.save_notes(&meeting_a, "Original A").unwrap();
+
+        let (window, page) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                crate::theme::apply(true, 1.0, Some(window), cx);
+                cx.new(|cx| MeetingsPage::new(window, cx))
+            })
+            .unwrap()
+        });
+        test.reload(cx);
+        cx.run_until_parked();
+
+        page.read_with(cx, |page, cx| {
+            assert_eq!(page.notes.meeting, Some(meeting_a.id));
+            assert_eq!(page.notes.input.read(cx).value().as_ref(), "Original A");
+        });
+
+        let meeting_b = test
+            .library
+            .create_meeting("Live standup", "Zoom", chrono::Utc::now())
+            .unwrap();
+        test.data.update(cx, |data, cx| {
+            data.recording = RecordingState::Recording {
+                meeting: meeting_b.clone(),
+                started: std::time::Instant::now(),
+                has_system_audio: false,
+            };
+            data.mark_library_changed(cx);
+        });
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| page.select(meeting_b.id, window, cx));
+                })
+                .unwrap();
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.live_notes
+                            .input
+                            .update(cx, |input, cx| input.set_value("Live B note", window, cx));
+                    });
+                })
+                .unwrap();
+        });
+
+        let mut finished_b = meeting_b.clone();
+        finished_b.ended_at = Some(chrono::Utc::now());
+        test.library.save_meeting(&finished_b).unwrap();
+        test.data.update(cx, |data, cx| {
+            data.recording = RecordingState::Idle;
+            data.reload(cx);
+        });
+        cx.run_until_parked();
+
+        page.read_with(cx, |page, cx| {
+            assert_eq!(page.selected, Some(meeting_b.id));
+            assert_eq!(page.notes.meeting, Some(meeting_b.id));
+            assert_eq!(page.notes.input.read(cx).value().as_ref(), "Live B note");
+        });
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.notes
+                            .input
+                            .update(cx, |input, cx| input.set_value("Edited B note", window, cx));
+                        page.save_notes(false, cx);
+                    });
+                })
+                .unwrap();
+        });
+        cx.run_until_parked();
+
+        assert_eq!(test.library.notes(&meeting_a).unwrap(), "Original A");
+        assert_eq!(test.library.notes(&finished_b).unwrap(), "Edited B note");
+    }
+
+    #[gpui_kit::test]
+    fn switching_meetings_and_releasing_window_flush_pending_notes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        let meeting_a = test.library.meeting(Uuid::from_u128(1)).unwrap().unwrap();
+        let mut meeting_b = test
+            .library
+            .create_meeting("Second sync", "Zoom", chrono::Utc::now())
+            .unwrap();
+        meeting_b.ended_at = Some(chrono::Utc::now());
+        test.library.save_meeting(&meeting_b).unwrap();
+
+        let (window, page) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                crate::theme::apply(true, 1.0, Some(window), cx);
+                cx.new(|cx| MeetingsPage::new(window, cx))
+            })
+            .unwrap()
+        });
+        test.reload(cx);
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| page.select(meeting_a.id, window, cx));
+                })
+                .unwrap();
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.notes
+                            .input
+                            .update(cx, |input, cx| input.set_value("Pending A", window, cx));
+                        page.select(meeting_b.id, window, cx);
+                    });
+                })
+                .unwrap();
+        });
+        cx.run_until_parked();
+        assert_eq!(test.library.notes(&meeting_a).unwrap(), "Pending A");
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.notes.input.update(cx, |input, cx| {
+                            input.set_value("Pending B on release", window, cx)
+                        });
+                    });
+                    window.remove_window();
+                })
+                .unwrap();
+        });
+        drop(page);
+        cx.update(|_| {});
+        cx.run_until_parked();
+        assert_eq!(
+            test.library.notes(&meeting_b).unwrap(),
+            "Pending B on release"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn app_quit_flushes_pending_notes_inside_debounce_window(cx: &mut gpui_kit::TestAppContext) {
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        let meeting_a = test.library.meeting(Uuid::from_u128(1)).unwrap().unwrap();
+        let (window, page) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                crate::theme::apply(true, 1.0, Some(window), cx);
+                cx.new(|cx| MeetingsPage::new(window, cx))
+            })
+            .unwrap()
+        });
+        test.reload(cx);
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.notes.input.update(cx, |input, cx| {
+                            input.set_value("Pending A on app quit", window, cx)
+                        });
+                    });
+                })
+                .unwrap();
+            cx.shutdown();
+        });
+        assert_eq!(
+            test.library.notes(&meeting_a).unwrap(),
+            "Pending A on app quit"
+        );
     }
 }

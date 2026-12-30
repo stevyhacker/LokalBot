@@ -221,7 +221,7 @@ impl ActiveAskControl {
         state.current = new.enabled.then_some(new);
     }
 
-    fn cancel_and_clear_answers(&self) {
+    pub(super) fn cancel_and_clear_answers(&self) {
         self.responder.cancel_all();
         if let Some(server) = self.server.read().as_ref() {
             server.clear_answers();

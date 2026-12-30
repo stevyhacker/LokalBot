@@ -699,4 +699,157 @@ final class ProcessingPipelineAutomationGateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path),
                        "cancelled diagnostics must not recreate a deleted meeting folder")
     }
+
+    func testSummarizationRereadsFreshSettingsBeforeSendingToRevokedRemoteThink() async throws {
+        let root = try makeRoot()
+        let storage = StorageManager(rootURL: root)
+        let meeting = makeMeeting()
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("""
+            {"segments":[{"start":0,"end":4,"speaker":"me","text":"Status update"}],"engine":"fixture"}
+            """.utf8).write(to: folder.appendingPathComponent("transcript.json"))
+
+        var settings = AppSettings()
+        settings.summarizerBackend = .openAICompatible
+        settings.openAIBaseURL = "https://think.example.invalid/v1"
+        settings.openAIModel = "gpt-test"
+        settings.approvedRemoteInferenceOrigins = ["https://think.example.invalid"]
+        var thinkChecks = 0
+        let pipeline = ProcessingPipeline(
+            storage: storage,
+            settings: { settings },
+            automationReadiness: .init(
+                transcription: { _ in true },
+                think: { config, _ in
+                    thinkChecks += 1
+                    let allowed = !InferencePresentation(settings: config).isBlocked
+                    if thinkChecks == 1 {
+                        settings.approvedRemoteInferenceOrigins = []
+                    }
+                    return allowed
+                }))
+
+        XCTAssertEqual(pipeline.enqueue(meeting, transcribe: false, summarize: true, origin: .automatic), .enqueued)
+        await waitUntil { pipeline.stages[meeting.id] == .waitingForModels || pipeline.stages[meeting.id]?.isFailure == true }
+
+        XCTAssertEqual(thinkChecks, 2)
+        XCTAssertEqual(pipeline.stages[meeting.id], .waitingForModels)
+        XCTAssertTrue(pipeline.hasJobsWaitingForModels)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("summary.md").path))
+    }
+
+    private struct LocalSummaryStubEngine: TextEngine {
+        var displayName: String { "Built-in — Stub" }
+        func generate(system: String, prompt: String, context: [String]) async throws -> String {
+            #"{"notes":[{"section":"Key points","text":"Status update shared.","source":"s1"}],"actions":[],"has_more":false}"#
+        }
+        func generate(system: String, prompt: String, context: [String],
+                      schema: [String: Any], options: TextGenerationOptions) async throws -> String {
+            try await generate(system: system, prompt: prompt, context: context)
+        }
+    }
+
+    func testCancelActiveRemoteInferenceInterruptsOnlyRevokedRemoteSummarization() async throws {
+        let root = try makeRoot()
+        let storage = StorageManager(rootURL: root)
+        let gate = AsyncGate()
+        var settings = AppSettings()
+        settings.summarizerBackend = .openAICompatible
+        settings.openAIBaseURL = "https://think.example.invalid/v1"
+        settings.openAIModel = "test-model"
+        settings.approvedRemoteInferenceOrigins = [
+            "https://think.example.invalid",
+            "https://other.example.invalid",
+        ]
+        var cancelledAfterUnrelatedRevocation = false
+        let pipeline = ProcessingPipeline(
+            storage: storage,
+            settings: { settings },
+            textEngineFactory: { _, _, _ in
+                await gate.suspend()
+                try Task.checkCancellation()
+                throw IntentTestError.stopAfterGate
+            })
+        let meeting = makeMeeting()
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try pipeline.saveTranscript(
+            Transcript(
+                segments: [.init(
+                    start: 0,
+                    end: 1,
+                    speaker: "me",
+                    text: "Status update",
+                    confidence: 1,
+                    timingPrecision: .span)],
+                engine: "test"),
+            for: meeting)
+
+        pipeline.enqueue(meeting, transcribe: false, summarize: true)
+        await gate.waitUntilStarted()
+        pipeline.cancelActiveRemoteInference(revokedOrigins: ["https://other.example.invalid"])
+        try await Task.sleep(for: .milliseconds(20))
+        cancelledAfterUnrelatedRevocation = !pipeline.hasActiveWork
+        XCTAssertFalse(cancelledAfterUnrelatedRevocation)
+
+        settings.approvedRemoteInferenceOrigins = ["https://other.example.invalid"]
+        pipeline.cancelActiveRemoteInference(revokedOrigins: ["https://think.example.invalid"])
+        await gate.release()
+        await waitUntil { !pipeline.hasActiveWork }
+
+        XCTAssertEqual(pipeline.stages[meeting.id]?.isFailure, true)
+    }
+
+    func testRevokingUnrelatedOriginLeavesActiveLocalSummarizationRunningCleanly() async throws {
+        let root = try makeRoot()
+        let storage = StorageManager(rootURL: root)
+        let app = AppState(storage: storage)
+        app.settings.summarizerBackend = .builtIn
+        app.settings.approvedRemoteInferenceOrigins = [
+            MetaModelAPI.origin,
+            "https://unused.example.invalid",
+        ]
+        let gate = AsyncGate()
+        var sawCancellation = false
+        let pipeline = ProcessingPipeline(
+            storage: storage,
+            settings: { app.settings },
+            textEngineFactory: { _, _, _ in
+                await gate.suspend()
+                sawCancellation = Task.isCancelled
+                try Task.checkCancellation()
+                return LocalSummaryStubEngine()
+            })
+        app.installPipelineForTesting(pipeline)
+
+        let meeting = makeMeeting()
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try pipeline.saveTranscript(
+            Transcript(
+                segments: [.init(
+                    start: 0,
+                    end: 1,
+                    speaker: "me",
+                    text: "Status update shared today.",
+                    confidence: 1,
+                    timingPrecision: .span)],
+                engine: "test"),
+            for: meeting)
+
+        pipeline.enqueue(meeting, transcribe: false, summarize: true)
+        await gate.waitUntilStarted()
+
+        app.settings.approvedRemoteInferenceOrigins = []
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertTrue(pipeline.hasActiveWork)
+
+        await gate.release()
+        await waitUntil { !pipeline.hasActiveWork }
+
+        XCTAssertFalse(sawCancellation)
+        XCTAssertNil(pipeline.stages[meeting.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("summary.md").path))
+    }
 }

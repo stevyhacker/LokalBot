@@ -13,6 +13,7 @@ use crate::session::Desktop;
 const IPC_TIMEOUT: Duration = Duration::from_millis(500);
 const GRIM_TIMEOUT: Duration = Duration::from_secs(5);
 const PORTAL_TIMEOUT: Duration = Duration::from_secs(20);
+const PORTAL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(super) struct Grim {
     desktop: Desktop,
@@ -282,6 +283,8 @@ fn parse_hyprland(reply: &str) -> Option<FocusedWindow> {
 pub(super) struct Portal {
     desktop: Desktop,
     active_window: Option<bool>,
+    front: Option<crate::activity::FrontWindows>,
+    front_probed: bool,
 }
 
 impl Portal {
@@ -289,6 +292,8 @@ impl Portal {
         Self {
             desktop,
             active_window: None,
+            front: None,
+            front_probed: false,
         }
     }
 
@@ -304,6 +309,165 @@ impl Portal {
             .unwrap_or(false)
         })
     }
+
+    fn read_front_window(&mut self) -> Option<crate::activity::FrontWindow> {
+        if !self.front_probed {
+            self.front_probed = true;
+            self.front = crate::activity::FrontWindows::connect();
+        }
+        self.front
+            .as_mut()
+            .and_then(crate::activity::FrontWindows::read)
+    }
+}
+
+fn portal_focused_window(
+    supports_active_window: bool,
+    front: Option<crate::activity::FrontWindow>,
+    atspi_pid: Option<u32>,
+) -> Option<FocusedWindow> {
+    if let Some(front) = front {
+        return Some(FocusedWindow {
+            id: 0,
+            pid: front.pid.or(atspi_pid),
+            title: front.title,
+            rect: None,
+        });
+    }
+    if let Some(pid) = atspi_pid {
+        return Some(FocusedWindow {
+            id: 0,
+            pid: Some(pid),
+            title: String::new(),
+            rect: None,
+        });
+    }
+    supports_active_window.then(FocusedWindow::default)
+}
+
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if let Err(err) = std::fs::remove_file(&self.0)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("could not delete the portal's screenshot file: {err}");
+        }
+    }
+}
+
+fn portal_file_path(uri: &str) -> Option<PathBuf> {
+    url::Url::parse(uri)
+        .ok()
+        .filter(|url| url.scheme() == "file")
+        .and_then(|url| url.to_file_path().ok())
+}
+
+fn remove_portal_uri(uri: &str) {
+    if let Some(path) = portal_file_path(uri)
+        && let Err(err) = std::fs::remove_file(&path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("could not delete the portal's screenshot file: {err}");
+    }
+}
+
+enum PortalSlot {
+    Waiting,
+    Ready(anyhow::Result<String>),
+    Abandoned,
+}
+
+struct PortalWaitGuard {
+    slot: std::sync::Arc<(std::sync::Mutex<PortalSlot>, std::sync::Condvar)>,
+    completed: bool,
+}
+
+impl Drop for PortalWaitGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        if let Ok(mut guard) = self.slot.0.lock() {
+            let previous = std::mem::replace(&mut *guard, PortalSlot::Abandoned);
+            if let PortalSlot::Ready(Ok(uri)) = previous {
+                remove_portal_uri(&uri);
+            }
+        }
+    }
+}
+
+fn run_portal_with_cleanup(
+    timeout: Duration,
+    fetch: impl FnOnce() -> anyhow::Result<String> + Send + 'static,
+) -> anyhow::Result<TempFile> {
+    let slot = std::sync::Arc::new((
+        std::sync::Mutex::new(PortalSlot::Waiting),
+        std::sync::Condvar::new(),
+    ));
+    let worker_slot = std::sync::Arc::clone(&slot);
+    std::thread::Builder::new()
+        .name("lokalbot-portal-capture".into())
+        .spawn(move || {
+            let result = fetch();
+            let Ok(mut guard) = worker_slot.0.lock() else {
+                if let Ok(uri) = result {
+                    remove_portal_uri(&uri);
+                }
+                return;
+            };
+            match *guard {
+                PortalSlot::Waiting => {
+                    *guard = PortalSlot::Ready(result);
+                    worker_slot.1.notify_one();
+                }
+                PortalSlot::Abandoned | PortalSlot::Ready(_) => {
+                    drop(guard);
+                    if let Ok(uri) = result {
+                        remove_portal_uri(&uri);
+                    }
+                }
+            }
+        })
+        .context("could not start the screenshot portal wait")?;
+    let mut wait_guard = PortalWaitGuard {
+        slot: std::sync::Arc::clone(&slot),
+        completed: false,
+    };
+    let deadline = Instant::now() + timeout;
+    let mut guard = slot
+        .0
+        .lock()
+        .map_err(|_| anyhow::anyhow!("the screenshot portal state failed"))?;
+    while matches!(*guard, PortalSlot::Waiting) {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            *guard = PortalSlot::Abandoned;
+            wait_guard.completed = true;
+            bail!("the screenshot portal did not answer");
+        };
+        let (next, timed_out) = slot
+            .1
+            .wait_timeout(guard, remaining)
+            .map_err(|_| anyhow::anyhow!("the screenshot portal wait failed"))?;
+        guard = next;
+        if timed_out.timed_out() && matches!(*guard, PortalSlot::Waiting) {
+            *guard = PortalSlot::Abandoned;
+            wait_guard.completed = true;
+            bail!("the screenshot portal did not answer");
+        }
+    }
+    let previous = std::mem::replace(&mut *guard, PortalSlot::Abandoned);
+    wait_guard.completed = true;
+    drop(guard);
+    let uri = match previous {
+        PortalSlot::Ready(result) => result?,
+        PortalSlot::Waiting | PortalSlot::Abandoned => {
+            bail!("the screenshot portal did not answer");
+        }
+    };
+    let path = portal_file_path(&uri).context("the screenshot portal returned no file")?;
+    Ok(TempFile(path))
 }
 
 impl WindowCapture for Portal {
@@ -317,44 +481,46 @@ impl WindowCapture for Portal {
         None
     }
 
+    fn supports_pixels(&mut self) -> bool {
+        self.supports_active_window()
+    }
+
     fn focused(&mut self) -> anyhow::Result<Option<FocusedWindow>> {
-        if !self.supports_active_window() {
-            return Ok(None);
-        }
-        Ok(Some(FocusedWindow::default()))
+        let supports = self.supports_active_window();
+        let front = self.read_front_window();
+        let atspi_pid = if front.as_ref().and_then(|window| window.pid).is_none() {
+            crate::autocomplete::focused::active_pid()
+        } else {
+            None
+        };
+        Ok(portal_focused_window(supports, front, atspi_pid))
     }
 
     fn capture(&mut self, _window: &FocusedWindow) -> anyhow::Result<CapturedImage> {
         if !self.supports_active_window() {
             bail!("the screenshot portal cannot capture only the window in front");
         }
-        let uri = futures_lite::future::block_on(futures_lite::future::or(
-            async {
-                let request = ashpd::desktop::screenshot::Screenshot::request()
-                    .interactive(false)
-                    .modal(false)
-                    .target(ashpd::desktop::screenshot::AvailableTargets::ActiveWindow)
-                    .send()
-                    .await
-                    .context("the screenshot portal refused the request")?;
-                let response = request.response().context("the screenshot was not taken")?;
-                anyhow::Ok(response.uri().to_string())
-            },
-            async {
-                async_io::Timer::after(PORTAL_TIMEOUT).await;
-                Err(anyhow::anyhow!("the screenshot portal did not answer"))
-            },
-        ))?;
-        let path = url::Url::parse(&uri)
-            .ok()
-            .filter(|url| url.scheme() == "file")
-            .and_then(|url| url.to_file_path().ok())
-            .context("the screenshot portal returned no file")?;
-        let bytes = std::fs::read(&path);
-        if let Err(err) = std::fs::remove_file(&path) {
-            log::warn!("could not delete the portal's screenshot file: {err}");
-        }
-        decode_png(&bytes.context("could not read the portal's screenshot")?)
+        let temp = run_portal_with_cleanup(PORTAL_TIMEOUT, || {
+            futures_lite::future::block_on(futures_lite::future::or(
+                async {
+                    let request = ashpd::desktop::screenshot::Screenshot::request()
+                        .interactive(false)
+                        .modal(false)
+                        .target(ashpd::desktop::screenshot::AvailableTargets::ActiveWindow)
+                        .send()
+                        .await
+                        .context("the screenshot portal refused the request")?;
+                    let response = request.response().context("the screenshot was not taken")?;
+                    anyhow::Ok(response.uri().to_string())
+                },
+                async {
+                    async_io::Timer::after(PORTAL_CLEANUP_TIMEOUT).await;
+                    Err(anyhow::anyhow!("the screenshot portal did not answer"))
+                },
+            ))
+        })?;
+        let bytes = std::fs::read(&temp.0).context("could not read the portal's screenshot")?;
+        decode_png(&bytes)
     }
 
     fn name(&self) -> &'static str {
@@ -448,5 +614,63 @@ mod tests {
         assert_eq!(focused.id, 0x55d1a2b3c4d0);
         assert_eq!(focused.rect.unwrap().width, 800);
         assert!(parse_hyprland("{}").is_none());
+    }
+
+    #[test]
+    fn portal_focused_populates_pid_and_allows_accessibility_without_active_window() {
+        let front = crate::activity::FrontWindow {
+            title: "Notes".into(),
+            pid: Some(42),
+            name: "Editor".into(),
+            id: "editor".into(),
+        };
+        let without_pixels = portal_focused_window(false, Some(front.clone()), None).unwrap();
+        assert_eq!(without_pixels.pid, Some(42));
+        assert_eq!(without_pixels.title, "Notes");
+
+        let from_atspi = portal_focused_window(
+            true,
+            Some(crate::activity::FrontWindow { pid: None, ..front }),
+            Some(77),
+        )
+        .unwrap();
+        assert_eq!(from_atspi.pid, Some(77));
+        assert_eq!(from_atspi.title, "Notes");
+
+        let atspi_only = portal_focused_window(false, None, Some(88)).unwrap();
+        assert_eq!(atspi_only.pid, Some(88));
+        assert!(portal_focused_window(false, None, None).is_none());
+        assert_eq!(
+            portal_focused_window(true, None, None),
+            Some(FocusedWindow::default())
+        );
+    }
+
+    #[test]
+    fn portal_temp_png_is_removed_on_drop_and_on_late_timeout_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let immediate = dir.path().join("shot.png");
+        std::fs::write(&immediate, b"png").unwrap();
+        let uri = url::Url::from_file_path(&immediate).unwrap().to_string();
+        let temp = run_portal_with_cleanup(Duration::from_secs(1), move || Ok(uri)).unwrap();
+        assert!(temp.0.exists());
+        drop(temp);
+        assert!(!immediate.exists());
+
+        let late = dir.path().join("late.png");
+        std::fs::write(&late, b"secret").unwrap();
+        let late_uri = url::Url::from_file_path(&late).unwrap().to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let err = run_portal_with_cleanup(Duration::from_millis(20), move || {
+            let _ = rx.recv_timeout(Duration::from_secs(2));
+            Ok(late_uri)
+        });
+        assert!(err.is_err());
+        let _ = tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while late.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!late.exists());
     }
 }

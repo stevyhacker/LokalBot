@@ -440,4 +440,50 @@ final class CotypingWindowTextTests: XCTestCase {
         XCTAssertLessThanOrEqual(capped.count,
                                  CotypingPromptRenderer.windowLabel.count + 1 + CotypingWindowText.maximumCharacters)
     }
+
+    func testPostCaptureValidationRejectsTitleURLPrivateWindowAndSecureFieldChanges() {
+        var policy = CotypingVisibleContext.Policy(enabled: false, windowText: true)
+        policy.excludedDomains = ["bank.example.com"]
+        var expected = Self.target(
+            title: "Docs", url: "https://docs.example.com/spec", bundleID: "com.google.Chrome")
+        expected.hasWebContent = true
+
+        XCTAssertTrue(CotypingWindowTextCapture.targetMatchesAfterCapture(
+            expected: expected, current: expected, policy: policy))
+
+        var switchedTabTitle = expected
+        switchedTabTitle.windowTitle = "Account"
+        XCTAssertFalse(CotypingWindowTextCapture.targetMatchesAfterCapture(
+            expected: expected, current: switchedTabTitle, policy: policy))
+
+        var switchedToPrivate = expected
+        switchedToPrivate.windowTitle = "Docs — Incognito"
+        XCTAssertFalse(CotypingWindowTextCapture.targetMatchesAfterCapture(
+            expected: expected, current: switchedToPrivate, policy: policy))
+
+        var switchedToExcludedURL = expected
+        switchedToExcludedURL.sourceURL = "https://bank.example.com/balances"
+        XCTAssertFalse(CotypingWindowTextCapture.targetMatchesAfterCapture(
+            expected: expected, current: switchedToExcludedURL, policy: policy))
+
+        var revealedPasswordField = expected
+        revealedPasswordField.containsSecureField = true
+        XCTAssertFalse(CotypingWindowTextCapture.targetMatchesAfterCapture(
+            expected: expected, current: revealedPasswordField, policy: policy))
+
+        XCTAssertFalse(CotypingWindowTextCapture.targetMatchesAfterCapture(
+            expected: expected, current: nil, policy: policy))
+    }
+
+    func testCaptureDiscardsOCRResultWhenRevalidationFailsMidRead() {
+        let clock = Clock()
+        let reads = Reads([Self.chat])
+        let capture = CotypingWindowTextCapture(clock: { clock.now }, reader: { _ in reads.next() })
+        let invalidated = CotypingWindowTextCapture.Request(
+            key: "a", processID: 42, target: Self.target(), revalidate: { false })
+        expectUpdate(capture, changes: false) {
+            _ = capture.snapshot(forKey: "a") { invalidated }
+        }
+        XCTAssertNil(capture.cachedSnapshot())
+    }
 }

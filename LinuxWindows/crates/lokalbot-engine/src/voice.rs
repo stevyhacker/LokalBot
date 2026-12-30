@@ -131,6 +131,9 @@ fn maintain(shared: &Shared) {
 }
 
 fn learn(shared: &Arc<Shared>, pipeline: &Pipeline) {
+    if !shared.settings().remember_speaker_voices {
+        return;
+    }
     let library = &shared.library;
     let meetings = match library.list_meetings() {
         Ok(meetings) => meetings,
@@ -172,7 +175,9 @@ impl SavedMeetingAccess for SavedMeetings {
         let [_, voice_model] = lokalbot_speech::models::diarization_models() else {
             return Err(anyhow!("no voice model"));
         };
-        if !self.shared.settings().multi_speaker_diarization
+        let settings = self.shared.settings();
+        if !settings.remember_speaker_voices
+            || !settings.multi_speaker_diarization
             || !lokalbot_speech::models::is_installed(library.paths(), voice_model)
         {
             return Err(anyhow!(
@@ -218,9 +223,19 @@ pub fn save_choice(
     meeting: &Meeting,
     transcript: &Transcript,
 ) -> Result<Transcript> {
-    save_choice_with(&memory(library), library, choice, meeting, transcript)
+    let remember =
+        lokalbot_core::Settings::load(&library.paths().settings_file()).remember_speaker_voices;
+    save_choice_for_setting(
+        &memory(library),
+        library,
+        choice,
+        meeting,
+        transcript,
+        remember,
+    )
 }
 
+#[cfg(test)]
 fn save_choice_with(
     memory: &VoiceMemory,
     library: &Library,
@@ -228,6 +243,39 @@ fn save_choice_with(
     meeting: &Meeting,
     transcript: &Transcript,
 ) -> Result<Transcript> {
+    save_choice_for_setting(memory, library, choice, meeting, transcript, true)
+}
+
+fn save_choice_for_setting(
+    memory: &VoiceMemory,
+    library: &Library,
+    choice: &Choice,
+    meeting: &Meeting,
+    transcript: &Transcript,
+    remember_voices: bool,
+) -> Result<Transcript> {
+    if !remember_voices {
+        let mut plain = transcript.clone();
+        match choice.action {
+            DecisionAction::Assign | DecisionAction::ConfirmUser | DecisionAction::ConfirmOther => {
+                let name = choice
+                    .name
+                    .as_deref()
+                    .or_else(|| (choice.action == DecisionAction::ConfirmUser).then_some("Me"));
+                plain.set_speaker_alias(
+                    name,
+                    &choice.label,
+                    choice.calendar_identity_id.as_deref(),
+                );
+            }
+            DecisionAction::Reset | DecisionAction::Undo => {
+                plain.set_speaker_alias(None, &choice.label, None);
+            }
+            DecisionAction::Resume | DecisionAction::Dismiss => {}
+        }
+        library.save_new_transcript(meeting, &plain)?;
+        return Ok(plain);
+    }
     let names_a_speaker = matches!(
         choice.action,
         DecisionAction::Assign | DecisionAction::Reset
@@ -263,6 +311,16 @@ pub fn apply_recognized_names(
     transcript: &Transcript,
     recognized: &[(String, NameMatch)],
 ) -> Result<Transcript> {
+    let remember =
+        lokalbot_core::Settings::load(&library.paths().settings_file()).remember_speaker_voices;
+    if !remember {
+        let mut current = transcript.clone();
+        for (label, found) in recognized {
+            current.set_speaker_alias(Some(&found.name), label, None);
+        }
+        library.save_new_transcript(meeting, &current)?;
+        return Ok(current);
+    }
     let memory = memory(library);
     let mut current = transcript.clone();
     for (label, found) in recognized {
@@ -495,5 +553,44 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.speaker_aliases["them 1"], "Marko");
+    }
+
+    #[test]
+    fn opting_out_saves_speaker_name_without_enrolling_voice_profile() {
+        let (dir, library, meeting, transcript) = fixture();
+        write_notes(&library, &meeting);
+        let memory = sealed(&library, [7; 32]);
+        let saved = save_choice_for_setting(
+            &memory,
+            &library,
+            &Choice::new("them 1", Some("Ana".into()), DecisionAction::Assign),
+            &meeting,
+            &transcript,
+            false,
+        )
+        .unwrap();
+        assert_eq!(saved.speaker_aliases["them 1"], "Ana");
+        assert!(library.notes_marked_stale(&meeting));
+        let undone = save_choice_for_setting(
+            &memory,
+            &library,
+            &Choice::new("them 1", Some("Ana".into()), DecisionAction::Undo),
+            &meeting,
+            &saved,
+            false,
+        )
+        .unwrap();
+        assert!(!undone.speaker_aliases.contains_key("them 1"));
+        assert!(
+            !library
+                .meeting_dir(&meeting)
+                .join(lokalbot_core::voice::EVIDENCE_FOLDER)
+                .exists()
+        );
+        assert!(
+            !dir.path()
+                .join(lokalbot_core::voice::PROFILES_FILE)
+                .exists()
+        );
     }
 }

@@ -490,9 +490,28 @@ final class MeetingChatTools: ChatToolRunner {
             MeetingRetrieval(query, meetings: meetings, databaseURL: url)
         }.value
         let allowedIDs = plan.scopedIDs
-        let keyword = searchIndex.meetingHits(query, limit: 8, meetingIDs: allowedIDs, plan: plan)
+        let includeTranscripts = call.string("_lokalbot_include_transcripts") != "false"
+        let keyword: [SearchIndex.Hit]
+        if includeTranscripts {
+            keyword = searchIndex.meetingHits(query, limit: 8, meetingIDs: allowedIDs, plan: plan)
+        } else if plan.actionOnly {
+            keyword = searchIndex.meetingHits(query, kind: .outcome, limit: 8, meetingIDs: allowedIDs, plan: plan)
+        } else {
+            var collected: [SearchIndex.Hit] = []
+            var seenKeys = Set<String>()
+            for kind in [SearchIndex.Kind.summary, .notes, .outcome, .title] {
+                let hits = searchIndex.meetingHits(query, kind: kind, limit: 8, meetingIDs: allowedIDs, plan: plan)
+                for hit in hits where hit.kind != .segment && hit.kind != .radar {
+                    let key = "\(hit.meetingID)-\(hit.kind.rawValue)-\(hit.snippet)"
+                    if seenKeys.insert(key).inserted {
+                        collected.append(hit)
+                    }
+                }
+            }
+            keyword = Array(collected.prefix(8))
+        }
         var semantic: [EmbeddingIndex.Hit] = []
-        if !plan.actionOnly, settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
+        if includeTranscripts, !plan.actionOnly, settingsProvider().semanticSearchEnabled, embeddingIndex.hasEmbeddings {
             let seen = Set(keyword.map { "\($0.meetingID)-\(Int($0.start))" })
             semantic = await embeddingIndex.search(query, limit: 5, meetingIDs: allowedIDs)
                 .filter {
@@ -532,14 +551,19 @@ final class MeetingChatTools: ChatToolRunner {
                 text: "No meeting matches '\(idArgument)'. Use list_meetings to see ids.",
                 summary: "no match for \(idArgument)")
         }
+        let includeTranscripts = call.string("_lokalbot_include_transcripts") != "false"
         let folder = meeting.folderURL(in: storage)
         let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8)
-        var transcript = try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)
-        let include = call.string("include") ?? "summary"
+        var transcript = includeTranscripts
+            ? (try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8))
+            : nil
+        let requestedInclude = call.string("include") ?? "summary"
+        let include = includeTranscripts ? requestedInclude : "summary"
         var evidence = ChatEvidence()
         evidence.addMeeting(meeting.id)
         var continuation: String?
-        if include.lowercased().contains("all") || include.lowercased().contains("transcript"),
+        if includeTranscripts,
+           include.lowercased().contains("all") || include.lowercased().contains("transcript"),
            let data = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),
            let structured = try? JSONDecoder().decode(Transcript.self, from: data) {
             let start = call.string("from").flatMap(ChatCitationParser.seconds(from:)) ?? 0
@@ -550,9 +574,13 @@ final class MeetingChatTools: ChatToolRunner {
             continuation = observation.nextStart.map(MeetingChatFormat.transcriptContinuation(next:))
             for seconds in observation.seconds { evidence.addMeeting(meeting.id, seconds: seconds) }
         }
-        let text = MeetingChatFormat.meeting(meeting, summary: summary,
+        var text = MeetingChatFormat.meeting(meeting, summary: summary,
                                              transcript: transcript, include: include,
                                              transcriptContinuation: continuation)
+        if !includeTranscripts,
+           requestedInclude.lowercased().contains("transcript") || requestedInclude.lowercased().contains("all") {
+            text += "\n\nTranscripts are not shared for this question."
+        }
         return ChatToolResult(text: text, summary: meeting.title, evidence: evidence)
     }
 

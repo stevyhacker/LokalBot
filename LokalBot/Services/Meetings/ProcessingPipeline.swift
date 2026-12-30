@@ -159,9 +159,18 @@ final class ProcessingPipeline: ObservableObject {
         captureActive = active
         if !active { drain() }
     }
+    private struct ActiveDayDigestTask {
+        let remoteOrigin: String?
+        let task: Task<DayDigestOverviewGeneration, Error>
+    }
+
+    typealias TextEngineFactory = @MainActor (AppSettings, InferencePriority, String) async throws -> TextEngine
+
     private var activeMeetingID: Meeting.ID?
     private var activeJob: Job?
     private var activeProcessingTask: Task<Void, Never>?
+    private var activeSummaryRemoteOrigin: String?
+    private var activeDayDigestTasks: [UUID: ActiveDayDigestTask] = [:]
     private var revokedMeetingIDs: Set<Meeting.ID> = []
     private enum ActivePhase {
         case transcribing
@@ -169,6 +178,7 @@ final class ProcessingPipeline: ObservableObject {
     }
     private var activePhase: ActivePhase?
     private let transcriptionStarted: ((Meeting.ID) async -> Void)?
+    private let textEngineFactory: TextEngineFactory?
     var hasActiveWork: Bool { isDraining || activeMeetingID != nil }
     var hasJobsWaitingForModels: Bool { !waitingForModelsJobs.isEmpty }
     private let diarizer = NeuralDiarizationEngine()
@@ -187,6 +197,7 @@ final class ProcessingPipeline: ObservableObject {
          },
          automationReadiness: AutomationReadiness = .live,
          transcriptionStarted: ((Meeting.ID) async -> Void)? = nil,
+         textEngineFactory: TextEngineFactory? = nil,
          speechSeconds: @escaping @Sendable (URL) async -> Double? = {
              await SpeechActivity.shared.speechSeconds(in: $0)
          }) {
@@ -197,9 +208,14 @@ final class ProcessingPipeline: ObservableObject {
         self.settings = settings
         self.thinkExecution = thinkExecution ?? ThinkExecution(
             storage: storage,
-            builtInModelPreparer: builtInModelPreparer)
+            builtInModelPreparer: builtInModelPreparer,
+            liveConsent: { origin in
+                let current = await MainActor.run { settings() }
+                try RemoteInferenceConsent.check(origin: origin, against: .init(settings: current))
+            })
         self.automationReadiness = automationReadiness
         self.transcriptionStarted = transcriptionStarted
+        self.textEngineFactory = textEngineFactory
     }
 
     struct Work: Equatable {
@@ -381,6 +397,7 @@ final class ProcessingPipeline: ObservableObject {
             await activeProcessingTask.value
             self.activeProcessingTask = nil
             self.activePhase = nil
+            self.activeSummaryRemoteOrigin = nil
             self.activeJob = nil
             self.activeMeetingID = nil
         }
@@ -394,6 +411,20 @@ final class ProcessingPipeline: ObservableObject {
 
     func restoreForgottenMeetings(_ meetingIDs: Set<Meeting.ID>) {
         revokedMeetingIDs.subtract(meetingIDs)
+    }
+
+    func cancelActiveRemoteInference(revokedOrigins: Set<String>) {
+        guard !revokedOrigins.isEmpty else { return }
+        if activePhase == .summarizing,
+           let origin = activeSummaryRemoteOrigin,
+           revokedOrigins.contains(origin) {
+            activeProcessingTask?.cancel()
+        }
+        for entry in activeDayDigestTasks.values {
+            if let origin = entry.remoteOrigin, revokedOrigins.contains(origin) {
+                entry.task.cancel()
+            }
+        }
     }
 
     func resumePending(meetings: [Meeting]) {
@@ -484,6 +515,7 @@ final class ProcessingPipeline: ObservableObject {
                 await processingTask.value
                 activeProcessingTask = nil
                 activePhase = nil
+                activeSummaryRemoteOrigin = nil
                 activeJob = nil
                 activeMeetingID = nil
             }
@@ -637,8 +669,10 @@ final class ProcessingPipeline: ObservableObject {
             }
             activePhase = .summarizing
             if resolvedJob.summarize {
+                let summaryConfig = settings()
+                activeSummaryRemoteOrigin = DreamInferenceProvenance(settings: summaryConfig).origin
                 if resolvedJob.origin == .automatic,
-                   !automationReadiness.think(config, storage) {
+                   !automationReadiness.think(summaryConfig, storage) {
                     waitingForModelsJobs.append(Job(
                         meeting: meeting, transcribe: false, summarize: true,
                         summaryFollowsSetting: resolvedJob.summaryFollowsSetting,
@@ -682,7 +716,7 @@ final class ProcessingPipeline: ObservableObject {
                 try write(transcript, for: meeting)
                 let sanitization = TranscriptSanitizer.sanitize(
                     transcript,
-                    prompt: TranscriptionVocabulary.savedPrompt(manual: config.transcriptionPrompt, in: folder))
+                    prompt: TranscriptionVocabulary.savedPrompt(manual: summaryConfig.transcriptionPrompt, in: folder))
                 if sanitization.changed {
                     transcript = sanitization.transcript
                     try requireCommitPermission(for: meeting.id)
@@ -694,11 +728,11 @@ final class ProcessingPipeline: ObservableObject {
                             + "\(sanitization.removedWords) removedCharacters="
                             + "\(sanitization.removedCharacters)")
                 }
-                let budget = MeetingGenerationBudget(limits: config.generationBudgetPreset.limits)
+                let budget = MeetingGenerationBudget(limits: summaryConfig.generationBudgetPreset.limits)
                 await budget.recordPhase("queue", seconds: queueSeconds)
                 do {
                     let generated = try await budget.run {
-                        try await self.summarize(transcript, meeting: meeting, config: config, budget: budget,
+                        try await self.summarize(transcript, meeting: meeting, config: summaryConfig, budget: budget,
                                                  requestedByPerson: resolvedJob.origin == .userInitiated)
                     }
                     try Task.checkCancellation()
@@ -717,7 +751,7 @@ final class ProcessingPipeline: ObservableObject {
                         let authoritative = MeetingOutcomeProjection.load(for: meeting, storage: storage)?.correctedOutcomes
                             ?? outcomes
                         let summary = MeetingSummaryOutcomeSynchronizer.synchronize(
-                            generated.body, outcomes: authoritative, template: config.noteTemplate)
+                            generated.body, outcomes: authoritative, template: summaryConfig.noteTemplate)
                         try MeetingAttributionArtifacts.requireCurrent(transcript, in: folder)
                         try SummaryClaimEvidence.commit(transcript: transcript, in: folder)
                         try Data(summary.utf8).write(to: folder.appendingPathComponent("summary.md"), options: .atomic)
@@ -755,20 +789,63 @@ final class ProcessingPipeline: ObservableObject {
             }
         } catch {
             guard !revokedMeetingIDs.contains(meeting.id) else { return }
+            let latestJob = activeJob ?? job
             if (error as? RemoteTranscriptionError)?.isConsentWithdrawn == true {
                 let current = settings()
                 if current.transcriptionModel != config.transcriptionModel
                     || current.remoteTranscription != config.remoteTranscription {
                     lokalbotLog("pipeline restarting meeting=\(meeting.id): the transcription server was withdrawn")
                     stages[meeting.id] = .queued
-                    queue.append(activeJob ?? job)
+                    queue.append(latestJob)
                     return
                 }
+            }
+            let current = settings()
+            let revokedOriginError: Error? = activeSummaryRemoteOrigin.flatMap { origin in
+                do {
+                    try RemoteInferenceConsent.check(origin: origin, against: .init(settings: current))
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+            if activePhase == .summarizing,
+               Self.isThinkConsentWithdrawn(error)
+                || (error is CancellationError && (InferencePresentation(settings: current).isBlocked || revokedOriginError != nil)) {
+                if latestJob.origin == .automatic, !automationReadiness.think(current, storage) {
+                    waitingForModelsJobs.append(Job(
+                        meeting: meeting, transcribe: false, summarize: true,
+                        summaryFollowsSetting: latestJob.summaryFollowsSetting,
+                        resumed: latestJob.resumed, origin: .automatic))
+                    stages[meeting.id] = .waitingForModels
+                    lokalbotLog("pipeline parked summary meeting=\(meeting.id): Think approval was withdrawn")
+                    if transcriptWrittenThisJob { onArtifactsWritten?(meeting) }
+                    return
+                }
+                let message: String
+                if case .blocked(let reason) = InferencePresentation(settings: current),
+                   error is CancellationError {
+                    message = reason
+                } else if let revokedOriginError, error is CancellationError {
+                    message = revokedOriginError.localizedDescription
+                } else {
+                    message = error.localizedDescription
+                }
+                jobStore?.markFailed(meetingID: meeting.id, message: message)
+                stages[meeting.id] = .failed(message)
+                onArtifactsWritten?(meeting)
+                return
             }
             jobStore?.markFailed(meetingID: meeting.id, message: error.localizedDescription)
             stages[meeting.id] = .failed(error.localizedDescription)
             onArtifactsWritten?(meeting)
         }
+    }
+
+    private static func isThinkConsentWithdrawn(_ error: Error) -> Bool {
+        if case InferenceEndpointPolicy.PolicyError.remoteApprovalRequired = error { return true }
+        if case SubscriptionPlanError.approvalRequired = error { return true }
+        return false
     }
 
     private func requireCommitPermission(for meetingID: Meeting.ID) throws {
@@ -1130,7 +1207,7 @@ final class ProcessingPipeline: ObservableObject {
         let started = Date()
         stages[meeting.id] = .preparingSummaryModel
         let preparing = ProcessInfo.processInfo.systemUptime
-        let engine = try await thinkExecution.makeTextEngine(
+        let engine = try await makeSummaryTextEngine(
             config, priority: .pipeline, purpose: "meeting notes")
         let contextTokens = await MeetingSummaryGenerator.contextTokenLimit(for: config, catalog: .shared)
         await budget.recordPhase("modelPreparation", seconds: ProcessInfo.processInfo.systemUptime - preparing)
@@ -1190,15 +1267,27 @@ final class ProcessingPipeline: ObservableObject {
         } else {
             do {
                 try Task.checkCancellation()
-                let engine = try await thinkExecution.makeTextEngine(
-                    config,
-                    purpose: "day digest")
-                overview = try await generateDayOverview(
-                    evidence: evidence,
-                    engine: engine,
-                    customPrompt: config.dayDigestCustomPrompt,
-                    language: language,
-                    progress: progress)
+                let runID = UUID()
+                let remoteOrigin = DreamInferenceProvenance(settings: config).origin
+                let task = Task { @MainActor in
+                    let engine = try await self.makeSummaryTextEngine(
+                        config,
+                        priority: .background,
+                        purpose: "day digest")
+                    return try await self.generateDayOverview(
+                        evidence: evidence,
+                        engine: engine,
+                        customPrompt: config.dayDigestCustomPrompt,
+                        language: language,
+                        progress: progress)
+                }
+                activeDayDigestTasks[runID] = ActiveDayDigestTask(remoteOrigin: remoteOrigin, task: task)
+                defer { activeDayDigestTasks.removeValue(forKey: runID) }
+                overview = try await withTaskCancellationHandler {
+                    try await task.value
+                } onCancel: {
+                    task.cancel()
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -1220,6 +1309,20 @@ final class ProcessingPipeline: ObservableObject {
             text: text,
             url: url,
             quality: overview.quality)
+    }
+
+    private func makeSummaryTextEngine(
+        _ config: AppSettings,
+        priority: InferencePriority,
+        purpose: String
+    ) async throws -> TextEngine {
+        if let textEngineFactory {
+            return try await textEngineFactory(config, priority, purpose)
+        }
+        return try await thinkExecution.makeTextEngine(
+            config,
+            priority: priority,
+            purpose: purpose)
     }
 
     private func generateDayOverview(

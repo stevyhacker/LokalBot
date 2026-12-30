@@ -5,6 +5,19 @@ use anyhow::{Context as _, Result, bail};
 pub const SKILL: &str = include_str!("../../../../.agents/skills/lokalbot-cli/SKILL.md");
 pub const COPY_MARKER: &str = ".lokalbot-skill-copy";
 const PATH_EXPORT_LINE: &str = "export PATH=\"$HOME/.local/bin:$PATH\"";
+const WINDOWS_PATH_ENV: &str = "LOKALBOT_PATH_DIR";
+const WINDOWS_ADD_TO_PATH_SCRIPT: &str = "$d=$env:LOKALBOT_PATH_DIR; $p=[Environment]::GetEnvironmentVariable('Path','User'); $parts=if ($p) { @($p -split ';' | Where-Object { $_ }) } else { @() }; if ($parts -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', (($parts + $d) -join ';'), 'User') }";
+
+fn powershell_single_quote(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
+fn windows_path_hint_command(dir: &str) -> String {
+    let escaped = powershell_single_quote(dir);
+    format!(
+        "$p=[Environment]::GetEnvironmentVariable('Path','User'); $parts=if ($p) {{ @($p -split ';' | Where-Object {{ $_ }}) }} else {{ @() }}; if ($parts -notcontains '{escaped}') {{ [Environment]::SetEnvironmentVariable('Path', (($parts + '{escaped}') -join ';'), 'User') }}"
+    )
+}
 
 pub fn command_path(home: &Path) -> PathBuf {
     if cfg!(windows) {
@@ -224,13 +237,15 @@ impl Installer {
                 .bin_link
                 .parent()
                 .context("the command has no folder")?
-                .display()
-                .to_string();
-            let script = format!(
-                "$p=[Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains '{dir}') {{ [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';{dir}'), 'User') }}"
-            );
+                .as_os_str();
             let status = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    WINDOWS_ADD_TO_PATH_SCRIPT,
+                ])
+                .env(WINDOWS_PATH_ENV, dir)
                 .status()
                 .context("Could not run PowerShell")?;
             if !status.success() {
@@ -272,8 +287,9 @@ impl Installer {
                     .parent()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
+                let command = windows_path_hint_command(&dir);
                 text.push_str(&format!(
-                    "\n\nNote: {dir} isn't on your PATH. Add it in PowerShell with:\n  [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';{dir}', 'User')"
+                    "\n\nNote: {dir} isn't on your PATH. Add it in PowerShell with:\n  {command}"
                 ));
             } else {
                 let rc = if std::env::var("SHELL").is_ok_and(|s| s.ends_with("zsh")) {
@@ -491,5 +507,22 @@ mod tests {
                 .installed_message()
                 .contains("claude mcp add lokalbot --")
         );
+    }
+
+    #[test]
+    fn windows_path_scripts_escape_apostrophes_and_handle_null_path() {
+        assert_eq!(
+            powershell_single_quote(r"C:\Users\O'Connor\AppData\Local\Programs\LokalBot\bin"),
+            r"C:\Users\O''Connor\AppData\Local\Programs\LokalBot\bin"
+        );
+        assert!(WINDOWS_ADD_TO_PATH_SCRIPT.contains("$env:LOKALBOT_PATH_DIR"));
+        assert!(WINDOWS_ADD_TO_PATH_SCRIPT.contains("if ($p)"));
+        assert!(!WINDOWS_ADD_TO_PATH_SCRIPT.contains(".TrimEnd("));
+
+        let hint =
+            windows_path_hint_command(r"C:\Users\O'Connor\AppData\Local\Programs\LokalBot\bin");
+        assert!(hint.contains(r"'C:\Users\O''Connor\AppData\Local\Programs\LokalBot\bin'"));
+        assert!(hint.contains("if ($p)"));
+        assert!(!hint.contains("O'Connor"));
     }
 }

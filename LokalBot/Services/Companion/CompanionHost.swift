@@ -132,6 +132,11 @@ final class CompanionHost: ObservableObject {
         DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: uploads) }
     }
 
+    func cancelActiveQuestions() {
+        askResponder.cancelAll()
+        running?.server.clearAnswers()
+    }
+
     func stop() {
         generation &+= 1
         activeEvents?.invalidate()

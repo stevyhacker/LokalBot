@@ -26,6 +26,17 @@ use crate::pages::settings::catalog;
 use crate::pages::settings::models::{Preset, model_bytes};
 use crate::state::{AppData, AppEvent, DictationPhase, ProcessingStage, SettingsCategory};
 
+fn require_meetings_access(paths: &lokalbot_core::LibraryPaths) -> Result<(), ControlError> {
+    if access::meetings_access_enabled(paths) {
+        Ok(())
+    } else {
+        Err(ControlError::other(
+            "meetings_access_disabled",
+            access::MEETINGS_DISABLED_MESSAGE,
+        ))
+    }
+}
+
 fn find_meeting(
     data: &AppData,
     params: &Map<String, Value>,
@@ -353,6 +364,7 @@ impl ControlHost {
         caller: &str,
         cx: &mut Context<Self>,
     ) -> Result<Value, ControlError> {
+        require_meetings_access(&self.paths)?;
         let (transcribe, summarize) = reprocess::work(params)?;
         let (meeting, folder) = {
             let data = self.data.read(cx);
@@ -388,6 +400,7 @@ impl ControlHost {
         params: &Map<String, Value>,
         cx: &mut Context<Self>,
     ) -> Result<Value, ControlError> {
+        require_meetings_access(&self.paths)?;
         let data = self.data.read(cx);
         let meeting = find_meeting(data, params)?;
         let folder = data.library.meeting_dir(&meeting);
@@ -963,5 +976,16 @@ mod tests {
                 "{key} is not in the catalog"
             );
         }
+    }
+
+    #[test]
+    fn meetings_control_methods_require_meetings_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = lokalbot_core::LibraryPaths::new(dir.path());
+        access::set_settings_control(&paths, true).unwrap();
+        let denied = require_meetings_access(&paths).unwrap_err();
+        assert_eq!(denied.code, "meetings_access_disabled");
+        access::set_meetings_access(&paths, true).unwrap();
+        assert!(require_meetings_access(&paths).is_ok());
     }
 }

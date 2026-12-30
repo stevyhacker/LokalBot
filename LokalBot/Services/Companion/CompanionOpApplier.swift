@@ -76,14 +76,19 @@ final class CompanionOpApplier {
         guard op.type == CompanionSetStatusOp.typeName else {
             return Outcome(result: .init(status: .rejected, message: "This Mac does not support “\(op.type)” changes."))
         }
+        guard let sharing, sharing.enabled, sharing.dataClasses.meetings else {
+            return Outcome(result: .init(status: .rejected, message: "Meetings are not shared."))
+        }
         guard let status = OutcomeStatus(rawValue: op.status) else {
             return Outcome(result: .init(status: .rejected, message: "“\(op.status)” is not an action status."))
         }
         guard let meetingID = UUID(uuidString: op.meetingId) else {
             return Outcome(result: .init(status: .rejected, message: "The change names no meeting."))
         }
-        guard let meeting = meetings().first(where: { $0.id == meetingID }), meeting.isOwnWork else {
-            return Outcome(result: .init(status: .unmatched, message: "This meeting is no longer on your Mac."),
+        guard let meeting = meetings().first(where: { $0.id == meetingID }),
+              meeting.endedAt != nil,
+              CompanionLibrary.isShared(meeting, history: sharing.history, now: Date(), calendar: .current) else {
+            return Outcome(result: .init(status: .unmatched, message: "This meeting is no longer shared."),
                            meetingID: meetingID)
         }
         if outcomes.projection(for: meetingID) == nil { outcomes.refresh(meeting: meeting) }

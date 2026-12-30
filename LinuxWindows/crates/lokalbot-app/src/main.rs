@@ -272,6 +272,7 @@ fn main() {
             updates::start(&data, cx);
             autocomplete::start(&data, cx);
             control::start(&data, cx);
+            pages::agent::model::start(&data, cx);
             quit::finish_recording_on_exit(cx);
             cx.on_window_closed(|cx, _| close_last_window(cx)).detach();
             let events = data.clone();

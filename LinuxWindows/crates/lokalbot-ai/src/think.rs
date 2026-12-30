@@ -243,6 +243,8 @@ enum Backend {
     GeminiPlan(plans::gemini::Engine),
 }
 
+type ConsentCheck = Arc<dyn Fn() -> Result<()> + Send + Sync>;
+
 struct Inner {
     backend: Backend,
     level: ReasoningLevel,
@@ -250,6 +252,7 @@ struct Inner {
     purpose: &'static str,
     published_levels: OnceLock<Option<ReasoningSupport>>,
     runtime: Option<RuntimeManager>,
+    consent_check: Option<ConsentCheck>,
 }
 
 #[derive(Clone)]
@@ -480,6 +483,7 @@ impl ThinkClient {
                 purpose: "summary",
                 published_levels: OnceLock::new(),
                 runtime,
+                consent_check: None,
             }),
         }
     }
@@ -493,6 +497,7 @@ impl ThinkClient {
                 purpose: self.inner.purpose,
                 published_levels: OnceLock::new(),
                 runtime: self.inner.runtime.clone(),
+                consent_check: self.inner.consent_check.clone(),
             }),
         }
     }
@@ -506,8 +511,30 @@ impl ThinkClient {
                 purpose,
                 published_levels: OnceLock::new(),
                 runtime: self.inner.runtime.clone(),
+                consent_check: self.inner.consent_check.clone(),
             }),
         }
+    }
+
+    pub fn with_consent_check(self, check: Arc<dyn Fn() -> Result<()> + Send + Sync>) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                backend: self.inner.backend.clone(),
+                level: self.inner.level,
+                priority: self.inner.priority,
+                purpose: self.inner.purpose,
+                published_levels: OnceLock::new(),
+                runtime: self.inner.runtime.clone(),
+                consent_check: Some(check),
+            }),
+        }
+    }
+
+    fn check_consent(&self) -> Result<()> {
+        if let Some(check) = &self.inner.consent_check {
+            check()?;
+        }
+        Ok(())
     }
 
     fn gate_origin(&self) -> Option<String> {
@@ -533,20 +560,30 @@ impl ThinkClient {
     fn replaying_cancellable<T>(
         &self,
         cancel: Option<&AtomicBool>,
-        operation: impl FnMut() -> Result<T>,
+        mut operation: impl FnMut() -> Result<T>,
     ) -> Result<T> {
         if is_cancelled_flag(cancel) {
             return Err(AiError::Cancelled.into());
         }
+        self.check_consent()?;
+        let check = self
+            .inner
+            .consent_check
+            .as_deref()
+            .map(|f| f as &(dyn Fn() -> Result<()> + Sync));
         match self.gate_origin() {
-            Some(origin) => remote_gate::shared().replaying_cancellable(
+            Some(origin) => remote_gate::shared().replaying_checked(
                 &origin,
                 self.inner.priority,
                 self.inner.purpose,
                 cancel,
+                check,
                 operation,
             ),
-            None => with_retry_cancellable(cancel, operation),
+            None => with_retry_cancellable(cancel, || {
+                self.check_consent()?;
+                operation()
+            }),
         }
     }
 
@@ -555,10 +592,22 @@ impl ThinkClient {
         cancel: Option<&AtomicBool>,
         operation: impl FnOnce() -> Result<Completion>,
     ) -> Result<Completion> {
+        self.check_consent()?;
         let Some(origin) = self.gate_origin() else {
             return operation();
         };
-        match remote_gate::shared().once(&origin, self.inner.priority, cancel, operation) {
+        let check = self
+            .inner
+            .consent_check
+            .as_deref()
+            .map(|f| f as &(dyn Fn() -> Result<()> + Sync));
+        match remote_gate::shared().once_checked(
+            &origin,
+            self.inner.priority,
+            cancel,
+            check,
+            operation,
+        ) {
             Err(err)
                 if cancel.is_some_and(|c| c.load(Ordering::Relaxed))
                     && crate::error::is_cancelled(&err) =>
@@ -6145,5 +6194,48 @@ mod tests {
             json!({"effort": "low", "exclude": true})
         );
         assert!(sent[1].get("temperature").is_none());
+    }
+
+    #[test]
+    fn think_client_rechecks_live_consent_between_requests_and_before_retries() {
+        let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let hits = attempts.clone();
+        let allowed = Arc::new(AtomicBool::new(true));
+        let flag = allowed.clone();
+        let server = StubServer::start(move |_| {
+            let n = hits.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                flag.store(false, Ordering::SeqCst);
+                Reply::Text(503, "try again".into())
+            } else {
+                chat_reply("should-not-run", "stop")
+            }
+        });
+        let check_flag = allowed.clone();
+        let client = ThinkClient::openai_compatible(&server.url("/v1"), "m", None, &[])
+            .unwrap()
+            .with_priority(Priority::Pipeline, "consent-retry-test")
+            .with_consent_check(Arc::new(move || {
+                if check_flag.load(Ordering::SeqCst) {
+                    Ok(())
+                } else {
+                    Err(AiError::ConsentRequired("revoked".into()).into())
+                }
+            }));
+        let err = client.complete(&ChatRequest::new("s", "u")).unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AiError>(),
+            Some(AiError::ConsentRequired(_))
+        ));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        let stream_err = client
+            .stream(&ChatRequest::new("s", "u"), &mut |_| {})
+            .unwrap_err();
+        assert!(matches!(
+            stream_err.downcast_ref::<AiError>(),
+            Some(AiError::ConsentRequired(_))
+        ));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 }

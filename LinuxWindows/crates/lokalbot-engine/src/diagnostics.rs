@@ -18,6 +18,13 @@ const SECRET_KEY_FRAGMENTS: &[&str] = &[
     "credential",
     "authorization",
 ];
+const SENSITIVE_SETTING_KEYS: &[&str] = &[
+    "calendarmyemailaddresses",
+    "cotypingextendedcontext",
+    "cotypingstylenote",
+    "daydigestcustomprompt",
+    "filesearchfolders",
+];
 const MAXIMUM_HEALTH_REPORT_DAYS: usize = 14;
 const COUNTED_TABLES: &[&str] = &[
     "activity_blocks",
@@ -37,9 +44,55 @@ pub fn is_secret_key(key: &str) -> bool {
     SECRET_KEY_FRAGMENTS
         .iter()
         .any(|fragment| normalized.contains(fragment))
+        || SENSITIVE_SETTING_KEYS.contains(&normalized.as_str())
 }
 
 pub use lokalbot_core::control::redact_url;
+
+fn redact_urls_in_text(text: &str) -> String {
+    if !text.contains("://") {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(rel) = text[cursor..].find("://") {
+        let sep = cursor + rel;
+        let mut start = sep;
+        while start > cursor {
+            let b = bytes[start - 1];
+            if b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.') {
+                start -= 1;
+            } else {
+                break;
+            }
+        }
+        if start == sep || !bytes[start].is_ascii_alphabetic() {
+            out.push_str(&text[cursor..sep + 3]);
+            cursor = sep + 3;
+            continue;
+        }
+        let mut end = sep + 3;
+        while end < text.len() {
+            let ch = text[end..].chars().next().unwrap();
+            if ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>' | ')' | ']' | '}' | '`') {
+                break;
+            }
+            end += ch.len_utf8();
+        }
+        let trimmed = text[start..end].trim_end_matches(['.', ',', ';']);
+        let url_end = start + trimmed.len();
+        out.push_str(&text[cursor..start]);
+        out.push_str(&redact_url(trimmed));
+        cursor = url_end;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+pub fn sanitize_log_text(text: &str) -> String {
+    lokalbot_core::text::redact(&redact_urls_in_text(text))
+}
 
 fn sanitize_value(value: Value, key: Option<&str>) -> Value {
     if key.is_some_and(is_secret_key) {
@@ -198,7 +251,7 @@ fn write_archive(
     let root = library.paths().root();
     let mut missing: Vec<String> = Vec::new();
 
-    let mut copy = |folder: &str, files: Vec<PathBuf>| -> Result<usize> {
+    let mut copy = |folder: &str, files: Vec<PathBuf>, scrub_logs: bool| -> Result<usize> {
         let mut copied = 0;
         for file in files {
             let Ok(bytes) = std::fs::read(&file) else {
@@ -209,22 +262,28 @@ fn write_archive(
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
             archive.start_file(format!("{TOP_FOLDER}/{folder}/{name}"), options)?;
-            archive.write_all(&bytes)?;
+            if scrub_logs {
+                let text = String::from_utf8_lossy(&bytes);
+                let scrubbed = sanitize_log_text(&text);
+                archive.write_all(scrubbed.as_bytes())?;
+            } else {
+                archive.write_all(&bytes)?;
+            }
             copied += 1;
         }
         Ok(copied)
     };
-    if copy("logs", log_files(library))? == 0 {
+    if copy("logs", log_files(library), true)? == 0 {
         missing.push("logs".into());
     }
     let mut reports = files_with_extensions(&reports_dir(root), &["json", "md"]);
     reports.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
     reports.truncate(MAXIMUM_HEALTH_REPORT_DAYS * 2);
-    if copy("health", reports)? == 0 {
+    if copy("health", reports, false)? == 0 {
         missing.push("health reports".into());
     }
     let traces = files_with_extensions(&capture_traces_dir(root), &["json"]);
-    if copy("capture-traces", traces)? == 0 {
+    if copy("capture-traces", traces, false)? == 0 {
         missing.push("capture traces".into());
     }
 
@@ -298,12 +357,55 @@ mod tests {
     fn settings_leave_without_keys_or_url_credentials_and_with_sorted_keys() {
         let settings = Settings {
             openai_base_url: "https://me:pw@api.example.com/v1?token=abc".into(),
+            calendar_my_email_addresses: "alice@private.example".into(),
+            cotyping_extended_context: "PRIVATE EXTENDED CONTEXT".into(),
+            cotyping_style_note: "PRIVATE STYLE NOTE".into(),
+            day_digest_custom_prompt: "PRIVATE DIGEST PROMPT".into(),
+            file_search_folders: vec!["/home/alice/tax-returns".into()],
             ..Settings::default()
         };
         let text = String::from_utf8(sanitized_settings(&settings).unwrap()).unwrap();
         assert!(!text.contains("pw@") && !text.contains("token=abc"));
         assert!(text.contains("https://api.example.com/v1"));
+        assert!(!text.contains("alice@private.example"));
+        assert!(!text.contains("PRIVATE EXTENDED CONTEXT"));
+        assert!(!text.contains("PRIVATE STYLE NOTE"));
+        assert!(!text.contains("PRIVATE DIGEST PROMPT"));
+        assert!(!text.contains("tax-returns"));
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        for key in [
+            "calendarMyEmailAddresses",
+            "cotypingExtendedContext",
+            "cotypingStyleNote",
+            "dayDigestCustomPrompt",
+            "fileSearchFolders",
+        ] {
+            assert_eq!(parsed[key], "<removed>", "{key}");
+        }
         assert!(text.find("\"appLanguage\"").unwrap() < text.find("\"retentionDays\"").unwrap());
+    }
+
+    #[test]
+    fn exported_logs_redact_secrets_and_url_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        let library = Library::open(lokalbot_core::LibraryPaths::new(&root)).unwrap();
+        std::fs::create_dir_all(library.paths().logs_dir()).unwrap();
+        std::fs::write(
+            library.paths().logs_dir().join("lokalbot.log"),
+            "WARN request url=\"https://user:hunter22@api.example.com/v1/chat?api_key=secret123#frag\" Authorization: Bearer supersecret999 key sk-abcdefghijklmnop1234 DB_PASSWORD=mysecretpass\n",
+        )
+        .unwrap();
+        let destination = dir.path().join("diag.zip");
+        export(&library, &Settings::default(), &destination).unwrap();
+        let files = entries(&destination);
+        let log = &files["LokalBot Diagnostics/logs/lokalbot.log"];
+        assert!(!log.contains("hunter22"), "{log}");
+        assert!(!log.contains("secret123"), "{log}");
+        assert!(!log.contains("supersecret999"), "{log}");
+        assert!(!log.contains("sk-abcdefghijklmnop1234"), "{log}");
+        assert!(!log.contains("mysecretpass"), "{log}");
+        assert!(log.contains("https://api.example.com/v1/chat"), "{log}");
     }
 
     fn entries(path: &Path) -> BTreeMap<String, String> {

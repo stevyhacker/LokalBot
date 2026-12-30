@@ -105,6 +105,25 @@ enum ShadowImageProcessor {
         return encodeJPEG(rendered, quality: 0.82)
     }
 
+    static func maskedImage(
+        _ image: CGImage,
+        displayFrame: CGRect,
+        maskRects: [CGRect]
+    ) -> CGImage? {
+        guard !maskRects.isEmpty else { return image }
+        guard image.width > 0, image.height > 0, displayFrame.width > 0, displayFrame.height > 0 else {
+            return nil
+        }
+        guard let context = makeBitmapContext(width: image.width, height: image.height) else { return nil }
+        let canvasRect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.draw(image, in: canvasRect)
+        let scaleX = CGFloat(image.width) / displayFrame.width
+        let scaleY = CGFloat(image.height) / displayFrame.height
+        drawBlackoutMasks(maskRects, in: context, origin: displayFrame.origin,
+                          scaleX: scaleX, scaleY: scaleY, canvasHeight: CGFloat(image.height))
+        return context.makeImage()
+    }
+
     static func encodeJPEG(_ image: CGImage, quality: CGFloat) -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
@@ -187,6 +206,10 @@ struct ShadowPointerProbe: Equatable, Sendable {
     var targetSource: SelectionSource?
     var hoveredElement: ShadowAXElement?
     var elements: [ShadowAXElement]
+    var hoveredWindowTitle: String?
+    var hoveredWindowFrame: CGRect?
+    var hoveredWindowMatchesFocused: Bool = true
+    var hoveredWindowSnapshot: ScreenAccessibilitySnapshot?
 }
 
 @MainActor
@@ -202,7 +225,7 @@ enum ShadowCapturer {
         var windows: @MainActor () async throws -> [ScreenshotCaptureLayout.Window]
         var captureDisplay: @MainActor (CGPoint, pid_t) async throws -> (image: CGImage, frame: CGRect)?
         var captureWindow: @MainActor (CGWindowID) async throws -> CGImage
-        var recognizeText: @MainActor (CGImage) async -> String
+        var recognizeText: @MainActor (CGImage) async -> String?
         var ownProcessID: @MainActor () -> pid_t
         var bundleIdentifierForPID: @MainActor (pid_t) -> String?
 
@@ -224,7 +247,7 @@ enum ShadowCapturer {
                 captureWindow: { try await environment.windows.captureImage(windowID: $0) },
                 recognizeText: { image in
                     await Task.detached(priority: .userInitiated) {
-                        ScreenshotImageProcessing.recognizeText(in: image)
+                        ScreenshotImageProcessing.recognizeTextOrNil(in: image)
                     }.value
                 },
                 ownProcessID: { ProcessInfo.processInfo.processIdentifier },
@@ -263,14 +286,39 @@ enum ShadowCapturer {
             result.issue = .accessibilityNeeded
             return result
         }
-        guard let snapshot = await dependencies.readDocument(source.processID) else {
-            result.issue = .unreadable
+        if let hoveredTitle = probe.hoveredWindowTitle,
+           ScreenContextPrivacy.isPrivateWindow(title: hoveredTitle) {
+            result.issue = .privateWindow
             return result
         }
-        result.windowTitle = snapshot.windowTitle
-        result.sourceURL = ScreenContextPrivacy.sanitizedURL(snapshot.sourceURL)
-        result.documentName = snapshot.documentName
-        result.targetWindowFrame = snapshot.windowFrame
+
+        let snapshot: ScreenAccessibilitySnapshot
+        if !probe.hoveredWindowMatchesFocused {
+            guard let hoveredSnapshot = probe.hoveredWindowSnapshot else {
+                result.issue = .unreadable
+                return result
+            }
+            snapshot = hoveredSnapshot
+        } else {
+            guard let focusedSnapshot = await dependencies.readDocument(source.processID) else {
+                result.issue = .unreadable
+                return result
+            }
+            let titleMismatch = probe.hoveredWindowTitle != nil
+                && probe.hoveredWindowTitle != focusedSnapshot.windowTitle
+            let frameMismatch = probe.hoveredWindowFrame != nil
+                && focusedSnapshot.windowFrame != nil
+                && probe.hoveredWindowFrame != focusedSnapshot.windowFrame
+            if titleMismatch || frameMismatch {
+                guard let hoveredSnapshot = probe.hoveredWindowSnapshot else {
+                    result.issue = .unreadable
+                    return result
+                }
+                snapshot = hoveredSnapshot
+            } else {
+                snapshot = focusedSnapshot
+            }
+        }
 
         if let issue = privacyIssue(
             for: snapshot,
@@ -281,9 +329,20 @@ enum ShadowCapturer {
             return result
         }
 
+        let titleRedaction = snapshot.windowTitle.map(ScreenContextPrivacy.redact)
+        let urlRedaction = ScreenContextPrivacy.sanitizedURL(snapshot.sourceURL).map(ScreenContextPrivacy.redact)
+        let docRedaction = snapshot.documentName.map(ScreenContextPrivacy.redact)
+        result.windowTitle = titleRedaction?.text
+        result.sourceURL = urlRedaction?.text
+        result.documentName = docRedaction?.text
+        result.targetWindowFrame = snapshot.windowFrame
+
         let redactedText = ScreenContextPrivacy.redact(snapshot.text)
         result.text = redactedText.text
         result.redactions = redactedText.count
+            + (titleRedaction?.count ?? 0)
+            + (urlRedaction?.count ?? 0)
+            + (docRedaction?.count ?? 0)
         if let selected = snapshot.selectedText {
             let redactedSelection = ScreenContextPrivacy.redact(selected)
             result.selection = redactedSelection.text
@@ -353,16 +412,36 @@ enum ShadowCapturer {
                    excludedApps: excludedApps) {
                 windowImage = try? await dependencies.captureWindow(layout.windowID)
             }
-            if result.text.count < thinTextCharacters {
-                let ocrSource = windowImage ?? displayResult.image
-                let read = ScreenContextPrivacy.redact(await dependencies.recognizeText(ocrSource))
-                if read.text.count > result.text.count {
-                    result.text = read.text
+            var windowScreenPassed = windowImage == nil
+            var displayScreenPassed = false
+            if let windowImage, result.redactions == 0 || result.text.count < thinTextCharacters {
+                if let recognized = await dependencies.recognizeText(windowImage) {
+                    windowScreenPassed = true
+                    let read = ScreenContextPrivacy.redact(recognized)
                     result.redactions += read.count
-                    result.textFromScreenshot = true
+                    if result.text.count < thinTextCharacters, read.text.count > result.text.count {
+                        result.text = read.text
+                        result.textFromScreenshot = true
+                    }
                 }
             }
-            if result.redactions == 0 {
+            if result.redactions == 0 || (windowImage == nil && result.text.count < thinTextCharacters) {
+                if let maskedDisplay = ShadowImageProcessor.maskedImage(
+                    displayResult.image,
+                    displayFrame: displayResult.frame,
+                    maskRects: maskRects),
+                   let recognized = await dependencies.recognizeText(maskedDisplay) {
+                    displayScreenPassed = true
+                    let read = ScreenContextPrivacy.redact(recognized)
+                    result.redactions += read.count
+                    if windowImage == nil, result.text.count < thinTextCharacters,
+                       read.text.count > result.text.count {
+                        result.text = read.text
+                        result.textFromScreenshot = true
+                    }
+                }
+            }
+            if result.redactions == 0, displayScreenPassed, windowScreenPassed {
                 result.displayImage = ShadowImageProcessor.annotateAndMaskDisplay(
                     displayResult.image,
                     displayFrame: displayResult.frame,
@@ -478,13 +557,71 @@ private enum ShadowAccessibilityProbe {
                 targetPID = fallbackFrontmost?.processID ?? 0
             }
 
-            let hovered: ShadowAXElement? = hitElement.flatMap { element in
-                guard targetPID != ownPID else { return nil }
-                return describeElement(element, id: "HOVER", container: displayCGFrame)
+            let isPasswordManager = targetSource?.bundleID.map {
+                ScreenContextPrivacy.passwordManagerBundleIdentifiers.contains($0.lowercased())
+            } ?? false
+            guard targetPID > 0, targetPID != ownPID, !isPasswordManager else {
+                return ShadowPointerProbe(
+                    cursorAppKitPoint: appKitPoint,
+                    cursorTopLeftPoint: cgPoint,
+                    geometry: geometry,
+                    targetSource: targetSource,
+                    hoveredElement: nil,
+                    elements: [])
             }
+
+            let appElement = AXUIElementCreateApplication(targetPID)
+            AXUIElementSetMessagingTimeout(appElement, 0.03)
+            let focusedWindow = copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
+            let hoveredWindow: AXUIElement? = hitElement.flatMap { element in
+                if let parentWindow = copyElementAttribute(element, attribute: kAXWindowAttribute) {
+                    return parentWindow
+                }
+                return copyStringAttribute(element, attribute: kAXRoleAttribute) == (kAXWindowRole as String)
+                    ? element : nil
+            }
+            let hoveredWindowTitle = hoveredWindow.flatMap { copyStringAttribute($0, attribute: kAXTitleAttribute) }
+            let hoveredWindowFrame = hoveredWindow.flatMap(copyRect)
+            let hoveredWindowMatchesFocused: Bool
+            if let hoveredWindow {
+                hoveredWindowMatchesFocused = focusedWindow.map { CFEqual(hoveredWindow, $0) } ?? false
+            } else {
+                hoveredWindowMatchesFocused = true
+            }
+
+            var hoveredSnapshot: ScreenAccessibilitySnapshot?
+            var hovered: ShadowAXElement?
             var manifest: [ShadowAXElement] = []
-            if targetPID > 0, targetPID != ownPID {
-                manifest = collectManifest(for: targetPID, hitElement: hitElement, container: displayCGFrame)
+            if hoveredWindowTitle.map(ScreenContextPrivacy.isPrivateWindow(title:)) == true {
+                return ShadowPointerProbe(
+                    cursorAppKitPoint: appKitPoint,
+                    cursorTopLeftPoint: cgPoint,
+                    geometry: geometry,
+                    targetSource: targetSource,
+                    hoveredElement: nil,
+                    elements: [],
+                    hoveredWindowTitle: hoveredWindowTitle,
+                    hoveredWindowFrame: hoveredWindowFrame,
+                    hoveredWindowMatchesFocused: false,
+                    hoveredWindowSnapshot: nil)
+            }
+            if !hoveredWindowMatchesFocused, let hoveredWindow {
+                hoveredSnapshot = ScreenAccessibilityReader.resolve(
+                    processID: targetPID, reading: .document, targetWindow: hoveredWindow)
+                if let resolved = hoveredSnapshot,
+                   ScreenContextPrivacy.focusPermitsCapture(
+                    focusedSecureField: resolved.focusedSecureField,
+                    containsSecureField: resolved.containsSecureField) {
+                    hovered = hitElement.flatMap { describeElement($0, id: "HOVER", container: displayCGFrame) }
+                    manifest = collectManifest(root: hoveredWindow, container: displayCGFrame)
+                }
+            } else {
+                if hoveredWindow != nil, let hitElement {
+                    hovered = describeElement(hitElement, id: "HOVER", container: displayCGFrame)
+                }
+                if let root = hoveredWindow ?? focusedWindow {
+                    manifest = collectManifest(root: root, container: displayCGFrame)
+                }
             }
             return ShadowPointerProbe(
                 cursorAppKitPoint: appKitPoint,
@@ -492,24 +629,18 @@ private enum ShadowAccessibilityProbe {
                 geometry: geometry,
                 targetSource: targetSource,
                 hoveredElement: hovered,
-                elements: manifest)
+                elements: manifest,
+                hoveredWindowTitle: hoveredWindowTitle,
+                hoveredWindowFrame: hoveredWindowFrame,
+                hoveredWindowMatchesFocused: hoveredWindowMatchesFocused,
+                hoveredWindowSnapshot: hoveredSnapshot)
         }.value
     }
 
     private nonisolated static func collectManifest(
-        for processID: pid_t,
-        hitElement: AXUIElement?,
+        root: AXUIElement,
         container: CGRect
     ) -> [ShadowAXElement] {
-        let appElement = AXUIElementCreateApplication(processID)
-        AXUIElementSetMessagingTimeout(appElement, 0.03)
-        let window: AXUIElement?
-        if let hitElement, let parentWindow = copyElementAttribute(hitElement, attribute: kAXWindowAttribute) {
-            window = parentWindow
-        } else {
-            window = copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
-        }
-        guard let root = window else { return [] }
         var queue: [AXUIElement] = [root]
         var cursor = 0
         var results: [ShadowAXElement] = []

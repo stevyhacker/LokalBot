@@ -25,6 +25,7 @@ struct Inner {
     signal: Condvar,
     stop: AtomicBool,
     active: Mutex<Option<Uuid>>,
+    active_cancel: Mutex<Option<Arc<AtomicBool>>>,
     waiting: Mutex<Vec<(Job, Need)>>,
 }
 
@@ -92,6 +93,7 @@ impl Pipeline {
             signal: Condvar::new(),
             stop: AtomicBool::new(false),
             active: Mutex::new(None),
+            active_cancel: Mutex::new(None),
             waiting: Mutex::new(Vec::new()),
         });
         match shared.library.list_meetings().and_then(|meetings| {
@@ -202,6 +204,12 @@ impl Pipeline {
             .missing(&models.meeting_requirements(false))
             .is_empty()
             && !models.transcription_server_blocked()
+    }
+
+    pub fn cancel_active(&self) {
+        if let Some(cancel) = self.inner.active_cancel.lock().as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn defer_until_next_launch(&self, meeting_id: Uuid, summarize: bool) -> Result<()> {
@@ -512,7 +520,7 @@ impl Inner {
                 ))
                 .filter(|p| !p.trim().is_empty()),
                 content_range: meeting.valid_content_range().map(|r| (r.start, r.end)),
-                collect_voice_samples: !meeting.is_sample(),
+                collect_voice_samples: !meeting.is_sample() && settings.remember_speaker_voices,
                 echo: settings
                     .echo_cancellation
                     .then(|| lokalbot_core::voice::reference_clock(&library.meeting_dir(&meeting))),
@@ -556,34 +564,38 @@ impl Inner {
             }
             let previous = library.transcript(&meeting)?;
             let memory = crate::voice::memory(library);
-            let evidence = crate::voice::microphone_evidence(
-                library,
-                &meeting,
-                &transcript,
-                &detailed.turns,
-                &detailed.samples,
-            );
-            let identified = memory.process(lokalbot_core::voice::ProcessRequest {
-                transcript: &transcript,
-                meeting: &meeting,
-                turns: &detailed.turns,
-                evidence,
-                mic: audio.mic.as_deref(),
-                system: audio.system.as_deref(),
-                previous: previous.as_ref(),
-                name_automatically: crate::voice::NAME_SPEAKERS_AUTOMATICALLY,
-            });
-            transcript = match identified {
-                Ok(named) => named,
-                Err(err) => {
-                    log::warn!("speaker identity skipped meeting={}: {err}", meeting.id);
-                    memory.note_unavailable(meeting.id, &err);
-                    if let Some(previous) = &previous {
-                        transcript.carry_speaker_names_from(previous);
+            if settings.remember_speaker_voices {
+                let evidence = crate::voice::microphone_evidence(
+                    library,
+                    &meeting,
+                    &transcript,
+                    &detailed.turns,
+                    &detailed.samples,
+                );
+                let identified = memory.process(lokalbot_core::voice::ProcessRequest {
+                    transcript: &transcript,
+                    meeting: &meeting,
+                    turns: &detailed.turns,
+                    evidence,
+                    mic: audio.mic.as_deref(),
+                    system: audio.system.as_deref(),
+                    previous: previous.as_ref(),
+                    name_automatically: crate::voice::NAME_SPEAKERS_AUTOMATICALLY,
+                });
+                transcript = match identified {
+                    Ok(named) => named,
+                    Err(err) => {
+                        log::warn!("speaker identity skipped meeting={}: {err}", meeting.id);
+                        memory.note_unavailable(meeting.id, &err);
+                        if let Some(previous) = &previous {
+                            transcript.carry_speaker_names_from(previous);
+                        }
+                        transcript
                     }
-                    transcript
-                }
-            };
+                };
+            } else if let Some(previous) = &previous {
+                transcript.carry_speaker_names_from(previous);
+            }
             let transcript = finished_transcript(
                 &meeting,
                 &library.meeting_dir(&meeting),
@@ -591,7 +603,11 @@ impl Inner {
                 transcript,
                 options.vocabulary_prompt.as_deref(),
             )?;
-            let transcript = memory.applying_latest_decision(&transcript, meeting.id);
+            let transcript = if settings.remember_speaker_voices {
+                memory.applying_latest_decision(&transcript, meeting.id)
+            } else {
+                transcript
+            };
             library.save_new_transcript(&meeting, &transcript)?;
             library.mark_transcription_completed(meeting.id)?;
             library.reindex_meeting(&meeting)?;
@@ -602,6 +618,7 @@ impl Inner {
         }
 
         if job.writes_notes(self.shared.settings().auto_summarize) {
+            let settings = self.shared.settings();
             let Some(mut transcript) = library.transcript(&meeting)? else {
                 return Ok(Outcome::Done);
             };
@@ -636,11 +653,20 @@ impl Inner {
             let user_notes = library.notes(&meeting)?;
             let started = std::time::Instant::now();
             let folder = library.meeting_dir(&meeting);
+            let cancel = Arc::new(AtomicBool::new(false));
+            *self.active_cancel.lock() = Some(cancel.clone());
+            struct CancelGuard<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+            impl Drop for CancelGuard<'_> {
+                fn drop(&mut self) {
+                    *self.0.lock() = None;
+                }
+            }
+            let _cancel_guard = CancelGuard(&self.active_cancel);
             let options = lokalbot_ai::notes::NotesOptions {
                 checkpoint_dir: Some(folder.clone()),
                 metrics_dir: Some(folder.clone()),
                 retrying_stopped_parts: job.user_initiated,
-                cancel: None,
+                cancel: Some(cancel),
                 screen_titles: if settings.meeting_notes_use_screen_titles && !meeting.is_imported()
                 {
                     library.meeting_screen_context(&meeting).material_titles()

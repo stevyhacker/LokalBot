@@ -127,9 +127,10 @@ extension CotypingCoordinator {
         let settings = settingsProvider()
         return CotypingAvailability.disabledReason(
             enabled: settings.cotypingEnabled,
-            excludedApps: settings.cotypingExcludedAppList,
-            excludedDomains: settings.cotypingExcludedDomainList,
+            excludedApps: settings.effectiveCotypingExcludedApps,
+            excludedDomains: settings.effectiveCotypingExcludedDomains,
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
+            appOverrides: settings.cotypingAppOverrides,
             selfBundleID: selfBundleID, focus: focus) == nil
     }
 

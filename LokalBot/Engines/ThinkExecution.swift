@@ -32,15 +32,18 @@ final class ThinkExecution {
 
     private let storage: StorageManager
     private let builtInModelPreparer: BuiltInModelPreparer
+    private let liveConsent: (@Sendable (String) async throws -> Void)?
 
     init(
         storage: StorageManager,
         builtInModelPreparer: @escaping BuiltInModelPreparer = { entry, storage in
             try await ModelDownloadManager.shared.ensureAvailable(entry, storage: storage)
-        }
+        },
+        liveConsent: (@Sendable (String) async throws -> Void)? = nil
     ) {
         self.storage = storage
         self.builtInModelPreparer = builtInModelPreparer
+        self.liveConsent = liveConsent
     }
 
     func makeTextEngine(
@@ -130,7 +133,8 @@ final class ThinkExecution {
                                    visionSupported: visionSupported),
                 origin: RemoteInferenceGate.origin(for: url),
                 priority: priority,
-                purpose: purpose)
+                purpose: purpose,
+                stillAllowed: liveConsent ?? { _ in })
 
         case .openAICompatible:
             guard let url = URL(string: settings.openAIBaseURL) else {
@@ -148,7 +152,8 @@ final class ThinkExecution {
                         reasoningLevel: settings.thinkReasoningLevel),
                     origin: RemoteInferenceGate.origin(for: url),
                     priority: priority,
-                    purpose: purpose)
+                    purpose: purpose,
+                    stillAllowed: liveConsent ?? { _ in })
             }
             let engine = OpenAICompatibleEngine(
                 baseURL: url,
@@ -163,7 +168,8 @@ final class ThinkExecution {
                 base: engine,
                 origin: RemoteInferenceGate.origin(for: url),
                 priority: priority,
-                purpose: purpose)
+                purpose: purpose,
+                stillAllowed: liveConsent ?? { _ in })
 
         case .chatGPTPlan, .claudePlan, .antigravityPlan, .geminiPlan:
             guard let plan = SubscriptionPlan(backend: settings.summarizerBackend) else {
@@ -183,7 +189,12 @@ final class ThinkExecution {
             case .gemini:
                 GeminiPlanEngine(model: settings.geminiPlanModel)
             }
-            return GatedTextEngine(base: base, origin: plan.consentKey, priority: priority, purpose: purpose)
+            return GatedTextEngine(
+                base: base,
+                origin: plan.consentKey,
+                priority: priority,
+                purpose: purpose,
+                stillAllowed: liveConsent ?? { _ in })
         }
     }
 

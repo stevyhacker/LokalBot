@@ -204,6 +204,7 @@ impl SettingsPage {
             }
         })
         .detach();
+        cx.notify();
     }
 
     fn set_agent_notes_access(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -828,6 +829,7 @@ impl SettingsPage {
             .flatten();
         if settings.approved_remote_inference_origins.is_empty()
             && settings.approved_remote_transcription_origins.is_empty()
+            && settings.approved_remote_autocomplete_origins.is_empty()
             && autocomplete_host.is_none()
         {
             let models_open = open.clone();
@@ -911,6 +913,29 @@ impl SettingsPage {
                 Ico::AudioLines,
                 origin.clone(),
                 models::approved_audio_origin_notice(),
+                control,
+                cx,
+            );
+            section = section.row("settings.privacyOrigin", row);
+        }
+        for origin in settings.approved_remote_autocomplete_origins.clone() {
+            let data = self.data.clone();
+            let revoke = origin.clone();
+            let control = Button::new(SharedString::from(format!(
+                "privacy-revoke-autocomplete-{origin}"
+            )))
+            .outline()
+            .control_height()
+            .label(lokalbot_i18n::tr("Revoke…"))
+            .on_click(move |_, window, cx| {
+                models::confirm_revoke_autocomplete(data.clone(), revoke.clone(), window, cx)
+            })
+            .into_any_element();
+            let row = origin_row(
+                SharedString::from(format!("settings-privacy-autocomplete-origin-{origin}")),
+                Ico::TextCursorInput,
+                origin.clone(),
+                models::approved_autocomplete_origin_notice(),
                 control,
                 cx,
             );

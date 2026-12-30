@@ -61,12 +61,80 @@ final class CotypingVisibleContextAXSource: CotypingVisibleContextSource {
             scopeFrame = windowFrame
         }
         guard reachedWindow, urls.count <= 1, let scope, let scopeFrame else { return nil }
+        let containsSecureField = windowContainsSecureField(
+            window, maxNodes: requiringScope ? 180 : 320)
         let documentURL = ScreenContextPrivacy.sanitizedURL(string(window, kAXDocumentAttribute))
         return CotypingVisibleContext.Target(
             appName: appName, bundleID: bundleID, windowID: register(window),
             focusID: register(field), scopeID: register(scope), windowTitle: title,
             sourceURL: urls.first ?? documentURL, hasWebContent: hasWeb,
-            focusedSecureField: false, windowFrame: windowFrame, fieldFrame: fieldFrame, scopeFrame: scopeFrame)
+            focusedSecureField: false, windowFrame: windowFrame, fieldFrame: fieldFrame,
+            scopeFrame: scopeFrame, containsSecureField: containsSecureField)
+    }
+
+    struct SecureFieldScanNode<Node> {
+        let isHidden: Bool
+        let isSecureTextEntry: Bool
+        let children: [Node]
+    }
+
+    static func scanForSecureField<Node: Hashable>(
+        root: Node,
+        maxNodes: Int,
+        withinBudget: () -> Bool,
+        inspect: (Node) -> SecureFieldScanNode<Node>
+    ) -> Bool {
+        var queue: [Node] = [root]
+        var head = 0
+        var visited = Set<Node>()
+        while head < queue.count, visited.count < maxNodes {
+            guard withinBudget() else { return true }
+            let element = queue[head]
+            head += 1
+            guard visited.insert(element).inserted else { continue }
+            let node = inspect(element)
+            if node.isHidden { continue }
+            if node.isSecureTextEntry { return true }
+            queue.append(contentsOf: node.children.prefix(80))
+        }
+        return !withinBudget()
+    }
+
+    private struct AXNode: Hashable {
+        let element: AXUIElement
+
+        static func == (lhs: AXNode, rhs: AXNode) -> Bool {
+            CFEqual(lhs.element, rhs.element)
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(CFHash(element))
+        }
+    }
+
+    private func windowContainsSecureField(_ window: AXUIElement, maxNodes: Int) -> Bool {
+        let names = ScreenAccessibilityReader.Reading.privacy.nodeAttributes
+        return Self.scanForSecureField(
+            root: AXNode(element: window),
+            maxNodes: maxNodes,
+            withinBudget: { self.withinBudget }
+        ) { item in
+            let element = item.element
+            AXUIElementSetMessagingTimeout(element, 0.004)
+            let node = ScreenAccessibilityReader.NodeAttributes(element, names: names)
+            if node.value("AXHidden") as? Bool == true {
+                return SecureFieldScanNode(isHidden: true, isSecureTextEntry: false, children: [])
+            }
+            let role = node.value(kAXRoleAttribute as String) as? String
+            if ScreenAccessibilityReader.isTextEntry(role: role),
+               ScreenAccessibilityReader.secureFieldStatus(node) == true {
+                return SecureFieldScanNode(isHidden: false, isSecureTextEntry: true, children: [])
+            }
+            let children = ((node.value(kAXVisibleChildrenAttribute as String)
+                ?? attribute(element, kAXChildrenAttribute)) as? [AXUIElement] ?? [])
+                .map(AXNode.init(element:))
+            return SecureFieldScanNode(isHidden: false, isSecureTextEntry: false, children: children)
+        }
     }
 
     func region(_ id: String) -> CotypingVisibleContext.Region? {

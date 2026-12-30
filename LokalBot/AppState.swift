@@ -136,7 +136,7 @@ final class AppState: ObservableObject {
             case .recording: "Detection, transcription, speakers, notes, and export."
             case .dayMemory: "What LokalBot sees on screen, how long it keeps it, and what it never captures."
             case .files: "Folders LokalBot reads, so Ask can find files by what’s in them."
-            case .email: "Read-only Gmail, so briefs and Ask know the conversation."
+            case .email: "Read-only Gmail, so briefs know the thread."
             case .ask: "Ask from any app, act on selected text, and choose what answers use."
             case .personalContext: "What you told LokalBot about yourself, and what it learns."
             case .daily: "The day digest, the overnight review, routines, and the daily note."
@@ -202,12 +202,40 @@ final class AppState: ObservableObject {
     @Published var micRecoveryNeeded = false
     @Published private(set) var dayMemoryPaused = false
 
+    private struct TrackedProjectSummaryTask {
+        let remoteOrigin: String?
+        let task: Task<Void, Never>
+    }
+
+    enum RemoteThinkConsumer: Hashable {
+        case chat, meetingRadar, followThrough, windowHandoff, selectionActions, companionAsk
+    }
+
     let settingsStore = SettingsStore()
+    private let remoteInferenceConsent = RemoteInferenceConsent.Box(state: .init(approvedOrigins: []))
+    private var projectSummaryTasks: [UUID: TrackedProjectSummaryTask] = [:]
+    private var lastRemoteOriginByConsumer: [RemoteThinkConsumer: String] = [:]
+
+    func recordRemoteThinkConsumer(_ consumer: RemoteThinkConsumer, origin: String?) {
+        lastRemoteOriginByConsumer[consumer] = origin
+    }
 
     @Published var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
             settingsStore.current = settings
+            remoteInferenceConsent.update(settings: settings)
+            if let transcriber = cachedLiveTranscriber,
+               transcriber.isRunning,
+               transcriber.engine == .muse,
+               !settings.museLiveTextEnabled || !settings.metaModelAPIApproved {
+                transcriber.stop()
+            }
+            let approved = Set(settings.approvedRemoteInferenceOrigins)
+            let revoked = Set(oldValue.approvedRemoteInferenceOrigins).subtracting(approved)
+            if !revoked.isEmpty {
+                cancelActiveRemoteInference(revokedOrigins: revoked, previousSettings: oldValue)
+            }
             if settings.appTheme != oldValue.appTheme {
                 AppAppearance.apply(theme: settings.appTheme)
             }
@@ -321,15 +349,88 @@ final class AppState: ObservableObject {
                 if Self.companionChanged(from: oldValue, to: settings) {
                     applyCompanionSetting()
                 }
-                let approved = Set(settings.approvedRemoteInferenceOrigins)
-                if !Set(oldValue.approvedRemoteInferenceOrigins).isSubset(of: approved) {
-                    agentSessions.remoteApprovalsDidChange()
-                    shadow.remoteApprovalsDidChange()
-                }
                 if settings.openRouterDataPolicy != oldValue.openRouterDataPolicy {
                     agentSessions.openRouterDataPolicyDidChange()
                 }
             }
+        }
+    }
+
+    private static func thinkTargetsRevokedOrigin(
+        revokedOrigins: Set<String>,
+        settings: AppSettings,
+        previousSettings: AppSettings
+    ) -> Bool {
+        let origins = [
+            DreamInferenceProvenance(settings: previousSettings).origin,
+            DreamInferenceProvenance(settings: settings).origin,
+        ].compactMap { $0 }
+        return origins.contains { revokedOrigins.contains($0) }
+    }
+
+    private func shouldCancelRemoteThinkConsumer(
+        _ consumer: RemoteThinkConsumer,
+        revokedOrigins: Set<String>,
+        thinkOriginRevoked: Bool
+    ) -> Bool {
+        thinkOriginRevoked || lastRemoteOriginByConsumer[consumer].map(revokedOrigins.contains) == true
+    }
+
+    private func cancelActiveRemoteInference(revokedOrigins: Set<String>, previousSettings: AppSettings) {
+        cachedPipeline?.cancelActiveRemoteInference(revokedOrigins: revokedOrigins)
+        let thinkOriginRevoked = Self.thinkTargetsRevokedOrigin(
+            revokedOrigins: revokedOrigins,
+            settings: settings,
+            previousSettings: previousSettings)
+        if shouldCancelRemoteThinkConsumer(.chat, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            cachedChat?.stop()
+            lastRemoteOriginByConsumer.removeValue(forKey: .chat)
+        }
+        if shouldCancelRemoteThinkConsumer(.meetingRadar, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if cachedMeetingRadar?.isActive == true {
+                cachedMeetingRadar?.stop()
+                if interactive { liveRadarPanel.hide() }
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .meetingRadar)
+        }
+        if shouldCancelRemoteThinkConsumer(.followThrough, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if let session = followThroughSession,
+               session.state == .working || session.state == .waitingForApproval {
+                session.cancel()
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .followThrough)
+        }
+        if shouldCancelRemoteThinkConsumer(.windowHandoff, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if let handoff = cachedWindowHandoff,
+               handoff.phase == .writing || handoff.phase == .capturing {
+                handoff.stop()
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .windowHandoff)
+        }
+        if shouldCancelRemoteThinkConsumer(.selectionActions, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            if let actions = cachedSelectionActions,
+               actions.phase == .generating || actions.phase == .capturing {
+                actions.stop()
+            }
+            lastRemoteOriginByConsumer.removeValue(forKey: .selectionActions)
+        }
+        if shouldCancelRemoteThinkConsumer(.companionAsk, revokedOrigins: revokedOrigins, thinkOriginRevoked: thinkOriginRevoked) {
+            companionHost?.cancelActiveQuestions()
+            lastRemoteOriginByConsumer.removeValue(forKey: .companionAsk)
+        }
+        for (id, entry) in projectSummaryTasks {
+            if let origin = entry.remoteOrigin, revokedOrigins.contains(origin) {
+                entry.task.cancel()
+                projectSummaryTasks.removeValue(forKey: id)
+            }
+        }
+        cachedAgentSessions?.remoteApprovalsDidChange()
+        cachedShadow?.remoteApprovalsDidChange()
+        if revokedOrigins.contains(MetaModelAPI.origin),
+           let transcriber = cachedLiveTranscriber,
+           transcriber.isRunning,
+           transcriber.engine == .muse {
+            transcriber.stop()
         }
     }
 
@@ -342,6 +443,10 @@ final class AppState: ObservableObject {
 
     static func cotypingLifecycleChanged(from old: AppSettings, to new: AppSettings) -> Bool {
         old.cotypingEnabled != new.cotypingEnabled
+            || old.cotypingBackend != new.cotypingBackend
+            || old.cotypingServerBaseURL != new.cotypingServerBaseURL
+            || old.cotypingConfiguredServerURL != new.cotypingConfiguredServerURL
+            || old.approvedRemoteAutocompleteOrigins != new.approvedRemoteAutocompleteOrigins
             || old.cotypingExcludedApps != new.cotypingExcludedApps
             || old.cotypingExcludedDomains != new.cotypingExcludedDomains
             || old.cotypingAppOverrides != new.cotypingAppOverrides
@@ -572,7 +677,8 @@ final class AppState: ObservableObject {
         } else {
             location = provenance.origin.flatMap { URL(string: $0)?.host } ?? provenance.origin ?? "a server"
         }
-        projectStore.startWritingSummary(
+        if let id = project.trackedID,
+           let task = projectStore.startWritingSummary(
             for: project, automatic: automatic, location: location,
             language: DailySummaryLanguage(notes: settings.summaryLanguage, interface: settings.appLanguage)
         ) { [weak self] in
@@ -580,6 +686,9 @@ final class AppState: ObservableObject {
             if automatic && !self.settings.allowsAutomaticMainInference { throw CancellationError() }
             return try await self.thinkExecution.makeTextEngine(
                 self.settings, priority: automatic ? .background : .interactive, purpose: "project summary")
+        } {
+            projectSummaryTasks[id]?.task.cancel()
+            projectSummaryTasks[id] = TrackedProjectSummaryTask(remoteOrigin: provenance.origin, task: task)
         }
     }
 
@@ -725,6 +834,7 @@ final class AppState: ObservableObject {
     private(set) lazy var agentAccess = AgentAccessManager(
         storage: storage,
         settings: { [weak self] in self?.settings ?? AppSettings.load() },
+        gate: AgentAccessGate(root: storage.rootURL),
         onError: { [weak self] message in self?.lastError = message })
     private(set) lazy var screenMemoryAccess = ScreenMemoryAccessManager(
         gate: ScreenMemoryAccessGate(root: storage.rootURL))
@@ -800,6 +910,7 @@ final class AppState: ObservableObject {
                 },
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.selectionActions, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: "selection action")
                 },
@@ -839,6 +950,7 @@ final class AppState: ObservableObject {
                 },
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.windowHandoff, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: "hand off")
                 },
@@ -1110,16 +1222,25 @@ final class AppState: ObservableObject {
     }
     private(set) lazy var pipelineJobStore = PipelineJobStore(
         databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"))
-    private(set) lazy var thinkExecution = ThinkExecution(storage: storage)
+    private(set) lazy var thinkExecution = ThinkExecution(
+        storage: storage,
+        liveConsent: { [consent = remoteInferenceConsent] origin in
+            try consent.check(origin: origin)
+        })
     private(set) lazy var speakerIdentity = MeetingSpeakerIdentityService(
         storage: storage, settings: { [store = settingsStore] in store.current })
-    private(set) lazy var pipeline = ProcessingPipeline(
-        storage: storage,
-        jobStore: pipelineJobStore,
-        settings: { [store = settingsStore] in store.current },
-        thinkExecution: thinkExecution,
-        speakerIdentity: speakerIdentity,
-        automationReadiness: ProcessingPipeline.defaultAutomationReadiness)
+    private var cachedPipeline: ProcessingPipeline?
+    var pipeline: ProcessingPipeline {
+        cached(&cachedPipeline) {
+            ProcessingPipeline(
+                storage: storage,
+                jobStore: pipelineJobStore,
+                settings: { [store = settingsStore] in store.current },
+                thinkExecution: thinkExecution,
+                speakerIdentity: speakerIdentity,
+                automationReadiness: ProcessingPipeline.defaultAutomationReadiness)
+        }
+    }
     private(set) lazy var githubStar = GitHubStarPromptStore.live(libraryRoot: storage.rootURL)
     private(set) lazy var modelRoles = ModelRoles(
         settings: { [store = settingsStore] in store.current },
@@ -1324,9 +1445,14 @@ final class AppState: ObservableObject {
                 })
         }
     }
-    private(set) lazy var liveTranscriber = LiveMeetingTranscriber(
-        storageRoot: storage.rootURL,
-        settings: { [store = settingsStore] in store.current })
+    private var cachedLiveTranscriber: LiveMeetingTranscriber?
+    var liveTranscriber: LiveMeetingTranscriber {
+        cached(&cachedLiveTranscriber) {
+            LiveMeetingTranscriber(
+                storageRoot: storage.rootURL,
+                settings: { [store = settingsStore] in store.current })
+        }
+    }
     private var cachedMeetingRadar: MeetingRadar?
     var meetingRadar: MeetingRadar {
         cached(&cachedMeetingRadar) {
@@ -1352,6 +1478,7 @@ final class AppState: ObservableObject {
                 answerEnvironment: answers, settings: settings,
                 engine: { [weak self] purpose in
                     guard let self else { throw CancellationError() }
+                    self.recordRemoteThinkConsumer(.meetingRadar, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: purpose)
                 })
@@ -1408,6 +1535,7 @@ final class AppState: ObservableObject {
             ChatViewModel(
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.chat, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings,
                         priority: .interactive,
@@ -1449,6 +1577,7 @@ final class AppState: ObservableObject {
                 settings: { [store = settingsStore] in store.current },
                 makeEngine: { [weak self] in
                     guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    self.recordRemoteThinkConsumer(.companionAsk, origin: DreamInferenceProvenance(settings: self.settings).origin)
                     return try await self.thinkExecution.makeTextEngine(
                         self.settings, priority: .interactive, purpose: "companion ask")
                 },
@@ -1652,6 +1781,7 @@ final class AppState: ObservableObject {
         self.storage = storage
         AppLog.bootstrap()
         settings = settingsStore.current
+        remoteInferenceConsent.update(settings: settings)
         AppAppearance.apply(textSize: settings.textSize)
         if let raw = Self.navigationDefaults.string(forKey: Self.settingsTabDefaultsKey),
            let stored = SettingsTab(rawValue: raw) {
@@ -2112,6 +2242,16 @@ final class AppState: ObservableObject {
         cachedRecording?.prepareForTermination() ?? true
     }
 
+#if DEBUG
+    func installPipelineForTesting(_ pipeline: ProcessingPipeline) {
+        cachedPipeline = pipeline
+    }
+
+    func installLiveTranscriberForTesting(_ transcriber: LiveMeetingTranscriber) {
+        cachedLiveTranscriber = transcriber
+    }
+#endif
+
     var instantiatedTerminationServiceNamesForTesting: Set<String> {
         var names: Set<String> = []
         if cachedRecording != nil { names.insert("recording") }
@@ -2430,8 +2570,39 @@ final class AppState: ObservableObject {
         }
     }
 
+    func restoreReimportedMeetings(_ meetingIDs: Set<Meeting.ID>) async {
+        guard !meetingIDs.isEmpty else { return }
+        clearInMemoryTombstones(for: meetingIDs)
+        if let worker = cachedSearchIndexWorkQueue {
+            await worker.clearDeletion(meetingIDs)
+        } else {
+            _ = SearchIndex.clearStaleTombstones(
+                liveMeetingIDs: meetingIDs,
+                databaseURL: activityStore.databaseURL)
+        }
+    }
+
+    private func clearInMemoryTombstones(for meetingIDs: Set<Meeting.ID>) {
+        guard !meetingIDs.isEmpty else { return }
+        for id in meetingIDs {
+            indexCleanupTasks.removeValue(forKey: id)?.task.cancel()
+            cachedSearchIndex?.noteRestoration(id)
+            cachedEmbeddingIndex?.noteRestoration(id)
+        }
+        cachedPipeline?.restoreForgottenMeetings(meetingIDs)
+        excludedMeetingIDs.subtract(meetingIDs)
+    }
+
     func appendImportedMeetings(_ added: [Meeting]) {
         guard !added.isEmpty else { return }
+        let restoredIDs = Set(added.map(\.id))
+        clearInMemoryTombstones(for: restoredIDs)
+        _ = SearchIndex.clearStaleTombstones(
+            liveMeetingIDs: restoredIDs,
+            databaseURL: activityStore.databaseURL)
+        if cachedSearchIndexWorkQueue != nil {
+            enqueueSearchIndex { await $0.clearDeletion(restoredIDs) }
+        }
         meetings += added
         meetings.sort { $0.startedAt > $1.startedAt }
     }

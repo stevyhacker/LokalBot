@@ -1,4 +1,62 @@
 import Foundation
+import os
+
+enum RemoteInferenceConsent {
+    struct State: Equatable, Sendable {
+        var approvedOrigins: Set<String>
+
+        init(approvedOrigins: [String]) {
+            self.approvedOrigins = Set(approvedOrigins)
+        }
+
+        init(settings: AppSettings) {
+            self.init(approvedOrigins: settings.approvedRemoteInferenceOrigins)
+        }
+    }
+
+    final class Box: Sendable {
+        private let storage: OSAllocatedUnfairLock<State>
+
+        init(state: State) {
+            storage = OSAllocatedUnfairLock(initialState: state)
+        }
+
+        convenience init(settings: AppSettings) {
+            self.init(state: State(settings: settings))
+        }
+
+        var state: State {
+            storage.withLock { $0 }
+        }
+
+        func update(_ newState: State) {
+            storage.withLock { $0 = newState }
+        }
+
+        func update(settings: AppSettings) {
+            update(State(settings: settings))
+        }
+
+        func check(origin: String) throws {
+            try RemoteInferenceConsent.check(origin: origin, against: state)
+        }
+    }
+
+    static func check(origin: String, against state: State) throws {
+        if let plan = SubscriptionPlan.plan(forConsentKey: origin) {
+            guard state.approvedOrigins.contains(plan.consentKey) else {
+                throw SubscriptionPlanError.approvalRequired(plan)
+            }
+            return
+        }
+        if let url = URL(string: origin), InferenceEndpointPolicy.isLoopback(url) {
+            return
+        }
+        guard state.approvedOrigins.contains(origin) else {
+            throw InferenceEndpointPolicy.PolicyError.remoteApprovalRequired(origin)
+        }
+    }
+}
 
 struct RemoteRequestQueue {
     struct Limits: Equatable, Sendable {
@@ -203,6 +261,7 @@ struct GatedTextEngine: TextEngine {
     let purpose: String
     var gate: RemoteInferenceGate = .shared
     var sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    var stillAllowed: @Sendable (String) async throws -> Void = { _ in }
 
     var displayName: String { base.displayName }
     var checkpointIdentity: String { base.checkpointIdentity }
@@ -217,7 +276,8 @@ struct GatedTextEngine: TextEngine {
     }
 
     func tokenCount(_ text: String) async throws -> Int? {
-        try await base.tokenCount(text)
+        try await stillAllowed(origin)
+        return try await base.tokenCount(text)
     }
 
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
@@ -266,8 +326,10 @@ struct GatedTextEngine: TextEngine {
     }
 
     private func once<T>(_ operation: () async throws -> T) async throws -> T {
+        try await stillAllowed(origin)
         let ticket = try await gate.acquire(origin: origin, priority: priority)
         do {
+            try await stillAllowed(origin)
             let value = try await operation()
             await gate.release(ticket)
             return value
@@ -283,8 +345,10 @@ struct GatedTextEngine: TextEngine {
         let attempts = RemoteRetryPolicy.maximumAttempts(for: priority)
         var attempt = 0
         while true {
+            try await stillAllowed(origin)
             let ticket = try await gate.acquire(origin: origin, priority: priority)
             do {
+                try await stillAllowed(origin)
                 let value = try await operation()
                 await gate.release(ticket)
                 return value
@@ -297,6 +361,7 @@ struct GatedTextEngine: TextEngine {
                 await gate.release(ticket, rateLimited: rateLimited, retryAfter: engineError?.retryAfter)
                 attempt += 1
                 guard engineError?.isRetryable == true, attempt < attempts else { throw error }
+                try await stillAllowed(origin)
                 lokalbotLog(
                     "remote inference retry purpose=\(purpose) priority=\(priority.label) "
                         + "attempt=\(attempt + 1)/\(attempts) rateLimited=\(rateLimited) "

@@ -8,6 +8,7 @@ use lokalbot_core::calendar::{CalendarEvent, provider};
 use super::ics::{self, ParseOptions};
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -60,14 +61,17 @@ pub fn normalize(link: &str) -> Result<String, LinkRefused> {
 pub fn fetch(link: &str, options: &ParseOptions) -> Result<Vec<CalendarEvent>> {
     let url = normalize(link)?;
     let (url, authorization) = split_credentials(&url);
-    let agent = agent(&url);
-    let mut request = agent.get(&url).header("Accept", "text/calendar, */*;q=0.5");
-    if let Some(authorization) = &authorization {
-        request = request.header("Authorization", authorization);
-    }
-    let response = request
-        .call()
-        .map_err(|err| anyhow::anyhow!("{} did not answer ({})", redacted(&url), describe(&err)))?;
+    let initial_is_https = !url.to_ascii_lowercase().starts_with("http://");
+    let agent = agent(initial_is_https);
+    let response = send_with_safe_redirects(&url, initial_is_https, |target, keep_auth| {
+        let mut request = agent
+            .get(target)
+            .header("Accept", "text/calendar, */*;q=0.5");
+        if keep_auth && let Some(authorization) = &authorization {
+            request = request.header("Authorization", authorization);
+        }
+        request.call()
+    })?;
     let status = response.status().as_u16();
     if status == 401 || status == 403 {
         bail!("{} refused the link (HTTP {status})", redacted(&url));
@@ -111,20 +115,22 @@ fn caldav_query(
         caldav_time(options.from),
         caldav_time(options.to)
     );
-    let mut request = ureq::http::Request::builder()
-        .method("REPORT")
-        .uri(url)
-        .header("Depth", "1")
-        .header("Content-Type", "application/xml; charset=utf-8");
-    if let Some(authorization) = authorization {
-        request = request.header("Authorization", authorization);
-    }
-    let request = request
-        .body(body)
-        .map_err(|_| anyhow::anyhow!("the link is not a valid address"))?;
-    let response = agent
-        .run(request)
-        .map_err(|err| anyhow::anyhow!("the CalDAV request failed ({})", describe(&err)))?;
+    let initial_is_https = !url.to_ascii_lowercase().starts_with("http://");
+    let response = send_with_safe_redirects(url, initial_is_https, |target, keep_auth| {
+        let mut request = ureq::http::Request::builder()
+            .method("REPORT")
+            .uri(target)
+            .header("Depth", "1")
+            .header("Content-Type", "application/xml; charset=utf-8");
+        if keep_auth && let Some(authorization) = authorization {
+            request = request.header("Authorization", authorization);
+        }
+        let request = request
+            .body(body.clone())
+            .map_err(|err| ureq::Error::BadUri(err.to_string()))?;
+        agent.run(request)
+    })
+    .map_err(|err| anyhow::anyhow!("the CalDAV request failed ({err})"))?;
     let status = response.status().as_u16();
     if status != 207 {
         bail!("the server answered HTTP {status}");
@@ -189,17 +195,155 @@ fn looks_like_icalendar(body: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case("BEGIN:VCALENDAR"))
 }
 
-fn agent(url: &str) -> ureq::Agent {
+fn agent(initial_is_https: bool) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
-        .https_only(!url.to_ascii_lowercase().starts_with("http://"))
+        .https_only(initial_is_https)
         .http_status_as_error(false)
         .allow_non_standard_methods(true)
-        .max_redirects(5)
+        .max_redirects(0)
         .user_agent(concat!("LokalBot/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(TIMEOUT))
         .build();
     ureq::Agent::new_with_config(config)
+}
+
+fn is_disallowed_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    let [a, ..] = v4.octets();
+    v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || a == 0
+        || a >= 224
+}
+
+fn is_disallowed_ipv6(v6: std::net::Ipv6Addr) -> bool {
+    let segments = v6.segments();
+    let compat_v4 =
+        (segments[..6] == [0; 6] && !v6.is_loopback() && !v6.is_unspecified()).then(|| {
+            std::net::Ipv4Addr::new(
+                (segments[6] >> 8) as u8,
+                segments[6] as u8,
+                (segments[7] >> 8) as u8,
+                segments[7] as u8,
+            )
+        });
+    let nat64_v4 = (segments[..6] == [0x0064, 0xff9b, 0, 0, 0, 0]).then(|| {
+        std::net::Ipv4Addr::new(
+            (segments[6] >> 8) as u8,
+            segments[6] as u8,
+            (segments[7] >> 8) as u8,
+            segments[7] as u8,
+        )
+    });
+    let mapped_v4 = v6.to_ipv4_mapped().or(compat_v4).or(nat64_v4);
+    v6.is_unspecified()
+        || v6.is_multicast()
+        || (segments[0] & 0xffc0) == 0xfe80
+        || (segments[0] & 0xffc0) == 0xfec0
+        || mapped_v4.is_some_and(is_disallowed_ipv4)
+}
+
+fn is_strict_loopback(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(v4)) => v4.is_loopback(),
+        Some(url::Host::Ipv6(v6)) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+        Some(url::Host::Domain(domain)) => {
+            let name = domain.strip_suffix('.').unwrap_or(domain);
+            name.eq_ignore_ascii_case("localhost")
+        }
+        None => false,
+    }
+}
+
+fn is_disallowed_host(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(v4)) => is_disallowed_ipv4(v4),
+        Some(url::Host::Ipv6(v6)) => is_disallowed_ipv6(v6),
+        Some(url::Host::Domain(domain)) => {
+            let name = domain.strip_suffix('.').unwrap_or(domain);
+            name.is_empty()
+                || name.eq_ignore_ascii_case("metadata.google.internal")
+                || name.eq_ignore_ascii_case("metadata.goog")
+        }
+        None => true,
+    }
+}
+
+fn validate_redirect(current: &str, location: &str, initial_is_https: bool) -> Result<String> {
+    let location = location.trim();
+    if location.is_empty() {
+        bail!("redirect failed");
+    }
+    let base = url::Url::parse(current).map_err(|_| anyhow::anyhow!("redirect failed"))?;
+    let next = base
+        .join(location)
+        .map_err(|_| anyhow::anyhow!("redirect failed"))?;
+    if !next.username().is_empty() || next.password().is_some() {
+        bail!("redirect failed");
+    }
+    match next.scheme() {
+        "https" => {
+            if is_disallowed_host(&next) {
+                bail!("redirect refused");
+            }
+        }
+        "http" => {
+            if initial_is_https || !is_strict_loopback(&next) || is_disallowed_host(&next) {
+                bail!("it redirects to an address that is not encrypted");
+            }
+        }
+        _ => bail!("redirect failed"),
+    }
+    Ok(next.into())
+}
+
+fn same_origin(a: &str, b: &str) -> bool {
+    match (url::Url::parse(a), url::Url::parse(b)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
+fn send_with_safe_redirects<F>(
+    initial_url: &str,
+    initial_is_https: bool,
+    mut send: F,
+) -> Result<ureq::http::Response<ureq::Body>>
+where
+    F: FnMut(&str, bool) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+{
+    let mut current = initial_url.to_string();
+    for hop in 0..=MAX_REDIRECTS {
+        let keep_auth = same_origin(initial_url, &current);
+        let response = send(&current, keep_auth).map_err(|err| {
+            anyhow::anyhow!(
+                "{} did not answer ({})",
+                redacted(initial_url),
+                describe(&err)
+            )
+        })?;
+        let status = response.status().as_u16();
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(response);
+        }
+        let Some(location) = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+        else {
+            return Ok(response);
+        };
+        if hop == MAX_REDIRECTS {
+            bail!("{} did not answer (redirect failed)", redacted(initial_url));
+        }
+        current = validate_redirect(&current, location, initial_is_https)
+            .map_err(|err| anyhow::anyhow!("{} did not answer ({err})", redacted(initial_url)))?;
+    }
+    bail!("{} did not answer (redirect failed)", redacted(initial_url))
 }
 
 fn read_body(response: ureq::http::Response<ureq::Body>) -> Result<String> {
@@ -233,6 +377,15 @@ fn split_credentials(url: &str) -> (String, Option<String>) {
     )
 }
 
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -240,9 +393,9 @@ fn percent_decode(text: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&text[i + 1..i + 3], 16)
+            && let (Some(high), Some(low)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
         {
-            out.push(byte);
+            out.push((high << 4) | low);
             i += 3;
             continue;
         }
@@ -290,7 +443,14 @@ mod tests {
             default_zone: None,
         };
         let (url, authorization) = split_credentials(&normalize(&link).unwrap());
-        let events = caldav_query(&agent(&url), &url, authorization.as_deref(), &options).unwrap();
+        let initial_is_https = !url.to_ascii_lowercase().starts_with("http://");
+        let events = caldav_query(
+            &agent(initial_is_https),
+            &url,
+            authorization.as_deref(),
+            &options,
+        )
+        .unwrap();
         eprintln!("{events:#?}");
         assert!(
             events
@@ -425,5 +585,87 @@ END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
         assert!(documents[0].starts_with("BEGIN:VCALENDAR"));
         assert!(looks_like_icalendar("\u{feff}BEGIN:VCALENDAR\r\n"));
         assert!(!looks_like_icalendar("<html>"));
+    }
+
+    #[test]
+    fn percent_decode_handles_multibyte_utf8_after_percent() {
+        assert_eq!(percent_decode("%€"), "%€");
+        assert_eq!(percent_decode("user:%aé"), "user:%aé");
+        assert_eq!(
+            percent_decode("ana%40example.com:pa%3Ass"),
+            "ana@example.com:pa:ss"
+        );
+        assert_eq!(percent_decode("trailing%"), "trailing%");
+        assert_eq!(percent_decode("short%2"), "short%2");
+    }
+
+    #[test]
+    fn redirects_refuse_plaintext_downgrade_and_imds() {
+        let local = "http://localhost:5232/cal.ics";
+        let remote_https = "https://cal.example.com/cal.ics";
+        for bad in [
+            "http://example.com/cal.ics",
+            "http://169.254.169.254/latest/meta-data/",
+            "https://169.254.169.254/latest/meta-data/",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://0xa9fea9fe/latest/meta-data/",
+            "http://localhost@evil.example/cal.ics",
+            "http://evil.localhost/cal.ics",
+            "https://metadata.google.internal/computeMetadata/v1/",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                validate_redirect(local, bad, false).is_err(),
+                "expected refusal from loopback to {bad}"
+            );
+        }
+        assert!(validate_redirect(remote_https, "http://127.0.0.1:5232/cal.ics", true).is_err());
+        assert!(validate_redirect(remote_https, "http://cal.example.com/cal.ics", true).is_err());
+        assert_eq!(
+            validate_redirect(local, "/moved.ics", false).unwrap(),
+            "http://localhost:5232/moved.ics"
+        );
+        assert_eq!(
+            validate_redirect(local, "https://cal.example.com/cal.ics", false).unwrap(),
+            "https://cal.example.com/cal.ics"
+        );
+    }
+
+    #[test]
+    fn loopback_feed_refuses_302_to_remote_http_and_imds() {
+        use std::io::Write as _;
+        use std::net::TcpListener;
+
+        let spawn_redirect = |location: &'static str| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let response = format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
+            });
+            format!("http://127.0.0.1:{}/feed.ics", addr.port())
+        };
+
+        let options = ParseOptions {
+            provider: String::new(),
+            from: Utc::now() - chrono::Duration::days(1),
+            to: Utc::now() + chrono::Duration::days(1),
+            my_addresses: Vec::new(),
+            calendar_title: None,
+            default_zone: None,
+        };
+        let to_imds = spawn_redirect("http://169.254.169.254/latest/meta-data/");
+        let err = format!("{:#}", fetch(&to_imds, &options).unwrap_err());
+        assert!(err.contains("not encrypted"), "{err}");
+
+        let to_remote = spawn_redirect("http://evil.example/cal.ics");
+        let err = format!("{:#}", fetch(&to_remote, &options).unwrap_err());
+        assert!(err.contains("not encrypted"), "{err}");
     }
 }

@@ -99,6 +99,7 @@ pub struct RecordingResult {
     pub mic_seconds: f64,
     pub system_seconds: f64,
     pub has_system_audio: bool,
+    pub write_failed: bool,
     pub warnings: Vec<String>,
 }
 
@@ -377,6 +378,7 @@ impl Recorder {
         match first_error {
             Some(error) if result.mic.is_none() && result.system.is_none() => Err(error),
             Some(error) => {
+                result.write_failed = true;
                 result.warnings.push(format!("{error:#}"));
                 Ok(result)
             }
@@ -450,6 +452,16 @@ fn retry_delay(attempt: u32) -> Duration {
         3 => 2_000,
         _ => 4_000,
     })
+}
+
+fn system_stalled(
+    silent_without_packets: bool,
+    opened_elapsed: Duration,
+    since_audio_ms: Option<u64>,
+) -> bool {
+    !silent_without_packets
+        && opened_elapsed > Duration::from_millis(SYSTEM_STALL_MS)
+        && since_audio_ms.is_some_and(|ms| ms > SYSTEM_STALL_MS)
 }
 
 struct MicSource {
@@ -582,6 +594,7 @@ fn run_control(
         mic.stream = None;
     }
 
+    let mut system_opened_at = Instant::now();
     let mut system_retry: Option<(Instant, u32)> = None;
     loop {
         match control_rx.recv_timeout(CONTROL_TICK) {
@@ -599,6 +612,7 @@ fn run_control(
         if let Some((capture, state)) = system.as_mut() {
             if let Some(note) = capture.follow() {
                 log::info!("audio: {note}");
+                system_opened_at = Instant::now();
             }
             if let Some(app) = capture.take_tap_problem() {
                 let warning = format!(
@@ -609,10 +623,11 @@ fn run_control(
                     warnings.push(warning);
                 }
             }
-            let stalled = !state.silent_without_packets.load(Ordering::Relaxed)
-                && state
-                    .since_audio_ms()
-                    .is_some_and(|ms| ms > SYSTEM_STALL_MS);
+            let stalled = system_stalled(
+                state.silent_without_packets.load(Ordering::Relaxed),
+                system_opened_at.elapsed(),
+                state.since_audio_ms(),
+            );
             if capture.flags().failed() || stalled {
                 let due = system_retry.is_none_or(|(at, _)| Instant::now() >= at);
                 if due {
@@ -623,6 +638,7 @@ fn run_control(
                             system_retry = None;
                             state.running.store(true, Ordering::Relaxed);
                             state.note_recovery();
+                            system_opened_at = Instant::now();
                         }
                         Err(error) => {
                             log::warn!("audio: system audio restart failed: {error:#}");
@@ -678,5 +694,29 @@ mod tests {
     fn recorder_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<Recorder>();
+    }
+
+    #[test]
+    fn system_stall_respects_reopen_grace_window() {
+        assert!(!system_stalled(
+            false,
+            Duration::from_millis(250),
+            Some(SYSTEM_STALL_MS + 1_000),
+        ));
+        assert!(!system_stalled(
+            false,
+            Duration::from_millis(SYSTEM_STALL_MS + 1_000),
+            None,
+        ));
+        assert!(!system_stalled(
+            true,
+            Duration::from_millis(SYSTEM_STALL_MS + 1_000),
+            Some(SYSTEM_STALL_MS + 1_000),
+        ));
+        assert!(system_stalled(
+            false,
+            Duration::from_millis(SYSTEM_STALL_MS + 1),
+            Some(SYSTEM_STALL_MS + 1),
+        ));
     }
 }

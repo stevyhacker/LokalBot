@@ -115,11 +115,13 @@ final class ScopedChatToolRunner: ChatToolRunner {
     private let activityNotBefore: Date?
     private let focus: String?
     private let screenSnapshotIDs: Set<Int64>?
+    private let includeTranscripts: Bool
 
     init(base: ChatToolRunner, scopes: Set<AskSourceScope>, dayScope: Date? = nil,
          dayScopeKey: String? = nil, meetingIDs: Set<UUID>? = nil, meetingScope: String? = nil,
          namesMeetingLimit: Bool = true, activityNotBefore: Date? = nil,
-         focus: String? = nil, screenSnapshotIDs: Set<Int64>? = nil) {
+         focus: String? = nil, screenSnapshotIDs: Set<Int64>? = nil,
+         includeTranscripts: Bool = true) {
         self.base = base
         self.scopes = scopes
         self.meetingIDs = meetingIDs
@@ -128,6 +130,7 @@ final class ScopedChatToolRunner: ChatToolRunner {
         self.activityNotBefore = activityNotBefore
         self.focus = focus
         self.screenSnapshotIDs = screenSnapshotIDs
+        self.includeTranscripts = includeTranscripts
         self.dayScopeKey = dayScopeKey ?? dayScope.map { AskDayScope.key(for: $0) }
     }
 
@@ -192,6 +195,9 @@ final class ScopedChatToolRunner: ChatToolRunner {
         }
         if let screenSnapshotIDs {
             arguments["_lokalbot_screen_ids"] = screenSnapshotIDs.sorted().map(String.init).joined(separator: ",")
+        }
+        if !includeTranscripts, ["search_meetings", "get_meeting"].contains(call.name) {
+            arguments["_lokalbot_include_transcripts"] = "false"
         }
         if call.name == "activity_summary" {
             arguments["_lokalbot_include_meetings"] = scopes.contains(.meetings)

@@ -39,6 +39,9 @@ impl SelectionCapture {
 pub trait CaptureHost {
     fn source(&mut self) -> Option<FrontApp>;
     fn focus(&mut self) -> FocusRead;
+    fn url(&mut self, _source: &FrontApp) -> Option<String> {
+        None
+    }
     fn read(&mut self, source: &FrontApp) -> SelectionRead;
     fn primary(&mut self, source: &FrontApp) -> Option<String>;
     fn copy(&mut self, source: &FrontApp) -> Option<String>;
@@ -48,6 +51,36 @@ fn is_excluded(source: &FrontApp, excluded: &[String]) -> bool {
     policy::is_excluded(&source.app_name, &source.app_id, excluded)
         || crate::privacy::is_password_manager(&source.app_name, &source.app_id)
         || crate::privacy::is_private_window(&source.title)
+}
+
+fn is_excluded_domain_for(
+    source: &FrontApp,
+    url: Option<&str>,
+    excluded_domains: &[String],
+) -> bool {
+    let has_domain_rules = excluded_domains.iter().any(|rule| !rule.trim().is_empty());
+    if !has_domain_rules {
+        return false;
+    }
+    if crate::privacy::is_excluded_url(url, excluded_domains) {
+        return true;
+    }
+    crate::privacy::is_browser(&source.app_name, &source.app_id)
+        && crate::privacy::sanitized_url(url).is_none()
+}
+
+fn copy_snapshot_is_allowed(
+    source: &FrontApp,
+    snapshot: &FocusSnapshot,
+    excluded: &[String],
+    excluded_domains: &[String],
+    url: Option<&str>,
+) -> bool {
+    snapshot.front.same_app(source)
+        && !snapshot.secure
+        && !snapshot.front.is_self()
+        && !is_excluded(&snapshot.front, excluded)
+        && !is_excluded_domain_for(&snapshot.front, url, excluded_domains)
 }
 
 fn is_terminal(source: &FrontApp, snapshot: &FocusSnapshot) -> bool {
@@ -62,7 +95,11 @@ fn clipped(text: String) -> String {
     }
 }
 
-pub fn capture_with(host: &mut dyn CaptureHost, excluded: &[String]) -> SelectionCapture {
+pub fn capture_with(
+    host: &mut dyn CaptureHost,
+    excluded: &[String],
+    excluded_domains: &[String],
+) -> SelectionCapture {
     let Some(source) = host.source() else {
         return SelectionCapture::default();
     };
@@ -102,13 +139,20 @@ pub fn capture_with(host: &mut dyn CaptureHost, excluded: &[String]) -> Selectio
         result.issue = Some(SelectionIssue::ExcludedApp);
         return result;
     }
-    if snapshot.identity.as_deref().is_some_and(|k| !k.is_empty()) {
-        result.target = DeliveryTarget::captured(&snapshot);
-    }
     let acting = FrontApp {
         pid: snapshot.pid(),
         ..source.clone()
     };
+    if excluded_domains.iter().any(|rule| !rule.trim().is_empty()) {
+        let url = host.url(&acting);
+        if is_excluded_domain_for(&snapshot.front, url.as_deref(), excluded_domains) {
+            result.issue = Some(SelectionIssue::ExcludedApp);
+            return result;
+        }
+    }
+    if snapshot.identity.as_deref().is_some_and(|k| !k.is_empty()) {
+        result.target = DeliveryTarget::captured(&snapshot);
+    }
     let lost = |source: &FrontApp| SelectionCapture {
         source: Some(source.clone()),
         issue: Some(SelectionIssue::FocusChanged),
@@ -157,11 +201,18 @@ pub fn capture_with(host: &mut dyn CaptureHost, excluded: &[String]) -> Selectio
     result
 }
 
-pub fn capture(excluded: &[String]) -> SelectionCapture {
-    capture_with(&mut LiveHost, excluded)
+pub fn capture(excluded: &[String], excluded_domains: &[String]) -> SelectionCapture {
+    let mut host = LiveHost {
+        excluded: excluded.to_vec(),
+        excluded_domains: excluded_domains.to_vec(),
+    };
+    capture_with(&mut host, excluded, excluded_domains)
 }
 
-struct LiveHost;
+struct LiveHost {
+    excluded: Vec<String>,
+    excluded_domains: Vec<String>,
+}
 
 impl CaptureHost for LiveHost {
     fn source(&mut self) -> Option<FrontApp> {
@@ -170,6 +221,11 @@ impl CaptureHost for LiveHost {
 
     fn focus(&mut self) -> FocusRead {
         focus::read_focus(FOCUS_DEADLINE)
+    }
+
+    fn url(&mut self, source: &FrontApp) -> Option<String> {
+        let pid = source.pid?;
+        focus::with_deadline(READ_DEADLINE, move || focused::focused_url(pid)).flatten()
     }
 
     fn read(&mut self, source: &FrontApp) -> SelectionRead {
@@ -189,7 +245,12 @@ impl CaptureHost for LiveHost {
 
     fn copy(&mut self, source: &FrontApp) -> Option<String> {
         let _turn = COPY_QUEUE.lock();
-        copy_selection(source, &mut LiveCopy::default())
+        let mut copy = LiveCopy {
+            excluded: self.excluded.clone(),
+            excluded_domains: self.excluded_domains.clone(),
+            ..LiveCopy::default()
+        };
+        copy_selection(source, &mut copy)
     }
 }
 
@@ -268,14 +329,32 @@ struct LiveCopy {
     saved: Option<crate::insert::ClipboardSnapshot>,
     watch: Option<crate::screen::ClipboardWatch>,
     before: Option<String>,
+    excluded: Vec<String>,
+    excluded_domains: Vec<String>,
 }
 
 impl CopyHost for LiveCopy {
     fn is_allowed(&mut self, source: &FrontApp) -> bool {
-        matches!(
-            focus::read_focus(FOCUS_DEADLINE),
-            FocusRead::Snapshot(snapshot)
-                if snapshot.front.same_app(source) && !snapshot.secure && !snapshot.front.is_self()
+        let FocusRead::Snapshot(snapshot) = focus::read_focus(FOCUS_DEADLINE) else {
+            return false;
+        };
+        let url = if self
+            .excluded_domains
+            .iter()
+            .any(|rule| !rule.trim().is_empty())
+        {
+            snapshot.pid().and_then(|pid| {
+                focus::with_deadline(READ_DEADLINE, move || focused::focused_url(pid)).flatten()
+            })
+        } else {
+            None
+        };
+        copy_snapshot_is_allowed(
+            source,
+            &snapshot,
+            &self.excluded,
+            &self.excluded_domains,
+            url.as_deref(),
         )
     }
 
@@ -324,6 +403,20 @@ impl CopyHost for LiveCopy {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+const LINUX_CONCEALED_TYPES: &[&str] = &[
+    "x-kde-passwordManagerHint",
+    "org.nspasteboard.ConcealedType",
+];
+
+#[cfg(any(target_os = "linux", test))]
+fn is_concealed_mime_type(line: &str) -> bool {
+    let trimmed = line.trim();
+    LINUX_CONCEALED_TYPES
+        .iter()
+        .any(|marker| trimmed.eq_ignore_ascii_case(marker))
+}
+
 fn clipboard_is_concealed() -> bool {
     #[cfg(windows)]
     {
@@ -332,9 +425,16 @@ fn clipboard_is_concealed() -> bool {
         };
         use windows::core::w;
         unsafe {
-            let format =
-                RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
-            format != 0 && IsClipboardFormatAvailable(format).is_ok()
+            for name in [
+                w!("ExcludeClipboardContentFromMonitorProcessing"),
+                w!("Clipboard Viewer Ignore"),
+            ] {
+                let format = RegisterClipboardFormatW(name);
+                if format != 0 && IsClipboardFormatAvailable(format).is_ok() {
+                    return true;
+                }
+            }
+            false
         }
     }
     #[cfg(target_os = "linux")]
@@ -371,7 +471,10 @@ mod linux {
     };
     use x11rb::rust_connection::RustConnection;
 
-    const CONCEALED: &[u8] = b"x-kde-passwordManagerHint";
+    const CONCEALED_ATOMS: &[&[u8]] = &[
+        b"x-kde-passwordManagerHint",
+        b"org.nspasteboard.ConcealedType",
+    ];
     const TARGETS_WAIT: Duration = Duration::from_millis(150);
 
     fn connect() -> Option<(RustConnection, u32)> {
@@ -408,8 +511,14 @@ mod linux {
     }
 
     fn offers_concealed(conn: &RustConnection, root: u32, selection: Atom) -> Option<bool> {
-        let concealed = conn.intern_atom(true, CONCEALED).ok()?.reply().ok()?.atom;
-        if concealed == x11rb::NONE {
+        let mut concealed_atoms = Vec::new();
+        for name in CONCEALED_ATOMS {
+            let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+            if atom != x11rb::NONE {
+                concealed_atoms.push(atom);
+            }
+        }
+        if concealed_atoms.is_empty() {
             return Some(false);
         }
         let targets = conn.intern_atom(false, b"TARGETS").ok()?.reply().ok()?.atom;
@@ -449,11 +558,9 @@ mod linux {
                         .ok()?
                         .reply()
                         .ok()?;
-                    return Some(
-                        reply
-                            .value32()
-                            .is_some_and(|mut atoms| atoms.any(|atom| atom == concealed)),
-                    );
+                    return Some(reply.value32().is_some_and(|mut atoms| {
+                        atoms.any(|atom| concealed_atoms.contains(&atom))
+                    }));
                 }
                 Some(_) => {}
                 None => std::thread::sleep(Duration::from_millis(5)),
@@ -496,7 +603,7 @@ mod linux {
             |output| {
                 String::from_utf8_lossy(&output.stdout)
                     .lines()
-                    .any(|line| line.trim().as_bytes() == CONCEALED)
+                    .any(super::is_concealed_mime_type)
             },
         )
     }
@@ -531,6 +638,7 @@ mod tests {
         moved_after: Option<usize>,
         checks: usize,
         focus: FocusRead,
+        url: Option<String>,
         read: SelectionRead,
         primary: Option<String>,
         copy: Option<String>,
@@ -544,6 +652,7 @@ mod tests {
                 moved_after: None,
                 checks: 0,
                 focus: FocusRead::Snapshot(field(front, identity)),
+                url: None,
                 read: SelectionRead::Unavailable,
                 primary: None,
                 copy: None,
@@ -564,6 +673,9 @@ mod tests {
             self.calls.push("focus");
             self.focus.clone()
         }
+        fn url(&mut self, _: &FrontApp) -> Option<String> {
+            self.url.clone()
+        }
         fn read(&mut self, _: &FrontApp) -> SelectionRead {
             self.calls.push("read");
             self.read.clone()
@@ -582,25 +694,28 @@ mod tests {
     fn nothing_in_front_reads_nothing() {
         let mut host = Fake::new(&app("editor"), None);
         host.source = None;
-        assert_eq!(capture_with(&mut host, &[]), SelectionCapture::default());
+        assert_eq!(
+            capture_with(&mut host, &[], &[]),
+            SelectionCapture::default()
+        );
         assert!(host.calls.is_empty());
     }
 
     #[test]
     fn excluded_apps_and_password_managers_are_never_read() {
         let mut host = Fake::new(&app("Slack"), Some("a"));
-        let result = capture_with(&mut host, &["slack".to_string()]);
+        let result = capture_with(&mut host, &["slack".to_string()], &[]);
         assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
         assert!(host.calls.is_empty());
         let mut host = Fake::new(&app("KeePassXC"), Some("a"));
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
         assert!(host.calls.is_empty());
 
         let mut private = app("Firefox");
         private.title = "Bank — Private Browsing".into();
         let mut host = Fake::new(&private, Some("a"));
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
         assert!(host.calls.is_empty());
 
@@ -609,9 +724,67 @@ mod tests {
         let mut incognito_front = front.clone();
         incognito_front.title = "New Tab - Incognito".into();
         host.focus = FocusRead::Snapshot(field(&incognito_front, Some("a")));
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
         assert_eq!(host.calls, ["focus"]);
+    }
+
+    #[test]
+    fn excluded_domains_block_matching_or_unreadable_browser_pages() {
+        let front = app("Firefox");
+        let domains = vec!["bank.example".to_string()];
+
+        let mut host = Fake::new(&front, Some("a"));
+        host.url = Some("https://portal.bank.example/account".into());
+        host.read = SelectionRead::Text("secret balance".into());
+        let result = capture_with(&mut host, &[], &domains);
+        assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
+        assert_eq!(host.calls, ["focus"]);
+
+        let mut host = Fake::new(&front, Some("a"));
+        host.url = None;
+        host.read = SelectionRead::Text("unknown page".into());
+        let result = capture_with(&mut host, &[], &domains);
+        assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
+        assert_eq!(host.calls, ["focus"]);
+
+        let mut host = Fake::new(&front, Some("a"));
+        host.url = Some("https://docs.example/page".into());
+        host.read = SelectionRead::Text("allowed text".into());
+        let result = capture_with(&mut host, &[], &domains);
+        assert_eq!(result.issue, None);
+        assert_eq!(result.text, "allowed text");
+    }
+
+    #[test]
+    fn copy_recheck_blocks_incognito_switch_and_concealed_types() {
+        let front = app("Google Chrome");
+        let mut incognito = front.clone();
+        incognito.title = "Sign in - Incognito".into();
+        assert!(!copy_snapshot_is_allowed(
+            &front,
+            &field(&incognito, Some("a")),
+            &[],
+            &[],
+            None,
+        ));
+        assert!(copy_snapshot_is_allowed(
+            &front,
+            &field(&front, Some("a")),
+            &[],
+            &[],
+            None,
+        ));
+        assert!(!copy_snapshot_is_allowed(
+            &front,
+            &field(&front, Some("a")),
+            &[],
+            &["bank.example".to_string()],
+            Some("https://login.bank.example/"),
+        ));
+        assert!(is_concealed_mime_type("x-kde-passwordManagerHint"));
+        assert!(is_concealed_mime_type("org.nspasteboard.ConcealedType"));
+        assert!(!is_concealed_mime_type("text/plain"));
     }
 
     #[test]
@@ -621,7 +794,7 @@ mod tests {
         let mut snapshot = field(&front, None);
         snapshot.secure = true;
         host.focus = FocusRead::Snapshot(snapshot);
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.issue, Some(SelectionIssue::SecureField));
         assert_eq!(host.calls, ["focus"]);
         assert_eq!(result.target, None);
@@ -633,18 +806,18 @@ mod tests {
         let mut host = Fake::new(&front, Some("a"));
         host.focus = FocusRead::TimedOut;
         assert_eq!(
-            capture_with(&mut host, &[]).issue,
+            capture_with(&mut host, &[], &[]).issue,
             Some(SelectionIssue::FocusChanged)
         );
         let mut host = Fake::new(&front, Some("a"));
         host.focus = FocusRead::Snapshot(field(&app("other"), Some("a")));
         assert_eq!(
-            capture_with(&mut host, &[]).issue,
+            capture_with(&mut host, &[], &[]).issue,
             Some(SelectionIssue::FocusChanged)
         );
         let mut host = Fake::new(&front, Some("a"));
         host.moved_after = Some(2);
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.issue, Some(SelectionIssue::FocusChanged));
         assert_eq!(result.text, "");
     }
@@ -655,7 +828,7 @@ mod tests {
         let mut host = Fake::new(&front, Some("a"));
         host.read = SelectionRead::Text("hello".into());
         host.primary = Some("stale".into());
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.text, "hello");
         assert!(result.can_insert() && !result.read_through_clipboard);
         assert_eq!(host.calls, ["focus", "read"]);
@@ -668,7 +841,7 @@ mod tests {
         host.read = SelectionRead::Empty;
         host.primary = Some("stale".into());
         host.copy = Some("copied".into());
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.text, "copied");
         assert!(result.read_through_clipboard);
         assert_eq!(host.calls, ["focus", "read", "copy"]);
@@ -680,13 +853,13 @@ mod tests {
         let mut host = Fake::new(&front, None);
         host.primary = Some("from primary".into());
         host.copy = Some("copied".into());
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.text, "from primary");
         assert!(!result.can_insert(), "no field identity, so copy only");
         assert_eq!(host.calls, ["focus", "read", "primary"]);
         let mut host = Fake::new(&front, None);
         host.copy = Some("copied".into());
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.text, "copied");
         assert!(result.read_through_clipboard);
     }
@@ -697,13 +870,13 @@ mod tests {
         let mut host = Fake::new(&front, None);
         host.copy = Some("must not happen".into());
         host.primary = Some("selected in the terminal".into());
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.text, "selected in the terminal");
         assert!(!host.calls.contains(&"copy"));
 
         let mut host = Fake::new(&front, None);
         host.copy = Some("must not happen".into());
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.text, "");
         assert!(!host.calls.contains(&"copy"));
 
@@ -713,7 +886,7 @@ mod tests {
         snapshot.terminal = true;
         host.focus = FocusRead::Snapshot(snapshot);
         host.copy = Some("must not happen".into());
-        capture_with(&mut host, &[]);
+        capture_with(&mut host, &[], &[]);
         assert!(!host.calls.contains(&"copy"));
     }
 
@@ -722,7 +895,7 @@ mod tests {
         let front = app("editor");
         let mut host = Fake::new(&front, Some("a"));
         host.read = SelectionRead::Text("a".repeat(MAX_CHARACTERS + 10));
-        let result = capture_with(&mut host, &[]);
+        let result = capture_with(&mut host, &[], &[]);
         assert_eq!(result.text.chars().count(), MAX_CHARACTERS);
     }
 

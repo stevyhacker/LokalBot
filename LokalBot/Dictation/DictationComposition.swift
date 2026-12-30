@@ -57,7 +57,8 @@ enum DictationScreenPrivacy {
 
     static func permits(_ snapshot: ScreenAccessibilitySnapshot, target: DictationScreenTarget,
                         policy: DictationScreenCapturePolicy) -> Bool {
-        !isExcluded(target: target, excludedApps: policy.excludedApps)
+        !snapshot.containsSecureField
+            && !isExcluded(target: target, excludedApps: policy.excludedApps)
             && ScreenContextPrivacy.permitsContent(
                 snapshot.privacyObservation(appName: target.appName, bundleIdentifier: target.bundleID),
                 excludedApps: policy.excludedApps, excludedDomains: policy.excludedDomains)
@@ -221,10 +222,10 @@ private enum DictationScreenCaptureFailure: Error {
 final class DictationScreenContextCapture {
     static let shared = DictationScreenContextCapture()
 
-    private let privacyReader: ScreenAccessibilityReader
+    let privacyReader: ScreenAccessibilityReader
     private let focusReader: DictationFocusSnapshotExecutor
 
-    init(privacyReader: ScreenAccessibilityReader = .metadataOnly,
+    init(privacyReader: ScreenAccessibilityReader = .privacyOnly,
          focusReader: DictationFocusSnapshotExecutor = .shared) {
         self.privacyReader = privacyReader
         self.focusReader = focusReader

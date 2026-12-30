@@ -498,6 +498,7 @@ impl AskResponder {
             since: sharing.history.start(now),
             until: None,
             include_meetings,
+            include_transcripts: sharing.data_classes.shares_transcripts(),
             include_screen: false,
             include_activity,
             personal_context: String::new(),

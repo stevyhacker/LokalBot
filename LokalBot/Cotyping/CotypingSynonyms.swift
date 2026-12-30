@@ -30,12 +30,13 @@ enum CotypingSynonyms {
         after: String,
         limit: Int = defaultLimit
     ) -> String {
-        let cleanBefore = compactContextTail(before, limit: 160)
-        let cleanAfter = compactContextHead(after, limit: 160)
+        let cleanBefore = compactContextTail(ScreenContextPrivacy.redact(before).text, limit: 160)
+        let cleanSelected = ScreenContextPrivacy.redact(selected).text
+        let cleanAfter = compactContextHead(ScreenContextPrivacy.redact(after).text, limit: 160)
         let count = max(1, min(9, limit))
         return """
-        Sentence: \(cleanBefore)[\(selected)]\(cleanAfter)
-        \(count) natural synonyms that fit [\(selected)] in this sentence, one per line:
+        Sentence: \(cleanBefore)[\(cleanSelected)]\(cleanAfter)
+        \(count) natural synonyms that fit [\(cleanSelected)] in this sentence, one per line:
         1.
         """
     }

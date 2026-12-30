@@ -319,6 +319,7 @@ fn ask_model(
         since: scope.since,
         until: scope.until,
         include_meetings: scope.include_meetings,
+        include_transcripts: true,
         include_screen: scope.include_screen,
         include_activity: scope.include_activity,
         personal_context: ambient.personal_context,

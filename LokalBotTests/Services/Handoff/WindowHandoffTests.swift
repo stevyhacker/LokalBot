@@ -10,16 +10,16 @@ final class WindowHandoffCaptureTests: XCTestCase {
     private var recognized = 0
 
     private func snapshot(text: String = String(repeating: "Plan the beta launch. ", count: 20),
-                          focusedSecureField: Bool? = false, url: String? = nil,
-                          selection: String? = nil) -> ScreenAccessibilitySnapshot {
+                          focusedSecureField: Bool? = false, containsSecureField: Bool = false,
+                          url: String? = nil, selection: String? = nil) -> ScreenAccessibilitySnapshot {
         ScreenAccessibilitySnapshot(
             text: text, sourceURL: url, documentName: nil, focusedSecureField: focusedSecureField,
             windowTitle: "Launch plan", windowFrame: frame, hasWebContent: url != nil,
-            selectedText: selection)
+            containsSecureField: containsSecureField, selectedText: selection)
     }
 
     private func dependencies(_ document: ScreenAccessibilitySnapshot?, trusted: Bool = true,
-                              screenCapture: Bool = true, ocr: String = "") -> WindowHandoffCapturer.Dependencies {
+                              screenCapture: Bool = true, ocr: String? = "") -> WindowHandoffCapturer.Dependencies {
         let source = source, frame = frame
         return .init(
             source: { source },
@@ -63,7 +63,7 @@ final class WindowHandoffCaptureTests: XCTestCase {
         XCTAssertTrue(capture.text.hasPrefix("Plan the beta launch."))
         XCTAssertEqual(capture.selection, "  beta launch  ")
         XCTAssertFalse(capture.textFromScreenshot)
-        XCTAssertEqual(recognized, 0, "plenty of window text needs no OCR")
+        XCTAssertEqual(recognized, 1, "attached screenshots are always OCR-screened for secrets")
         let png = try XCTUnwrap(capture.screenshot)
         XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
@@ -149,6 +149,32 @@ final class WindowHandoffCaptureTests: XCTestCase {
         XCTAssertGreaterThan(capture.redactions, 0)
         XCTAssertFalse(capture.text.contains("supersecretvalue123"))
         XCTAssertFalse(capture.textFromScreenshot)
+    }
+
+    func testRichAXTextStillRunsOCRAndDropsScreenshotOnSecretOrOCRFailure() async {
+        let secretCapture = await WindowHandoffCapturer.capture(
+            excludedApps: [], excludedDomains: [],
+            dependencies: dependencies(snapshot(), ocr: "API_KEY=supersecretvalue123"))
+
+        XCTAssertEqual(recognized, 1)
+        XCTAssertNil(secretCapture.screenshot)
+        XCTAssertGreaterThan(secretCapture.redactions, 0)
+        XCTAssertFalse(secretCapture.textFromScreenshot)
+
+        recognized = 0
+        let failedOCR = await WindowHandoffCapturer.capture(
+            excludedApps: [], excludedDomains: [],
+            dependencies: dependencies(snapshot(), ocr: nil))
+
+        XCTAssertEqual(recognized, 1)
+        XCTAssertNil(failedOCR.screenshot)
+        XCTAssertTrue(failedOCR.hasContent)
+
+        let visibleSecure = await WindowHandoffCapturer.capture(
+            excludedApps: [], excludedDomains: [],
+            dependencies: dependencies(snapshot(focusedSecureField: false, containsSecureField: true)))
+        XCTAssertEqual(visibleSecure.issue, .secureField)
+        XCTAssertNil(visibleSecure.screenshot)
     }
 
     func testDocumentTextKeepsTextRolesWhetherOrNotTheyAreScrolledIntoView() {

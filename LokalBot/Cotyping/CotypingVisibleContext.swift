@@ -28,8 +28,8 @@ enum CotypingVisibleContext {
         init(settings: AppSettings) {
             enabled = settings.cotypingEnabled && settings.cotypingUseVisibleContext
             windowText = settings.cotypingEnabled && settings.cotypingUseWindowText
-            excludedApps = settings.excludedAppList + settings.cotypingExcludedAppList
-            excludedDomains = settings.excludedScreenDomainList + settings.cotypingExcludedDomainList
+            excludedApps = settings.effectiveCotypingExcludedApps
+            excludedDomains = settings.effectiveCotypingExcludedDomains
             autocompleteExcludedDomains = settings.cotypingExcludedDomainList
         }
 
@@ -38,13 +38,16 @@ enum CotypingVisibleContext {
         }
 
         func permits(_ target: Target, source: Source = .accessibility) -> Bool {
-            guard source == .windowText ? windowText : enabled, !CotypingBrowserDomain.isHostDisabled(
+            guard source == .windowText ? windowText : enabled,
+                  !target.containsSecureField,
+                  !CotypingBrowserDomain.isHostDisabled(
                 target.sourceURL.flatMap(CotypingBrowserDomain.host(fromURLString:)),
                 excludedDomains: autocompleteExcludedDomains) else { return false }
             let observation = ScreenContextPrivacy.Observation(
                 appName: target.appName, bundleIdentifier: target.bundleID,
                 windowTitle: target.windowTitle, sourceURL: target.sourceURL,
-                focusedSecureField: target.focusedSecureField, hasWebContent: target.hasWebContent)
+                focusedSecureField: target.focusedSecureField, hasWebContent: target.hasWebContent,
+                containsSecureField: target.containsSecureField)
             guard !ScreenContextPrivacy.isBrowser(observation) && !target.hasWebContent
                     || ScreenContextPrivacy.sanitizedURL(target.sourceURL) != nil else { return false }
             guard !ScreenContextPrivacy.isPrivateWindow(title: target.windowTitle ?? "") else { return false }
@@ -66,6 +69,13 @@ enum CotypingVisibleContext {
         var windowFrame: CGRect
         var fieldFrame: CGRect
         var scopeFrame: CGRect
+        var containsSecureField: Bool = false
+
+        enum CodingKeys: String, CodingKey {
+            case appName, bundleID, windowID, focusID, scopeID, windowTitle, sourceURL
+            case hasWebContent, focusedSecureField, windowFrame, fieldFrame, scopeFrame
+            case containsSecureField
+        }
     }
 
     struct Region: Codable, Equatable, Sendable {
@@ -178,5 +188,24 @@ enum CotypingVisibleContext {
     private static func valid(_ rect: CGRect) -> Bool {
         !rect.isNull && !rect.isEmpty && rect.minX.isFinite && rect.minY.isFinite
             && rect.width.isFinite && rect.height.isFinite
+    }
+}
+
+extension CotypingVisibleContext.Target {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        appName = try container.decode(String.self, forKey: .appName)
+        bundleID = try container.decodeIfPresent(String.self, forKey: .bundleID)
+        windowID = try container.decode(String.self, forKey: .windowID)
+        focusID = try container.decode(String.self, forKey: .focusID)
+        scopeID = try container.decode(String.self, forKey: .scopeID)
+        windowTitle = try container.decodeIfPresent(String.self, forKey: .windowTitle)
+        sourceURL = try container.decodeIfPresent(String.self, forKey: .sourceURL)
+        hasWebContent = try container.decode(Bool.self, forKey: .hasWebContent)
+        focusedSecureField = try container.decodeIfPresent(Bool.self, forKey: .focusedSecureField)
+        windowFrame = try container.decode(CGRect.self, forKey: .windowFrame)
+        fieldFrame = try container.decode(CGRect.self, forKey: .fieldFrame)
+        scopeFrame = try container.decode(CGRect.self, forKey: .scopeFrame)
+        containsSecureField = try container.decodeIfPresent(Bool.self, forKey: .containsSecureField) ?? false
     }
 }

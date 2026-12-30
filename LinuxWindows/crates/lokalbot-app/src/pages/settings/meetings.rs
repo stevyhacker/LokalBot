@@ -545,6 +545,23 @@ impl SettingsPage {
                 ),
             )
             .row(
+                "settings.rememberSpeakerVoices",
+                self.toggle(
+                    "settings.rememberSpeakerVoices",
+                    lokalbot_i18n::tr("Remember speaker voices"),
+                    Some(
+                        if settings.multi_speaker_diarization {
+                            lokalbot_i18n::tr("When you name a speaker, LokalBot remembers their voice in an encrypted profile on this computer and suggests their name in later meetings. You apply each suggestion, and suggestions never train profiles.")
+                        } else {
+                            lokalbot_i18n::tr("Turn on “Separate voices by speaker” to collect the voice samples remembering needs.")
+                        },
+                    ),
+                    settings.remember_speaker_voices,
+                    |s, v| s.remember_speaker_voices = v,
+                    cx,
+                ),
+            )
+            .row(
                 "settings.rememberSpeakers",
                 settings_row::row(
                     "settings.rememberSpeakers",

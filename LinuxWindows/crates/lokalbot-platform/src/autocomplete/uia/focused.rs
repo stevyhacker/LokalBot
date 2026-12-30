@@ -278,6 +278,16 @@ unsafe fn document_url(session: &Session, element: &IUIAutomationElement) -> Opt
     None
 }
 
+pub(in crate::autocomplete) fn focused_url(pid: u32) -> Option<String> {
+    with_session(|session| unsafe {
+        let element = session.focused()?;
+        if element.CurrentProcessId().ok()? as u32 != pid {
+            return None;
+        }
+        document_url(session, &element)
+    })
+}
+
 pub(in crate::autocomplete) fn visible_text(
     pid: u32,
     identity: &str,

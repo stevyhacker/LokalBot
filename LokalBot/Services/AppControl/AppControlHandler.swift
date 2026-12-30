@@ -161,6 +161,7 @@ final class AppControlHandler {
     }
 
     private func importMeetings(_ params: [String: JSONValue], caller: String, in app: AppState) async throws -> JSONValue {
+        try Self.requireMeetingLibraryAccess(in: app)
         guard let name = params["source"]?.stringValue, let source = ExternalMeetingSource(rawValue: name) else {
             throw AppControlError.invalidRequest("Name the app in \"source\": "
                 + ExternalMeetingSource.allCases.map(\.rawValue).joined(separator: ", ") + ".")

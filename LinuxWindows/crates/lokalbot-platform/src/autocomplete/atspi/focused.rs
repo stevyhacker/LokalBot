@@ -241,6 +241,14 @@ pub(in crate::autocomplete) fn active_pid() -> Option<u32> {
     }
 }
 
+pub(in crate::autocomplete) fn focused_url(pid: u32) -> Option<String> {
+    let bus = Bus::connect().ok()?;
+    let Located::Focused(obj, _) = locate(&bus, Some(pid)) else {
+        return None;
+    };
+    surface(&bus, &obj).1
+}
+
 fn selection_in(bus: &Bus, obj: &Obj, max_characters: usize) -> Option<String> {
     let (start, end) = bus.selection(obj)?;
     if start == end {
@@ -280,6 +288,14 @@ fn selection_below(bus: &Bus, focus: &Obj, max_characters: usize) -> Option<Stri
         seen += 1;
         let states = bus.states(&obj).unwrap_or(0);
         if !state::has(states, state::SHOWING) {
+            continue;
+        }
+        let node_role = bus.role(&obj).unwrap_or(0);
+        if node_role == role::PASSWORD_TEXT {
+            continue;
+        }
+        let name = bus.name(&obj);
+        if policy::is_secure_field([name.as_str()]) {
             continue;
         }
         if bus.interfaces(&obj).iter().any(|i| i == TEXT)

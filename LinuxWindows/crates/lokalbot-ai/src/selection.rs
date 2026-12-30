@@ -211,7 +211,8 @@ pub fn system_prompt(uses_memory: bool) -> String {
 
 pub fn user_prompt(action: &Action, selection: &str, memory: &MemoryContext) -> String {
     let mut parts = vec![format!("Task: {}", action.instruction)];
-    let selected = clipped_selection(selection);
+    let (redacted, _) = crate::sanitize::redaction(selection);
+    let selected = clipped_selection(&redacted);
     if selected.is_empty() {
         parts.push(
             "Nothing is selected. Write the text the task asks for; it will be inserted at the cursor."
@@ -249,7 +250,8 @@ pub fn clipped_selection(selection: &str) -> String {
 }
 
 pub fn memory_query(action: &Action, selection: &str) -> String {
-    let selected = selection.trim();
+    let (redacted, _) = crate::sanitize::redaction(selection);
+    let selected = redacted.trim();
     let base = if selected.is_empty() {
         action.instruction.as_str()
     } else {
@@ -618,5 +620,18 @@ mod tests {
                 .sources
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn selection_prompts_and_queries_redact_credentials() {
+        let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+        let selection = format!("Rotate key {secret} before deploy");
+        let action = Action::built_in().remove(0);
+        let prompt = user_prompt(&action, &selection, &MemoryContext::default());
+        assert!(!prompt.contains(secret), "{prompt}");
+        assert!(prompt.contains("[REDACTED"), "{prompt}");
+        let query = memory_query(&action, &selection);
+        assert!(!query.contains(secret), "{query}");
+        assert!(query.contains("[REDACTED"), "{query}");
     }
 }

@@ -143,20 +143,38 @@ final class CotypingCoordinator: ObservableObject {
 
 }
 
+extension AppSettings {
+    var effectiveCotypingExcludedApps: [String] {
+        excludedAppList + cotypingExcludedAppList
+    }
+
+    var effectiveCotypingExcludedDomains: [String] {
+        excludedScreenDomainList + cotypingExcludedDomainList
+    }
+}
+
 struct CotypingPrivacySettings: Equatable, Sendable {
     let appReadPolicy: CotypingAppReadPolicy
     let excludedDomains: [String]
     let memoryPolicy: CotypingMemoryContext.Policy
     let visibleContextPolicy: CotypingVisibleContext.Policy
+    let cotypingBackend: CotypingBackend
+    let cotypingServerBaseURL: String
+    let configuredServerURL: String?
+    let approvedRemoteAutocompleteOrigins: [String]
 
     init(settings: AppSettings, selfBundleID: String?) {
         appReadPolicy = CotypingAppReadPolicy(
             enabled: settings.cotypingEnabled,
-            excludedApps: settings.cotypingExcludedAppList,
+            excludedApps: settings.effectiveCotypingExcludedApps,
             appOverrides: settings.cotypingAppOverrides,
             selfBundleID: selfBundleID)
-        excludedDomains = settings.cotypingExcludedDomainList
+        excludedDomains = settings.effectiveCotypingExcludedDomains
         memoryPolicy = CotypingMemoryContext.Policy(settings: settings)
         visibleContextPolicy = CotypingVisibleContext.Policy(settings: settings)
+        cotypingBackend = settings.cotypingBackend
+        cotypingServerBaseURL = settings.cotypingServerBaseURL
+        configuredServerURL = settings.cotypingConfiguredServerURL?.absoluteString
+        approvedRemoteAutocompleteOrigins = settings.approvedRemoteAutocompleteOrigins
     }
 }

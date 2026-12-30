@@ -3424,3 +3424,129 @@ fn the_database_lives_in_the_librarys_companion_folder() {
     }
     harness.finish();
 }
+
+#[test]
+fn ask_scope_respects_share_transcripts_setting() {
+    let fixture = fixture();
+    let engine = Arc::new(FakeEngine::default());
+    *engine.reply.lock() = "Short answer.".into();
+
+    let mut no_transcripts = sharing();
+    no_transcripts.data_classes.transcripts = false;
+    let output = Arc::new(RecordingOutput::default());
+    asking(&fixture, engine.clone()).answer(&question(json!({})), no_transcripts, output.clone());
+    output.wait().unwrap();
+    let scope = engine.scope.lock().clone().unwrap();
+    assert!(scope.include_meetings);
+    assert!(!scope.include_transcripts);
+
+    let output = Arc::new(RecordingOutput::default());
+    asking(&fixture, engine.clone()).answer(&question(json!({})), sharing(), output.clone());
+    output.wait().unwrap();
+    let scope = engine.scope.lock().clone().unwrap();
+    assert!(scope.include_transcripts);
+}
+
+#[test]
+fn set_status_only_accepts_shared_completed_meetings() {
+    let fixture = fixture();
+    let apply = |meeting: &Meeting, chosen: &Sharing| {
+        ops::apply(
+            &fixture.library,
+            chosen,
+            &set_status(meeting, "act-deck", None, "done"),
+        )
+        .result
+        .status
+    };
+
+    let mut chosen = sharing();
+    for meeting in [&fixture.sample, &fixture.live, &fixture.merged_source] {
+        assert_eq!(apply(meeting, &chosen), "unmatched");
+    }
+    chosen.history = HistoryWindow::Days30;
+    assert_eq!(apply(&fixture.older, &chosen), "unmatched");
+
+    chosen.data_classes.meetings = false;
+    assert_eq!(apply(&fixture.design_review, &chosen), "rejected");
+    chosen.data_classes.meetings = true;
+    chosen.enabled = false;
+    assert_eq!(apply(&fixture.design_review, &chosen), "rejected");
+    assert_eq!(
+        action_status(&fixture.library, &fixture.design_review, "act-deck"),
+        "open"
+    );
+}
+
+#[test]
+fn disabled_meetings_and_timeline_gate_derived_person_and_project_fields() {
+    use lokalbot_core::model::{ProjectPoint, ProjectSourceKind, ProjectSummary};
+
+    let fixture = fixture();
+    let mut no_meetings = sharing();
+    no_meetings.data_classes.meetings = false;
+    let records = fixture.records(&no_meetings);
+    let project = body(&records, RecordKind::Project, PROJECT_ID);
+    assert!(project["yourActions"].as_array().unwrap().is_empty());
+    assert!(project["waitingOnOthers"].as_array().unwrap().is_empty());
+    assert!(project["decisions"].as_array().unwrap().is_empty());
+    assert!(project["meetingIds"].as_array().unwrap().is_empty());
+    assert!(project.get("whereItStands").is_none());
+    for person in records
+        .iter()
+        .filter(|r| r.kind == RecordKind::Person)
+        .map(|r| serde_json::from_str::<Value>(&r.body_json).unwrap())
+    {
+        assert!(person["openWork"].as_array().unwrap().is_empty());
+        assert!(person["decisionsTogether"].as_array().unwrap().is_empty());
+        assert!(person["meetingIds"].as_array().unwrap().is_empty());
+        assert!(person.get("lastMetAt").is_none());
+    }
+
+    let summary = ProjectSummary {
+        project_id: format!("tracked:{}", PROJECT_ID.to_uppercase()),
+        overview: "Overview.".into(),
+        points: vec![
+            ProjectPoint {
+                text: "Meeting point".into(),
+                meeting_id: Some("11111111-1111-4111-8111-111111111111".into()),
+                meeting_title: Some("Sync".into()),
+                meeting_date: None,
+                source_kind: Some(ProjectSourceKind::Meeting),
+                day_key: None,
+                source_title: None,
+            },
+            ProjectPoint {
+                text: "Agent point".into(),
+                meeting_id: None,
+                meeting_title: None,
+                meeting_date: None,
+                source_kind: Some(ProjectSourceKind::Agent),
+                day_key: Some("2026-10-30".into()),
+                source_title: None,
+            },
+        ],
+        open_questions: vec!["Question?".into()],
+        meeting_ids: Vec::new(),
+        source_day_keys: vec!["2026-10-30".into()],
+        evidence_sources: vec![ProjectSourceKind::Meeting, ProjectSourceKind::Agent],
+        evidence_fingerprint: "fp".into(),
+        generated_at: Utc::now(),
+        engine_name: "Test".into(),
+        location: "on this PC".into(),
+    };
+    let rendered = builder::where_it_stands_for(&summary, no_meetings.data_classes).unwrap();
+    assert!(!rendered.contains("Meeting point"));
+    assert!(!rendered.contains("Overview."));
+    assert!(!rendered.contains("Question?"));
+    assert!(rendered.contains("Agent point"));
+
+    let mut no_timeline = sharing();
+    no_timeline.data_classes.timeline = false;
+    let project_no_timeline = body(
+        &fixture.records(&no_timeline),
+        RecordKind::Project,
+        PROJECT_ID,
+    );
+    assert_eq!(project_no_timeline["timeThisWeekSeconds"], 0.0);
+}

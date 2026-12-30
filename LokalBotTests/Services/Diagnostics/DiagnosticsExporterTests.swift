@@ -80,6 +80,53 @@ final class DiagnosticsExporterTests: XCTestCase {
         XCTAssertTrue(try unzippedFiles(destination).contains { $0.hasSuffix("manifest.json") })
     }
 
+    func testExportRedactsLogsAndStripsMeetingTitlesFromHealthReports() throws {
+        let log = root.appendingPathComponent("debug.log")
+        let logContent = """
+            serverUnreachable(https://user:s3cr3t@api.example.com/v1?api_key=tok_999)
+            key=sk-1234567890abcdef1234 token=ghp_123456789012345678901234
+            auth=Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.abcdefghij
+            """
+        try Data(logContent.utf8).write(to: log)
+
+        let report = LibraryHealthReport(
+            dayKey: "2026-10-30",
+            generatedAt: Date(timeIntervalSince1970: 1_793_400_000),
+            findings: [
+                .init(check: .finishedRecordings, status: .fail,
+                      summary: "2 finished recordings have no transcript and no queued job: Project Phoenix Board Call, Confidential Layoff Sync.",
+                      measurements: ["stuckRecordings": 2]),
+                .init(check: .schedulers, status: .warn,
+                      summary: "Server failed at https://admin:pw123@health.example.test/v1?token=secret_q.",
+                      measurements: [:]),
+            ])
+        try LibraryHealthReportStore.write(report, root: root)
+
+        let destination = root.appendingPathComponent("sanitized.zip")
+        _ = try DiagnosticsExporter.export(sources(logs: [log]), to: destination)
+
+        let files = try unzippedFiles(destination)
+        let exportedLog = try String(contentsOfFile: try XCTUnwrap(files.first { $0.hasSuffix("logs/debug.log") }), encoding: .utf8)
+        XCTAssertFalse(exportedLog.contains("s3cr3t"), exportedLog)
+        XCTAssertFalse(exportedLog.contains("tok_999"), exportedLog)
+        XCTAssertFalse(exportedLog.contains("sk-1234567890abcdef1234"), exportedLog)
+        XCTAssertFalse(exportedLog.contains("ghp_123456789012345678901234"), exportedLog)
+        XCTAssertFalse(exportedLog.contains("eyJhbGciOiJIUzI1NiJ9"), exportedLog)
+        XCTAssertTrue(exportedLog.contains("https://api.example.com/v1"), exportedLog)
+
+        let exportedJSON = try String(contentsOfFile: try XCTUnwrap(files.first { $0.hasSuffix("health/2026-10-30.json") }), encoding: .utf8)
+        let exportedMD = try String(contentsOfFile: try XCTUnwrap(files.first { $0.hasSuffix("health/2026-10-30.md") }), encoding: .utf8)
+        for output in [exportedJSON, exportedMD] {
+            XCTAssertFalse(output.contains("Project Phoenix"), output)
+            XCTAssertFalse(output.contains("Confidential Layoff"), output)
+            XCTAssertFalse(output.contains("pw123"), output)
+            XCTAssertFalse(output.contains("secret_q"), output)
+            XCTAssertTrue(output.contains("2 finished recordings have no transcript and no queued job."), output)
+            XCTAssertTrue(output.contains("https://health.example.test/v1")
+                || output.contains("https:\\/\\/health.example.test\\/v1"), output)
+        }
+    }
+
     private func sources(logs: [URL]) -> DiagnosticsExporter.Sources {
         DiagnosticsExporter.Sources(
             logURLs: logs,

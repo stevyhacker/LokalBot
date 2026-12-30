@@ -32,10 +32,12 @@ final class MeetingImportFlowTests: XCTestCase {
         app.settings = AppSettings()
         gate = SettingsControlGate(root: app.storage.rootURL)
         try gate.enable()
+        app.agentAccess.setEnabled(true)
         handler = AppControlHandler(app: app, gate: gate)
     }
 
     override func tearDown() async throws {
+        app.agentAccess.setEnabled(false)
         gate.disable()
         app.settings = AppSettings()
         await app.finishSearchIndexingForTesting()
@@ -157,5 +159,62 @@ final class MeetingImportFlowTests: XCTestCase {
         gate.disable()
         let response = await importRequest(dryRun: true)
         XCTAssertEqual(response.error?.code, "settings_access_disabled")
+    }
+
+    func testImportAndDryRunRequireMeetingLibraryAccess() async {
+        app.agentAccess.setEnabled(false)
+        let dryRun = await importRequest(dryRun: true)
+        XCTAssertEqual(dryRun.error?.code, "access_disabled")
+        let full = await importRequest(dryRun: false)
+        XCTAssertEqual(full.error?.code, "access_disabled")
+        XCTAssertTrue(app.settingsApprovals.pending.isEmpty)
+    }
+
+    func testDeletingAndReimportingExternalMeetingClearsAllTombstones() async throws {
+        let first = await app.runExternalImport(.otter, urls: [exports])
+        let meetingID = try XCTUnwrap(first.imported.first)
+        let meeting = try XCTUnwrap(app.meetings.first { $0.id == meetingID })
+        app.searchIndex.reindex(meeting, storage: app.storage)
+        XCTAssertTrue(app.searchIndex.search("fifteen").map(\.meetingID).contains(meetingID))
+
+        await app.deleteMeetings([meetingID]).value
+        let deadline = Date().addingTimeInterval(3)
+        while !SearchIndex(databaseURL: app.activityStore.databaseURL).isDeleted(meetingID: meetingID),
+              Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(SearchIndex(databaseURL: app.activityStore.databaseURL).isDeleted(meetingID: meetingID))
+        XCTAssertTrue(app.searchIndex.isDeleted(meetingID: meetingID))
+        XCTAssertEqual(app.reprocess(meeting, transcribe: false, summarize: true), .revoked)
+
+        app.pipeline.setCaptureActive(true)
+        let reimported = await app.runExternalImport(.otter, urls: [exports])
+        XCTAssertEqual(reimported.imported, [meetingID])
+        XCTAssertFalse(app.searchIndex.isDeleted(meetingID: meetingID))
+        let restored = try XCTUnwrap(app.meetings.first { $0.id == meetingID })
+        XCTAssertNotEqual(app.reprocess(restored, transcribe: false, summarize: true), .revoked)
+        await app.pipeline.forget(meetingIDs: [meetingID])
+        await app.restoreReimportedMeetings([meetingID])
+
+        await app.finishSearchIndexingForTesting()
+        let freshIndex = SearchIndex(databaseURL: app.activityStore.databaseURL)
+        XCTAssertFalse(freshIndex.isDeleted(meetingID: meetingID))
+        XCTAssertTrue(freshIndex.search("fifteen").map(\.meetingID).contains(meetingID))
+
+        await app.deleteMeetings([meetingID]).value
+        let restartDeadline = Date().addingTimeInterval(3)
+        while !SearchIndex(databaseURL: app.activityStore.databaseURL).isDeleted(meetingID: meetingID),
+              Date() < restartDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await app.finishSearchIndexingForTesting()
+
+        let restarted = AppState(storage: app.storage)
+        XCTAssertTrue(restarted.searchIndex.isDeleted(meetingID: meetingID))
+        let afterRestart = await restarted.runExternalImport(.otter, urls: [exports])
+        XCTAssertEqual(afterRestart.imported, [meetingID])
+        XCTAssertFalse(restarted.searchIndex.isDeleted(meetingID: meetingID))
+        await restarted.finishSearchIndexingForTesting()
+        XCTAssertTrue(restarted.searchIndex.search("fifteen").map(\.meetingID).contains(meetingID))
     }
 }

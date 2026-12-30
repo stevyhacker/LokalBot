@@ -73,6 +73,9 @@ extension AppSettings {
     var remoteAIHosts: [String] {
         var presentations = [InferencePresentation(settings: self), transcriptionPresentation]
         if let host = cotypingRemoteHost { presentations.append(.remote(host: host)) }
+        if museLiveTextEnabled, metaModelAPIApproved, let host = MetaModelAPI.baseURL.host {
+            presentations.append(.remote(host: host))
+        }
         return presentations.reduce(into: [String]()) { hosts, presentation in
             if case .remote(let host) = presentation, !hosts.contains(host) { hosts.append(host) }
         }

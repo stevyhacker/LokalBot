@@ -162,6 +162,12 @@ impl Companion {
         }
     }
 
+    pub fn cancel_active_questions(&self) {
+        if let Some(control) = self.control.lock().as_ref() {
+            control.cancel_and_clear_answers();
+        }
+    }
+
     pub fn settings_changed(&self, settings: &Settings) {
         if !self.enabled.load(Ordering::SeqCst) {
             return;

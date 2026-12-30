@@ -211,7 +211,8 @@ final class CompanionAskResponder {
                                                   meetingIDs: meetingIDs, meetingScope: meetingScope,
                                                   namesMeetingLimit: historyIsLimited,
                                                   activityNotBefore: activityNotBefore,
-                                                  focus: startingPoint)
+                                                  focus: startingPoint,
+                                                  includeTranscripts: sharing.dataClasses.sharesTranscripts)
                 await runner.prepareMeetings(for: request.question)
                 try Task.checkCancellation()
                 var agent = ChatAgent(engine: engine, runner: runner)

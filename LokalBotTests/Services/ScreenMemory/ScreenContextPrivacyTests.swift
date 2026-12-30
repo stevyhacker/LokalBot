@@ -461,6 +461,37 @@ final class ScreenContextPrivacyTests: XCTestCase {
         XCTAssertEqual(other.snapshot?.windowTitle, "LokalBot")
         XCTAssertEqual(calls.value, 1)
     }
+
+    func testVisibleSecureFieldDeniesCaptureEvenWhenPlainFieldIsFocused() {
+        XCTAssertFalse(ScreenContextPrivacy.focusPermitsCapture(
+            focusedSecureField: false, containsSecureField: true))
+        XCTAssertFalse(ScreenContextPrivacy.focusPermitsCapture(
+            focusedSecureField: nil, containsSecureField: true))
+        XCTAssertFalse(ScreenContextPrivacy.focusPermitsCapture(
+            focusedSecureField: true, containsSecureField: false))
+        XCTAssertTrue(ScreenContextPrivacy.focusPermitsCapture(
+            focusedSecureField: false, containsSecureField: false))
+        XCTAssertTrue(ScreenContextPrivacy.focusPermitsCapture(
+            focusedSecureField: nil, containsSecureField: false))
+
+        let observation = ScreenContextPrivacy.Observation(
+            appName: "Google Chrome", bundleIdentifier: "com.google.Chrome",
+            windowTitle: "Sign in", sourceURL: "https://public.test/login",
+            focusedSecureField: false, hasWebContent: true, containsSecureField: true)
+        XCTAssertFalse(ScreenContextPrivacy.permitsContent(
+            observation, excludedApps: [], excludedDomains: [], allowsUnknownFocus: true))
+        XCTAssertFalse(ScreenContextPrivacy.permitsContent(
+            observation, excludedApps: [], excludedDomains: [], allowsUnknownFocus: false))
+
+        let expected = ScreenAccessibilitySnapshot(
+            text: "", sourceURL: "https://public.test/login", documentName: nil,
+            focusedSecureField: false, windowTitle: "Sign in",
+            windowFrame: CGRect(x: 0, y: 0, width: 100, height: 100), containsSecureField: false)
+        var current = expected
+        current.containsSecureField = true
+        XCTAssertFalse(ScreenshotWindowFocusValidation.matches(
+            expected: expected, current: .init(snapshot: current, timedOut: false)))
+    }
 }
 
 private final class LockedCounter: @unchecked Sendable {

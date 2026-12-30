@@ -8,6 +8,7 @@ struct SettingsPrivacySections: View {
     @State private var libraryBytes: Int64?
     @State private var revokingOrigin: String?
     @State private var revokingTranscriptionOrigin: String?
+    @State private var revokingAutocompleteOrigin: String?
 
     private var localized: (String) -> String { app.settings.appLanguage.catalog }
 
@@ -39,7 +40,9 @@ struct SettingsPrivacySections: View {
                     Text("Anything else")
                     SettingsHelp("Model downloads, update checks, and Agent Mode’s one-time setup use the internet. So does Gmail, once you connect it.")
                 }
-                .remoteOriginRevocation(app: app, inference: $revokingOrigin, transcription: $revokingTranscriptionOrigin)
+                .remoteOriginRevocation(app: app, inference: $revokingOrigin,
+                                        transcription: $revokingTranscriptionOrigin,
+                                        autocomplete: $revokingAutocompleteOrigin)
             }
             Section("Where it’s kept") {
                 SettingsLibraryRow(bytes: libraryBytes, showsPath: true)
@@ -104,8 +107,13 @@ struct SettingsPrivacySections: View {
     @ViewBuilder private var onlineModels: some View {
         let settings = app.settings
         let autocompleteHost = settings.cotypingLeavesThisMac ? settings.cotypingConfiguredServerURL?.host : nil
-        if settings.approvedRemoteInferenceOrigins.isEmpty, settings.approvedRemoteTranscriptionOrigins.isEmpty,
-           autocompleteHost == nil {
+        let autocompleteOrigin = settings.cotypingConfiguredServerURL.flatMap(InferenceEndpointPolicy.origin(for:))
+        let autocompleteNeedsFallbackRow = autocompleteHost != nil
+            && (autocompleteOrigin.map { !settings.approvedRemoteAutocompleteOrigins.contains($0) } ?? true)
+        if settings.approvedRemoteInferenceOrigins.isEmpty,
+           settings.approvedRemoteTranscriptionOrigins.isEmpty,
+           settings.approvedRemoteAutocompleteOrigins.isEmpty,
+           !autocompleteNeedsFallbackRow {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Online models")
@@ -134,7 +142,15 @@ struct SettingsPrivacySections: View {
                     .accessibilityLabel("Revoke audio access for \(SubscriptionPlan.approvalDisplayName(origin))")
             }
         }
-        if let autocompleteHost {
+        ForEach(settings.approvedRemoteAutocompleteOrigins, id: \.self) { origin in
+            originRow(SubscriptionPlan.approvalDisplayName(origin), icon: "character.cursor.ibeam",
+                      detail: "What you type goes to this server as you type, with the context you turn on under Settings → Autocomplete.") {
+                Button("Revoke…") { revokingAutocompleteOrigin = origin }
+                    .controlSize(.small)
+                    .accessibilityLabel("Revoke access to \(SubscriptionPlan.approvalDisplayName(origin))")
+            }
+        }
+        if autocompleteNeedsFallbackRow, let autocompleteHost {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "character.cursor.ibeam")
                     .foregroundStyle(LBTokens.Palette.attentionText)
@@ -216,6 +232,7 @@ private struct RemoteOriginRevocation: ViewModifier {
     @ObservedObject var app: AppState
     @Binding var inference: String?
     @Binding var transcription: String?
+    @Binding var autocomplete: String?
 
     func body(content: Content) -> some View {
         content
@@ -240,12 +257,25 @@ private struct RemoteOriginRevocation: ViewModifier {
             } message: {
                 Text("Meetings will wait for transcription until you approve this server again or choose a model on this Mac.")
             }
+            .confirmationDialog(
+                "Revoke access to \(autocomplete.map(SubscriptionPlan.approvalDisplayName) ?? "this server")?",
+                isPresented: Binding(get: { autocomplete != nil }, set: { if !$0 { autocomplete = nil } })) {
+                Button("Revoke access", role: .destructive) {
+                    guard let origin = autocomplete else { return }
+                    app.settings.approvedRemoteAutocompleteOrigins.removeAll { $0 == origin }
+                    autocomplete = nil
+                }
+            } message: {
+                Text("What you type goes to this server as you type, with the context you turn on under Settings → Autocomplete.")
+            }
     }
 }
 
 extension View {
     func remoteOriginRevocation(app: AppState, inference: Binding<String?>,
-                                transcription: Binding<String?>) -> some View {
-        modifier(RemoteOriginRevocation(app: app, inference: inference, transcription: transcription))
+                                transcription: Binding<String?>,
+                                autocomplete: Binding<String?> = .constant(nil)) -> some View {
+        modifier(RemoteOriginRevocation(app: app, inference: inference,
+                                        transcription: transcription, autocomplete: autocomplete))
     }
 }

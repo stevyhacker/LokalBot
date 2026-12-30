@@ -240,4 +240,125 @@ final class MuseLiveTextTests: XCTestCase {
         XCTAssertFalse(transcriber.deliversTurns)
         transcriber.stop()
     }
+
+    @MainActor
+    func testMuseReconnectLoopStopsWhenConsentOrToggleIsRevoked() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("muse-revoke-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeTrack(root.appendingPathComponent(AudioPreviewTee.micFileName), seconds: 5)
+
+        var settings = AppSettings()
+        settings.museLiveTextEnabled = true
+        settings.approvedRemoteInferenceOrigins = [MetaModelAPI.origin]
+        let connections = ConnectCount()
+        let transcriber = LiveMeetingTranscriber(
+            storageRoot: root,
+            timing: .init(idlePoll: .milliseconds(5), retryBaseSeconds: 0.005),
+            museTrack: { source in
+                MuseLiveTextTrack(source: source, tick: .milliseconds(10), connect: { _ in
+                    connections.increment()
+                    settings.approvedRemoteInferenceOrigins = []
+                    return FakeSocket(replies: [json(["sessionId": "s1"])], closeAfterReplies: .milliseconds(20))
+                })
+            },
+            museConnection: { config in
+                config.museLiveTextEnabled && config.metaModelAPIApproved ? ("test-key", []) : nil
+            },
+            settings: { settings })
+
+        transcriber.prepare(folder: root)
+        transcriber.activate()
+        let deadline = Date().addingTimeInterval(3)
+        while transcriber.state != .off, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(transcriber.state, .off)
+        XCTAssertFalse(transcriber.isRunning)
+        XCTAssertEqual(connections.count, 1)
+    }
+
+    @MainActor
+    func testTogglingMuseOffWhenNotRunningMusePreservesActiveRecordingLiveTextState() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("muse-toggle-\(UUID().uuidString)")
+        let folder1 = root.appendingPathComponent("meeting-1", isDirectory: true)
+        let folder2 = root.appendingPathComponent("meeting-2", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder1, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder2, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeTrack(folder1.appendingPathComponent(AudioPreviewTee.micFileName), seconds: 5)
+        try writeTrack(folder2.appendingPathComponent(AudioPreviewTee.micFileName), seconds: 5)
+
+        let app = AppState(storage: StorageManager(rootURL: root))
+        app.settings.museLiveTextEnabled = true
+        app.settings.approvedRemoteInferenceOrigins = [MetaModelAPI.origin]
+
+        let transcriber = LiveMeetingTranscriber(
+            storageRoot: root,
+            detectSpeech: { _ in false },
+            transcribe: { _, _ in Transcript(segments: [], engine: "local") },
+            timing: .init(idlePoll: .milliseconds(5), retryBaseSeconds: 0.005),
+            museTrack: { source in
+                MuseLiveTextTrack(source: source, tick: .milliseconds(10), connect: { _ in
+                    FakeSocket(replies: [
+                        json(["sessionId": "s1"]),
+                        json(["type": "speechStart", "audioProcessedMs": 500, "turnId": 0]),
+                        json(["type": "speechComplete", "audioProcessedMs": 1_800, "turnId": 0, "transcript": "Captured line."]),
+                    ], closeAfterReplies: nil)
+                })
+            },
+            museConnection: { config in
+                config.museLiveTextEnabled && config.metaModelAPIApproved ? ("test-key", []) : nil
+            },
+            settings: { app.settings })
+        app.installLiveTranscriberForTesting(transcriber)
+
+        transcriber.prepare(folder: folder1)
+        transcriber.activate()
+        XCTAssertEqual(transcriber.engine, .muse)
+        XCTAssertTrue(transcriber.isRunning)
+        transcriber.stop()
+        XCTAssertEqual(transcriber.engine, .local)
+        XCTAssertFalse(transcriber.isRunning)
+
+        transcriber.prepare(folder: folder2)
+        app.settings.museLiveTextEnabled = false
+        app.settings.approvedRemoteInferenceOrigins = []
+        transcriber.activate()
+        XCTAssertTrue(transcriber.isRunning)
+        XCTAssertEqual(transcriber.engine, .local)
+        transcriber.stop()
+
+        app.settings.approvedRemoteInferenceOrigins = [MetaModelAPI.origin]
+        app.settings.museLiveTextEnabled = true
+        transcriber.prepare(folder: folder1)
+        transcriber.activate()
+        let deadline = Date().addingTimeInterval(3)
+        while transcriber.lines.isEmpty, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(transcriber.lines.map(\.text), ["Captured line."])
+        XCTAssertEqual(transcriber.engine, .muse)
+        transcriber.pause()
+        XCTAssertEqual(transcriber.state, .paused)
+        XCTAssertFalse(transcriber.isRunning)
+
+        app.settings.museLiveTextEnabled = false
+        app.settings.approvedRemoteInferenceOrigins = []
+        XCTAssertEqual(transcriber.lines.map(\.text), ["Captured line."])
+        transcriber.activate()
+        XCTAssertTrue(transcriber.isRunning)
+        XCTAssertEqual(transcriber.engine, .local)
+        transcriber.stop()
+
+        app.settings.approvedRemoteInferenceOrigins = [MetaModelAPI.origin]
+        app.settings.museLiveTextEnabled = true
+        transcriber.prepare(folder: folder1)
+        transcriber.activate()
+        XCTAssertTrue(transcriber.isRunning)
+        XCTAssertEqual(transcriber.engine, .muse)
+        app.settings.museLiveTextEnabled = false
+        XCTAssertFalse(transcriber.isRunning)
+        XCTAssertEqual(transcriber.state, .off)
+    }
 }

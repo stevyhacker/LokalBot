@@ -179,4 +179,10 @@ final class SettingRegistryTests: XCTestCase {
             XCTAssertEqual((error as? AppControlError)?.code, "invalid_request")
         }
     }
+
+    func testChromiumEnhancedAccessibilityRequiresConsent() {
+        XCTAssertEqual(
+            SettingRegistry.spec(for: "cotypingChromiumEnhancedAccessibility")?.tier,
+            .consent)
+    }
 }

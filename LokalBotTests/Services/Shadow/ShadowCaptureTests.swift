@@ -254,4 +254,194 @@ final class ShadowCaptureTests: XCTestCase {
         XCTAssertNil(secret.rawWindowPNG)
         XCTAssertFalse(secret.text.contains("sk-1234567890"))
     }
+
+    func testCaptureValidatesHoveredWindowSeparatelyFromFocusedWindow() async {
+        let hovered = ShadowAXElement(
+            id: "HOVER", role: "AXButton", title: "Transfer", value: nil,
+            frame: CGRect(x: 10, y: 10, width: 100, height: 30), normalizedBox: nil)
+        let focusedClean = ScreenAccessibilitySnapshot(
+            text: "Public docs page", sourceURL: "https://docs.example.com",
+            focusedSecureField: false, windowTitle: "Docs",
+            windowFrame: CGRect(x: 0, y: 0, width: 400, height: 300), hasWebContent: true)
+
+        func runCapture(probe: ShadowPointerProbe, excludedDomains: [String] = []) async -> ShadowCapture {
+            await ShadowCapturer.capture(
+                excludedApps: [],
+                excludedDomains: excludedDomains,
+                dependencies: ShadowCapturer.Dependencies(
+                    isTrusted: { true },
+                    probePointer: { probe },
+                    readDocument: { _ in focusedClean },
+                    screenCaptureGranted: { true },
+                    windows: { [] },
+                    captureDisplay: { _, _ in nil },
+                    captureWindow: { _ in throw CancellationError() },
+                    recognizeText: { _ in "" },
+                    ownProcessID: { 999 },
+                    bundleIdentifierForPID: { _ in nil }))
+        }
+
+        let geometry = ShadowDisplayGeometry(
+            displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            primaryDisplayHeight: 900,
+            backingScaleFactor: 2)
+        let browser = SelectionSource(processID: 42, bundleID: "com.google.Chrome", appName: "Google Chrome")
+
+        let privateHover = ShadowPointerProbe(
+            cursorAppKitPoint: CGPoint(x: 100, y: 200),
+            cursorTopLeftPoint: CGPoint(x: 100, y: 700),
+            geometry: geometry,
+            targetSource: browser,
+            hoveredElement: hovered,
+            elements: [hovered],
+            hoveredWindowTitle: "Vault — Incognito",
+            hoveredWindowMatchesFocused: false)
+        let privateResult = await runCapture(probe: privateHover)
+        XCTAssertEqual(privateResult.issue, .privateWindow)
+        XCTAssertNil(privateResult.hoveredElement)
+        XCTAssertTrue(privateResult.elements.isEmpty)
+
+        let bankHover = ShadowPointerProbe(
+            cursorAppKitPoint: CGPoint(x: 100, y: 200),
+            cursorTopLeftPoint: CGPoint(x: 100, y: 700),
+            geometry: geometry,
+            targetSource: browser,
+            hoveredElement: hovered,
+            elements: [hovered],
+            hoveredWindowTitle: "Bank",
+            hoveredWindowMatchesFocused: false,
+            hoveredWindowSnapshot: ScreenAccessibilitySnapshot(
+                text: "Balance", sourceURL: "https://bank.example.com/home",
+                focusedSecureField: false, windowTitle: "Bank",
+                windowFrame: CGRect(x: 400, y: 0, width: 400, height: 300), hasWebContent: true))
+        let bankResult = await runCapture(probe: bankHover, excludedDomains: ["bank.example.com"])
+        XCTAssertEqual(bankResult.issue, .excludedSite)
+        XCTAssertNil(bankResult.hoveredElement)
+        XCTAssertTrue(bankResult.elements.isEmpty)
+
+        let secureHover = ShadowPointerProbe(
+            cursorAppKitPoint: CGPoint(x: 100, y: 200),
+            cursorTopLeftPoint: CGPoint(x: 100, y: 700),
+            geometry: geometry,
+            targetSource: browser,
+            hoveredElement: hovered,
+            elements: [hovered],
+            hoveredWindowTitle: "Sign in",
+            hoveredWindowMatchesFocused: false,
+            hoveredWindowSnapshot: ScreenAccessibilitySnapshot(
+                text: "Sign in", sourceURL: "https://docs.example.com/login",
+                focusedSecureField: false, windowTitle: "Sign in",
+                windowFrame: CGRect(x: 400, y: 0, width: 400, height: 300),
+                hasWebContent: true, containsSecureField: true))
+        let secureResult = await runCapture(probe: secureHover)
+        XCTAssertEqual(secureResult.issue, .secureField)
+        XCTAssertNil(secureResult.hoveredElement)
+        XCTAssertTrue(secureResult.elements.isEmpty)
+
+        let unvalidatedHover = ShadowPointerProbe(
+            cursorAppKitPoint: CGPoint(x: 100, y: 200),
+            cursorTopLeftPoint: CGPoint(x: 100, y: 700),
+            geometry: geometry,
+            targetSource: browser,
+            hoveredElement: hovered,
+            elements: [hovered],
+            hoveredWindowTitle: "Other Window",
+            hoveredWindowMatchesFocused: false,
+            hoveredWindowSnapshot: nil)
+        let unvalidatedResult = await runCapture(probe: unvalidatedHover)
+        XCTAssertEqual(unvalidatedResult.issue, .unreadable)
+        XCTAssertNil(unvalidatedResult.hoveredElement)
+        XCTAssertTrue(unvalidatedResult.elements.isEmpty)
+    }
+
+    func testCaptureAlwaysOCRScreensImagesDropsOnShortSecretOrFailureAndRedactsMetadata() async throws {
+        let displayImage = try makeSolidImage(width: 400, height: 300, red: 220, green: 220, blue: 220)
+        let windowImage = try makeSolidImage(width: 200, height: 300, red: 200, green: 200, blue: 200)
+        let displayFrame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let probe = ShadowPointerProbe(
+            cursorAppKitPoint: CGPoint(x: 80, y: 220),
+            cursorTopLeftPoint: CGPoint(x: 80, y: 80),
+            geometry: ShadowDisplayGeometry(displayFrame: displayFrame, primaryDisplayHeight: 300, backingScaleFactor: 1),
+            targetSource: SelectionSource(processID: 100, bundleID: "com.apple.dt.Xcode", appName: "Xcode"),
+            hoveredElement: nil,
+            elements: [])
+        let windows = [
+            ScreenshotCaptureLayout.Window(
+                id: 1, processID: 100, appName: "Xcode", title: "LokalBot",
+                frame: CGRect(x: 0, y: 0, width: 200, height: 300)),
+        ]
+
+        func run(
+            text: String,
+            windowTitle: String = "LokalBot",
+            sourceURL: String? = nil,
+            documentName: String? = nil,
+            recognize: @escaping @MainActor (CGImage) async -> String?
+        ) async -> ShadowCapture {
+            await ShadowCapturer.capture(
+                excludedApps: [],
+                excludedDomains: [],
+                dependencies: ShadowCapturer.Dependencies(
+                    isTrusted: { true },
+                    probePointer: { probe },
+                    readDocument: { _ in
+                        ScreenAccessibilitySnapshot(
+                            text: text,
+                            sourceURL: sourceURL,
+                            documentName: documentName,
+                            focusedSecureField: false,
+                            windowTitle: windowTitle,
+                            windowFrame: CGRect(x: 0, y: 0, width: 200, height: 300))
+                    },
+                    screenCaptureGranted: { true },
+                    windows: { windows },
+                    captureDisplay: { _, _ in (displayImage, displayFrame) },
+                    captureWindow: { _ in windowImage },
+                    recognizeText: recognize,
+                    ownProcessID: { 999 },
+                    bundleIdentifierForPID: { _ in nil }))
+        }
+
+        let richSecret = await run(text: String(repeating: "Swift code ", count: 30)) { _ in
+            "API_KEY=supersecretvalue123"
+        }
+        XCTAssertGreaterThan(richSecret.redactions, 0)
+        XCTAssertNil(richSecret.displayImage)
+        XCTAssertNil(richSecret.cursorCropImage)
+        XCTAssertNil(richSecret.rawWindowPNG)
+
+        let shortOCRSecret = await run(text: "Quarterly architecture review checklist and milestones") { _ in
+            "API_KEY=supersecretvalue123"
+        }
+        XCTAssertGreaterThan(shortOCRSecret.redactions, 0)
+        XCTAssertNil(shortOCRSecret.displayImage)
+        XCTAssertNil(shortOCRSecret.cursorCropImage)
+        XCTAssertNil(shortOCRSecret.rawWindowPNG)
+        XCTAssertFalse(shortOCRSecret.textFromScreenshot)
+
+        let adjacentSecret = await run(text: String(repeating: "Swift code ", count: 30)) { image in
+            image.width == 200 ? "clean window" : "token=ghp_abcdefghijklmnopqrstuvwxyz123456"
+        }
+        XCTAssertGreaterThan(adjacentSecret.redactions, 0)
+        XCTAssertNil(adjacentSecret.displayImage)
+        XCTAssertNil(adjacentSecret.cursorCropImage)
+        XCTAssertNil(adjacentSecret.rawWindowPNG)
+
+        let ocrFailure = await run(text: String(repeating: "Swift code ", count: 30)) { _ in nil }
+        XCTAssertNil(ocrFailure.displayImage)
+        XCTAssertNil(ocrFailure.cursorCropImage)
+        XCTAssertNil(ocrFailure.rawWindowPNG)
+
+        let metadataSecret = await run(
+            text: "Clean text",
+            windowTitle: "Deploy api_key=supersecretvalue123",
+            sourceURL: "https://example.com/ghp_abcdefghijklmnopqrstuvwxyz123456",
+            documentName: "password=secretpass123.txt",
+            recognize: { _ in "Clean OCR" })
+        XCTAssertFalse(metadataSecret.windowTitle?.contains("supersecretvalue123") == true)
+        XCTAssertFalse(metadataSecret.sourceURL?.contains("abcdefghijklmnopqrstuvwxyz123456") == true)
+        XCTAssertFalse(metadataSecret.documentName?.contains("secretpass123") == true)
+        XCTAssertGreaterThanOrEqual(metadataSecret.redactions, 3)
+        XCTAssertNil(metadataSecret.displayImage)
+    }
 }

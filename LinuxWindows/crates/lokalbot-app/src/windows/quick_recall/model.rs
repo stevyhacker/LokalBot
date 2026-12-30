@@ -432,12 +432,31 @@ pub fn quote_line(text: &str, question: &str, limit: usize) -> Option<String> {
         return Some(marked(&plain, &terms));
     }
     let lowered = plain.to_lowercase();
+    let mut lowered_byte_to_char: Vec<usize> = Vec::with_capacity(lowered.len());
+    let mut lowered_chars = lowered.chars();
+    for (char_index, ch) in plain.chars().enumerate() {
+        let count = ch.to_lowercase().count();
+        for _ in 0..count {
+            if let Some(lch) = lowered_chars.next() {
+                for _ in 0..lch.len_utf8() {
+                    lowered_byte_to_char.push(char_index);
+                }
+            }
+        }
+    }
+    let fallback = chars.len();
+    for lch in lowered_chars {
+        for _ in 0..lch.len_utf8() {
+            lowered_byte_to_char.push(fallback);
+        }
+    }
     let first = terms
         .iter()
         .filter_map(|term| lowered.find(term.as_str()))
         .min()
-        .map(|byte| lowered[..byte].chars().count())
-        .unwrap_or(0);
+        .and_then(|byte| lowered_byte_to_char.get(byte).copied())
+        .unwrap_or(0)
+        .min(chars.len());
     let mut start = first.saturating_sub(limit / 4);
     while start > 0 && !chars[start - 1].is_whitespace() {
         start -= 1;
@@ -776,6 +795,17 @@ mod tests {
         assert!(line.contains("«captions»"));
         assert!(line.chars().count() <= 124);
         assert_eq!(quote_line("  ", "captions", 120), None);
+    }
+
+    #[test]
+    fn quotes_handle_turkish_dotted_i_without_panicking() {
+        let solid = format!("{} captions {}", "İ".repeat(80), "tail ".repeat(40));
+        assert!(quote_line(&solid, "captions", 50).is_some());
+
+        let spaced = format!("{}captions {}", "İİİİ ".repeat(30), "tail ".repeat(30));
+        let line = quote_line(&spaced, "captions", 40).unwrap();
+        assert!(line.contains("«captions»"), "{line}");
+        assert!(line.starts_with('…') && line.ends_with('…'), "{line}");
     }
 
     #[test]

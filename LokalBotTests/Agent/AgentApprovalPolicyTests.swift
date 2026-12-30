@@ -356,8 +356,33 @@ final class AgentApprovalPolicyTests: XCTestCase {
                     path: workspace.appendingPathComponent(".env").path,
                     requestWorkspace: workspace.path,
                     selectedWorkspace: workspace),
-                .allow,
+                .ask,
                 "\(mode)")
+            for sensitive in [
+                ".env.local",
+                "login.keychain-db",
+                ".credentials.json",
+                ".git-credentials",
+                ".kube/config",
+                ".docker/config.json",
+                "id_rsa_prod",
+                "id_ed25519_work",
+                "id_ecdsa_ci",
+                "id_dsa_legacy",
+                "secrets.d/token.txt",
+                "credentials.bak/api",
+                "app.keychain/data",
+                "app.keystore/data",
+            ] {
+                XCTAssertEqual(
+                    policy.verdict(
+                        tool: "read",
+                        path: workspace.appendingPathComponent(sensitive).path,
+                        requestWorkspace: workspace.path,
+                        selectedWorkspace: workspace),
+                    .ask,
+                    "\(mode) \(sensitive)")
+            }
         }
     }
 
@@ -432,6 +457,15 @@ final class AgentApprovalPolicyTests: XCTestCase {
             root.appendingPathComponent("id_rsa").path,
             root.appendingPathComponent(".ssh/authorized_keys").path,
             root.appendingPathComponent("secrets.yaml").path,
+            root.appendingPathComponent(".env").path,
+            root.appendingPathComponent(".env.production").path,
+            root.appendingPathComponent(".credentials.json").path,
+            root.appendingPathComponent(".git-credentials").path,
+            root.appendingPathComponent(".kube/config").path,
+            root.appendingPathComponent(".docker/config.json").path,
+            root.appendingPathComponent("id_ed25519_work").path,
+            root.appendingPathComponent("secrets.d/token.txt").path,
+            root.appendingPathComponent("app.keychain-db").path,
             linkedCreds.path,
         ]
 
@@ -476,7 +510,7 @@ final class AgentApprovalPolicyTests: XCTestCase {
             }
         }
 
-        for ordinary in [root.appendingPathComponent("inside.txt").path, root.appendingPathComponent(".env").path] {
+        for ordinary in [root.appendingPathComponent("inside.txt").path] {
             for tool in ["write", "edit"] {
                 XCTAssertEqual(
                     modePolicy.verdict(tool: tool, path: ordinary, requestWorkspace: root.path, selectedWorkspace: root),

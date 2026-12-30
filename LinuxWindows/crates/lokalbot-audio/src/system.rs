@@ -10,12 +10,42 @@ use crate::track::ChunkSink;
 
 const DEVICE_POLL: Duration = Duration::from_secs(2);
 
+#[cfg(any(test, target_os = "linux"))]
+const PW_RECORD_ARGS: &[&str] = &[
+    "--rate",
+    "16000",
+    "--channels",
+    "1",
+    "--format",
+    "f32",
+    "--raw",
+    "-P",
+    "{ stream.capture.sink = true }",
+    "-",
+];
+
+fn should_reopen_scope(
+    current: Scope,
+    wanted: Scope,
+    active_pid: Option<u32>,
+    target_pid: Option<u32>,
+    per_pid_tap: bool,
+) -> bool {
+    wanted != current
+        || (per_pid_tap
+            && current == Scope::App
+            && wanted == Scope::App
+            && target_pid.is_some()
+            && active_pid != target_pid)
+}
+
 pub(crate) struct SystemCapture {
     inner: Option<platform::Capture>,
     sink: ChunkSink,
     flags: Arc<StreamFlags>,
     last_poll: Instant,
     target: Option<AppAudioTarget>,
+    active_app_pid: Option<u32>,
     chooser: ScopeChooser,
     scope: Scope,
     tap_problem: Option<String>,
@@ -39,6 +69,7 @@ impl SystemCapture {
                     .is_some_and(|target| target.keep_app_scope && cfg!(windows)),
             ),
             target,
+            active_app_pid: None,
             scope: Scope::WholeOutput,
             tap_problem: None,
         };
@@ -78,6 +109,7 @@ impl SystemCapture {
                         .store(true, Ordering::Relaxed);
                     self.inner = Some(capture);
                     self.scope = Scope::App;
+                    self.active_app_pid = Some(target.pid);
                     return Ok(());
                 }
                 Err(error) => {
@@ -95,6 +127,7 @@ impl SystemCapture {
             .silent_without_packets
             .store(false, Ordering::Relaxed);
         self.scope = Scope::WholeOutput;
+        self.active_app_pid = None;
         self.inner = Some(platform::Capture::start(
             self.sink.clone(),
             Arc::clone(&self.flags),
@@ -124,7 +157,20 @@ impl SystemCapture {
         let wanted = self
             .chooser
             .observe(streams.as_ref().map(|s| !s.is_empty()), Instant::now());
-        if wanted != self.scope {
+        let reopen = should_reopen_scope(
+            self.scope,
+            wanted,
+            self.active_app_pid,
+            self.target.as_ref().map(|t| t.pid),
+            cfg!(windows),
+        ) || (wanted == Scope::App
+            && self.scope == Scope::App
+            && self.target.as_ref().is_some_and(|target| {
+                self.inner
+                    .as_ref()
+                    .is_some_and(|capture| capture.needs_reopen_for_target(target))
+            }));
+        if reopen {
             return match self.open(wanted, streams.as_deref()) {
                 Ok(()) => Some(match self.scope {
                     Scope::App => "System audio now follows the meeting app".to_string(),
@@ -221,6 +267,10 @@ mod platform {
             }
         }
 
+        pub fn needs_reopen_for_target(&self, _target: &AppAudioTarget) -> bool {
+            false
+        }
+
         pub fn start(sink: ChunkSink, flags: Arc<StreamFlags>) -> Result<Self> {
             let pulse_error = match PulseCapture::start(sink.clone(), Arc::clone(&flags)) {
                 Ok(capture) => return Ok(Self::Pulse(capture)),
@@ -241,18 +291,7 @@ mod platform {
                 Ok(capture) => return Ok(Self::Process(capture)),
                 Err(error) => log::warn!("audio: parec failed ({error:#}); trying pw-record"),
             }
-            let pw_record = [
-                "--rate",
-                "16000",
-                "--channels",
-                "1",
-                "--format",
-                "f32",
-                "-P",
-                "{ stream.capture.sink = true }",
-                "-",
-            ];
-            ProcessCapture::start("pw-record", &pw_record, sink, flags)
+            ProcessCapture::start("pw-record", super::PW_RECORD_ARGS, sink, flags)
                 .map(Self::Process)
                 .map_err(|_| pulse_error)
         }
@@ -699,6 +738,7 @@ mod platform {
         },
         App {
             _tap: ProcessLoopback,
+            pid: u32,
         },
     }
 
@@ -743,11 +783,18 @@ mod platform {
             flags: Arc<StreamFlags>,
         ) -> Result<Self> {
             let _tap = ProcessLoopback::start(target.pid, sink, flags)?;
-            Ok(Self::App { _tap })
+            Ok(Self::App {
+                _tap,
+                pid: target.pid,
+            })
         }
 
         pub fn sync_app(&mut self, _streams: &[AppStream]) -> Result<()> {
             Ok(())
+        }
+
+        pub fn needs_reopen_for_target(&self, target: &AppAudioTarget) -> bool {
+            matches!(self, Self::App { pid, .. } if *pid != target.pid)
         }
 
         pub fn device_name(&self) -> String {
@@ -804,6 +851,10 @@ mod platform {
 
         pub fn sync_app(&mut self, _streams: &[AppStream]) -> Result<()> {
             Ok(())
+        }
+
+        pub fn needs_reopen_for_target(&self, _target: &AppAudioTarget) -> bool {
+            false
         }
 
         pub fn device_name(&self) -> String {
@@ -898,5 +949,52 @@ mod tests {
             vec![AppStream { id: 9, device: 1 }]
         );
         assert!(matching_streams(&inputs, &target(999, "lokalbot"), 999).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod common_tests {
+    use super::{PW_RECORD_ARGS, should_reopen_scope};
+    use crate::app_audio::Scope;
+
+    #[test]
+    fn pw_record_requests_raw_little_endian_f32_pcm() {
+        assert!(PW_RECORD_ARGS.contains(&"--raw"));
+        assert!(PW_RECORD_ARGS.windows(2).any(|w| w == ["--format", "f32"]));
+        assert!(PW_RECORD_ARGS.windows(2).any(|w| w == ["--rate", "16000"]));
+        assert!(PW_RECORD_ARGS.windows(2).any(|w| w == ["--channels", "1"]));
+        assert_eq!(PW_RECORD_ARGS.last(), Some(&"-"));
+    }
+
+    #[test]
+    fn windows_app_tap_reopens_when_target_pid_changes_in_app_scope() {
+        assert!(should_reopen_scope(
+            Scope::App,
+            Scope::App,
+            Some(100),
+            Some(200),
+            true
+        ));
+        assert!(!should_reopen_scope(
+            Scope::App,
+            Scope::App,
+            Some(100),
+            Some(100),
+            true
+        ));
+        assert!(!should_reopen_scope(
+            Scope::App,
+            Scope::App,
+            Some(100),
+            Some(200),
+            false
+        ));
+        assert!(should_reopen_scope(
+            Scope::WholeOutput,
+            Scope::App,
+            None,
+            Some(200),
+            true
+        ));
     }
 }

@@ -673,7 +673,14 @@ impl<'a> Tools<'a> {
         let allowed = plan.scoped_ids();
         let search = SearchQuery {
             text: query.to_string(),
-            kinds: None,
+            kinds: (!self.scope.include_transcripts).then(|| {
+                vec![
+                    DocKind::Title,
+                    DocKind::Summary,
+                    DocKind::Notes,
+                    DocKind::Outcome,
+                ]
+            }),
             meeting_ids: (!self.scope.meeting_ids.is_empty())
                 .then(|| self.scope.meeting_ids.clone()),
             since: self.scope.since,
@@ -683,7 +690,10 @@ impl<'a> Tools<'a> {
         let keyword: Vec<_> = plan
             .search(self.library, &search)?
             .into_iter()
-            .filter(|h| allowed.contains(&h.meeting_id))
+            .filter(|h| {
+                allowed.contains(&h.meeting_id)
+                    && (self.scope.include_transcripts || h.kind != DocKind::Segment)
+            })
             .take(8)
             .collect();
         let seen: BTreeSet<(Uuid, i64)> = keyword
@@ -691,7 +701,9 @@ impl<'a> Tools<'a> {
             .map(|h| (h.meeting_id, h.start.unwrap_or(0.0) as i64))
             .collect();
         let semantic: Vec<_> = match &self.embedder {
-            Some(embedder) if plan.mixed || plan.actions.is_empty() => {
+            Some(embedder)
+                if self.scope.include_transcripts && (plan.mixed || plan.actions.is_empty()) =>
+            {
                 scoped_meeting_hits(embedder, self.library, query, 15, Some(&allowed))
                     .unwrap_or_else(|err| {
                         log::warn!("meaning search unavailable for Ask: {err:#}");
@@ -858,33 +870,37 @@ impl<'a> Tools<'a> {
         if all || include.contains("transcript") {
             lines.push(String::new());
             lines.push("## Transcript".into());
-            match self.library.transcript(meeting)? {
-                Some(transcript) if !transcript.segments.is_empty() => {
-                    let start = call
-                        .string("from")
-                        .and_then(time::parse_stamp)
-                        .unwrap_or(0.0);
-                    let window = transcript_window(&transcript, start, TRANSCRIPT_WINDOW);
-                    if window.text.is_empty() && start > 0.0 {
-                        lines.push(format!(
-                            "No transcript lines at or after {}.",
-                            time::stamp(start)
-                        ));
-                    } else {
-                        lines.push(window.text);
+            if !self.scope.include_transcripts {
+                lines.push("Transcripts are not shared for this question.".into());
+            } else {
+                match self.library.transcript(meeting)? {
+                    Some(transcript) if !transcript.segments.is_empty() => {
+                        let start = call
+                            .string("from")
+                            .and_then(time::parse_stamp)
+                            .unwrap_or(0.0);
+                        let window = transcript_window(&transcript, start, TRANSCRIPT_WINDOW);
+                        if window.text.is_empty() && start > 0.0 {
+                            lines.push(format!(
+                                "No transcript lines at or after {}.",
+                                time::stamp(start)
+                            ));
+                        } else {
+                            lines.push(window.text);
+                        }
+                        for seconds in window.seconds {
+                            evidence.add_meeting(meeting.id, &title, Some(seconds));
+                        }
+                        if let Some(next) = window.next_start {
+                            lines.push(String::new());
+                            lines.push(format!(
+                                "[The transcript continues at {stamp}. To read on, call get_meeting with this id, include=transcript and from={stamp}.]",
+                                stamp = time::stamp(next)
+                            ));
+                        }
                     }
-                    for seconds in window.seconds {
-                        evidence.add_meeting(meeting.id, &title, Some(seconds));
-                    }
-                    if let Some(next) = window.next_start {
-                        lines.push(String::new());
-                        lines.push(format!(
-                            "[The transcript continues at {stamp}. To read on, call get_meeting with this id, include=transcript and from={stamp}.]",
-                            stamp = time::stamp(next)
-                        ));
-                    }
+                    _ => lines.push("No transcript available for this meeting yet.".into()),
                 }
-                _ => lines.push("No transcript available for this meeting yet.".into()),
             }
         }
         Ok(ToolResult {
@@ -2910,5 +2926,90 @@ mod tests {
         assert!(!message.text.contains("$99M"));
         assert!(!message.text.contains("[meeting:"));
         assert_eq!(events.last(), Some(&AskEvent::Answer(NOT_FOUND.into())));
+    }
+
+    #[test]
+    fn tools_with_include_transcripts_false_never_leak_transcript_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let meeting = library
+            .create_meeting("Design Sync", "Zoom", Utc::now())
+            .unwrap();
+        library
+            .save_summary(&meeting, "Summary: color palette finalized.")
+            .unwrap();
+        library
+            .save_transcript(
+                &meeting,
+                &lokalbot_core::model::Transcript {
+                    segments: vec![lokalbot_core::model::Segment {
+                        start: 10.0,
+                        end: 20.0,
+                        speaker: "you".into(),
+                        text: "PRIVATE_TRANSCRIPT_SECRET_9911".into(),
+                        confidence: None,
+                        timing_precision: None,
+                        attribution: None,
+                    }],
+                    engine: "test".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+
+        let tools = Tools::new(
+            &library,
+            None,
+            AskScope {
+                include_transcripts: false,
+                search_by_meaning: false,
+                ..AskScope::default()
+            },
+            Utc::now(),
+        )
+        .unwrap();
+
+        let search = tools.run(&ToolCall {
+            name: "search_meetings".into(),
+            arguments: BTreeMap::from([("query".into(), "PRIVATE_TRANSCRIPT_SECRET_9911".into())]),
+        });
+        assert!(search.text.starts_with("No matches"), "{}", search.text);
+        assert!(
+            !search.text.contains("Confidential transcript line"),
+            "{}",
+            search.text
+        );
+
+        let get_all = tools.run(&ToolCall {
+            name: "get_meeting".into(),
+            arguments: BTreeMap::from([
+                ("id".into(), meeting.short_id()),
+                ("include".into(), "all".into()),
+            ]),
+        });
+        assert!(
+            get_all.text.contains("color palette finalized"),
+            "{}",
+            get_all.text
+        );
+        assert!(
+            !get_all.text.contains("PRIVATE_TRANSCRIPT_SECRET_9911"),
+            "{}",
+            get_all.text
+        );
+
+        let get_tx = tools.run(&ToolCall {
+            name: "get_meeting".into(),
+            arguments: BTreeMap::from([
+                ("id".into(), meeting.short_id()),
+                ("include".into(), "transcript".into()),
+            ]),
+        });
+        assert!(
+            !get_tx.text.contains("PRIVATE_TRANSCRIPT_SECRET_9911"),
+            "{}",
+            get_tx.text
+        );
     }
 }

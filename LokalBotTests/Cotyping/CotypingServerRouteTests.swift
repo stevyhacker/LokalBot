@@ -403,6 +403,112 @@ final class RemoteCotypingEngineTests: XCTestCase {
         XCTAssertNotNil(engine.problem, "Writing says the server did not answer in time")
     }
 
+    func testRemoteEngineRedactsCredentialsBeforeDispatch() async throws {
+        var received: [CotypingRequest] = []
+        let engine = RemoteCotypingEngine(route: { .server(Self.endpoint(.chat)) }) { _, _ in
+            ScriptedServer(.success("ok"), onGenerate: { received.append($0) })
+        }
+        let raw = CotypingRequest(
+            prompt: "Window: API_KEY=supersecretvalue123\n\nSend sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+            prefixText: "Send sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+            trailingText: "card 4111 1111 1111 1111",
+            isMultiLine: false,
+            maxTokens: 16,
+            temperature: 0.1,
+            topP: 0.7,
+            topK: 20,
+            minP: 0.08,
+            repeatPenalty: 1.05,
+            seed: 1,
+            generation: 1,
+            wordPrefixAtCaret: "ghp_abcdefghijklmnopqrstuvwxyz123456",
+            conditioningPreface: "Window: API_KEY=supersecretvalue123")
+        _ = try await engine.generate(raw)
+        let sent = try XCTUnwrap(received.first)
+        for secret in ["supersecretvalue123", "sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+                       "4111 1111 1111 1111", "ghp_abcdefghijklmnopqrstuvwxyz123456"] {
+            XCTAssertFalse(sent.prompt.contains(secret), secret)
+            XCTAssertFalse(sent.prefixText.contains(secret), secret)
+            XCTAssertFalse(sent.trailingText.contains(secret), secret)
+            XCTAssertFalse(sent.wordPrefixAtCaret.contains(secret), secret)
+            XCTAssertFalse(sent.conditioningPreface?.contains(secret) == true, secret)
+        }
+    }
+
+    func testAutomaticFallbackToChatReChecksRouteAfterCompletionsRejects() async {
+        var allowed = true
+        var requests: [Bool] = []
+        let engine = RemoteCotypingEngine(route: {
+            allowed ? .server(Self.endpoint(.automatic)) : .unavailable("Approve it first.")
+        }) { _, chat in
+            requests.append(chat)
+            if !chat {
+                allowed = false
+                return ScriptedServer(.failure(
+                    TextEngineError.httpStatus(code: 404, detail: "Not Found", retryAfter: nil)))
+            }
+            return ScriptedServer(.success("must not be sent"))
+        }
+
+        do {
+            _ = try await engine.generate(Self.request())
+            XCTFail("expected revocation error before chat fallback")
+        } catch {
+            XCTAssertEqual((error as? LocalizedError)?.errorDescription, "Approve it first.")
+        }
+        XCTAssertEqual(requests, [false])
+    }
+
+    func testDefaultEngineReChecksLiveConsentBeforeDispatchAndBeforeReasoningRetry() async {
+        var calls = 0
+        let remote = RemoteCotypingEngine(route: {
+            calls += 1
+            return calls == 1
+                ? .server(Self.endpoint(.chat))
+                : .unavailable("Revoked before dispatch.")
+        })
+        do {
+            _ = try await remote.generate(Self.request())
+            XCTFail("expected defaultEngine GatedTextEngine stillAllowed check to reject")
+        } catch {
+            XCTAssertEqual((error as? LocalizedError)?.errorDescription, "Revoked before dispatch.")
+        }
+        XCTAssertGreaterThanOrEqual(calls, 2)
+
+        final class TruncatingBaseEngine: TextEngine, @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            var calls: Int { lock.withLock { count } }
+            var displayName: String { "Truncating" }
+            func generate(system: String, prompt: String, context: [String]) async throws -> String {
+                lock.withLock { count += 1 }
+                throw TextEngineError.outputTruncated
+            }
+            func generate(system: String, prompt: String, context: [String],
+                          options: TextGenerationOptions) async throws -> String {
+                lock.withLock { count += 1 }
+                throw TextEngineError.outputTruncated
+            }
+        }
+
+        let base = TruncatingBaseEngine()
+        let continuation = ChatContinuationEngine(
+            base: base,
+            endpointKey: "revoke-before-retry-\(UUID().uuidString)",
+            modelName: "m",
+            stillAllowed: { throw TextEngineError.unavailable("Revoked before reasoning retry.") })
+        let completionRequest = CompletionRequest(
+            prompt: "Hello ", maxTokens: 26, temperature: 0.2, topP: 0.9,
+            topK: 40, minP: 0.05, repeatPenalty: 1, seed: 7, stop: ["\n"])
+        do {
+            _ = try await continuation.complete(completionRequest)
+            XCTFail("expected consent check before reasoning retry")
+        } catch {
+            XCTAssertEqual((error as? LocalizedError)?.errorDescription, "Revoked before reasoning retry.")
+        }
+        XCTAssertEqual(base.calls, 1)
+    }
+
     private static func endpoint(_ style: CotypingServerRequestStyle) -> CotypingServerEndpoint {
         let url = URL(string: "http://100.64.0.7:1234/v1")!
         return CotypingServerEndpoint(
@@ -425,13 +531,17 @@ final class RemoteCotypingEngineTests: XCTestCase {
 private final class ScriptedServer: CotypingCompleting {
     private let result: Result<String, Error>
     private let delay: Duration?
+    private let onGenerate: ((CotypingRequest) -> Void)?
 
-    init(_ result: Result<String, Error>, delay: Duration? = nil) {
+    init(_ result: Result<String, Error>, delay: Duration? = nil,
+         onGenerate: ((CotypingRequest) -> Void)? = nil) {
         self.result = result
         self.delay = delay
+        self.onGenerate = onGenerate
     }
 
     func generate(_ request: CotypingRequest) async throws -> CotypingNormalizationResult {
+        onGenerate?(request)
         if let delay { try await Task.sleep(for: delay) }
         let text = try result.get()
         return CotypingNormalizationResult(text: text, suppression: text.isEmpty ? .emptyGeneration : nil)

@@ -77,10 +77,17 @@ impl ReadPolicy {
     }
 
     pub fn allows_app(&self, app_name: &str, app_id: &str) -> bool {
-        if !self.enabled || (app_name.trim().is_empty() && app_id.trim().is_empty()) {
+        let name = app_name.trim();
+        let id = app_id.trim();
+        if !self.enabled || (name.is_empty() && id.is_empty()) {
             return false;
         }
-        if app_id.eq_ignore_ascii_case(crate::privacy::SELF_APP_ID) {
+        if name.eq_ignore_ascii_case("unknown app")
+            && (id.is_empty() || id.eq_ignore_ascii_case("unknown app"))
+        {
+            return false;
+        }
+        if id.eq_ignore_ascii_case(crate::privacy::SELF_APP_ID) {
             return false;
         }
         if crate::privacy::is_password_manager(app_name, app_id) {
@@ -103,7 +110,9 @@ impl ReadPolicy {
                     || o.mode == lokalbot_core::settings::CotypingAppMode::Enabled
             });
         }
-        explicitly_allowed || !is_excluded(app_name, app_id, &self.excluded_apps)
+        explicitly_allowed
+            || (!is_excluded(app_name, app_id, &self.excluded_apps)
+                && !crate::privacy::is_excluded_app(app_name, app_id, &self.capture_excluded_apps))
     }
 
     pub fn allows_visible_text(&self, field: &FieldSnapshot) -> bool {
@@ -866,14 +875,20 @@ pub fn is_host_disabled(host: Option<&str>, rules: &[String]) -> bool {
     let Some(host) = host.filter(|h| !h.is_empty()) else {
         return false;
     };
+    let host = strip_www(&host.trim().to_lowercase()).to_string();
     rules.iter().any(|entry| {
         let entry = entry.trim();
         if entry.is_empty() {
             return false;
         }
-        let domain =
-            host_from_url(entry).unwrap_or_else(|| strip_www(&entry.to_lowercase()).to_string());
-        host == domain || host.ends_with(&format!(".{domain}"))
+        let domain = host_from_url(entry).unwrap_or_else(|| {
+            let lowered = entry.to_lowercase();
+            let stripped = lowered.trim_start_matches("*.").trim_start_matches('.');
+            let authority = stripped.split(['/', '?', '#']).next().unwrap_or("");
+            let host_only = authority.split(':').next().unwrap_or("");
+            strip_www(host_only).to_string()
+        });
+        !domain.is_empty() && (host == domain || host.ends_with(&format!(".{domain}")))
     })
 }
 
@@ -1539,12 +1554,22 @@ mod tests {
         );
         assert_eq!(host_from_url("about:blank"), None);
         assert_eq!(host_from_url("file:///tmp/x"), None);
-        let list = rules("bank.com, https://mail.example.org/inbox");
+        let list =
+            rules("bank.com, https://mail.example.org/inbox, *.vault.example, github.com/org");
         assert!(is_host_disabled(Some("bank.com"), &list));
         assert!(is_host_disabled(Some("online.bank.com"), &list));
         assert!(!is_host_disabled(Some("notbank.com"), &list));
         assert!(is_host_disabled(Some("mail.example.org"), &list));
+        assert!(is_host_disabled(Some("vault.example"), &list));
+        assert!(is_host_disabled(Some("app.vault.example"), &list));
+        assert!(is_host_disabled(Some("github.com"), &list));
         assert!(!is_host_disabled(None, &list));
+
+        let mut app_policy = policy();
+        app_policy.capture_excluded_apps = rules("Signal");
+        assert!(!app_policy.allows_app("Signal", "signal"));
+        assert!(!app_policy.allows_app("Unknown app", ""));
+        assert!(app_policy.allows_app("Text Editor", "gedit"));
     }
 
     #[test]

@@ -1102,7 +1102,10 @@ impl SettingsPage {
         let lb = cx.lb().clone();
         let settings = self.data.read(cx).settings.clone();
         let mut section = Section::new(lokalbot_i18n::tr("Approved to receive your data"));
-        if settings.approved_remote_inference_origins.is_empty() {
+        if settings.approved_remote_inference_origins.is_empty()
+            && settings.approved_remote_transcription_origins.is_empty()
+            && settings.approved_remote_autocomplete_origins.is_empty()
+        {
             section = section.row(
                 "settings.remoteHelp",
                 settings_row::content_row(
@@ -1200,6 +1203,28 @@ impl SettingsPage {
                     origin.clone(),
                     button,
                     approved_audio_origin_notice(),
+                    cx,
+                ),
+            );
+        }
+        for origin in settings.approved_remote_autocomplete_origins.clone() {
+            let data = self.data.clone();
+            let revoke = origin.clone();
+            let button = Button::new(SharedString::from(format!("revoke-autocomplete-{origin}")))
+                .outline()
+                .control_height()
+                .label(lokalbot_i18n::tr("Revoke…"))
+                .on_click(move |_, window, cx| {
+                    confirm_revoke_autocomplete(data.clone(), revoke.clone(), window, cx)
+                });
+            section = section.row(
+                "settings.remoteOrigin",
+                origin_row(
+                    SharedString::from(format!("settings-autocomplete-origin-{origin}")),
+                    Ico::TextCursorInput,
+                    origin.clone(),
+                    button,
+                    approved_autocomplete_origin_notice(),
                     cx,
                 ),
             );
@@ -1632,6 +1657,45 @@ pub(super) fn approved_audio_origin_notice() -> &'static str {
     )
 }
 
+pub(super) fn approved_autocomplete_origin_notice() -> &'static str {
+    lokalbot_i18n::tr("Autocomplete server")
+}
+
+fn revoke_autocomplete_origin(settings: &mut Settings, origin: &str) {
+    settings
+        .approved_remote_autocomplete_origins
+        .retain(|o| o != origin);
+}
+
+pub(super) fn confirm_revoke_autocomplete(
+    data: Entity<AppData>,
+    origin: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let data = data.clone();
+        let origin = origin.clone();
+        alert
+            .title(lokalbot_i18n::format(
+                "Revoke access to {origin}?",
+                &[("origin", origin.to_string())],
+            ))
+            .description(lokalbot_i18n::tr("Autocomplete server"))
+            .confirm()
+            .ok_text(lokalbot_i18n::tr("Revoke access"))
+            .ok_variant(ButtonVariant::Danger)
+            .cancel_text(lokalbot_i18n::tr("Cancel"))
+            .on_ok(move |_, _, cx| {
+                let origin = origin.clone();
+                data.update(cx, |data, cx| {
+                    data.update_settings(|s| revoke_autocomplete_origin(s, &origin), cx)
+                });
+                true
+            })
+    });
+}
+
 fn revoke_audio_origin(settings: &mut Settings, origin: &str) {
     settings
         .approved_remote_transcription_origins
@@ -1704,6 +1768,32 @@ mod tests {
         assert_eq!(
             settings.approved_remote_inference_origins,
             ["https://gpu.example"]
+        );
+    }
+
+    #[test]
+    fn revoking_autocomplete_leaves_think_and_audio_alone() {
+        let mut settings = Settings {
+            approved_remote_inference_origins: vec!["https://gpu.example".into()],
+            approved_remote_transcription_origins: vec!["https://audio.example".into()],
+            approved_remote_autocomplete_origins: vec![
+                "https://gpu.example".into(),
+                "https://ac.example".into(),
+            ],
+            ..Settings::default()
+        };
+        revoke_autocomplete_origin(&mut settings, "https://gpu.example");
+        assert_eq!(
+            settings.approved_remote_autocomplete_origins,
+            ["https://ac.example"]
+        );
+        assert_eq!(
+            settings.approved_remote_inference_origins,
+            ["https://gpu.example"]
+        );
+        assert_eq!(
+            settings.approved_remote_transcription_origins,
+            ["https://audio.example"]
         );
     }
 

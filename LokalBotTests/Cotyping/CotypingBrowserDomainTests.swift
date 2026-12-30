@@ -22,6 +22,8 @@ final class CotypingBrowserDomainTests: XCTestCase {
     func testListEntryToleratesWWWAndFullURL() {
         XCTAssertTrue(CotypingBrowserDomain.isHostDisabled("bank.com", excludedDomains: ["www.bank.com"]))
         XCTAssertTrue(CotypingBrowserDomain.isHostDisabled("bank.com", excludedDomains: ["https://bank.com/login"]))
+        XCTAssertTrue(CotypingBrowserDomain.isHostDisabled("mail.bank.com", excludedDomains: ["*.bank.com"]))
+        XCTAssertTrue(CotypingBrowserDomain.isHostDisabled("bank.com", excludedDomains: ["bank.com/account"]))
     }
     func testSuffixLookalikeIsNotMatched() {
         XCTAssertFalse(CotypingBrowserDomain.isHostDisabled("evilbank.com", excludedDomains: ["bank.com"]))

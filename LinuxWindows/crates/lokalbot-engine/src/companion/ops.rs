@@ -120,6 +120,9 @@ pub fn apply(library: &Library, sharing: &Sharing, json: &str) -> Outcome {
             op.kind
         ));
     }
+    if !sharing.enabled || !sharing.data_classes.meetings {
+        return Outcome::rejected("Meetings are not shared.");
+    }
     let Some(status) = parse_status(&op.status) else {
         return Outcome::rejected(format!("“{}” is not an action status.", op.status));
     };
@@ -130,11 +133,11 @@ pub fn apply(library: &Library, sharing: &Sharing, json: &str) -> Outcome {
         .meeting(meeting_id)
         .ok()
         .flatten()
-        .filter(|meeting| meeting.is_own_work());
+        .filter(|meeting| super::library::is_shared(meeting, sharing.history, chrono::Utc::now()));
     let Some(meeting) = meeting else {
         return Outcome::for_meeting(
             "unmatched",
-            Some("This meeting is no longer on your computer."),
+            Some("This meeting is no longer shared."),
             meeting_id,
         );
     };

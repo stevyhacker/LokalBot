@@ -115,8 +115,12 @@ enum ShadowSession {
 
         var meta: [String] = []
         if let app = capture.source?.appName, !app.isEmpty { meta.append("App: \(app)") }
-        if let title = capture.windowTitle, !title.isEmpty { meta.append("Window: \(title)") }
-        if let url = capture.sourceURL, !url.isEmpty { meta.append("URL: \(url)") }
+        if let title = capture.windowTitle, !title.isEmpty {
+            meta.append("Window: \(ScreenContextPrivacy.redact(title).text)")
+        }
+        if let url = capture.sourceURL, !url.isEmpty {
+            meta.append("URL: \(ScreenContextPrivacy.redact(url).text)")
+        }
         if let point = capture.cursorNormalizedPoint {
             meta.append("Cursor (0..1000 display coords): (\(point.x), \(point.y))")
         }

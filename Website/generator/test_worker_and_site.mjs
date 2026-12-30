@@ -212,6 +212,101 @@ test("wrangler.jsonc and _headers configure worker routes, workers_dev, caching,
   assert.ok(headersFile.includes('Link: <https://www.lokalbot.com/llms.txt>; rel="llms-txt"'));
   assert.ok(headersFile.includes("Cache-Control: public, max-age=3600"));
   assert.ok(headersFile.includes("Cache-Control: public, max-age=86400"));
+  assert.ok(headersFile.includes("X-Content-Type-Options: nosniff"));
+  assert.ok(headersFile.includes("X-Frame-Options: DENY"));
+  assert.ok(headersFile.includes("Referrer-Policy: strict-origin-when-cross-origin"));
+  assert.ok(headersFile.includes("Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()"));
+  assert.ok(headersFile.includes("Strict-Transport-Security: max-age=31536000"));
+  const cspLine = headersFile.split("\n").find((line) => line.trim().startsWith("Content-Security-Policy:"));
+  assert.ok(cspLine, "missing Content-Security-Policy in Website/public/_headers");
+  for (const directive of [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self'",
+    "connect-src 'self' https://api.github.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests",
+  ]) {
+    assert.ok(cspLine.includes(directive), `missing CSP directive: ${directive}`);
+  }
+  const scriptDirective = cspLine.split(";").find((part) => part.trim().startsWith("script-src "));
+  assert.ok(scriptDirective && !scriptDirective.includes("unsafe-inline") && !scriptDirective.includes("unsafe-eval"));
+});
+
+test("public HTML pages satisfy script-src 'self' with zero inline executable scripts or event handlers", () => {
+  const pubDir = path.join(repoRoot, "Website", "public");
+  const htmlFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".html")) htmlFiles.push(full);
+    }
+  };
+  walk(pubDir);
+  assert.ok(htmlFiles.length >= 60);
+  for (const file of htmlFiles) {
+    const html = fs.readFileSync(file, "utf8");
+    const rel = path.relative(pubDir, file);
+    for (const match of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)) {
+      const attrs = match[1];
+      const body = match[2].trim();
+      if (/type=["']application\/ld\+json["']/i.test(attrs)) continue;
+      if (body.length > 0) {
+        assert.fail(`inline executable script in ${rel}`);
+      }
+      assert.match(attrs, /\bsrc=["'][^"']+["']/i, `script without src in ${rel}`);
+    }
+    assert.doesNotMatch(html, /\son[a-z]+\s*=/i, `inline event handler in ${rel}`);
+  }
+});
+
+test("privacy.html matches December 4, 2026 policy disclosures and preserves in-app anchor IDs", () => {
+  const privacy = fs.readFileSync(path.join(repoRoot, "Website", "public", "privacy.html"), "utf8");
+  for (const snippet of [
+    "Effective December 4, 2026",
+    '"dateModified":"2026-12-04"',
+    'id="phones-and-tablets"',
+    'id="email"',
+    'id="files"',
+    'id="windows-and-linux"',
+    'id="shortcuts-writing-assistants-and-handoffs"',
+    "Local Shadow",
+    "Conversational Shadow Mode on Mac",
+    "Live Radar",
+    "wss://api.meta.ai/v1/asr/realtime",
+    "Follow-through",
+    "Hand off",
+    "Antigravity",
+    "Gemini",
+    "Read coding agent notes",
+    "T3 Code",
+    "Google API Services User Data Policy",
+    "Google Workspace API User Data and Developer Policy",
+    "Limited Use",
+  ]) {
+    assert.ok(privacy.includes(snippet), `missing privacy.html disclosure: ${snippet}`);
+  }
+});
+
+test("render_web.py softwareVersion stays current and never drifts to 0.14.0", () => {
+  const renderWeb = fs.readFileSync(path.join(repoRoot, "Website", "generator", "render_web.py"), "utf8");
+  const versionMatch = renderWeb.match(/"softwareVersion":\s*"([0-9]+\.[0-9]+\.[0-9]+)"/);
+  assert.ok(versionMatch, "missing softwareVersion in Website/generator/render_web.py");
+  assert.notEqual(versionMatch[1], "0.14.0");
+  const plistPath = path.join(repoRoot, "LokalBot", "Info.plist");
+  if (fs.existsSync(plistPath)) {
+    const plist = fs.readFileSync(plistPath, "utf8");
+    const plistMatch = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/);
+    assert.ok(plistMatch);
+    assert.equal(versionMatch[1], plistMatch[1]);
+  }
 });
 
 test("migrate buildZip deduplicates colliding filenames regardless of order", () => {

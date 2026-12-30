@@ -325,6 +325,71 @@ impl Gate {
         self.pump(&mut state, origin);
     }
 
+    fn acquire_checked(
+        &self,
+        origin: &str,
+        priority: Priority,
+        cancel: Option<&AtomicBool>,
+        consent: Option<&(dyn Fn() -> Result<()> + Sync)>,
+    ) -> Result<Ticket<'_>> {
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            return Err(AiError::Cancelled.into());
+        }
+        if let Some(check) = consent {
+            check()?;
+        }
+        let mut state = self.state.lock();
+        let id = state.next_id;
+        state.next_id += 1;
+        let limits = self.limits;
+        state
+            .queues
+            .entry(origin.to_string())
+            .or_insert_with(|| RequestQueue::new(limits))
+            .enqueue(id, priority);
+        loop {
+            self.pump(&mut state, origin);
+            if state.admitted.remove(&id) {
+                let aborted = if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                    Some(anyhow::Error::from(AiError::Cancelled))
+                } else if let Some(check) = consent {
+                    check().err()
+                } else {
+                    None
+                };
+                if let Some(err) = aborted {
+                    let now = self.now();
+                    if let Some(queue) = state.queues.get_mut(origin) {
+                        queue.finish(id, false, None, now);
+                    }
+                    self.pump(&mut state, origin);
+                    return Err(err);
+                }
+                return Ok(Ticket {
+                    gate: self,
+                    origin: origin.to_string(),
+                    id,
+                    finished: false,
+                });
+            }
+            let aborted = if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                Some(anyhow::Error::from(AiError::Cancelled))
+            } else if let Some(check) = consent {
+                check().err()
+            } else {
+                None
+            };
+            if let Some(err) = aborted {
+                if let Some(queue) = state.queues.get_mut(origin) {
+                    queue.cancel(id);
+                }
+                self.pump(&mut state, origin);
+                return Err(err);
+            }
+            self.changed.wait_for(&mut state, WAIT_TICK);
+        }
+    }
+
     pub fn once<T>(
         &self,
         origin: &str,
@@ -332,19 +397,27 @@ impl Gate {
         cancel: Option<&AtomicBool>,
         operation: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        let ticket = self
-            .acquire(
-                origin,
-                priority,
-                Wait {
-                    cancel,
-                    deadline: None,
-                },
-            )
-            .map_err(|_| AiError::Cancelled)?;
+        self.once_checked(origin, priority, cancel, None, operation)
+    }
+
+    pub fn once_checked<T>(
+        &self,
+        origin: &str,
+        priority: Priority,
+        cancel: Option<&AtomicBool>,
+        consent: Option<&(dyn Fn() -> Result<()> + Sync)>,
+        operation: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let ticket = self.acquire_checked(origin, priority, cancel, consent)?;
         if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
             drop(ticket);
             return Err(AiError::Cancelled.into());
+        }
+        if let Some(check) = consent
+            && let Err(err) = check()
+        {
+            drop(ticket);
+            return Err(err);
         }
         let result = operation();
         finish(ticket, &result);
@@ -358,7 +431,7 @@ impl Gate {
         purpose: &str,
         operation: impl FnMut() -> Result<T>,
     ) -> Result<T> {
-        self.replaying_cancellable(origin, priority, purpose, None, operation)
+        self.replaying_checked(origin, priority, purpose, None, None, operation)
     }
 
     pub fn replaying_cancellable<T>(
@@ -367,24 +440,33 @@ impl Gate {
         priority: Priority,
         purpose: &str,
         cancel: Option<&AtomicBool>,
+        operation: impl FnMut() -> Result<T>,
+    ) -> Result<T> {
+        self.replaying_checked(origin, priority, purpose, cancel, None, operation)
+    }
+
+    pub fn replaying_checked<T>(
+        &self,
+        origin: &str,
+        priority: Priority,
+        purpose: &str,
+        cancel: Option<&AtomicBool>,
+        consent: Option<&(dyn Fn() -> Result<()> + Sync)>,
         mut operation: impl FnMut() -> Result<T>,
     ) -> Result<T> {
         let attempts = maximum_attempts(priority);
         let mut attempt = 0;
         loop {
-            let ticket = self
-                .acquire(
-                    origin,
-                    priority,
-                    Wait {
-                        cancel,
-                        deadline: None,
-                    },
-                )
-                .map_err(|_| AiError::Cancelled)?;
+            let ticket = self.acquire_checked(origin, priority, cancel, consent)?;
             if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
                 drop(ticket);
                 return Err(AiError::Cancelled.into());
+            }
+            if let Some(check) = consent
+                && let Err(err) = check()
+            {
+                drop(ticket);
+                return Err(err);
             }
             let result = operation();
             finish(ticket, &result);
@@ -399,34 +481,49 @@ impl Gate {
             if !ai.is_some_and(AiError::is_retryable) || attempt >= attempts {
                 return Err(error);
             }
+            if let Some(check) = consent {
+                check()?;
+            }
             log::info!(
                 "remote inference retry purpose={purpose} priority={} attempt={}/{attempts} rateLimited={rate_limited} error={error:#}",
                 priority.label(),
                 attempt + 1,
             );
-            if !rate_limited
-                && self.sleep_cancellable(backoff(attempt - 1, retry_after, jitter()), cancel)
-            {
-                return Err(AiError::Cancelled.into());
+            if !rate_limited {
+                self.sleep_checked(backoff(attempt - 1, retry_after, jitter()), cancel, consent)?;
             }
         }
     }
 
-    fn sleep_cancellable(&self, delay: Duration, cancel: Option<&AtomicBool>) -> bool {
-        let Some(cancel) = cancel else {
+    fn sleep_checked(
+        &self,
+        delay: Duration,
+        cancel: Option<&AtomicBool>,
+        consent: Option<&(dyn Fn() -> Result<()> + Sync)>,
+    ) -> Result<()> {
+        if cancel.is_none() && consent.is_none() {
             (self.pause)(delay);
-            return false;
-        };
+            return Ok(());
+        }
         let mut remaining = delay;
         while !remaining.is_zero() {
-            if cancel.load(Ordering::Acquire) {
-                return true;
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                return Err(AiError::Cancelled.into());
+            }
+            if let Some(check) = consent {
+                check()?;
             }
             let step = remaining.min(WAIT_TICK);
             (self.pause)(step);
             remaining = remaining.saturating_sub(step);
         }
-        cancel.load(Ordering::Acquire)
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            return Err(AiError::Cancelled.into());
+        }
+        if let Some(check) = consent {
+            check()?;
+        }
+        Ok(())
     }
 }
 
@@ -812,5 +909,76 @@ mod tests {
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert_eq!(gate.snapshot("o"), (0, 0));
+    }
+
+    #[test]
+    fn revoking_consent_aborts_backoff_and_rate_limit_retries() {
+        let gate = Gate::new(Limits::default(), std::thread::sleep);
+        let allowed = Arc::new(AtomicBool::new(true));
+        let flag = allowed.clone();
+        let calls = AtomicU32::new(0);
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            flag.store(false, Ordering::SeqCst);
+        });
+        let check = || {
+            if allowed.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(AiError::ConsentRequired("revoked".into()).into())
+            }
+        };
+        let result: Result<()> = gate.replaying_checked(
+            "rev1",
+            Priority::Pipeline,
+            "test",
+            None,
+            Some(&check),
+            || {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Err(status(503, Some(Duration::from_secs(30))))
+            },
+        );
+        assert!(matches!(
+            result.unwrap_err().downcast_ref::<AiError>(),
+            Some(AiError::ConsentRequired(_))
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        let gate = Gate::new(Limits::default(), std::thread::sleep);
+        let allowed = Arc::new(AtomicBool::new(true));
+        let flag = allowed.clone();
+        let calls = AtomicU32::new(0);
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            flag.store(false, Ordering::SeqCst);
+        });
+        let check = || {
+            if allowed.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(AiError::ConsentRequired("revoked".into()).into())
+            }
+        };
+        let result: Result<()> = gate.replaying_checked(
+            "rev2",
+            Priority::Pipeline,
+            "test",
+            None,
+            Some(&check),
+            || {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Err(status(429, Some(Duration::from_secs(30))))
+            },
+        );
+        assert!(matches!(
+            result.unwrap_err().downcast_ref::<AiError>(),
+            Some(AiError::ConsentRequired(_))
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

@@ -38,6 +38,10 @@ pub struct MomentTranscriber {
     cache: Mutex<Cache>,
 }
 
+fn allows_transcription_model(model: &str) -> bool {
+    !lokalbot_speech::models::is_remote(model)
+}
+
 impl MomentTranscriber {
     pub(crate) fn new(shared: Arc<Shared>, models: Models) -> Self {
         Self {
@@ -50,11 +54,14 @@ impl MomentTranscriber {
     pub fn passage(&self, hit: &FileHit) -> Option<String> {
         let start = hit.seconds.filter(|_| hit.is_moment())?;
         let settings = self.shared.settings();
+        if !allows_transcription_model(&settings.transcription_model) {
+            return None;
+        }
         if self.shared.recording_active.load(Ordering::Relaxed) {
             return None;
         }
         let needs = self.models.dictation_requirements();
-        if !self.models.missing(&needs).is_empty() || self.models.transcription_server_blocked() {
+        if !self.models.missing(&needs).is_empty() {
             return None;
         }
         let modified = std::fs::metadata(&hit.path)
@@ -108,5 +115,15 @@ mod tests {
         assert_eq!(cache.words.len(), CACHE_LIMIT);
         assert!(!cache.words.contains_key("k0"));
         assert!(cache.words.contains_key("k1"));
+    }
+
+    #[test]
+    fn remote_transcription_is_refused_for_files_moments() {
+        assert!(!allows_transcription_model(
+            lokalbot_core::remote_transcription::MODEL_ID
+        ));
+        assert!(allows_transcription_model(
+            lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL
+        ));
     }
 }

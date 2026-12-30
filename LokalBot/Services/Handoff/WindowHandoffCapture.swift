@@ -40,7 +40,7 @@ enum WindowHandoffCapturer {
         var screenCaptureGranted: @MainActor () -> Bool
         var windows: @MainActor () async throws -> [ScreenshotCaptureLayout.Window]
         var captureImage: @MainActor (CGWindowID) async throws -> CGImage
-        var recognizeText: @MainActor (CGImage) async -> String
+        var recognizeText: @MainActor (CGImage) async -> String?
 
         static var live: Self {
             let environment = CaptureEnvironment.current
@@ -59,7 +59,7 @@ enum WindowHandoffCapturer {
                 captureImage: { try await environment.windows.captureImage(windowID: $0) },
                 recognizeText: { image in
                     await Task.detached(priority: .userInitiated) {
-                        ScreenshotImageProcessing.recognizeText(in: image)
+                        ScreenshotImageProcessing.recognizeTextOrNil(in: image)
                     }.value
                 })
         }
@@ -109,17 +109,18 @@ enum WindowHandoffCapturer {
         }
 
         if dependencies.screenCaptureGranted(),
+           result.redactions == 0 || result.text.count < thinTextCharacters,
            let image = await screenshot(of: snapshot, source: source, excludedApps: excludedApps,
                                         excludedDomains: excludedDomains, dependencies: dependencies) {
-            if result.text.count < thinTextCharacters {
-                let read = ScreenContextPrivacy.redact(await dependencies.recognizeText(image))
+            if let recognized = await dependencies.recognizeText(image) {
+                let read = ScreenContextPrivacy.redact(recognized)
                 result.redactions += read.count
-                if read.text.count > result.text.count {
+                if result.text.count < thinTextCharacters, read.text.count > result.text.count {
                     result.text = read.text
                     result.textFromScreenshot = true
                 }
+                if result.redactions == 0 { result.screenshot = pngData(image) }
             }
-            if result.redactions == 0 { result.screenshot = pngData(image) }
         }
         return result
     }

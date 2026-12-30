@@ -349,6 +349,47 @@ final class CompanionRecordBuilderTests: XCTestCase {
         XCTAssertFalse(hidingTitles.contains("Ship on Friday?"))
         XCTAssertFalse(hidingTitles.contains("Timeline point"))
         XCTAssertTrue(hidingTitles.contains("Meeting point"))
+
+        var noMeetings = CompanionSharing.DataClasses.all
+        noMeetings.meetings = false
+        let hidingMeetings = CompanionRecordBuilder.whereItStands(safeSummary, classes: noMeetings) ?? ""
+        XCTAssertFalse(hidingMeetings.contains("Clean overview."))
+        XCTAssertFalse(hidingMeetings.contains("Ship on Friday?"))
+        XCTAssertFalse(hidingMeetings.contains("Meeting point"))
+        XCTAssertTrue(hidingMeetings.contains("Timeline point"))
+    }
+
+    func testPeopleAndProjectsRespectMeetingsAndTimelineOffIsolation() throws {
+        let projectKey = fixture.projectID.uuidString.lowercased()
+        let fullProject = try body(record(fixture.records(), .project, projectKey))
+        XCTAssertGreaterThan(fullProject["timeThisWeekSeconds"] as? Double ?? 0, 0)
+
+        var noMeetings = CompanionSharing()
+        noMeetings.dataClasses.meetings = false
+        noMeetings.dataClasses.people = true
+        noMeetings.dataClasses.projects = true
+        let withoutMeetings = fixture.records(noMeetings)
+        XCTAssertFalse(withoutMeetings.contains { $0.kind == .meeting })
+        let maya = try body(withoutMeetings.first {
+            $0.kind == .person && $0.bodyJSON.contains("\"displayName\":\"Maya Chen\"")
+        })
+        XCTAssertNil(maya["lastMetAt"])
+        XCTAssertEqual((maya["openWork"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((maya["decisionsTogether"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((maya["meetingIds"] as? [String])?.count, 0)
+
+        let projectNoMeetings = try body(record(withoutMeetings, .project, projectKey))
+        XCTAssertNil(projectNoMeetings["whereItStands"])
+        XCTAssertEqual((projectNoMeetings["yourActions"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((projectNoMeetings["waitingOnOthers"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((projectNoMeetings["decisions"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((projectNoMeetings["meetingIds"] as? [String])?.count, 0)
+
+        var noTimeline = CompanionSharing()
+        noTimeline.dataClasses.timeline = false
+        noTimeline.dataClasses.projects = true
+        let projectNoTimeline = try body(record(fixture.records(noTimeline), .project, projectKey))
+        XCTAssertEqual(projectNoTimeline["timeThisWeekSeconds"] as? Double, 0)
     }
 
     func testSharedProtocolFixturesDecodeAndRoundTrip() throws {

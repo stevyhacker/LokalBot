@@ -339,6 +339,9 @@ fn suggest(
             if endpoint.request_style == CotypingServerRequestStyle::Automatic
                 && rejects_text_completion(&err) =>
         {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Cancelled.into());
+            }
             memory.chat_only.lock().insert(endpoint.identity());
             log::info!(
                 "autocomplete server has no raw completions ({}); using chat",
@@ -471,43 +474,75 @@ fn chat(
     Ok((normalize::normalize_detailed(&reply, request), reply))
 }
 
+fn chat_reply_anthropic(
+    base: &str,
+    model: &str,
+    api_key: Option<&str>,
+    chat: &ChatRequest,
+    cancel: &AtomicBool,
+) -> Result<think::Completion> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(think::Completion {
+            cancelled: true,
+            ..Default::default()
+        });
+    }
+    let engine = anthropic::Engine {
+        base: anthropic::versioned_root(base),
+        model: model.to_string(),
+        api_key: api_key.map(str::to_string),
+        level: lokalbot_core::settings::ReasoningLevel::Off,
+    };
+    engine.stream(chat, Some(cancel), &mut |_| {})
+}
+
 fn chat_reply(
     endpoint: &Endpoint,
     request: &Request,
     max_tokens: u32,
     cancel: &AtomicBool,
 ) -> Result<String> {
-    let base = if anthropic::is_anthropic(&endpoint.base_url) {
-        anthropic::versioned_root(&endpoint.base_url)
-    } else {
-        endpoint.base_url.clone()
-    };
     let chat = ChatRequest::new(prompts::AUTOCOMPLETE_SYSTEM, request.prompt.clone())
         .max_tokens(max_tokens)
         .reasoning(think::TaskReasoning::Off)
         .temperature(request.sampling.temperature as f32)
         .keep_truncated();
-    let completion = match think::short_chat(
-        endpoint.dialect,
-        &base,
-        &endpoint.model,
-        endpoint.api_key.as_deref(),
-        endpoint.data_policy,
-        &chat,
-        DEADLINE,
-        cancel,
-    ) {
+    let result = if anthropic::is_anthropic(&endpoint.base_url) {
+        chat_reply_anthropic(
+            &endpoint.base_url,
+            &endpoint.model,
+            endpoint.api_key.as_deref(),
+            &chat,
+            cancel,
+        )
+    } else {
+        think::short_chat(
+            endpoint.dialect,
+            &endpoint.base_url,
+            &endpoint.model,
+            endpoint.api_key.as_deref(),
+            endpoint.data_policy,
+            &chat,
+            DEADLINE,
+            cancel,
+        )
+    };
+    let completion = match result {
         Ok(completion) => completion,
         Err(err)
             if matches!(
                 err.downcast_ref::<AiError>(),
-                Some(AiError::BadResponse(detail)) if detail.contains("contained no text")
+                Some(AiError::BadResponse(detail))
+                    if detail.contains("contained no text") || detail.contains("returned no text")
             ) =>
         {
             return Ok(String::new());
         }
         Err(err) => return Err(err),
     };
+    if completion.cancelled {
+        return Err(Cancelled.into());
+    }
     if completion.truncated && completion.text.trim().is_empty() {
         if max_tokens > REASONING_ROOM_TOKENS {
             return Err(AiError::Unavailable(format!(
@@ -895,5 +930,49 @@ mod tests {
         let asked = server.requests().len();
         complete(&endpoint, &request("See you"), &cancel, &memory).unwrap();
         assert_eq!(server.requests().len(), asked + 1);
+    }
+
+    #[test]
+    fn anthropic_autocomplete_uses_messages_and_x_api_key() {
+        let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        let server = StubServer::start(move |request| {
+            recorded.lock().push((
+                request.path.clone(),
+                request.header("x-api-key"),
+                request.header("authorization"),
+                request.header("anthropic-version"),
+            ));
+            let sse = concat!(
+                "event: message_start\n",
+                "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n",
+                "event: content_block_delta\n",
+                "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" soon\"}}\n\n",
+                "event: message_delta\n",
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
+                "event: message_stop\n",
+                "data: {\"type\":\"message_stop\"}\n\n",
+            );
+            Reply::Sse(vec![sse.to_string()])
+        });
+        let chat = ChatRequest::new(prompts::AUTOCOMPLETE_SYSTEM, "See you")
+            .max_tokens(32)
+            .reasoning(think::TaskReasoning::Off)
+            .keep_truncated();
+        let completion = chat_reply_anthropic(
+            &server.url(""),
+            "claude-haiku-4-5",
+            Some("sk-ant-test-key"),
+            &chat,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(completion.text, "soon");
+        let calls = seen.lock();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "/v1/messages");
+        assert_eq!(calls[0].1.as_deref(), Some("sk-ant-test-key"));
+        assert_eq!(calls[0].2, None);
+        assert!(calls[0].3.is_some());
     }
 }

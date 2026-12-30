@@ -1,7 +1,16 @@
 import Foundation
 
 extension AppControlHandler {
+    static func requireMeetingLibraryAccess(in app: AppState) throws {
+        guard app.agentAccess.isEnabled else {
+            throw AppControlError(
+                code: "access_disabled",
+                message: FileLibraryToolProvider.accessDisabledMessage)
+        }
+    }
+
     func reprocessMeeting(_ params: [String: JSONValue], caller: String, in app: AppState) throws -> JSONValue {
+        try Self.requireMeetingLibraryAccess(in: app)
         let meeting = try Self.meeting(params, in: app)
         let transcribe = try Self.flag("transcribe", in: params, default: false)
         let summarize = try Self.flag("summarize", in: params, default: true)
@@ -28,6 +37,7 @@ extension AppControlHandler {
     }
 
     func processingState(_ params: [String: JSONValue], in app: AppState) throws -> JSONValue {
+        try Self.requireMeetingLibraryAccess(in: app)
         let meeting = try Self.meeting(params, in: app)
         return Self.processing(meeting, stage: app.pipeline.stages[meeting.id], folder: meeting.folderURL(in: app.storage))
     }

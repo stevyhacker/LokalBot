@@ -12,6 +12,8 @@ use crate::messages::Message;
 use crate::wire::Channel;
 
 const MAX_FINISHED: usize = 100;
+const MAX_IN_FLIGHT_PER_DEVICE: usize = 4;
+const MAX_IN_FLIGHT_TOTAL: usize = 16;
 const STOPPED_MESSAGE: &str = "Your computer stopped answering this question.";
 
 #[derive(Default)]
@@ -25,7 +27,7 @@ impl Answers {
         device_id: &str,
         request_id: &str,
         retention: Duration,
-    ) -> (Arc<Answer>, bool) {
+    ) -> Option<(Arc<Answer>, bool)> {
         let mut entries = self.entries.lock();
         entries.retain(|_, answer| !answer.expired(retention));
         let mut finished: Vec<(Instant, (String, String))> = entries
@@ -40,7 +42,20 @@ impl Answers {
         }
         let key = (device_id.to_owned(), request_id.to_owned());
         if let Some(answer) = entries.get(&key) {
-            return (Arc::clone(answer), false);
+            return Some((Arc::clone(answer), false));
+        }
+        let mut in_flight_total = 0usize;
+        let mut in_flight_device = 0usize;
+        for ((entry_device, _), answer) in entries.iter() {
+            if answer.finished_at().is_none() {
+                in_flight_total += 1;
+                if entry_device == device_id {
+                    in_flight_device += 1;
+                }
+            }
+        }
+        if in_flight_device >= MAX_IN_FLIGHT_PER_DEVICE || in_flight_total >= MAX_IN_FLIGHT_TOTAL {
+            return None;
         }
         let answer = Arc::new(Answer {
             request_id: request_id.to_owned(),
@@ -49,7 +64,7 @@ impl Answers {
             state: Mutex::new(State::default()),
         });
         entries.insert(key, Arc::clone(&answer));
-        (answer, true)
+        Some((answer, true))
     }
 
     fn forget(&self, answer: &Arc<Answer>) {
@@ -352,12 +367,16 @@ mod tests {
     #[test]
     fn attaching_prefetched_answer_after_clear_all_replays_nothing_and_fails() {
         let answers = Answers::default();
-        let (answer, is_new) = answers.begin("dev-1", "req-1", Duration::from_secs(60));
+        let (answer, is_new) = answers
+            .begin("dev-1", "req-1", Duration::from_secs(60))
+            .unwrap();
         assert!(is_new);
         answer.delta("Secret cached text".into());
         answer.done(json!({"requestId": "req-1", "answer": "Secret cached text"}));
 
-        let (prefetched, is_new_second) = answers.begin("dev-1", "req-1", Duration::from_secs(60));
+        let (prefetched, is_new_second) = answers
+            .begin("dev-1", "req-1", Duration::from_secs(60))
+            .unwrap();
         assert!(!is_new_second);
 
         answers.clear_all();
@@ -387,7 +406,9 @@ mod tests {
     #[test]
     fn clear_all_returns_immediately_without_blocking_on_stalled_listener_io() {
         let answers = Answers::default();
-        let (answer, _) = answers.begin("dev-1", "req-2", Duration::from_secs(60));
+        let (answer, _) = answers
+            .begin("dev-1", "req-2", Duration::from_secs(60))
+            .unwrap();
         let (server_ch, client_ch, _client_rx) = channel_pair();
         let (events_tx, _events_rx) = mpsc::channel();
         assert!(answer.attach(&server_ch, &events_tx));
@@ -412,5 +433,45 @@ mod tests {
         server_ch.close();
         client_ch.close();
         let _ = writer.join();
+    }
+
+    #[test]
+    fn caps_concurrent_in_flight_asks_per_device_and_globally() {
+        let answers = Answers::default();
+        let retention = Duration::from_secs(60);
+        let mut first_device = Vec::new();
+        for i in 0..MAX_IN_FLIGHT_PER_DEVICE {
+            let (answer, is_new) = answers
+                .begin("dev-1", &format!("req-{i}"), retention)
+                .unwrap();
+            assert!(is_new);
+            first_device.push(answer);
+        }
+        assert!(answers.begin("dev-1", "req-overflow", retention).is_none());
+        assert!(matches!(
+            answers.begin("dev-1", "req-0", retention),
+            Some((_, false))
+        ));
+
+        first_device[0].done(json!({"requestId": "req-0", "answer": "done"}));
+        let (_replacement, is_new) = answers.begin("dev-1", "req-after-done", retention).unwrap();
+        assert!(is_new);
+
+        let mut remaining = MAX_IN_FLIGHT_TOTAL - MAX_IN_FLIGHT_PER_DEVICE;
+        let mut device_index = 2usize;
+        while remaining > 0 {
+            let device = format!("dev-{device_index}");
+            device_index += 1;
+            let count = remaining.min(MAX_IN_FLIGHT_PER_DEVICE);
+            for i in 0..count {
+                assert!(
+                    answers
+                        .begin(&device, &format!("r-{i}"), retention)
+                        .is_some()
+                );
+            }
+            remaining -= count;
+        }
+        assert!(answers.begin("dev-extra", "r-0", retention).is_none());
     }
 }

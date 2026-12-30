@@ -119,23 +119,31 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.relevant == 'true' }}", job('build.yml', 'build'))
         self.assertIn('if: ${{ !cancelled() }}', job('companion-ios.yml', 'ios'))
 
+    def local_actions(self):
+        names = set()
+        for picked in self.picked:
+            names.update(re.findall(r'uses:\s+\./\.github/actions/([\w-]+)', job(*picked)))
+        return sorted(names)
+
     def test_the_vm_never_writes_a_cache_that_a_release_restores(self):
+        actions = self.local_actions()
+        self.assertEqual(actions, ['lokalbot-infer', 'lokalbot-sync', 'lokalbot-tinyasr'])
         texts = [job(*picked) for picked in self.picked]
-        texts += [(ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text() for name in ('sync', 'infer')]
+        texts += [(ROOT / f'.github/actions/{name}/action.yml').read_text() for name in actions]
         writers = 0
         for text in texts:
             for step in steps(text):
                 if 'uses: actions/cache@' in step or 'uses: actions/cache/save@' in step:
                     writers += 1
                     self.assertRegex(step, r"if: .*runner\.environment == 'github-hosted'", step)
-        self.assertEqual(writers, 7)
+        self.assertEqual(writers, 9)
 
     def test_the_vm_restores_what_github_saved(self):
         def inputs(step):
             return step.split('with:\n', 1)[1].split('\n\n')[0].rstrip()
 
         texts = [job('build.yml', 'build')]
-        texts += [(ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text() for name in ('sync', 'infer')]
+        texts += [(ROOT / f'.github/actions/{name}/action.yml').read_text() for name in self.local_actions()]
         for text in texts:
             hosted = [step for step in steps(text) if 'uses: actions/cache@' in step]
             own = [step for step in steps(text) if 'uses: actions/cache/restore@' in step
@@ -144,8 +152,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual([inputs(step) for step in hosted], [inputs(step) for step in own])
 
     def test_a_cache_hit_counts_the_same_on_both_kinds_of_runner(self):
-        for text in (job('build.yml', 'build'), *((ROOT / f'.github/actions/lokalbot-{name}/action.yml').read_text()
-                                                 for name in ('sync', 'infer'))):
+        for text in (job('build.yml', 'build'), *((ROOT / f'.github/actions/{name}/action.yml').read_text()
+                                                 for name in self.local_actions())):
             defined = set(re.findall(r'\bid: ([\w-]+)', text))
             for step in steps(text):
                 condition = next(iter(re.findall(r'\n\s+if: (.+)', step)), '')

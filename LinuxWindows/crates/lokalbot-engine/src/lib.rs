@@ -203,7 +203,7 @@ impl Shared {
 
     pub fn think(&self, settings: &Settings) -> Result<lokalbot_ai::think::ThinkClient> {
         let client = lokalbot_ai::think::ThinkClient::new(&self.runtime, settings)?;
-        Ok(match settings.summarizer_backend {
+        let client = match settings.summarizer_backend {
             lokalbot_core::settings::SummarizerBackend::OpenAICompatible => {
                 let key = secrets::api_key_for_server(
                     &settings.openai_base_url,
@@ -213,7 +213,11 @@ impl Shared {
                 client.with_api_key(key)
             }
             _ => client,
-        })
+        };
+        if let Some(check) = live_think_consent_check(self.settings.clone(), settings) {
+            return Ok(client.with_consent_check(check));
+        }
+        Ok(client)
     }
 
     pub fn background_conditions_changed(&self) {
@@ -662,10 +666,18 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                             != settings.coding_agent_excluded_folders);
                 let read_notes = agent_notes::Configuration::new(&before)
                     != agent_notes::Configuration::new(&settings);
+                let think_revoked = remote_think_revoked(&before, &settings);
                 let reviews_changed = before.dreaming_enabled != settings.dreaming_enabled
                     || before.dreaming_hour != settings.dreaming_hour
                     || before.dreaming_first_eligible_day_key()
-                        != settings.dreaming_first_eligible_day_key();
+                        != settings.dreaming_first_eligible_day_key()
+                    || before.summarizer_backend != settings.summarizer_backend
+                    || before.ollama_base_url != settings.ollama_base_url
+                    || before.openai_base_url != settings.openai_base_url
+                    || before.approved_remote_inference_origins
+                        != settings.approved_remote_inference_origins
+                    || before.chatgpt_plan_notice_acknowledged
+                        != settings.chatgpt_plan_notice_acknowledged;
                 let dictation_learning = settings.learns_from_dictation();
                 let dictation_learning_changed =
                     before.learns_from_dictation() != dictation_learning;
@@ -685,6 +697,15 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                 let after = shared.settings();
                 if remote_transcription_revoked(&before, &after) {
                     shared.speech.cancel_and_evict_remote();
+                }
+                if think_revoked {
+                    pipeline.cancel_active();
+                    ask.stop();
+                    shared.dreams.abandon();
+                    selection_actions.cancel_active();
+                    shared.companion.cancel_active_questions();
+                } else if !after.dreaming_enabled {
+                    shared.dreams.abandon();
                 }
                 if backend_changed {
                     models.finish_runtime_update();
@@ -771,6 +792,103 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
     shared.runtime.shutdown();
 }
 
+fn live_think_consent_check(
+    settings_lock: Arc<RwLock<Settings>>,
+    initial: &Settings,
+) -> Option<Arc<dyn Fn() -> Result<()> + Send + Sync>> {
+    use lokalbot_core::access::{is_loopback_url, origin_of, remote_block_reason};
+    use lokalbot_core::settings::SummarizerBackend;
+
+    match initial.summarizer_backend {
+        SummarizerBackend::BuiltIn => None,
+        SummarizerBackend::Ollama | SummarizerBackend::OpenAICompatible => {
+            let backend = initial.summarizer_backend;
+            let base = match backend {
+                SummarizerBackend::Ollama => initial.ollama_base_url.trim().trim_end_matches('/'),
+                _ => initial.openai_base_url.trim().trim_end_matches('/'),
+            }
+            .to_string();
+            if is_loopback_url(&base) {
+                return None;
+            }
+            let expected_origin = origin_of(&base);
+            Some(Arc::new(move || {
+                let current = settings_lock.read();
+                let current_base = match backend {
+                    SummarizerBackend::Ollama => {
+                        current.ollama_base_url.trim().trim_end_matches('/')
+                    }
+                    _ => current.openai_base_url.trim().trim_end_matches('/'),
+                };
+                if current.summarizer_backend != backend
+                    || origin_of(current_base) != expected_origin
+                {
+                    return Err(lokalbot_ai::AiError::ConsentRequired(
+                        "Remote Think server approval was revoked.".into(),
+                    )
+                    .into());
+                }
+                if let Some(reason) =
+                    remote_block_reason(&base, &current.approved_remote_inference_origins)
+                {
+                    return Err(lokalbot_ai::AiError::ConsentRequired(reason).into());
+                }
+                Ok(())
+            }))
+        }
+        SummarizerBackend::ChatGptPlan
+        | SummarizerBackend::ClaudePlan
+        | SummarizerBackend::AntigravityPlan
+        | SummarizerBackend::GeminiPlan => {
+            let plan = initial.think_plan()?;
+            Some(Arc::new(move || {
+                let current = settings_lock.read();
+                if current.think_plan() != Some(plan) || !plan.is_approved(&current) {
+                    return Err(lokalbot_ai::AiError::ConsentRequired(
+                        plan.approval_required_message(),
+                    )
+                    .into());
+                }
+                Ok(())
+            }))
+        }
+    }
+}
+
+pub(crate) fn remote_think_revoked(before: &Settings, after: &Settings) -> bool {
+    use lokalbot_core::access::{is_loopback_url, origin_of, remote_block_reason};
+    use lokalbot_core::settings::SummarizerBackend;
+
+    let remote_target = |s: &Settings| -> Option<(SummarizerBackend, Option<String>)> {
+        match s.summarizer_backend {
+            SummarizerBackend::BuiltIn => None,
+            SummarizerBackend::Ollama => {
+                let base = s.ollama_base_url.trim().trim_end_matches('/');
+                (!is_loopback_url(base)).then(|| (s.summarizer_backend, origin_of(base)))
+            }
+            SummarizerBackend::OpenAICompatible => {
+                let base = s.openai_base_url.trim().trim_end_matches('/');
+                (!is_loopback_url(base)).then(|| (s.summarizer_backend, origin_of(base)))
+            }
+            plan_backend => Some((plan_backend, None)),
+        }
+    };
+    let Some(before_target) = remote_target(before) else {
+        return false;
+    };
+    if remote_target(after) != Some(before_target.clone()) {
+        return true;
+    }
+    if let Some(plan) = before.think_plan() {
+        return plan.is_approved(before) && !plan.is_approved(after);
+    }
+    let Some(target_origin) = before_target.1 else {
+        return false;
+    };
+    remote_block_reason(&target_origin, &before.approved_remote_inference_origins).is_none()
+        && remote_block_reason(&target_origin, &after.approved_remote_inference_origins).is_some()
+}
+
 pub(crate) fn remote_transcription_revoked(before: &Settings, after: &Settings) -> bool {
     let was_remote = lokalbot_speech::models::is_remote(&before.transcription_model);
     let is_remote_now = lokalbot_speech::models::is_remote(&after.transcription_model);
@@ -803,7 +921,72 @@ pub(crate) fn remote_transcription_revoked(before: &Settings, after: &Settings) 
 mod tests {
     use std::path::PathBuf;
 
-    use super::{newly_recording, remote_transcription_revoked};
+    use super::{
+        live_think_consent_check, newly_recording, remote_think_revoked,
+        remote_transcription_revoked,
+    };
+
+    #[test]
+    fn remote_think_revocation_and_live_consent_detect_origin_url_and_plan_changes() {
+        use lokalbot_core::settings::SummarizerBackend;
+        let before = lokalbot_core::Settings {
+            summarizer_backend: SummarizerBackend::OpenAICompatible,
+            openai_base_url: "https://api.example.com/v1".into(),
+            openai_model: "m".into(),
+            approved_remote_inference_origins: vec!["https://api.example.com".into()],
+            ..Default::default()
+        };
+        assert!(!remote_think_revoked(&before, &before));
+
+        let mut origin_revoked = before.clone();
+        origin_revoked.approved_remote_inference_origins.clear();
+        assert!(remote_think_revoked(&before, &origin_revoked));
+
+        let mut switched_local = before.clone();
+        switched_local.summarizer_backend = SummarizerBackend::BuiltIn;
+        assert!(remote_think_revoked(&before, &switched_local));
+
+        let mut url_changed = before.clone();
+        url_changed.openai_base_url = "https://other.example.com/v1".into();
+        url_changed
+            .approved_remote_inference_origins
+            .push("https://other.example.com".into());
+        assert!(remote_think_revoked(&before, &url_changed));
+
+        let lock = std::sync::Arc::new(parking_lot::RwLock::new(before.clone()));
+        let check = live_think_consent_check(lock.clone(), &before).unwrap();
+        assert!(check().is_ok());
+        lock.write().approved_remote_inference_origins.clear();
+        assert!(check().is_err());
+
+        let plan_before = lokalbot_core::Settings {
+            summarizer_backend: SummarizerBackend::ChatGptPlan,
+            approved_remote_inference_origins: vec![
+                lokalbot_core::settings::SubscriptionPlan::ChatGpt
+                    .consent_key()
+                    .to_string(),
+            ],
+            ..Default::default()
+        };
+        let mut plan_revoked = plan_before.clone();
+        plan_revoked.approved_remote_inference_origins.clear();
+        assert!(remote_think_revoked(&plan_before, &plan_revoked));
+
+        let local_before = lokalbot_core::Settings {
+            summarizer_backend: SummarizerBackend::BuiltIn,
+            approved_remote_inference_origins: vec!["https://unused.example.com".into()],
+            ..Default::default()
+        };
+        let mut local_after = local_before.clone();
+        local_after.approved_remote_inference_origins.clear();
+        assert!(!remote_think_revoked(&local_before, &local_after));
+
+        let mut other_origin_before = before.clone();
+        other_origin_before
+            .approved_remote_inference_origins
+            .push("https://unused.example.com".into());
+        assert!(!remote_think_revoked(&other_origin_before, &before));
+    }
 
     #[test]
     fn remote_transcription_revocation_detects_model_origin_and_url_changes() {

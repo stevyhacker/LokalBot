@@ -845,13 +845,25 @@ struct Worker {
 struct PrivacySettings {
     read: ReadPolicy,
     memory: Policy,
+    backend: CotypingBackend,
+    remote_route: Option<String>,
 }
 
 impl PrivacySettings {
     fn of(settings: &Settings) -> Self {
+        let remote_route = match server::route(settings, None) {
+            server::Route::Server(endpoint)
+                if !lokalbot_core::access::is_loopback_url(&endpoint.base_url) =>
+            {
+                Some(endpoint.identity())
+            }
+            _ => None,
+        };
         Self {
             read: ReadPolicy::from_settings(settings, settings.cotyping_enabled),
             memory: Policy::from_settings(settings),
+            backend: settings.cotyping_backend,
+            remote_route,
         }
     }
 }
@@ -1475,7 +1487,17 @@ impl Worker {
         if !settings.cotyping_enabled || self.host.recording() {
             return false;
         }
+        let name = field.app_name.trim();
+        let id = field.app_id.trim();
+        if name.eq_ignore_ascii_case("unknown app")
+            && (id.is_empty() || id.eq_ignore_ascii_case("unknown app"))
+        {
+            return false;
+        }
         if lokalbot_platform::privacy::is_password_manager(&field.app_name, &field.app_id) {
+            return false;
+        }
+        if lokalbot_platform::privacy::is_private_window(&field.window_title) {
             return false;
         }
         let app_override = settings
@@ -1502,14 +1524,39 @@ impl Worker {
                     || o.complete_in_code_editors
             });
             if !explicitly_allowed
-                && is_excluded(
+                && (is_excluded(
                     &settings.cotyping_excluded_apps,
                     &field.app_name,
                     &field.app_id,
-                )
+                ) || lokalbot_platform::privacy::is_excluded_app(
+                    &field.app_name,
+                    &field.app_id,
+                    &settings.excluded_app_list(),
+                ))
             {
                 return false;
             }
+        }
+        let excluded_domains = settings.cotyping_excluded_domain_list();
+        let capture_domains = settings.excluded_domain_list();
+        let host = field
+            .url
+            .as_deref()
+            .and_then(lokalbot_platform::autocomplete::policy::host_from_url);
+        if lokalbot_platform::autocomplete::policy::is_host_disabled(
+            host.as_deref(),
+            &excluded_domains,
+        ) || lokalbot_platform::privacy::is_excluded_url(field.url.as_deref(), &capture_domains)
+        {
+            return false;
+        }
+        let has_site_rules = excluded_domains.iter().any(|d| !d.trim().is_empty())
+            || capture_domains.iter().any(|d| !d.trim().is_empty());
+        if has_site_rules
+            && lokalbot_platform::privacy::is_browser(&field.app_name, &field.app_id)
+            && host.is_none()
+        {
+            return false;
         }
         if field.integrated_terminal {
             let integrated_ok = settings.cotyping_suggest_in_integrated_terminals
@@ -2168,7 +2215,11 @@ impl Worker {
                     selected,
                     after,
                     ..
-                } => self.on_synonyms(field_id, &before, &selected, &after, completion),
+                } => {
+                    if settings.cotyping_enabled && settings.cotyping_selection_synonyms {
+                        self.on_synonyms(field_id, &before, &selected, &after, completion);
+                    }
+                }
                 JobKind::Prefill { .. } => {}
             }
         } else if let (Outcome::Failed, JobKind::Fresh { field, .. }) = (&outcome, &kind)
@@ -4032,5 +4083,62 @@ mod tests {
         });
         assert_eq!(h.suggestion(), "brisk");
         assert_eq!(*h.host.raw_prompts.lock(), [true, true]);
+    }
+
+    #[test]
+    fn privacy_settings_track_remote_autocomplete_origins_and_backend() {
+        let mut a = Settings {
+            cotyping_enabled: true,
+            cotyping_backend: CotypingBackend::Server,
+            cotyping_server_base_url: "https://ac.example.com/v1".into(),
+            cotyping_server_model: "tiny".into(),
+            approved_remote_autocomplete_origins: vec!["https://ac.example.com".into()],
+            ..Settings::default()
+        };
+        let before = PrivacySettings::of(&a);
+        a.approved_remote_autocomplete_origins.clear();
+        assert_ne!(before, PrivacySettings::of(&a));
+
+        let mut b = Settings {
+            cotyping_enabled: true,
+            cotyping_backend: CotypingBackend::Server,
+            cotyping_server_base_url: "https://ac.example.com/v1".into(),
+            cotyping_server_model: "tiny".into(),
+            approved_remote_autocomplete_origins: vec!["https://ac.example.com".into()],
+            ..Settings::default()
+        };
+        let before_b = PrivacySettings::of(&b);
+        b.cotyping_backend = CotypingBackend::OnDevice;
+        assert_ne!(before_b, PrivacySettings::of(&b));
+
+        let local_before = Settings {
+            cotyping_enabled: true,
+            cotyping_backend: CotypingBackend::OnDevice,
+            approved_remote_autocomplete_origins: vec!["https://unused.example.com".into()],
+            ..Settings::default()
+        };
+        let mut local_after = local_before.clone();
+        local_after.approved_remote_autocomplete_origins.clear();
+        assert_eq!(
+            PrivacySettings::of(&local_before),
+            PrivacySettings::of(&local_after)
+        );
+
+        let mut other_approved = Settings {
+            cotyping_enabled: true,
+            cotyping_backend: CotypingBackend::Server,
+            cotyping_server_base_url: "https://ac.example.com/v1".into(),
+            cotyping_server_model: "tiny".into(),
+            approved_remote_autocomplete_origins: vec![
+                "https://ac.example.com".into(),
+                "https://unused.example.com".into(),
+            ],
+            ..Settings::default()
+        };
+        let before_other = PrivacySettings::of(&other_approved);
+        other_approved
+            .approved_remote_autocomplete_origins
+            .retain(|o| o != "https://unused.example.com");
+        assert_eq!(before_other, PrivacySettings::of(&other_approved));
     }
 }

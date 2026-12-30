@@ -557,6 +557,83 @@ final class CompanionAskResponderTests: XCTestCase {
         XCTAssertEqual(deletedOutput.failure, "That meeting is no longer available.")
         XCTAssertNil(deletedOutput.result)
     }
+
+    func testShareTranscriptsOffOmitsVerbatimTranscriptFromSearchAndGetMeeting() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lokalbot-companion-notranscript-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = StorageManager(rootURL: root)
+        let sqlite = root.appendingPathComponent("lokalbotv3.sqlite")
+        let sharedMeeting = Meeting(
+            id: UUID(), title: "Roadmap sync", appName: "Zoom",
+            startedAt: Date().addingTimeInterval(-7_200), endedAt: Date().addingTimeInterval(-3_600),
+            relativePath: "meetings/2026/11/roadmap")
+        let folder = sharedMeeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("## Recap\nSummary milestone alpha approved.\n".utf8)
+            .write(to: folder.appendingPathComponent("summary.md"))
+        let transcript = Transcript(segments: [
+            .init(start: 10, end: 15, speaker: "me",
+                  text: "The passcode is VERBATIM_SECRET_PASSCODE_991 and stays off the phone.", confidence: nil),
+        ], engine: "fixture")
+        try JSONEncoder().encode(transcript).write(to: folder.appendingPathComponent("transcript.json"))
+        try Data(transcript.markdown.utf8).write(to: folder.appendingPathComponent("transcript.md"))
+        let searchIndex = SearchIndex(databaseURL: sqlite)
+        searchIndex.reindex(sharedMeeting, storage: storage)
+
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        settings.companionShareMeetings = true
+        settings.companionShareTranscripts = false
+        settings.semanticSearchEnabled = false
+        let tools = MeetingChatTools(
+            meetings: { [sharedMeeting] }, storage: storage, searchIndex: searchIndex,
+            embeddingIndex: EmbeddingIndex(databaseURL: sqlite, storage: storage),
+            activityStore: ActivityStore(databaseURL: sqlite), settings: { settings })
+
+        let short = SessionLookup.shortID(sharedMeeting.id)
+        let engine = CompanionScriptedEngine([
+            #"{"tool": "search_meetings", "arguments": {"query": "passcode"}}"#,
+            #"{"tool": "search_meetings", "arguments": {"query": "milestone"}}"#,
+            #"{"tool": "get_meeting", "arguments": {"id": "\#(short)", "include": "transcript"}}"#,
+            #"{"tool": "get_meeting", "arguments": {"id": "\#(short)", "include": "all"}}"#,
+            "FINAL_ANSWER:\nSummary milestone alpha was approved.",
+        ])
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { settings }, makeEngine: { engine }, tools: { tools }, meetings: { [sharedMeeting] }))
+        let output = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-no-transcript", question: "What was said about the passcode and milestone?")),
+                         output: output)
+        await fulfillment(of: [output.finished], timeout: 10)
+
+        XCTAssertNil(output.failure)
+        let seen = engine.contexts.flatMap { $0 }.joined(separator: "\n")
+        XCTAssertFalse(seen.contains("VERBATIM_SECRET_PASSCODE_991"), seen)
+        XCTAssertFalse(seen.contains("stays off the phone"), seen)
+        XCTAssertTrue(seen.contains("No matches for “passcode”."), seen)
+        XCTAssertTrue(seen.contains("Transcripts are not shared for this question."), seen)
+        XCTAssertTrue(seen.contains("Summary milestone alpha approved."), seen)
+
+        settings.companionShareTranscripts = true
+        let withTranscriptEngine = CompanionScriptedEngine([
+            #"{"tool": "search_meetings", "arguments": {"query": "passcode"}}"#,
+            #"{"tool": "get_meeting", "arguments": {"id": "\#(short)", "include": "transcript"}}"#,
+            "FINAL_ANSWER:\nFound it.",
+        ])
+        let withTranscriptResponder = CompanionAskResponder(dependencies: .init(
+            settings: { settings }, makeEngine: { withTranscriptEngine },
+            tools: { tools }, meetings: { [sharedMeeting] }))
+        let withTranscriptOutput = CompanionCollectingOutput()
+        withTranscriptResponder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-with-transcript", question: "Read the transcript.")),
+                                       output: withTranscriptOutput)
+        await fulfillment(of: [withTranscriptOutput.finished], timeout: 10)
+        XCTAssertNil(withTranscriptOutput.failure)
+        let seenWithTranscript = withTranscriptEngine.contexts.flatMap { $0 }.joined(separator: "\n")
+        XCTAssertTrue(seenWithTranscript.contains("VERBATIM_SECRET_PASSCODE_991"), seenWithTranscript)
+    }
 }
 
 private final class CompanionScriptedEngine: TextEngine {

@@ -40,10 +40,12 @@ pub fn focus_permits_capture(
     focused_secure_field: Option<bool>,
     contains_secure_field: bool,
 ) -> bool {
+    if contains_secure_field {
+        return false;
+    }
     match focused_secure_field {
-        Some(false) => true,
+        Some(false) | None => true,
         Some(true) => false,
-        None => !contains_secure_field,
     }
 }
 
@@ -64,7 +66,7 @@ pub fn permits_content(
             observation.contains_secure_field,
         )
     } else {
-        observation.focused_secure_field == Some(false)
+        observation.focused_secure_field == Some(false) && !observation.contains_secure_field
     };
     if !focus_allows {
         return false;
@@ -187,8 +189,10 @@ mod tests {
 
     #[test]
     fn focus_rules_match_the_mac() {
-        assert!(focus_permits_capture(Some(false), true));
+        assert!(!focus_permits_capture(Some(false), true));
+        assert!(focus_permits_capture(Some(false), false));
         assert!(!focus_permits_capture(Some(true), false));
+        assert!(!focus_permits_capture(Some(true), true));
         assert!(focus_permits_capture(None, false));
         assert!(!focus_permits_capture(None, true));
         assert_eq!(settled_focus(None, Some(false)), (true, Some(false)));
@@ -222,6 +226,23 @@ mod tests {
             ..observation()
         };
         assert!(!permits_content(&unknown_with_password, &[], &[], true));
+        let non_secret_focus_with_password = Observation {
+            focused_secure_field: Some(false),
+            contains_secure_field: true,
+            ..observation()
+        };
+        assert!(!permits_content(
+            &non_secret_focus_with_password,
+            &[],
+            &[],
+            true
+        ));
+        assert!(!permits_content(
+            &non_secret_focus_with_password,
+            &[],
+            &[],
+            false
+        ));
         let unknown = Observation {
             focused_secure_field: None,
             ..observation()

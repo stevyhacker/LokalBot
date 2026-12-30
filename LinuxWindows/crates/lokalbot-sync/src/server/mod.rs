@@ -490,11 +490,11 @@ impl ServerInner {
     }
 
     fn accept(self: &Arc<Self>, stream: TcpStream, peer: SocketAddr) {
-        if !crate::net::is_allowed_peer(peer.ip()) {
+        let ip = crate::net::unmap(peer.ip());
+        if !crate::net::is_allowed_peer(ip) {
             log::info!("companion listener: refused {peer}, outside the allowed address ranges");
             return;
         }
-        let ip = peer.ip();
         if !self.allow_connection_attempt(ip) {
             log::info!("companion listener: rate-limited {peer}");
             return;
@@ -525,6 +525,7 @@ impl ServerInner {
     }
 
     fn allow_connection_attempt(&self, ip: IpAddr) -> bool {
+        let ip = crate::net::unmap(ip);
         if ip.is_loopback() {
             return true;
         }
@@ -554,6 +555,7 @@ impl ServerInner {
     }
 
     fn try_acquire_ip_slot(&self, ip: IpAddr) -> bool {
+        let ip = crate::net::unmap(ip);
         let mut counts = self.connections_by_ip.lock();
         let limit = if ip.is_loopback() {
             MAX_CONNECTIONS
@@ -569,6 +571,7 @@ impl ServerInner {
     }
 
     fn release_ip_slot(&self, ip: IpAddr) {
+        let ip = crate::net::unmap(ip);
         let mut counts = self.connections_by_ip.lock();
         if let Some(count) = counts.get_mut(&ip) {
             if *count <= 1 {
@@ -735,4 +738,86 @@ fn socket(host: &str, port: u16) -> SocketAddr {
     format!("{host}:{port}")
         .parse()
         .expect("listen hosts are IP literals")
+}
+
+#[cfg(test)]
+mod ip_limit_tests {
+    use super::*;
+
+    struct NoopDelegate;
+
+    impl ServerDelegate for NoopDelegate {
+        fn approve_pairing(&self, _: String, _: String) -> bool {
+            false
+        }
+        fn apply_op(&self, _: String) -> OpOutcome {
+            OpOutcome {
+                status: "rejected".into(),
+                message: None,
+            }
+        }
+        fn accepts_questions(&self) -> bool {
+            false
+        }
+        fn ask(&self, _: String, sink: Arc<AskSink>) {
+            sink.failed("no".into());
+        }
+        fn devices_changed(&self) {}
+        fn accepts_recordings(&self) -> bool {
+            false
+        }
+        fn receive_recording(&self, _: String, _: String) -> UploadOutcome {
+            UploadOutcome {
+                status: "rejected".into(),
+                meeting_id: None,
+                message: None,
+            }
+        }
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_shares_rate_limit_and_connection_buckets_with_ipv4() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = SyncServer::new(
+            ServerConfig {
+                db_path: dir
+                    .path()
+                    .join("companion.sqlite")
+                    .to_string_lossy()
+                    .into_owned(),
+                mac_name: "Test".into(),
+                static_private_key: crate::generate_static_key().private_key,
+                port: 0,
+            },
+            Box::new(NoopDelegate),
+        )
+        .unwrap();
+        let v4: IpAddr = "192.168.1.5".parse().unwrap();
+        let mapped: IpAddr = "::ffff:192.168.1.5".parse().unwrap();
+        let mapped_loopback: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+
+        for _ in 0..(MAX_ATTEMPTS_PER_IP_WINDOW / 2) {
+            assert!(server.inner.allow_connection_attempt(v4));
+            assert!(server.inner.allow_connection_attempt(mapped));
+        }
+        assert!(!server.inner.allow_connection_attempt(v4));
+        assert!(!server.inner.allow_connection_attempt(mapped));
+
+        for _ in 0..(MAX_CONNECTIONS_PER_IP / 2) {
+            assert!(server.inner.try_acquire_ip_slot(v4));
+            assert!(server.inner.try_acquire_ip_slot(mapped));
+        }
+        assert!(!server.inner.try_acquire_ip_slot(v4));
+        assert!(!server.inner.try_acquire_ip_slot(mapped));
+
+        server.inner.release_ip_slot(mapped);
+        assert!(server.inner.try_acquire_ip_slot(v4));
+
+        for _ in 0..(MAX_ATTEMPTS_PER_IP_WINDOW + 5) {
+            assert!(server.inner.allow_connection_attempt(mapped_loopback));
+        }
+        for _ in 0..(MAX_CONNECTIONS_PER_IP + 2) {
+            assert!(server.inner.try_acquire_ip_slot(mapped_loopback));
+        }
+    }
 }
