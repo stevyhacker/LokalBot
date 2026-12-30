@@ -95,7 +95,7 @@ struct TodayView: View {
             guard app.navSection == .today else { return }
             Task { await upcomingMeeting.refresh(app: app) }
         }
-        .onChange(of: app.calendar.authorizationStatus) { _, _ in
+        .onReceive(app.calendar.$authorizationStatus.removeDuplicates().dropFirst()) { _ in
             guard app.navSection == .today else { return }
             Task { await upcomingMeeting.refresh(app: app) }
         }
@@ -154,9 +154,9 @@ struct TodayView: View {
                 if let dream {
                     YesterdayBriefPanel(report: dream, day: model.day)
                 }
-                if gettingStartedBelow { GettingStartedCard() }
+                if gettingStartedBelow { GettingStartedCard(calendar: app.calendar) }
             case .gettingStarted:
-                if isSettled { GettingStartedCard() }
+                if isSettled { GettingStartedCard(calendar: app.calendar) }
             case .placeholder:
                 if isSettled {
                     Text("Meetings, actions and your day show up here.")

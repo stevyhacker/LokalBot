@@ -10,7 +10,7 @@ final class AudioSourceMonitor: ObservableObject {
     var isRecordingActive = false {
         didSet {
             if isRecordingActive {
-                detectedProcess = nil
+                if detectedProcess != nil { detectedProcess = nil }
                 candidateExpiryTask?.cancel()
                 candidateExpiryTask = nil
             }
@@ -102,7 +102,7 @@ final class AudioSourceMonitor: ObservableObject {
         candidateExpiryTask?.cancel()
         candidateExpiryTask = nil
         let process = detectedProcess
-        detectedProcess = nil
+        if detectedProcess != nil { detectedProcess = nil }
         return process
     }
 
@@ -174,7 +174,7 @@ final class AudioSourceMonitor: ObservableObject {
         candidateExpiryTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.candidateTimeout))
             guard !Task.isCancelled else { return }
-            detectedProcess = nil
+            if detectedProcess != nil { detectedProcess = nil }
         }
     }
 }

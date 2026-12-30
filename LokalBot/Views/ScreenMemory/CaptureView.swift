@@ -252,7 +252,9 @@ struct TimelineContentView: View {
             clearMeetingSelectionOutsideSelectedDay()
         }
         .onAppear(perform: consumePendingScreenMoment)
-        .onChange(of: app.navigationHandoff.revision) { consumePendingScreenMoment() }
+        .onReceive(app.navigationHandoff.$revision.dropFirst().receive(on: RunLoop.main)) { _ in
+            consumePendingScreenMoment()
+        }
         .onChange(of: app.projectStore.curation) { _, updated in
             model.updateProjectCuration(updated)
         }

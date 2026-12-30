@@ -46,9 +46,9 @@ extension AppState {
         guard !selectionActionsHotKey.setShortcut(shortcut) else { return }
         lastError = "The selection actions shortcut could not register \(shortcut.displayLabel). Another app may already use it."
         if let previous, previous != shortcut, selectionActionsHotKey.setShortcut(previous) {
-            settings.selectionActionsShortcut = previous
+            updateSettingsWithoutReentry { $0.selectionActionsShortcut = previous }
         } else {
-            settings.selectionActionsEnabled = false
+            updateSettingsWithoutReentry { $0.selectionActionsEnabled = false }
         }
     }
 
@@ -61,9 +61,9 @@ extension AppState {
         guard !cotypingForceActivateHotKey.setShortcut(shortcut) else { return }
         lastError = "The autocomplete shortcut could not register \(shortcut.displayLabel). Another app may already use it."
         if let previous, previous != shortcut, cotypingForceActivateHotKey.setShortcut(previous) {
-            settings.cotypingForceActivateShortcut = previous
+            updateSettingsWithoutReentry { $0.cotypingForceActivateShortcut = previous }
         } else {
-            settings.cotypingForceActivateEnabled = false
+            updateSettingsWithoutReentry { $0.cotypingForceActivateEnabled = false }
         }
     }
 

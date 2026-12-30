@@ -533,7 +533,8 @@ struct HeadlessCommandRunner {
     private func runChat(question: String) {
         Task { @MainActor in
             do {
-                app.searchIndex.reindexAll(app.meetings, storage: app.storage)
+                app.reindexLibraryInBackground(app.meetings)
+                await app.waitForSearchIndexing()
                 let engine = try await app.thinkExecution.makeTextEngine(app.settings)
                 let tools = MeetingChatTools(
                     meetings: { [weak app] in app?.meetings ?? [] },
@@ -581,6 +582,7 @@ struct HeadlessCommandRunner {
                 finish(3)
                 return
             }
+            await app.waitForSearchIndexing()
             let controller = app.agentController
             controller.approveWorkspaceFileChangesForAutomation()
             await controller.start()
@@ -634,13 +636,14 @@ struct HeadlessCommandRunner {
     }
 
     private func runSearch(query: String) {
-        let hits = app.searchIndex.search(query)
-        print("LokalBot --search: \(hits.count) keyword hit(s)")
-        for hit in hits {
-            let meeting = app.meetings.first { $0.id == hit.meetingID }
-            print("[\(hit.kind.rawValue)] \(meeting?.title ?? hit.meetingID.uuidString) @ \(Transcript.stamp(hit.start)): \(hit.snippet)")
-        }
         Task { @MainActor in
+            await app.waitForSearchIndexing()
+            let hits = app.searchIndex.search(query)
+            print("LokalBot --search: \(hits.count) keyword hit(s)")
+            for hit in hits {
+                let meeting = app.meetings.first { $0.id == hit.meetingID }
+                print("[\(hit.kind.rawValue)] \(meeting?.title ?? hit.meetingID.uuidString) @ \(Transcript.stamp(hit.start)): \(hit.snippet)")
+            }
             if app.settings.semanticSearchEnabled {
                 await app.embeddingIndex.reindexAll(app.meetings)
                 let semantic = await app.embeddingIndex.search(query)

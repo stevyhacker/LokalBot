@@ -342,7 +342,9 @@ private struct MeetingWorkspaceDetail: View {
                 loadRevision &+= 1
             }
         }
-        .onChange(of: app.navigationHandoff.revision) { consumeMeetingSeek() }
+        .onReceive(app.navigationHandoff.$revision.dropFirst().receive(on: RunLoop.main)) { _ in
+            consumeMeetingSeek()
+        }
         .onChange(of: app.selectedMeetingIDs) {
             if app.selectedMeeting?.id != meeting.id {
                 player.pause()

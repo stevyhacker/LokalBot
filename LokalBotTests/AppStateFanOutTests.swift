@@ -1,3 +1,4 @@
+import AudioToolbox
 import CryptoKit
 import XCTest
 import Combine
@@ -368,6 +369,186 @@ final class AppStateFanOutTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: indexFolder.path))
     }
 
+    func testAudioMonitorUpdatesDoNotRepublishAppState() {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fan-out-audio-monitor-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppState(storage: StorageManager(rootURL: root))
+        app.bindStateObserversForTesting()
+
+        var appUpdates = 0
+        var monitorUpdates = 0
+        let appObserver = app.objectWillChange.sink { appUpdates += 1 }
+        let monitorObserver = app.audioMonitor.objectWillChange.sink { monitorUpdates += 1 }
+
+        for index in 0..<25 {
+            let process = AudioProcess(
+                id: pid_t(1_000 + index),
+                name: "Zoom",
+                bundleID: "us.zoom.xos",
+                objectID: AudioObjectID(2_000 + index),
+                isRunningOutput: true)
+            app.audioMonitor.apply([process])
+            _ = app.audioMonitor.accept()
+            app.audioMonitor.apply([])
+        }
+        let updatesAfterCycle = monitorUpdates
+        _ = app.audioMonitor.accept()
+        app.audioMonitor.isRecordingActive = true
+        app.audioMonitor.isRecordingActive = false
+
+        XCTAssertEqual(appUpdates, 0, "AudioSourceMonitor updates must not fan out through AppState")
+        XCTAssertGreaterThanOrEqual(updatesAfterCycle, 50, "Direct observers of AudioSourceMonitor still update")
+        XCTAssertEqual(monitorUpdates, updatesAfterCycle, "Clearing an already-nil detectedProcess must not republish")
+        withExtendedLifetime((appObserver, monitorObserver)) {}
+    }
+
+    func testNavigationHandoffAndDreamingDoNotRepublishAppState() {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fan-out-subobservables-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppState(storage: StorageManager(rootURL: root))
+        app.bindStateObserversForTesting()
+        let dreaming = app.dreaming
+        defer { dreaming.stop() }
+
+        var appUpdates = 0
+        var handoffUpdates = 0
+        var dreamUpdates = 0
+        let appObserver = app.objectWillChange.sink { appUpdates += 1 }
+        let handoffObserver = app.navigationHandoff.$revision.dropFirst().sink { _ in handoffUpdates += 1 }
+        let dreamObserver = dreaming.objectWillChange.sink { dreamUpdates += 1 }
+
+        let meetingID = UUID()
+        app.navigationHandoff.stageAsk(query: "launch", dayScope: nil, screenSnapshotIDs: nil, submit: false)
+        _ = app.navigationHandoff.consumeAsk()
+        app.navigationHandoff.stageMeeting(meetingID, seek: 12, intent: .reveal)
+        _ = app.navigationHandoff.consumeMeetingEvidence(for: meetingID)
+        app.navigationHandoff.stageTimelineDay(Date())
+        _ = app.navigationHandoff.consumeTimelineDay()
+
+        dreaming.configure(
+            DreamScheduler.Configuration(enabled: false, hour: 3, firstEligibleDayKey: ""),
+            hasReport: { _ in false },
+            canRun: { false },
+            dream: { _ in },
+            onError: { _ in })
+        dreaming.stop()
+
+        XCTAssertEqual(appUpdates, 0, "NavigationHandoff and DreamScheduler must not fan out through AppState")
+        XCTAssertEqual(handoffUpdates, 6)
+        XCTAssertGreaterThan(dreamUpdates, 0)
+        withExtendedLifetime((appObserver, handoffObserver, dreamObserver)) {}
+    }
+
+    func testSettingsDidSetDoesNotReenterOnDreamingNormalizationOrShortcutFallback() {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("settings-reentry-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppState(storage: StorageManager(rootURL: root))
+        var baseline = AppSettings()
+        baseline.dreamingEnabled = false
+        baseline.dreamingFirstEligibleDayKey = nil
+        baseline.quickRecallEnabled = false
+        baseline.quickRecallShortcut = DictationShortcut(keyCode: nil, modifiers: [.maskControl, .maskShift])
+        app.settings = baseline
+        app.setInteractiveForTesting(true)
+        defer {
+            app.setInteractiveForTesting(false)
+            app.dreaming.stop()
+            app.quickRecallHotKey.stop()
+        }
+
+        var storeWrites = 0
+        let storeObserver = app.settingsStore.$current.dropFirst().sink { _ in storeWrites += 1 }
+
+        app.resetSettingsApplyDiagnosticsForTesting()
+        app.settings.dreamingEnabled = true
+        XCTAssertEqual(
+            app.settings.dreamingFirstEligibleDayKey,
+            AppState.dreamingFirstEligibleDayKey(enabled: true))
+        XCTAssertEqual(app.settingsApplyPassCountForTesting, 1)
+        XCTAssertEqual(app.maxSettingsApplyDepthForTesting, 1)
+        XCTAssertEqual(storeWrites, 1)
+        XCTAssertEqual(app.settingsStore.current, app.settings)
+
+        app.settings.dreamingEnabled = false
+        XCTAssertNil(app.settings.dreamingFirstEligibleDayKey)
+        XCTAssertEqual(app.settingsApplyPassCountForTesting, 2)
+        XCTAssertEqual(app.maxSettingsApplyDepthForTesting, 1)
+        XCTAssertEqual(storeWrites, 2)
+        XCTAssertEqual(app.settingsStore.current, app.settings)
+
+        storeWrites = 0
+        app.resetSettingsApplyDiagnosticsForTesting()
+        app.lastError = nil
+        app.settings.quickRecallEnabled = true
+        XCTAssertFalse(app.settings.quickRecallEnabled)
+        XCTAssertNotNil(app.lastError)
+        XCTAssertEqual(app.settingsApplyPassCountForTesting, 1)
+        XCTAssertEqual(app.maxSettingsApplyDepthForTesting, 1)
+        XCTAssertEqual(storeWrites, 0)
+        XCTAssertEqual(app.settingsStore.current, app.settings)
+
+        withExtendedLifetime(storeObserver) {}
+    }
+
+    func testSetMeetingBoundariesReindexesOffMainThreadViaWorkQueue() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("boundaries-off-main-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let app = AppState(storage: storage)
+        app.pipeline.setCaptureActive(true)
+
+        let recorder = ReindexCallRecorder()
+        let databaseURL = root.appendingPathComponent("lokalbotv3.sqlite")
+        let queue = SearchIndexWorkQueue(databaseURL: databaseURL, rootURL: root) { meetingID in
+            recorder.record(meetingID: meetingID, isMainThread: Thread.isMainThread)
+        }
+        app.installSearchIndexWorkQueueForTesting(queue)
+
+        let meeting = Meeting(
+            id: UUID(),
+            title: "Boundary Sync",
+            appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_020),
+            relativePath: "meetings/boundary-sync",
+            hasSystemTrack: false,
+            recordedDuration: 20)
+        let folder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try storage.saveMeta(meeting)
+        let transcript = Transcript(
+            segments: [
+                .init(start: 1, end: 5, speaker: "me", text: "alphaopening discussion", confidence: nil),
+                .init(start: 11, end: 15, speaker: "me", text: "omegaclosing epilogue", confidence: nil),
+            ],
+            engine: "test")
+        try JSONEncoder().encode(transcript).write(to: folder.appendingPathComponent("transcript.json"))
+
+        app.appendImportedMeetings([meeting])
+        app.reindexLibraryInBackground([meeting])
+        await app.waitForSearchIndexing()
+        XCTAssertEqual(app.searchIndex.search("omegaclosing").map(\.meetingID), [meeting.id])
+
+        recorder.clear()
+        try app.setMeetingBoundaries(.init(start: 0, end: 8), for: meeting)
+        await app.waitForSearchIndexing()
+
+        let recorded = recorder.snapshot()
+        XCTAssertEqual(recorded.map(\.meetingID), [meeting.id])
+        XCTAssertEqual(recorded.map(\.isMainThread), [false])
+        XCTAssertEqual(app.searchIndex.search("alphaopening").map(\.meetingID), [meeting.id])
+        XCTAssertTrue(app.searchIndex.search("omegaclosing").isEmpty)
+
+        await app.pipeline.forget(meetingIDs: [meeting.id])
+        await app.finishSearchIndexingForTesting()
+    }
+
     private func drainMainQueue() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
@@ -393,5 +574,27 @@ private struct ReviewStubEngine: TextEngine {
     var displayName: String { "Stub" }
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
         #"{"overview": "Review backed.", "points": [{"text": "Ready.", "source": "review"}], "open_questions": []}"#
+    }
+}
+
+private final class ReindexCallRecorder: @unchecked Sendable {
+    struct Entry: Equatable {
+        let meetingID: Meeting.ID
+        let isMainThread: Bool
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func record(meetingID: Meeting.ID, isMainThread: Bool) {
+        lock.withLock { entries.append(.init(meetingID: meetingID, isMainThread: isMainThread)) }
+    }
+
+    func clear() {
+        lock.withLock { entries.removeAll() }
+    }
+
+    func snapshot() -> [Entry] {
+        lock.withLock { entries }
     }
 }
