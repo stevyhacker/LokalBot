@@ -428,11 +428,11 @@ pub fn arguments(model: &str, level: ReasoningLevel, request: &ChatRequest) -> V
     if request.json_schema.is_some() {
         arguments.extend(["--json-schema".into(), SCHEMA_FILE_PATH.into()]);
     }
-    let model = model.trim();
-    if !model.is_empty() {
+    let model = cli::validate_model_arg(model).ok().flatten();
+    if let Some(model) = model {
         arguments.extend(["--model".into(), model.to_string()]);
     }
-    if let Some(effort) = effort(model, level, request.reasoning) {
+    if let Some(effort) = effort(model.unwrap_or_default(), level, request.reasoning) {
         arguments.extend([
             "--effort".into(),
             crate::think::effort_value(effort).to_string(),
@@ -716,6 +716,7 @@ impl Engine {
         cancel: Option<&AtomicBool>,
         on_delta: Option<&mut dyn FnMut(&str)>,
     ) -> Result<Completion> {
+        cli::validate_model_arg(&self.model).map_err(PlanError::AntigravityFailed)?;
         let arguments = arguments(&self.model, self.level, request);
         let mut files = vec![
             (AGENT_FILE_PATH, agent_markdown(&request.system)),
@@ -775,6 +776,29 @@ mod tests {
         stderr: String,
         status: Option<i32>,
         captured: Mutex<Option<CapturedCall>>,
+    }
+
+    #[test]
+    fn rejects_invalid_model_arguments() {
+        for bad in ["-bad", "--flag", "neon\n--extra", "neon\r--extra"] {
+            let args = arguments(bad, ReasoningLevel::Automatic, &ChatRequest::new("s", "u"));
+            assert!(
+                !args.contains(&"--model".to_string()),
+                "bad={bad:?} args={args:?}"
+            );
+            let engine = Engine {
+                model: bad.into(),
+                level: ReasoningLevel::Automatic,
+                runner: FakeRunner::ok(""),
+            };
+            let err = engine
+                .respond(&ChatRequest::new("s", "u"), None, None)
+                .unwrap_err();
+            assert!(matches!(
+                err.downcast_ref::<PlanError>(),
+                Some(PlanError::AntigravityFailed(_))
+            ));
+        }
     }
 
     impl FakeRunner {

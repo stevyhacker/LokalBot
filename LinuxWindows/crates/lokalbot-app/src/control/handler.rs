@@ -708,12 +708,7 @@ impl ControlHost {
             "onboarding": {"completed": data.settings.onboarding_completed},
             "recording": {"active": data.recording.is_active()},
             "models": models_json(data),
-            "access": {
-                "meetingLibrary": access::meetings_access_enabled(&self.paths),
-                "screenMemory": access::screen_access_scope(&self.paths).is_some(),
-                "personalContext": access::personal_context_enabled(&self.paths),
-                "settings": access::settings_control_enabled(&self.paths),
-            },
+            "access": access_status(&self.paths),
             "permissions": granted,
             "approvals": {"pending": self.approvals.pending.len()},
         })
@@ -903,6 +898,17 @@ fn settings_page_for(category: SettingCategory) -> SettingsCategory {
     }
 }
 
+fn access_status(paths: &lokalbot_core::LibraryPaths) -> Value {
+    json!({
+        "meetingLibrary": access::meetings_access_enabled(paths),
+        "screenMemory": access::screen_access_scope(paths).is_some(),
+        "personalContext": access::personal_context_enabled(paths),
+        "files": lokalbot_core::files::access::is_enabled(paths),
+        "agentNotes": lokalbot_core::agent_notes::access::is_enabled(paths),
+        "settings": access::settings_control_enabled(paths),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -987,5 +993,20 @@ mod tests {
         assert_eq!(denied.code, "meetings_access_disabled");
         access::set_meetings_access(&paths, true).unwrap();
         assert!(require_meetings_access(&paths).is_ok());
+    }
+
+    #[test]
+    fn status_access_reports_files_and_agent_notes_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = lokalbot_core::LibraryPaths::new(dir.path());
+        let initial = access_status(&paths);
+        assert_eq!(initial["files"], false);
+        assert_eq!(initial["agentNotes"], false);
+
+        lokalbot_core::files::access::set_enabled(&paths, true).unwrap();
+        lokalbot_core::agent_notes::access::set_enabled(&paths, true).unwrap();
+        let enabled = access_status(&paths);
+        assert_eq!(enabled["files"], true);
+        assert_eq!(enabled["agentNotes"], true);
     }
 }

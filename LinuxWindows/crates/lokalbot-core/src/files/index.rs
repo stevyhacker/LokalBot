@@ -69,7 +69,7 @@ pub struct FileIndex {
 
 impl FileIndex {
     pub fn open(directory: &Path) -> Result<Self> {
-        std::fs::create_dir_all(directory)?;
+        crate::access::ensure_private_dir(directory)?;
         let file = directory.join(MAIN_FILE);
         let mut index = Self::open_file(directory, &file)?;
         let version = index.schema_version()?;
@@ -86,6 +86,7 @@ impl FileIndex {
         }
         if index.schema_version()? == 0 {
             index.create()?;
+            crate::access::restrict_sqlite_files(&file)?;
         }
         Ok(index)
     }
@@ -115,6 +116,7 @@ impl FileIndex {
         db.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
         )?;
+        crate::access::restrict_sqlite_files(file)?;
         Ok(Self {
             db,
             file: file.to_path_buf(),
@@ -834,5 +836,39 @@ pub(crate) mod tests {
         }
         assert!(FileIndex::open(dir.path()).is_err());
         assert!(FileIndex::open_read_only(dir.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_index_restricts_directory_and_sqlite_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let index_dir = dir.path().join("files-index.noindex");
+        let index = FileIndex::open(&index_dir).unwrap();
+        assert_eq!(
+            std::fs::metadata(&index_dir).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        assert_eq!(
+            std::fs::metadata(index.file())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o077,
+            0
+        );
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = index.file().as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let path = PathBuf::from(sidecar);
+            if path.exists() {
+                assert_eq!(
+                    std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+                    0,
+                    "{}",
+                    path.display()
+                );
+            }
+        }
     }
 }

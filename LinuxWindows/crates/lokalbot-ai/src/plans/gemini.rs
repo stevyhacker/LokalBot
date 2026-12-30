@@ -243,8 +243,10 @@ pub fn arguments(model: &str, streaming: bool) -> Vec<String> {
         "--extensions".into(),
         "none".into(),
     ];
-    let trimmed = model.trim();
-    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+    let trimmed = cli::validate_model_arg(model).ok().flatten();
+    if let Some(trimmed) = trimmed
+        && !trimmed.eq_ignore_ascii_case("auto")
+    {
         arguments.extend(["--model".into(), trimmed.to_string()]);
     }
     arguments
@@ -663,6 +665,7 @@ impl Engine {
         cancel: Option<&AtomicBool>,
         on_delta: Option<&mut dyn FnMut(&str)>,
     ) -> Result<Completion> {
+        cli::validate_model_arg(&self.model).map_err(PlanError::GeminiFailed)?;
         let streaming = on_delta.is_some();
         let arguments = arguments(&self.model, streaming);
         let files = vec![
@@ -897,6 +900,28 @@ mod tests {
                 matches!(err.downcast_ref::<AiError>(), Some(AiError::BadResponse(_))),
                 "{benign}: {err}"
             );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_model_arguments() {
+        for bad in ["-bad", "--flag", "gemini\n--extra", "gemini\r--extra"] {
+            let args = arguments(bad, false);
+            assert!(
+                !args.contains(&"--model".to_string()),
+                "bad={bad:?} args={args:?}"
+            );
+            let engine = Engine {
+                model: bad.into(),
+                runner: FakeRunner::ok(""),
+            };
+            let err = engine
+                .respond(&ChatRequest::new("Sys", "Hi"), None, None)
+                .unwrap_err();
+            assert!(matches!(
+                err.downcast_ref::<PlanError>(),
+                Some(PlanError::GeminiFailed(_))
+            ));
         }
     }
 }

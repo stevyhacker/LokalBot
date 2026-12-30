@@ -213,26 +213,35 @@ pub struct Output {
     pub cancelled: bool,
 }
 
+pub(crate) const MAX_STDOUT_LINE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_STDOUT_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+
+pub(crate) fn validate_model_arg(model: &str) -> std::result::Result<Option<&str>, String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.starts_with('-') || trimmed.contains(['\r', '\n', '\0']) {
+        return Err(format!("Invalid model name: {trimmed:?}"));
+    }
+    Ok(Some(trimmed))
+}
+
 pub(crate) fn write_private(root: &Path, relative: &str, contents: &str) -> std::io::Result<()> {
+    lokalbot_core::access::ensure_private_dir(root)?;
     let path = root.join(relative);
     if let Some(parent) = path.parent()
         && parent != root
     {
-        std::fs::create_dir_all(parent)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-        }
+        lokalbot_core::access::ensure_private_dir(parent)?;
     }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+    if path.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "private file already exists",
+        ));
     }
-    options.open(&path)?.write_all(contents.as_bytes())
+    lokalbot_core::access::write_private_atomic(&path, contents.as_bytes())
 }
 
 pub(crate) struct ChildSpec {
@@ -242,11 +251,75 @@ pub(crate) struct ChildSpec {
     pub failed: fn(String) -> PlanError,
 }
 
+enum StdoutEvent {
+    Line(String),
+    LimitExceeded,
+}
+
+fn read_bounded_stdout_line(
+    reader: &mut impl BufRead,
+    max_line_bytes: usize,
+    remaining_total_bytes: usize,
+) -> std::result::Result<Option<(String, usize)>, bool> {
+    let mut raw = Vec::new();
+    let mut consumed = 0usize;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(false),
+        };
+        if available.is_empty() {
+            if raw.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        let (take, found_newline) = match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos + 1, true),
+            None => (available.len(), false),
+        };
+        if raw.len().saturating_add(take) > max_line_bytes
+            || consumed.saturating_add(take) > remaining_total_bytes
+        {
+            reader.consume(take);
+            return Err(true);
+        }
+        raw.extend_from_slice(&available[..take]);
+        consumed += take;
+        reader.consume(take);
+        if found_newline {
+            break;
+        }
+    }
+    Ok(Some((String::from_utf8_lossy(&raw).into_owned(), consumed)))
+}
+
 pub(crate) fn run_child(
+    command: Command,
+    input: &str,
+    cancel: Option<&AtomicBool>,
+    spec: ChildSpec,
+    on_line: &mut dyn FnMut(&str),
+) -> Result<Output> {
+    run_child_with_limits(
+        command,
+        input,
+        cancel,
+        spec,
+        MAX_STDOUT_LINE_BYTES,
+        MAX_STDOUT_TOTAL_BYTES,
+        on_line,
+    )
+}
+
+fn run_child_with_limits(
     #[cfg_attr(not(unix), allow(unused_mut))] mut command: Command,
     input: &str,
     cancel: Option<&AtomicBool>,
     spec: ChildSpec,
+    max_line_bytes: usize,
+    max_total_bytes: usize,
     on_line: &mut dyn FnMut(&str),
 ) -> Result<Output> {
     #[cfg(unix)]
@@ -292,14 +365,25 @@ pub(crate) fn run_child(
         }
         let _ = stderr_done_tx.send(());
     });
-    let (lines, received) = std::sync::mpsc::channel::<String>();
+    let (lines, received) = std::sync::mpsc::sync_channel::<StdoutEvent>(256);
     std::thread::spawn(move || {
         let Some(stdout) = stdout else { return };
         let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 0 {
-            if lines.send(std::mem::take(&mut line)).is_err() {
-                return;
+        let mut remaining = max_total_bytes;
+        loop {
+            match read_bounded_stdout_line(&mut reader, max_line_bytes, remaining) {
+                Ok(None) => return,
+                Ok(Some((line, consumed))) => {
+                    remaining = remaining.saturating_sub(consumed);
+                    if lines.send(StdoutEvent::Line(line)).is_err() {
+                        return;
+                    }
+                }
+                Err(true) => {
+                    let _ = lines.send(StdoutEvent::LimitExceeded);
+                    return;
+                }
+                Err(false) => return,
             }
         }
     });
@@ -308,17 +392,26 @@ pub(crate) fn run_child(
     let mut stopped: Option<&'static str> = None;
     loop {
         match received.recv_timeout(Duration::from_millis(50)) {
-            Ok(line) => {
-                out.push_str(&line);
-                on_line(line.trim_end_matches(['\n', '\r']));
+            Ok(StdoutEvent::Line(line)) => {
+                if out.len().saturating_add(line.len()) > max_total_bytes {
+                    stopped = Some("output limit");
+                } else {
+                    out.push_str(&line);
+                    on_line(line.trim_end_matches(['\n', '\r']));
+                }
+            }
+            Ok(StdoutEvent::LimitExceeded) => {
+                stopped = Some("output limit");
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            stopped = Some("cancelled");
-        } else if Instant::now() >= deadline {
-            stopped = Some("timed out");
+        if stopped.is_none() {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                stopped = Some("cancelled");
+            } else if Instant::now() >= deadline {
+                stopped = Some("timed out");
+            }
         }
         if stopped.is_some() {
             stop(&mut child);
@@ -358,6 +451,9 @@ pub(crate) fn run_child(
         let _ = stderr_done_rx.recv_timeout(wait);
     }
     match stopped {
+        Some("output limit") => {
+            Err((spec.failed)(format!("{} produced too much output.", spec.program_name)).into())
+        }
         Some("timed out") => {
             let seconds = spec.timeout.as_secs();
             let limit = if seconds < 60 {
@@ -636,5 +732,112 @@ mod tests {
             "elapsed={:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn validate_model_arg_rejects_flags_and_newlines() {
+        assert_eq!(validate_model_arg("  "), Ok(None));
+        assert_eq!(validate_model_arg(" sonnet "), Ok(Some("sonnet")));
+        assert!(validate_model_arg("-x").is_err());
+        assert!(validate_model_arg("--dangerously-skip-permissions").is_err());
+        assert!(validate_model_arg("sonnet\n--extra").is_err());
+        assert!(validate_model_arg("sonnet\r--extra").is_err());
+        assert!(validate_model_arg("sonnet\0bad").is_err());
+    }
+
+    #[test]
+    fn write_private_sets_private_permissions_and_refuses_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        write_private(dir.path(), "sub/prompt.txt", "secret").unwrap();
+        let file = dir.path().join("sub/prompt.txt");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "secret");
+        assert!(write_private(dir.path(), "sub/prompt.txt", "other").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(dir.path().join("sub"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0
+            );
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_executable_rejects_world_writable_binary_or_parent() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let safe_dir = dir.path().join("safe");
+        std::fs::create_dir(&safe_dir).unwrap();
+        std::fs::set_permissions(&safe_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = safe_dir.join("tool");
+        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_executable(&bin));
+
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!is_executable(&bin));
+
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&safe_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!is_executable(&bin));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_child_caps_stdout_line_and_total_size() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("noisy");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8 9 10; do echo '01234567890123456789'; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let command = Launch::for_executable(&script).command(&[]);
+        let err = run_child_with_limits(
+            command,
+            "",
+            None,
+            ChildSpec {
+                program_name: "Test CLI",
+                timeout: Duration::from_secs(5),
+                not_installed: || PlanError::AntigravityNotInstalled,
+                failed: PlanError::AntigravityFailed,
+            },
+            1024,
+            64,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("too much output"), "{err}");
+
+        let command = Launch::for_executable(&script).command(&[]);
+        let err = run_child_with_limits(
+            command,
+            "",
+            None,
+            ChildSpec {
+                program_name: "Test CLI",
+                timeout: Duration::from_secs(5),
+                not_installed: || PlanError::AntigravityNotInstalled,
+                failed: PlanError::AntigravityFailed,
+            },
+            8,
+            1024,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("too much output"), "{err}");
     }
 }

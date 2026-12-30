@@ -43,7 +43,15 @@ actions!(ask, [NewConversation]);
 
 const KEY_CONTEXT: &str = "Ask";
 
+struct AskKeysBound;
+
+impl gpui_kit::Global for AskKeysBound {}
+
 pub fn bind_keys(cx: &mut App) {
+    if cx.try_global::<AskKeysBound>().is_some() {
+        return;
+    }
+    cx.set_global(AskKeysBound);
     cx.bind_keys([KeyBinding::new(
         "ctrl-n",
         NewConversation,
@@ -1167,5 +1175,21 @@ impl Render for AskPage {
                 &self.data,
                 cx,
             ))
+    }
+}
+
+#[cfg(test)]
+mod bind_keys_tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn bind_keys_sets_once_guard_across_reopens(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            assert!(cx.try_global::<AskKeysBound>().is_none());
+            bind_keys(cx);
+            assert!(cx.try_global::<AskKeysBound>().is_some());
+            bind_keys(cx);
+            assert!(cx.try_global::<AskKeysBound>().is_some());
+        });
     }
 }

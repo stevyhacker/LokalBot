@@ -10,15 +10,65 @@ pub fn handles_scheme(scheme: &str) -> bool {
     platform::handles_scheme(scheme)
 }
 
-pub fn open_agent_link(url: &str) -> anyhow::Result<()> {
+const ALLOWED_AGENT_SCHEMES: &[&str] = &["claude", "claude-cli", "codex"];
+
+fn validate_agent_link(url: &str) -> anyhow::Result<()> {
     let parsed = url::Url::parse(url).context("not a link")?;
-    if matches!(parsed.scheme(), "file" | "javascript" | "data") {
+    if !ALLOWED_AGENT_SCHEMES.contains(&parsed.scheme()) {
         bail!("LokalBot only opens agent links");
     }
+    Ok(())
+}
+
+fn validate_terminal_program(program: &Path) -> anyhow::Result<()> {
+    let path = program.to_string_lossy();
+    if path.is_empty() || path.contains(['"', '\r', '\n', '\0']) {
+        bail!("the program's path cannot be launched safely");
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[cfg(any(windows, test))]
+fn powershell_encoded_launch(program: &Path) -> String {
+    let path_b64 = encode_base64(program.to_string_lossy().as_bytes());
+    let script = format!(
+        "& ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{path_b64}')))"
+    );
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    encode_base64(&utf16)
+}
+
+pub fn open_agent_link(url: &str) -> anyhow::Result<()> {
+    validate_agent_link(url)?;
     platform::open_link(url)
 }
 
 pub fn open_in_terminal(program: &Path, folder: &Path) -> anyhow::Result<()> {
+    validate_terminal_program(program)?;
     platform::open_in_terminal(program, folder)
 }
 
@@ -157,6 +207,7 @@ mod platform {
     use super::*;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
     pub(super) fn handles_scheme(scheme: &str) -> bool {
         let mut key = HKEY::default();
@@ -182,12 +233,19 @@ mod platform {
     }
 
     pub(super) fn open_in_terminal(program: &Path, folder: &Path) -> anyhow::Result<()> {
-        let path = program.display().to_string();
-        if path.contains('"') {
-            bail!("the program's path cannot be quoted");
-        }
+        let encoded = powershell_encoded_launch(program);
         let terminal = Command::new("wt.exe")
-            .raw_arg(format!("new-tab -d . cmd /k \"{path}\""))
+            .args([
+                "new-tab",
+                "-d",
+                ".",
+                "--",
+                "powershell.exe",
+                "-NoProfile",
+                "-NoExit",
+                "-EncodedCommand",
+                &encoded,
+            ])
             .current_dir(folder)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -197,13 +255,13 @@ mod platform {
         if terminal.is_ok() {
             return Ok(());
         }
-        Command::new("cmd")
-            .raw_arg(format!("/c start \"LokalBot\" cmd /k \"{path}\""))
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-NoExit", "-EncodedCommand", &encoded])
             .current_dir(folder)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
             .context("could not start a console window")?;
         Ok(())
@@ -261,5 +319,60 @@ mod tests {
             assert!(!name.is_empty());
             assert!(flags.iter().all(|f| f.starts_with('-') || *f == "start"));
         }
+    }
+}
+
+#[cfg(test)]
+mod link_validation_tests {
+    use super::*;
+
+    #[test]
+    fn only_known_agent_schemes_are_permitted() {
+        assert!(validate_agent_link("claude://code/new?q=hi").is_ok());
+        assert!(validate_agent_link("claude-cli://open?q=hi").is_ok());
+        assert!(validate_agent_link("codex://new?prompt=hi").is_ok());
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "vbscript:msgbox(1)",
+            "ms-msdt:/id",
+            "search-ms:query=secret",
+            "https://example.com",
+            "not a link",
+        ] {
+            assert!(validate_agent_link(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn terminal_program_rejects_quotes_and_control_characters() {
+        assert!(validate_terminal_program(Path::new("C:\\Users\\O'Connor\\claude.cmd")).is_ok());
+        assert!(validate_terminal_program(Path::new("C:\\a&b\\claude.exe")).is_ok());
+        assert!(validate_terminal_program(Path::new("")).is_err());
+        assert!(validate_terminal_program(Path::new("C:\\bad\"path\\claude.exe")).is_err());
+        assert!(validate_terminal_program(Path::new("C:\\bad\npath\\claude.exe")).is_err());
+        assert!(validate_terminal_program(Path::new("C:\\bad\rpath\\claude.exe")).is_err());
+    }
+
+    #[test]
+    fn powershell_encoded_launch_is_pure_base64_and_round_trips_metacharacters() {
+        let path = Path::new("C:\\Users\\O'Connor;a&b$x%TEMP%\\claude.cmd");
+        let encoded = powershell_encoded_launch(path);
+        assert!(!encoded.is_empty());
+        assert!(
+            encoded
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        );
+        let expected_path_b64 = encode_base64(path.to_string_lossy().as_bytes());
+        let expected_script = format!(
+            "& ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{expected_path_b64}')))"
+        );
+        let expected_utf16: Vec<u8> = expected_script
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(encoded, encode_base64(&expected_utf16));
     }
 }

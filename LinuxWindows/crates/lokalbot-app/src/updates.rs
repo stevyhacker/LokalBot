@@ -15,6 +15,21 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const TICK: Duration = Duration::from_secs(60);
 const REFUSED_RELAUNCH: &str = "The update is installed, but a recording could not be saved. Resolve the storage error, then quit and open LokalBot again.";
+const RECORDING_BLOCKS_INSTALL: &str = "Stop the recording before installing the update.";
+
+fn recording_blocks_install(
+    recording: &RecordingState,
+    engine: Option<&lokalbot_engine::Engine>,
+) -> bool {
+    matches!(recording, RecordingState::Recording { .. })
+        || engine.is_some_and(lokalbot_engine::Engine::is_recording)
+}
+
+enum InstallAttempt {
+    Installed(install::Installed),
+    DeferredForRecording,
+    Failed(String),
+}
 
 pub struct UpdatesHandle(pub Entity<Updates>);
 
@@ -320,16 +335,12 @@ impl Updates {
                 return;
             }
         }
-        let recording = matches!(
-            self.data.read(cx).recording,
-            RecordingState::Recording { .. }
-        );
-        if recording {
+        let engine = cx
+            .try_global::<crate::bridge::EngineHandle>()
+            .map(|e| e.0.clone());
+        if recording_blocks_install(&self.data.read(cx).recording, engine.as_deref()) {
             self.data.update(cx, |data, cx| {
-                data.show_error(
-                    lokalbot_i18n::tr("Stop the recording before installing the update."),
-                    cx,
-                )
+                data.show_error(lokalbot_i18n::tr(RECORDING_BLOCKS_INSTALL), cx)
             });
             return;
         }
@@ -342,11 +353,13 @@ impl Updates {
         };
         cx.notify();
         let (progress_tx, progress_rx) = smol::channel::unbounded::<f32>();
-        let (done_tx, done_rx) = smol::channel::bounded::<Result<install::Installed, String>>(1);
+        let (staged_tx, staged_rx) =
+            smol::channel::bounded::<Result<std::path::PathBuf, String>>(1);
         let job_release = release.clone();
+        let prepare_updater = updater.clone();
         cx.background_spawn(async move {
             let cancel = AtomicBool::new(false);
-            let result = updater
+            let result = prepare_updater
                 .prepare(&job_release, &cancel, &mut |done, total| {
                     if total > 0 {
                         let _ = progress_tx.try_send(done as f32 / total as f32);
@@ -354,50 +367,93 @@ impl Updates {
                 })
                 .map_err(|err| {
                     log::warn!("updates: {err}");
+                    prepare_updater.clear_work_dir();
                     install_error(&err)
+                });
+            let _ = staged_tx.send(result).await;
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            while let Ok(progress) = progress_rx.recv().await {
+                let alive = this.update(cx, |this, cx| {
+                    if let Status::Downloading { release, .. } = &this.status {
+                        this.status = Status::Downloading {
+                            release: release.clone(),
+                            progress,
+                        };
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+            let Ok(staged_result) = staged_rx.recv().await else {
+                return;
+            };
+            let staged = match staged_result {
+                Ok(staged) => staged,
+                Err(message) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.status = Status::InstallFailed {
+                            release,
+                            message: message.into(),
+                        };
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let blocked = this
+                .update(cx, |this, cx| {
+                    let engine = cx
+                        .try_global::<crate::bridge::EngineHandle>()
+                        .map(|e| e.0.clone());
+                    if recording_blocks_install(&this.data.read(cx).recording, engine.as_deref()) {
+                        this.defer_install_for_recording(release.clone(), cx);
+                        return Some(None);
+                    }
+                    this.status = Status::Installing(release.clone());
+                    cx.notify();
+                    Some(Some(engine))
                 })
-                .and_then(|staged| {
-                    let _ = progress_tx.try_send(-1.0);
+                .ok()
+                .flatten();
+            let Some(Some(install_engine)) = blocked else {
+                let cleanup_updater = updater.clone();
+                cx.background_spawn(async move { cleanup_updater.clear_work_dir() })
+                    .detach();
+                return;
+            };
+            let install_version = release.version;
+            let install_updater = updater.clone();
+            let outcome = cx
+                .background_spawn(async move {
+                    if install_engine.as_ref().is_some_and(|e| e.is_recording()) {
+                        install_updater.clear_work_dir();
+                        return InstallAttempt::DeferredForRecording;
+                    }
                     let installed = install::install(&staged, &targets, install::SwapStyle::NATIVE)
                         .map_err(|err| {
                             log::error!("updates: install failed: {err}");
                             err.to_string()
                         });
                     if installed.is_ok() {
-                        record_installed_version(&targets.dir, &job_release.version);
+                        record_installed_version(&targets.dir, &install_version);
                     }
-                    updater.clear_work_dir();
-                    installed
-                });
-            let _ = done_tx.send(result).await;
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-            while let Ok(progress) = progress_rx.recv().await {
-                let alive = this.update(cx, |this, cx| {
-                    let next = match &this.status {
-                        Status::Downloading { release, .. } if progress < 0.0 => {
-                            Status::Installing(release.clone())
-                        }
-                        Status::Downloading { release, .. } => Status::Downloading {
-                            release: release.clone(),
-                            progress,
-                        },
-                        other => other.clone(),
-                    };
-                    this.status = next;
-                    cx.notify();
-                });
-                if alive.is_err() {
-                    return;
+                    install_updater.clear_work_dir();
+                    match installed {
+                        Ok(installed) => InstallAttempt::Installed(installed),
+                        Err(message) => InstallAttempt::Failed(message),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match outcome {
+                InstallAttempt::Installed(installed) => this.relaunch(installed, release, cx),
+                InstallAttempt::DeferredForRecording => {
+                    this.defer_install_for_recording(release, cx);
                 }
-            }
-            let Ok(result) = done_rx.recv().await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(installed) => this.relaunch(installed, release, cx),
-                Err(message) => {
+                InstallAttempt::Failed(message) => {
                     this.status = Status::InstallFailed {
                         release,
                         message: message.into(),
@@ -407,6 +463,18 @@ impl Updates {
             });
         })
         .detach();
+    }
+
+    fn defer_install_for_recording(&mut self, release: Release, cx: &mut Context<Self>) {
+        log::info!(
+            "updates: deferred installing LokalBot {} because a recording started mid-download",
+            release.version
+        );
+        self.status = Status::Available(release);
+        self.data.update(cx, |data, cx| {
+            data.show_error(lokalbot_i18n::tr(RECORDING_BLOCKS_INSTALL), cx)
+        });
+        cx.notify();
     }
 
     fn relaunch(
@@ -752,5 +820,19 @@ mod tests {
             route(true, Some(&package(Manager::Pacman, "lokalbot-bin"))),
             Route::Install
         );
+    }
+
+    #[test]
+    fn active_recording_blocks_update_install() {
+        assert!(!recording_blocks_install(&RecordingState::Idle, None));
+        let meeting = lokalbot_core::Meeting::new("Standup", "Zoom", chrono::Utc::now(), "m");
+        assert!(recording_blocks_install(
+            &RecordingState::Recording {
+                meeting,
+                started: Instant::now(),
+                has_system_audio: false,
+            },
+            None
+        ));
     }
 }

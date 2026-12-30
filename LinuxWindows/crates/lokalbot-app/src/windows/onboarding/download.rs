@@ -1,5 +1,6 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::i18n::h_flex;
 use crate::ui::Pressable as _;
@@ -10,8 +11,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, AppContext as _, Context, Div, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    div, px,
 };
 use lokalbot_core::settings::{CotypingBackend, ModelDownloadSource, Settings, SummarizerBackend};
 
@@ -30,6 +32,7 @@ use crate::ui::{self, Ico};
 use lokalbot_i18n::{interface_directional, mac};
 
 const HEADROOM_BYTES: u64 = 2_000_000_000;
+const FREE_SPACE_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 
 pub(super) struct Session {
     pub include_autocomplete: bool,
@@ -39,6 +42,9 @@ pub(super) struct Session {
     requested: HashSet<String>,
     estimator: Estimator,
     last_downloaded: Option<u64>,
+    available_bytes: Option<u64>,
+    free_space_checked_at: Cell<Option<Instant>>,
+    free_space_refreshing: Cell<bool>,
 }
 
 impl Default for Session {
@@ -51,7 +57,20 @@ impl Default for Session {
             requested: HashSet::new(),
             estimator: Estimator::default(),
             last_downloaded: None,
+            available_bytes: None,
+            free_space_checked_at: Cell::new(None),
+            free_space_refreshing: Cell::new(false),
         }
+    }
+}
+
+impl Session {
+    fn needs_free_space_refresh(&self, now: Instant) -> bool {
+        !self.free_space_refreshing.get()
+            && self
+                .free_space_checked_at
+                .get()
+                .is_none_or(|at| now.saturating_duration_since(at) >= FREE_SPACE_REFRESH_INTERVAL)
     }
 }
 
@@ -447,12 +466,37 @@ impl Onboarding {
             include_autocomplete: self.download.include_autocomplete,
             started: self.download.started,
             ready_before: self.download.ready_before.as_ref(),
-            available_bytes: lokalbot_ai::download::free_space(data.library.paths().root()),
+            available_bytes: self.download.available_bytes,
         });
         if plan.phase != Phase::Before && self.download.ready_before.is_none() {
             self.download.ready_before = Some(data.models.installed.iter().cloned().collect());
         }
         plan
+    }
+
+    fn maybe_refresh_free_space(&self, cx: &mut Context<Self>) {
+        if !self.download.needs_free_space_refresh(Instant::now()) {
+            return;
+        }
+        self.download.free_space_refreshing.set(true);
+        let root = self.data.read(cx).library.paths().root().to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let free = cx
+                .background_spawn(async move { lokalbot_ai::download::free_space(&root) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let changed = this.download.available_bytes != free;
+                this.download.available_bytes = free;
+                this.download
+                    .free_space_checked_at
+                    .set(Some(Instant::now()));
+                this.download.free_space_refreshing.set(false);
+                if changed {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn download_changed(&mut self, cx: &App) {
@@ -591,6 +635,7 @@ impl Onboarding {
     }
 
     pub(super) fn render_download(&self, plan: &Plan, cx: &mut Context<Self>) -> Div {
+        self.maybe_refresh_free_space(cx);
         let lb = cx.lb().clone();
         let (settings, installed, screen_text) = {
             let data = self.data.read(cx);
@@ -1566,5 +1611,19 @@ mod tests {
             settings.cotyping_built_in_model_id,
             lokalbot_ai::catalog::PRESETS[1].autocomplete
         );
+    }
+
+    #[test]
+    fn session_caches_free_space_and_throttles_refresh() {
+        let now = Instant::now();
+        let session = Session::default();
+        assert_eq!(session.available_bytes, None);
+        assert!(session.needs_free_space_refresh(now));
+        session.free_space_refreshing.set(true);
+        assert!(!session.needs_free_space_refresh(now));
+        session.free_space_refreshing.set(false);
+        session.free_space_checked_at.set(Some(now));
+        assert!(!session.needs_free_space_refresh(now + Duration::from_secs(2)));
+        assert!(session.needs_free_space_refresh(now + FREE_SPACE_REFRESH_INTERVAL));
     }
 }

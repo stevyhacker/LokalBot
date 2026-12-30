@@ -39,7 +39,7 @@ enum DesktopEvent {
     ShowUpdate,
     ShortcutsApplied(Vec<ShortcutOutcome>),
     ShortcutsUnavailable,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Terminate,
 }
 
@@ -255,6 +255,11 @@ pub fn start(data: &Entity<AppData>, root: &Path, cx: &mut App) {
         lokalbot_platform::session::on_termination(move || {
             let _ = tx.send_blocking(DesktopEvent::Terminate);
         });
+    }
+
+    #[cfg(windows)]
+    {
+        windows_shutdown::register(sender.clone());
     }
 
     {
@@ -756,8 +761,12 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
             data.mark_settings_ui_changed();
             cx.notify();
         }),
-        #[cfg(target_os = "linux")]
-        DesktopEvent::Terminate => crate::quit::request(cx),
+        #[cfg(any(target_os = "linux", windows))]
+        DesktopEvent::Terminate => {
+            data.read(cx).flush_settings();
+            crate::quit::mark_settings_flushed();
+            crate::quit::request(cx);
+        }
     }
 }
 
@@ -948,6 +957,202 @@ pub fn notify_update_available(version: String, body: SharedString, cx: &mut App
     });
 }
 
+#[cfg(any(windows, test))]
+fn windows_ctrl_action(ctrl_type: u32) -> Option<bool> {
+    match ctrl_type {
+        0 | 1 => Some(false),
+        2 | 5 | 6 => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+mod windows_shutdown {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    use parking_lot::Mutex;
+
+    use super::{DesktopEvent, windows_ctrl_action};
+
+    const WM_QUERYENDSESSION: u32 = 0x0011;
+    const WM_ENDSESSION: u32 = 0x0016;
+    const WS_OVERLAPPED: u32 = 0x0000_0000;
+    const WINDOWS_SHUTDOWN_WAIT: Duration = Duration::from_secs(4);
+
+    type Hwnd = *mut c_void;
+    type Hinstance = *mut c_void;
+    type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
+
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: Hwnd,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        pt: Point,
+        lprivate: u32,
+    }
+
+    #[repr(C)]
+    struct WndClassW {
+        style: u32,
+        lpfn_wnd_proc: Option<WndProc>,
+        cb_cls_extra: i32,
+        cb_wnd_extra: i32,
+        h_instance: Hinstance,
+        h_icon: *mut c_void,
+        h_cursor: *mut c_void,
+        hbr_background: *mut c_void,
+        lpsz_menu_name: *const u16,
+        lpsz_class_name: *const u16,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+        fn GetModuleHandleW(module_name: *const u16) -> Hinstance;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn RegisterClassW(wnd_class: *const WndClassW) -> u16;
+        fn CreateWindowExW(
+            ex_style: u32,
+            class_name: *const u16,
+            window_name: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            parent: Hwnd,
+            menu: *mut c_void,
+            instance: Hinstance,
+            param: *mut c_void,
+        ) -> Hwnd;
+        fn DefWindowProcW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
+        fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min_filter: u32, max_filter: u32) -> i32;
+        fn TranslateMessage(msg: *const Msg) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
+    }
+
+    static SENDER: OnceLock<Mutex<Option<smol::channel::Sender<DesktopEvent>>>> = OnceLock::new();
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+
+    fn notify_terminate() {
+        if let Some(slot) = SENDER.get()
+            && let Some(tx) = slot.lock().as_ref()
+        {
+            let _ = tx.try_send(DesktopEvent::Terminate);
+        }
+    }
+
+    unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> i32 {
+        let Some(sync_flush) = windows_ctrl_action(ctrl_type) else {
+            return 0;
+        };
+        notify_terminate();
+        if sync_flush {
+            crate::quit::flush_on_system_shutdown(WINDOWS_SHUTDOWN_WAIT);
+        }
+        1
+    }
+
+    unsafe extern "system" fn shutdown_wnd_proc(
+        hwnd: Hwnd,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize {
+        match msg {
+            WM_QUERYENDSESSION => {
+                notify_terminate();
+                1
+            }
+            WM_ENDSESSION => {
+                if wparam != 0 {
+                    notify_terminate();
+                    crate::quit::flush_on_system_shutdown(WINDOWS_SHUTDOWN_WAIT);
+                }
+                0
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    fn run_message_window() {
+        let class_name: Vec<u16> = "LokalBotShutdownWindow\0".encode_utf16().collect();
+        let window_name: Vec<u16> = "LokalBot\0".encode_utf16().collect();
+        let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+        let class = WndClassW {
+            style: 0,
+            lpfn_wnd_proc: Some(shutdown_wnd_proc),
+            cb_cls_extra: 0,
+            cb_wnd_extra: 0,
+            h_instance: instance,
+            h_icon: std::ptr::null_mut(),
+            h_cursor: std::ptr::null_mut(),
+            hbr_background: std::ptr::null_mut(),
+            lpsz_menu_name: std::ptr::null(),
+            lpsz_class_name: class_name.as_ptr(),
+        };
+        unsafe {
+            let _ = RegisterClassW(&class);
+            let hwnd = CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                window_name.as_ptr(),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null_mut(),
+            );
+            if hwnd.is_null() {
+                log::warn!("windows shutdown listener window could not be created");
+                return;
+            }
+            let mut msg: Msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    pub(super) fn register(sender: smol::channel::Sender<DesktopEvent>) {
+        let slot = SENDER.get_or_init(|| Mutex::new(None));
+        *slot.lock() = Some(sender);
+        REGISTERED.get_or_init(|| {
+            if unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), 1) } == 0 {
+                log::warn!("could not install Windows console control handler");
+            }
+            if let Err(err) = std::thread::Builder::new()
+                .name("lokalbot-win-shutdown".into())
+                .spawn(run_message_window)
+            {
+                log::warn!("could not start Windows shutdown listener: {err}");
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1087,5 +1292,15 @@ mod tests {
             refusal_answer(Refusal::Rule, "Ctrl+Shift+W", Some("Ctrl+Alt+K")),
             RefusalAnswer::Leave
         );
+    }
+
+    #[test]
+    fn windows_ctrl_events_classify_sync_flush_vs_graceful_interrupt() {
+        assert_eq!(windows_ctrl_action(0), Some(false));
+        assert_eq!(windows_ctrl_action(1), Some(false));
+        assert_eq!(windows_ctrl_action(2), Some(true));
+        assert_eq!(windows_ctrl_action(5), Some(true));
+        assert_eq!(windows_ctrl_action(6), Some(true));
+        assert_eq!(windows_ctrl_action(99), None);
     }
 }

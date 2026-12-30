@@ -76,6 +76,7 @@ impl Job {
 enum Outcome {
     Done,
     WaitingForModels(Need),
+    Stopped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,20 +297,31 @@ impl Pipeline {
 }
 
 impl Inner {
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.shared.is_shutting_down()
+    }
+
     fn run(self: Arc<Self>) {
         loop {
             let job = loop {
-                if self.stop.load(Ordering::Relaxed) {
+                if self.stopping() {
                     return;
                 }
                 self.requeue_ready();
                 let mut queue = self.queue.lock();
+                if self.stopping() {
+                    return;
+                }
                 if let Some(job) = queue.pop_front() {
                     *self.active.lock() = Some(job.meeting_id);
                     break job;
                 }
                 self.signal.wait_for(&mut queue, IDLE_WAKE);
             };
+            if self.stopping() {
+                *self.active.lock() = None;
+                return;
+            }
             self.publish_queue_length();
             let meeting_id = job.meeting_id;
             self.shared.pipeline_busy.store(true, Ordering::Relaxed);
@@ -327,6 +339,13 @@ impl Inner {
                         meeting_id,
                         stage: Some(Stage::WaitingForModels),
                     });
+                }
+                Ok(Outcome::Stopped) => {
+                    *self.active.lock() = None;
+                    self.shared
+                        .clear_background(&format!("meeting:{meeting_id}"));
+                    self.shared.pipeline_busy.store(false, Ordering::Relaxed);
+                    return;
                 }
                 Err(err) => {
                     let message = format!("{err:#}");
@@ -372,6 +391,9 @@ impl Inner {
     }
 
     fn requeue_ready(&self) {
+        if self.shared.is_shutting_down() {
+            return;
+        }
         let needs: Vec<Need> = {
             let waiting = self.waiting.lock();
             if waiting.is_empty() {
@@ -446,9 +468,7 @@ impl Inner {
     }
 
     fn yield_to_capture(&self) {
-        while self.shared.capture_active.load(Ordering::Relaxed)
-            && !self.stop.load(Ordering::Relaxed)
-        {
+        while self.shared.capture_active.load(Ordering::Relaxed) && !self.stopping() {
             std::thread::sleep(Duration::from_millis(250));
         }
     }
@@ -476,6 +496,9 @@ impl Inner {
     }
 
     fn process(&self, job: &Job) -> Result<Outcome> {
+        if self.stopping() {
+            return Ok(Outcome::Stopped);
+        }
         let library = &self.shared.library;
         let Some(meeting) = library.meeting(job.meeting_id)? else {
             return Ok(Outcome::Done);
@@ -484,10 +507,16 @@ impl Inner {
             return Ok(Outcome::Done);
         }
         self.yield_to_capture();
+        if self.stopping() {
+            return Ok(Outcome::Stopped);
+        }
         let settings = self.shared.settings();
 
         let has_transcript = library.transcript(&meeting)?.is_some();
         if job.transcribe || !has_transcript {
+            if self.stopping() {
+                return Ok(Outcome::Stopped);
+            }
             let requirements = self.models.meeting_requirements(false);
             if !self.models.ensure(&requirements, job.user_initiated)? {
                 return Ok(Outcome::WaitingForModels(Need::Transcription));
@@ -618,6 +647,9 @@ impl Inner {
         }
 
         if job.writes_notes(self.shared.settings().auto_summarize) {
+            if self.stopping() {
+                return Ok(Outcome::Stopped);
+            }
             let settings = self.shared.settings();
             let Some(mut transcript) = library.transcript(&meeting)? else {
                 return Ok(Outcome::Done);
@@ -1266,5 +1298,42 @@ mod tests {
         let job = &queue[0];
         assert!(job.transcribe, "the parked work is kept");
         assert!(job.summarize && job.user_initiated && !job.summary_follows_setting);
+    }
+
+    #[test]
+    fn pipeline_does_not_wake_or_load_models_during_shutdown() {
+        let (_dir, library) = library();
+        let meeting = finished_without_audio(&library);
+        let settings = lokalbot_core::Settings {
+            auto_transcribe: false,
+            auto_summarize: false,
+            ..Default::default()
+        };
+        let pipeline = pipeline(library.clone(), settings);
+        pipeline.stop();
+        std::thread::sleep(IDLE_WAKE * 4);
+        pipeline
+            .inner
+            .shared
+            .shutting_down
+            .store(true, Ordering::Relaxed);
+        pipeline.inner.stop.store(false, Ordering::Relaxed);
+
+        let parked = Job {
+            meeting_id: meeting.id,
+            transcribe: false,
+            summarize: true,
+            summary_follows_setting: true,
+            user_initiated: false,
+            resumed: false,
+        };
+        pipeline.inner.park(parked.clone(), Need::Think);
+        pipeline.inner.requeue_ready();
+        assert!(pipeline.inner.queue.lock().is_empty());
+        assert_eq!(pipeline.inner.waiting.lock().len(), 1);
+        assert!(matches!(
+            pipeline.inner.process(&parked).unwrap(),
+            Outcome::Stopped
+        ));
     }
 }

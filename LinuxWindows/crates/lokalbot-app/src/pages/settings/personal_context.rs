@@ -825,22 +825,35 @@ impl SettingsPage {
                 move |on, _, cx| {
                     let library = access_data.read(cx).library.clone();
                     let data = access_data.clone();
-                    let page = access_page.clone();
-                    page.update(cx, |page, cx| {
+                    let page = access_page.downgrade();
+                    let _ = page.update(cx, |page, cx| {
                         page.personal.access_on = on;
                         cx.notify();
                     });
-                    cx.spawn(async move |cx| {
-                        let result = cx
-                            .background_spawn(async move { library.personal().set_access(on) })
-                            .await;
-                        page.update(cx, |page, cx| {
-                            page.personal.error = result.err();
-                            cx.notify();
-                        });
-                        data.update(cx, |data, cx| data.mark_library_changed(cx));
-                    })
-                    .detach();
+                    super::privacy::enqueue_access_write(
+                        super::privacy::AccessWriteKind::PersonalContext,
+                        cx,
+                        move || {
+                            let result = library.personal().set_access(on);
+                            let actual =
+                                lokalbot_core::access::personal_context_enabled(library.paths());
+                            (result, actual)
+                        },
+                        move |(result, actual), is_latest, cx| {
+                            if is_latest {
+                                let _ = page.update(cx, |page, cx| {
+                                    apply_personal_access_result(
+                                        &mut page.personal,
+                                        on,
+                                        actual,
+                                        result,
+                                    );
+                                    cx.notify();
+                                });
+                            }
+                            data.update(cx, |data, cx| data.mark_library_changed(cx));
+                        },
+                    );
                 },
             ),
             self.is_focused("settings.personalContextAccess"),
@@ -1154,6 +1167,24 @@ impl Render for ClaimEditor {
     }
 }
 
+fn apply_personal_access_result(
+    state: &mut PersonalState,
+    requested: bool,
+    actual_on_disk: bool,
+    result: Result<(), String>,
+) {
+    match result {
+        Ok(()) => {
+            state.access_on = requested;
+            state.error = None;
+        }
+        Err(err) => {
+            state.access_on = actual_on_disk;
+            state.error = Some(err);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1165,5 +1196,20 @@ mod tests {
         assert!(agent_summary(3, true).contains("3 shared items"));
         assert!(agent_summary(1, false).contains("access is off"));
         assert!(agent_summary(2, false).contains("2 items"));
+    }
+
+    #[test]
+    fn personal_access_reverts_when_disk_update_fails() {
+        let mut state = PersonalState {
+            access_on: true,
+            ..Default::default()
+        };
+        apply_personal_access_result(&mut state, true, false, Err("disk full".into()));
+        assert!(!state.access_on);
+        assert_eq!(state.error.as_deref(), Some("disk full"));
+
+        apply_personal_access_result(&mut state, true, true, Ok(()));
+        assert!(state.access_on);
+        assert_eq!(state.error, None);
     }
 }

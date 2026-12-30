@@ -157,7 +157,7 @@ impl Library {
     pub fn open(paths: LibraryPaths) -> Result<Self> {
         crate::access::ensure_private_root(paths.root())
             .with_context(|| format!("creating {}", paths.root().display()))?;
-        fs::create_dir_all(paths.meetings_dir())?;
+        crate::access::ensure_private_dir(&paths.meetings_dir())?;
         let db = Connection::open(paths.database()).context("opening lokalbotv3.sqlite")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(
@@ -168,6 +168,8 @@ impl Library {
         crate::screen::migrate(&db).context("updating the screen context tables")?;
         migrate_ocr_metadata(&db).context("indexing screen text metadata")?;
         crate::search::migrate(&db).context("migrating the search index")?;
+        crate::access::restrict_sqlite_files(&paths.database())
+            .context("restricting lokalbotv3.sqlite permissions")?;
         Ok(Self {
             inner: Arc::new(Inner {
                 paths,
@@ -1392,5 +1394,31 @@ mod tests {
         assert!(
             matches!(library.find_meeting("latest").unwrap(), MeetingLookup::Found(m) if m.id == second.id)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_library_restricts_sqlite_and_sidecar_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path().join("lib"));
+        let _library = Library::open(paths.clone()).unwrap();
+        assert_eq!(
+            fs::metadata(paths.database()).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = paths.database().as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let path = PathBuf::from(sidecar);
+            if path.exists() {
+                assert_eq!(
+                    fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+                    0,
+                    "{}",
+                    path.display()
+                );
+            }
+        }
     }
 }

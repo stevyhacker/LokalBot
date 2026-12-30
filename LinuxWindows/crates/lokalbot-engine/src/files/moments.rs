@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Weak};
 
 use lokalbot_core::files::FileHit;
 use parking_lot::Mutex;
@@ -33,8 +33,7 @@ impl Cache {
 }
 
 pub struct MomentTranscriber {
-    shared: Arc<Shared>,
-    models: Models,
+    shared: Weak<Shared>,
     cache: Mutex<Cache>,
 }
 
@@ -43,25 +42,42 @@ fn allows_transcription_model(model: &str) -> bool {
 }
 
 impl MomentTranscriber {
-    pub(crate) fn new(shared: Arc<Shared>, models: Models) -> Self {
+    pub(crate) fn new(shared: &Arc<Shared>) -> Self {
         Self {
-            shared,
-            models,
+            shared: Arc::downgrade(shared),
             cache: Mutex::new(Cache::default()),
         }
     }
 
+    pub fn clear_cache(&self) {
+        let mut cache = self.cache.lock();
+        cache.words.clear();
+        cache.order.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&self, key: String, text: String) {
+        self.cache.lock().remember(key, text);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cache_len_for_test(&self) -> usize {
+        self.cache.lock().words.len()
+    }
+
     pub fn passage(&self, hit: &FileHit) -> Option<String> {
         let start = hit.seconds.filter(|_| hit.is_moment())?;
-        let settings = self.shared.settings();
+        let shared = self.shared.upgrade()?;
+        let settings = shared.settings();
         if !allows_transcription_model(&settings.transcription_model) {
             return None;
         }
-        if self.shared.recording_active.load(Ordering::Relaxed) {
+        if shared.recording_active.load(Ordering::Relaxed) {
             return None;
         }
-        let needs = self.models.dictation_requirements();
-        if !self.models.missing(&needs).is_empty() {
+        let models = Models::new(shared.clone());
+        let needs = models.dictation_requirements();
+        if !models.missing(&needs).is_empty() {
             return None;
         }
         let modified = std::fs::metadata(&hit.path)
@@ -76,18 +92,17 @@ impl MomentTranscriber {
         let samples = media::sound_clip(Path::new(&hit.path), start, WINDOW_SECONDS)?;
         let language = (settings.transcription_language != "auto")
             .then(|| settings.transcription_language.clone());
-        let result =
-            self.shared
-                .speech
-                .with(&self.shared, &settings.transcription_model, |transcriber| {
-                    let segments =
-                        transcriber.transcribe_samples(&samples, language.as_deref(), None)?;
-                    Ok(segments
-                        .into_iter()
-                        .map(|segment| segment.text)
-                        .collect::<Vec<_>>()
-                        .join(" "))
-                });
+        let result = shared
+            .speech
+            .with(&shared, &settings.transcription_model, |transcriber| {
+                let segments =
+                    transcriber.transcribe_samples(&samples, language.as_deref(), None)?;
+                Ok(segments
+                    .into_iter()
+                    .map(|segment| segment.text)
+                    .collect::<Vec<_>>()
+                    .join(" "))
+            });
         match result {
             Ok(text) => {
                 let text = text.trim().to_string();
@@ -125,5 +140,33 @@ mod tests {
         assert!(allows_transcription_model(
             lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL
         ));
+    }
+
+    #[test]
+    fn shared_and_moment_transcriber_have_no_reference_cycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Default::default(), |_| {});
+        let weak = Arc::downgrade(&shared);
+        let moments = Arc::new(MomentTranscriber::new(&shared));
+        moments.insert_for_test("k".into(), "v".into());
+        *shared.moments.lock() = Some(moments);
+        drop(shared);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn clear_cache_removes_all_remembered_passages() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Default::default(), |_| {});
+        let moments = MomentTranscriber::new(&shared);
+        moments.insert_for_test("k0".into(), "v0".into());
+        moments.insert_for_test("k1".into(), "v1".into());
+        assert_eq!(moments.cache_len_for_test(), 2);
+        moments.clear_cache();
+        assert_eq!(moments.cache_len_for_test(), 0);
     }
 }

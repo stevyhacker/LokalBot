@@ -1,15 +1,16 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, FontWeight, Global, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window, div, px,
 };
 use lokalbot_core::files::abbreviate_home;
 use lokalbot_core::files::costs::{FolderEstimate, estimate_duration};
@@ -25,8 +26,96 @@ use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 
 const PRIVACY_POLICY: &str = "https://www.lokalbot.com/privacy#files";
+const PROBE_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 static HAS_BATTERY: LazyLock<bool> =
     LazyLock::new(|| lokalbot_platform::power::current().has_battery);
+
+struct FilesProbeCache {
+    folders: Vec<String>,
+    available: HashMap<String, bool>,
+    reads_video_frames: bool,
+    measured_at: Option<Instant>,
+    refreshing: bool,
+}
+
+impl Default for FilesProbeCache {
+    fn default() -> Self {
+        Self {
+            folders: Vec::new(),
+            available: HashMap::new(),
+            reads_video_frames: true,
+            measured_at: None,
+            refreshing: false,
+        }
+    }
+}
+
+impl Global for FilesProbeCache {}
+
+impl FilesProbeCache {
+    fn needs_refresh(&self, folders: &[String], now: Instant) -> bool {
+        if self.refreshing {
+            return false;
+        }
+        self.folders != folders
+            || self
+                .measured_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= PROBE_REFRESH_INTERVAL)
+    }
+
+    #[cfg(test)]
+    fn is_folder_available(&self, folder: &str) -> bool {
+        self.available.get(folder).copied().unwrap_or(true)
+    }
+}
+
+fn cached_files_probe(
+    folders: &[String],
+    cx: &mut Context<SettingsPage>,
+) -> (HashMap<String, bool>, bool) {
+    let now = Instant::now();
+    let (snapshot, start_refresh) = {
+        if cx.try_global::<FilesProbeCache>().is_none() {
+            cx.set_global(FilesProbeCache::default());
+        }
+        let cache = cx.global_mut::<FilesProbeCache>();
+        let start = cache.needs_refresh(folders, now);
+        if start {
+            cache.refreshing = true;
+        }
+        ((cache.available.clone(), cache.reads_video_frames), start)
+    };
+    if start_refresh {
+        let folders_to_check = folders.to_vec();
+        cx.spawn(async move |this, cx| {
+            let (checked_folders, available, video) = cx
+                .background_spawn(async move {
+                    let available: HashMap<String, bool> = folders_to_check
+                        .iter()
+                        .map(|folder| (folder.clone(), Path::new(folder).exists()))
+                        .collect();
+                    let video = reads_video_frames();
+                    (folders_to_check, available, video)
+                })
+                .await;
+            let changed = cx.update(|cx| {
+                let cache = cx.global_mut::<FilesProbeCache>();
+                let changed = cache.available != available || cache.reads_video_frames != video;
+                cache.folders = checked_folders;
+                cache.available = available;
+                cache.reads_video_frames = video;
+                cache.measured_at = Some(Instant::now());
+                cache.refreshing = false;
+                changed
+            });
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    }
+    snapshot
+}
 
 const READING_DETAILS: &str = "LokalBot reads only the folders listed here: pictures and screenshots, PDFs page by page for their words (a scanned page as its picture), and documents such as txt, md, rtf, docx, odt, xlsx, pptx and html. It skips hidden folders, app bundles, caches, code projects (except their screenshots), folders that look like datasets, and files held in the cloud that are not downloaded. Scanned PDF pages stored as JBIG2, CCITT or JPEG 2000 and legacy .doc files aren't read on this computer yet, and screenshots and scanned pages are read for their words only if screen text recognition is already downloaded. With recordings and video included, sound is read 30 seconds at a time; video frames also need ffmpeg installed. The index keeps each file's path, its text, and a vector of what it says, shows or sounds like, in the LokalBot library. The image and text model downloads once and runs only while new or changed files are read. Reading pauses while a meeting records, while saving power, and while the computer is hot. While you use the computer, a folder's first read goes at about a third of full speed, and at full speed once you step away. On battery it waits for a charger unless Read big folders on battery is on.";
 
@@ -504,11 +593,14 @@ impl SettingsPage {
         settings: &lokalbot_core::Settings,
         cx: &mut Context<Self>,
     ) -> Section {
+        let (folder_availability, video_frames_supported) =
+            cached_files_probe(&settings.file_search_folders, cx);
         let lb = cx.lb().clone();
         let mut folder_rows: Vec<gpui_kit::AnyElement> = Vec::new();
         for (index, folder) in settings.file_search_folders.iter().enumerate() {
             let remove_data = self.data.clone();
             let removed = folder.clone();
+            let available = folder_availability.get(folder).copied().unwrap_or(true);
             folder_rows.push(
                 h_flex()
                     .gap(px(8.))
@@ -522,7 +614,7 @@ impl SettingsPage {
                             .text_size(ty::BODY)
                             .child(abbreviate_home(folder)),
                     )
-                    .when(!Path::new(folder).exists(), |this| {
+                    .when(!available, |this| {
                         this.child(
                             div()
                                 .text_size(ty::SECONDARY)
@@ -617,7 +709,7 @@ impl SettingsPage {
             "Sound is read 30 seconds at a time and video a frame per shot. A first pass over hours of video takes a while.",
         )
         .into();
-        if !reads_video_frames() {
+        if !video_frames_supported {
             media_help.push(' ');
             media_help.push_str(lokalbot_i18n::tr(
                 "Video frames need ffmpeg, which isn't installed here: videos are read for their sound only.",
@@ -791,5 +883,25 @@ mod tests {
         assert_eq!(duration_label(1500.0), "25 min");
         assert_eq!(duration_label(3700.0), "1 hr");
         assert_eq!(duration_label(7800.0), "2 hr, 10 min");
+    }
+
+    #[test]
+    fn files_probe_cache_invalidates_on_folder_change_and_ttl() {
+        let now = Instant::now();
+        let mut cache = FilesProbeCache::default();
+        let folders = vec!["/mnt/share".to_string()];
+        assert!(cache.is_folder_available("/mnt/share"));
+        assert!(cache.needs_refresh(&folders, now));
+
+        cache.folders = folders.clone();
+        cache.available.insert("/mnt/share".into(), false);
+        cache.measured_at = Some(now);
+        assert!(!cache.is_folder_available("/mnt/share"));
+        assert!(!cache.needs_refresh(&folders, now + Duration::from_secs(2)));
+        assert!(cache.needs_refresh(&folders, now + PROBE_REFRESH_INTERVAL));
+        assert!(cache.needs_refresh(
+            &["/mnt/share".to_string(), "/tmp/docs".to_string()],
+            now + Duration::from_secs(1)
+        ));
     }
 }

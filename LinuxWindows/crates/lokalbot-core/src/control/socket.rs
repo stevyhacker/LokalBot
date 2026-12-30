@@ -37,7 +37,7 @@ pub fn private_runtime_dir() -> std::io::Result<PathBuf> {
         Err(err) => return Err(err),
     }
     let meta = std::fs::symlink_metadata(&dir)?;
-    if !meta.is_dir() || (uid != u32::MAX && meta.uid() != uid) {
+    if !meta.is_dir() || meta.uid() != uid {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             format!("{} is not a private folder of this user", dir.display()),
@@ -51,10 +51,10 @@ pub fn private_runtime_dir() -> std::io::Result<PathBuf> {
 
 #[cfg(unix)]
 pub fn current_uid() -> u32 {
-    use std::os::unix::fs::MetadataExt as _;
-    std::fs::metadata("/proc/self")
-        .map(|meta| meta.uid())
-        .unwrap_or(u32::MAX)
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    unsafe { geteuid() }
 }
 
 pub fn endpoint(root: &Path) -> std::io::Result<PathBuf> {
@@ -91,7 +91,7 @@ fn connect(path: &Path, timeout: Duration) -> std::io::Result<std::os::unix::net
     use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
     let meta = std::fs::symlink_metadata(path)?;
     let uid = current_uid();
-    if !meta.file_type().is_socket() || (uid != u32::MAX && meta.uid() != uid) {
+    if !meta.file_type().is_socket() || meta.uid() != uid {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "the control socket does not belong to this user",
@@ -365,5 +365,16 @@ mod tests {
         assert!(token_buffer_byte_len_valid(32, 16, 32));
         assert!(!token_buffer_byte_len_valid(33, 16, 32));
         assert!(!token_buffer_byte_len_valid(16, 0, 32));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn current_uid_matches_effective_process_owner() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let owner = std::fs::metadata(dir.path()).unwrap().uid();
+        let uid = current_uid();
+        assert_ne!(uid, u32::MAX);
+        assert_eq!(uid, owner);
     }
 }

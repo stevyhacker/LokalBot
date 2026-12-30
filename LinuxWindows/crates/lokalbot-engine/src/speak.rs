@@ -83,6 +83,30 @@ impl Speaker {
         });
     }
 
+    pub fn evict(&self) {
+        self.stop();
+        let dropped = self.inner.loaded.lock().take();
+        drop(dropped);
+        self.inner.shared.speech.set_voice_loaded(false);
+    }
+
+    pub fn evict_hook(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let weak = Arc::downgrade(&self.inner);
+        Arc::new(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.stop_session();
+                inner.update(|status| {
+                    status.reading = None;
+                    status.preparing = false;
+                    status.error = None;
+                });
+                let dropped = inner.loaded.lock().take();
+                drop(dropped);
+                inner.shared.speech.set_voice_loaded(false);
+            }
+        })
+    }
+
     fn read(&self, key: String, text: String) {
         self.inner.stop_session();
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);

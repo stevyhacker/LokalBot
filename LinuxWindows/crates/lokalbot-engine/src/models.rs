@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, Result, anyhow};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use lokalbot_core::settings::SummarizerBackend;
 
@@ -21,6 +21,7 @@ struct RuntimeUpdateState {
 pub struct Models {
     shared: Arc<Shared>,
     active: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    active_changed: Arc<Condvar>,
     progress: Arc<Mutex<HashMap<String, f32>>>,
     runtime_update: Arc<Mutex<RuntimeUpdateState>>,
 }
@@ -39,6 +40,7 @@ impl Models {
         Self {
             shared,
             active: Arc::new(Mutex::new(HashMap::new())),
+            active_changed: Arc::new(Condvar::new()),
             progress: Arc::new(Mutex::new(HashMap::new())),
             runtime_update: Arc::new(Mutex::new(RuntimeUpdateState::default())),
         }
@@ -166,6 +168,12 @@ impl Models {
         self.active
             .lock()
             .insert(id.to_string(), Arc::new(AtomicBool::new(false)));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_pretend_downloading(&self, id: &str) {
+        self.active.lock().remove(id);
+        self.active_changed.notify_all();
     }
 
     pub fn download_progress(&self, ids: &[String]) -> Option<Option<f32>> {
@@ -377,13 +385,47 @@ impl Models {
 
     pub fn cancel(&self, id: &str) {
         if let Some(flag) = self.active.lock().get(id) {
-            flag.store(true, Ordering::Relaxed);
+            flag.store(true, Ordering::SeqCst);
         }
+    }
+
+    fn wait_until_not_downloading(&self, id: &str, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut active = self.active.lock();
+        while active.contains_key(id) {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            self.active_changed.wait_for(&mut active, remaining);
+        }
+        true
     }
 
     pub fn delete(&self, id: &str) {
         self.cancel(id);
+        if !self.wait_until_not_downloading(id, std::time::Duration::from_secs(10)) {
+            log::warn!("delete {id}: timed out waiting for cancelled download to exit");
+        }
         self.shared.runtime.stop_model(id);
+        match Self::resolve(id) {
+            Some(ModelRef::Speech(model)) => {
+                if model.id == lokalbot_speech::models::KOKORO_MODEL {
+                    self.shared.evict_speaker();
+                } else {
+                    self.shared.speech.evict_model(model.id);
+                }
+            }
+            Some(ModelRef::TinyAsrPack(_)) => {
+                self.shared
+                    .speech
+                    .evict_model(lokalbot_speech::models::TINYASR_MODEL);
+            }
+            Some(ModelRef::Runtime) => {
+                self.shared.speech.evict_llama_models();
+            }
+            _ => {}
+        }
         let paths = self.shared.library.paths().clone();
         let result = match Self::resolve(id) {
             Some(ModelRef::Gguf(entry)) => {
@@ -411,6 +453,20 @@ impl Models {
     }
 
     fn download_tracked(&self, id: &str, explicit: bool) -> Result<()> {
+        struct ActiveGuard<'a> {
+            models: &'a Models,
+            id: &'a str,
+        }
+        impl Drop for ActiveGuard<'_> {
+            fn drop(&mut self) {
+                self.models.active.lock().remove(self.id);
+                self.models.active_changed.notify_all();
+                self.models.progress.lock().remove(self.id);
+                self.models
+                    .shared
+                    .clear_background(&format!("download:{}", self.id));
+            }
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut active = self.active.lock();
@@ -419,10 +475,9 @@ impl Models {
             }
             active.insert(id.to_string(), cancel.clone());
         }
+        let _guard = ActiveGuard { models: self, id };
         let result = self.download_inner(id, &cancel, explicit);
-        self.active.lock().remove(id);
-        self.progress.lock().remove(id);
-        self.shared.clear_background(&format!("download:{id}"));
+        drop(_guard);
         let error = result.as_ref().err().map(|err| format!("{err:#}"));
         self.shared.emit(EngineEvent::Download(DownloadUpdate {
             id: id.to_string(),
@@ -917,5 +972,53 @@ mod tests {
         models.delete("tinyasr-pack:en-ru-uk");
         assert!(default_unpacked.is_file());
         assert!(models.is_installed("tinyasr"));
+    }
+
+    #[test]
+    fn delete_awaits_cancelled_download_and_evicts_cached_speaker_and_speech() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Default::default(), |_| {});
+        let speaker_evicted = Arc::new(AtomicBool::new(false));
+        let speaker_evicted_flag = speaker_evicted.clone();
+        *shared.speaker_evict.lock() = Some(Arc::new(move || {
+            speaker_evicted_flag.store(true, Ordering::SeqCst);
+        }));
+
+        let kokoro = lokalbot_speech::models::find(lokalbot_speech::models::KOKORO_MODEL).unwrap();
+        let kokoro_dir = lokalbot_speech::models::model_dir(shared.library.paths(), kokoro);
+        std::fs::create_dir_all(&kokoro_dir).unwrap();
+        let marker = kokoro_dir.join("dummy.onnx");
+        std::fs::write(&marker, b"onnx").unwrap();
+
+        let models = Models::new(shared.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        models
+            .active
+            .lock()
+            .insert(kokoro.id.to_string(), cancel.clone());
+        let downloader = {
+            let models = models.clone();
+            let dir_copy = kokoro_dir.clone();
+            std::thread::spawn(move || {
+                while !cancel.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                std::fs::write(dir_copy.join("late.part"), b"x").unwrap();
+                models.finish_pretend_downloading(kokoro.id);
+            })
+        };
+
+        models.delete(kokoro.id);
+        downloader.join().unwrap();
+
+        assert!(speaker_evicted.load(Ordering::SeqCst));
+        assert!(
+            !kokoro_dir.exists(),
+            "delete ran before cancelled download finished"
+        );
+        assert!(!models.is_downloading(kokoro.id));
     }
 }
