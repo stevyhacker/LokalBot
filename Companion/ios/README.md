@@ -151,5 +151,6 @@ or add them under the scheme's Arguments.
 - Export compliance is answered in the app. Sync traffic is encrypted (Noise:
   X25519, ChaChaPoly, BLAKE2s), and `ITSAppUsesNonExemptEncryption` is
   `false` in `project.yml`, so App Store Connect does not ask on upload.
-- The privacy label can say Data Not Collected: nothing leaves the person's
-  devices, and the local copy is excluded from device backups.
+- The app excludes its local copy from device backups. Optional speech
+  downloads expose the requested file and IP address to Hugging Face and
+  its download hosts. Recordings and transcripts stay on the user's devices.

@@ -26,16 +26,29 @@ fn adts_decode_is_bounded_and_keeps_the_last_fraction_of_a_second() {
         .collect::<Vec<_>>();
     assert_eq!(counts, [16000, 16000, 768]);
 
+    for bytes in 1..frame.len() {
+        let mut interrupted = frame.repeat(96);
+        interrupted.extend_from_slice(&frame[..bytes]);
+        fs::write(&audio, interrupted).unwrap();
+        let samples = decode(File::open(&audio).unwrap(), &stop)
+            .unwrap()
+            .map(|part| part.unwrap().len())
+            .sum::<usize>();
+        assert_eq!(samples, 32768, "partial frame length {bytes}");
+    }
+
     let mut blocks = decode(File::open(&audio).unwrap(), &stop).unwrap();
     assert_eq!(blocks.next().unwrap().unwrap().len(), 16000);
     stop.cancel();
     assert!(blocks.next().unwrap().is_err());
     drop(blocks);
-    fs::write(&audio, b"not an AAC file").unwrap();
-    let token = CancelToken::new();
-    let invalid =
-        decode(File::open(audio).unwrap(), &token).and_then(|mut blocks| blocks.next().transpose());
-    assert!(invalid.is_err());
+    for invalid in [&frame[..8], b"not an AAC file"] {
+        fs::write(&audio, invalid).unwrap();
+        let token = CancelToken::new();
+        let result = decode(File::open(&audio).unwrap(), &token)
+            .and_then(|mut blocks| blocks.next().transpose());
+        assert!(result.is_err());
+    }
 }
 
 #[test]
@@ -124,14 +137,26 @@ fn serbian_aac_repeats_survive_long_recordings() {
     fs::write(&audio, clip.repeat(16)).unwrap();
     let path = audio.to_str().unwrap().to_owned();
     let text = transcribe_on_device(
-        directory,
+        directory.clone(),
         path.clone(),
         "sr_latn".into(),
         CancelToken::new(),
     )
     .unwrap();
     assert_eq!(text.matches("blizu muzike").count(), 16);
-    assert_eq!(phone_transcript(path), Some(text));
+    assert_eq!(phone_transcript(path.clone()), Some(text));
+    let mut interrupted = clip.clone();
+    interrupted.extend_from_slice(&clip[..7]);
+    fs::write(&audio, interrupted).unwrap();
+    let recovered = transcribe_on_device(
+        directory,
+        path.clone(),
+        "sr_latn".into(),
+        CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(recovered.matches("blizu muzike").count(), 1);
+    assert_eq!(phone_transcript(path), Some(recovered));
 }
 
 #[test]

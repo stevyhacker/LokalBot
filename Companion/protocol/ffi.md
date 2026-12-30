@@ -37,11 +37,16 @@ Each status gives a code, the languages in the pack, the rounded download
 size and HTTPS sources still needed. An empty source list means the model
 and shared Silero voice detector passed verification. Pass the status code
 and temporary files in source order to `install_phone_pack`, then delete the
-temporary files. Use `remove_phone_pack` with the same code to remove the
+temporary files. If installation fails, request fresh status before retrying.
+A verified file may already be installed. Download only the remaining
+sources in the new list. Use `remove_phone_pack` with the same code to remove the
 model. The reserved code `auto` identifies TinyLID for installation and
 removal. Silero stays until all speech packs and TinyLID are gone.
 
-For a recording with language changes, call `scan_phone_languages` with
+Before scanning for language changes, check the detector status from
+`phone_speech_setup`. If files are missing, ask the user before installing
+them with the detector's status code. Once its source list is empty, call
+`scan_phone_languages` with
 the directory, recording path, preferred language and a `CancelToken`.
 The returned `PhoneLanguageScan` stores the sections in memory. Show its
 `languages()` in order of first appearance. If empty, offer manual selection.

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, MutexGuard};
 use phone_tinyasr::{Models, Transcription, lid::resample};
+use symphonia::core::errors::Error as MediaError;
 use symphonia::core::formats::TrackType;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
@@ -56,7 +57,17 @@ fn decode(file: File, cancel: &CancelToken) -> Result<impl Iterator<Item = Resul
     let mut rate = None;
     let mut next = move || -> Result<Option<Vec<f32>>> {
         check(Some(cancel))?;
-        while let Some(packet) = reader.next_packet().map_err(|_| invalid())? {
+        loop {
+            let packet = match reader.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => break,
+                Err(MediaError::IoError(err))
+                    if rate.is_some() && err.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    break;
+                }
+                Err(_) => return Err(invalid()),
+            };
             check(Some(cancel))?;
             let frame = decoder.decode(&packet).map_err(|_| invalid())?;
             let hz = frame.spec().rate();

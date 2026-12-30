@@ -16,9 +16,8 @@ Desktop pairing and permissions:
 - Camera permission is used solely to scan the one-time pairing QR code displayed in LokalBot on the desktop.
 - Local Network permission is used solely to discover the paired computer on the user's LAN.
 - Face ID / Touch ID is used solely when the user enables optional App Lock in Settings.
-- No data is sent to any LokalBot server.
+- Optional model downloads let Hugging Face and its download hosts see the requested file and the device's IP address. They receive no recordings or transcripts.
 
-
-To try on-device transcription, save a short recording in English or Spanish. Tap "On-device transcription" below the recording. Select the language manually or turn on "Detect language automatically" and tap "Download detector". Check the suggested language. Tap "Download TinyASR" to get the language pack from Hugging Face. Once the download finishes, tap "Transcribe". Transcription and search work offline without pairing.
+To try on-device transcription, save a short recording in English or Spanish. Tap "On-device transcription" below the recording. Select the language manually or turn on "Detect language automatically". If asked, tap "Download detector". Check the language and tap "Download TinyASR" if prompted. Once the pack is ready, tap "Transcribe". Transcription and search work offline without pairing.
 
 For a second test, record several sentences in English, pause and speak several sentences in Spanish. With the detector installed and automatic detection on, turn on "Multiple languages" below the recording. The app lists the languages it detects. Download any missing pack and tap "Transcribe". Both passages should appear in one transcript.

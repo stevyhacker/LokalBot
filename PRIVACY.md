@@ -1,6 +1,6 @@
 # LokalBot Privacy Policy
 
-Effective: December 4, 2026
+Effective: December 30, 2026
 
 LokalBot is a local-first work-memory app for macOS, with Windows and Linux in alpha and companion apps for iPhone, iPad, and Android. There is no LokalBot account, analytics service, advertising SDK, telemetry backend, or hosted AI service. The project never receives your recordings, transcripts, summaries, screenshots, prompts, files, email, calendar events, or usage history.
 
