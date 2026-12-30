@@ -375,6 +375,24 @@ final class CotypingVisibleContextTests: XCTestCase {
         XCTAssertFalse(policy.permits(target, source: .windowText))
     }
 
+    func testTargetDecodingDefaultsOmittedContainsSecureFieldAndPreservesExplicitTrue() throws {
+        var encoded = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.fixture().target)) as? [String: Any]
+        )
+        encoded.removeValue(forKey: "containsSecureField")
+        let legacyData = try JSONSerialization.data(withJSONObject: encoded)
+        let decodedLegacy = try JSONDecoder().decode(CotypingVisibleContext.Target.self, from: legacyData)
+        XCTAssertFalse(decodedLegacy.containsSecureField)
+
+        var secureTarget = Self.fixture().target
+        secureTarget.containsSecureField = true
+        let decodedSecure = try JSONDecoder().decode(
+            CotypingVisibleContext.Target.self,
+            from: JSONEncoder().encode(secureTarget)
+        )
+        XCTAssertTrue(decodedSecure.containsSecureField)
+    }
+
     func testSecureFieldWindowScanFailsClosedWhenBudgetExpires() {
         let benignTree: [String: CotypingVisibleContextAXSource.SecureFieldScanNode<String>] = [
             "window": .init(isHidden: false, isSecureTextEntry: false, children: ["toolbar", "body"]),
