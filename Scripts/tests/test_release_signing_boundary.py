@@ -47,6 +47,24 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
         verify = WORKFLOW.index("      - name: Verify exported signatures and secure timestamps")
         self.assertGreater(verify, WORKFLOW.index(signing) + cleanup)
 
+    def test_release_cli_keeps_its_signed_identity_across_builds(self):
+        signing = step("Export and seal app with short-lived Developer ID authority")
+        verify = step("Verify exported signatures and secure timestamps")
+        cli = "build/export/LokalBot.app/Contents/Helpers/lokalbot-cli"
+        identifier = "me.dotenv.LokalBot.cli"
+        commands = re.sub(r"\\\n\s*", "", signing)
+        sign_cli = (
+            '/usr/bin/codesign --force --sign "$identity_hash" --keychain "$keychain" '
+            f'--timestamp --options runtime --preserve-metadata=entitlements --identifier {identifier} {cli}'
+        )
+        self.assertIn(sign_cli, commands)
+        self.assertLess(commands.index("xcodebuild -exportArchive"), commands.index(sign_cli))
+        self.assertLess(commands.index(sign_cli), commands.index("--entitlements LokalBot/LokalBot.entitlements"))
+        self.assertNotIn("steps.prepared.outputs.reused", verify)
+        self.assertIn(f"cli={cli}", verify)
+        self.assertIn(f"codesign --verify --strict -R='identifier \"{identifier}\"' \"$cli\"", verify)
+        self.assertIn('codesign --display --verbose=2 "$cli" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"', verify)
+
     def test_dmg_keychain_is_destroyed_before_notarization(self):
         signing = step("Sign, notarize + staple the DMG")
         signature = signing.index("--timestamp build/LokalBot.dmg")

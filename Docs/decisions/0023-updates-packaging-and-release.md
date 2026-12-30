@@ -79,6 +79,12 @@ A hardened-runtime app can load only bundled dylibs signed by the same team unle
 
 Where: `Scripts/build/sign-bundled-native-code.sh`.
 
+### The Mac release signs the embedded CLI with a stable identifier
+
+The CLI identifiers in 0.17.0 and 0.18.0 include each binary’s UUID. Rules keyed to the signed executable therefore stopped matching on upgrade even though the developer stayed the same. After Xcode exports the app, Release signs `lokalbot-cli` as `me.dotenv.LokalBot.cli` with the same Developer ID and the CLI’s exported entitlements, then seals the outer app. Both fresh and reused candidates must pass the CLI identifier and team checks. Rules for an older identifier need one migration.
+
+Where: `.github/workflows/release.yml`, `Scripts/tests/test_release_signing_boundary.py`.
+
 ### Local reinstalls keep the TCC identity: update the bundle in place and re-sign only the outer bundle
 
 The reinstall updates the existing /Applications bundle in place instead of deleting it first, so macOS TCC grants keep pointing at the same signed app identity. Xcode's Developer ID export writes its own form of the designated requirement; when that text differs from the installed app's but the build still satisfies the installed requirement, the outer bundle is re-signed with the installed requirement. Nested code keeps the signatures the archive gave it: `--deep` would re-sign Sparkle and `lokalbot-cli` with the app's entitlements and break them.

@@ -346,6 +346,15 @@ xcodebuild -exportArchive \
   -exportOptionsPlist build/exportOptions.plist
 ```
 
+For a manual release, complete the signing sequence in
+[Export and seal app](.github/workflows/release.yml) after `-exportArchive`.
+Use the same Developer ID to sign `Contents/Helpers/lokalbot-cli` with
+`--identifier me.dotenv.LokalBot.cli --preserve-metadata=entitlements`,
+then seal the outer app last. Run the workflow’s **Verify exported
+signatures and secure timestamps** checks before notarization. This keeps
+[the CLI’s signing identity stable](Docs/decisions/0023-updates-packaging-and-release.md#the-mac-release-signs-the-embedded-cli-with-a-stable-identifier)
+across upgrades.
+
 ### 3. Notarize + staple the app
 
 Stapling the app (not just the DMG) lets first launch succeed offline:
