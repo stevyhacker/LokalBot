@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-30",
+  "provider": {
+    "name": "Mistral AI",
+    "endpoint": "https://api.mistral.ai/v1/audio/transcriptions",
+    "release_date": "2026-12-21",
+    "release_notes_url": "https://docs.mistral.ai/resources/release-notes/2026-12-21-voxtral-3-1-audio-family/"
+  },
+  "candidates": {
+    "voxtral-small-transcribe-3-1": {
+      "name": "Voxtral Small Transcribe 3.1",
+      "internal_id_observed": "voxtral-small-transcribe-3-1-5",
+      "released_at": "2026-12-21",
+      "list_price_usd_per_min": 0.004,
+      "max_context_length": 65536,
+      "timestamp_granularities": ["segment"],
+      "word_timestamps_supported": false,
+      "diarization": true,
+      "speaker_references": true,
+      "context_bias": true,
+      "multi_language_candidate_forcing": true,
+      "supported_language_count": 59,
+      "south_slavic_and_uk_codes": ["sr", "hr", "sl", "bg", "mk", "uk"],
+      "unsupported_balkan_codes": ["bs", "cnr"]
+    },
+    "voxtral-mini-transcribe-3-1": {
+      "name": "Voxtral Mini Transcribe 3.1",
+      "released_at": "2026-12-21",
+      "list_price_usd_per_min": 0.0035,
+      "max_context_length": 65536,
+      "timestamp_granularities": ["segment"],
+      "word_timestamps_supported": false,
+      "diarization": true,
+      "speaker_references": true,
+      "context_bias": true,
+      "multi_language_candidate_forcing": true,
+      "supported_language_count": 59,
+      "south_slavic_and_uk_codes": ["sr", "hr", "sl", "bg", "mk", "uk"],
+      "unsupported_balkan_codes": ["bs", "cnr"]
+    }
+  },
+  "frozen_manifests": {
+    "holdout_manifest.json": "1ce5dd24d8c84b8f7ce76dcc40ef1fff010747d810bd844d9b947cba27f56299",
+    "ami_large_manifest.json": "725d6d3d6fa164b78b457cc4ebe5504d67a920e660ee70e68a6f4e39b852a8f3",
+    "long-dictation-v1.json": "1564a18fd686ba60a1f655f2ca19d7bd37d2597ae13e5dac491874af2222391b",
+    "english-spelling.json": "6607f948be9824d2e1b2fa2223cd94c06c45afa4e05ea0e3d5e1f2bdffde2465"
+  },
+  "librispeech_md5": {
+    "test-clean.tar.gz": "32fa31d27d2e1cad72775fee3f4849a9",
+    "test-other.tar.gz": "fb5a50374b501bb3bac4815ee91d3135"
+  },
+  "additional_public_suites": {
+    "fleurs_test_splits": ["sr_rs", "hr_hr", "bs_ba", "sl_si", "bg_bg", "mk_mk", "uk_ua"],
+    "worldspeech_cnr_me_test": "250 filtered clips (cer<=0.15, dnsmos_ovr>=2.5, words>=4, 2-24s)",
+    "silence_stress": "50 synthetic clips (seed=20261222)",
+    "dev_code_switch": "12 sr_en + 6 en_de clips from dev_manifest.json",
+    "ami_diarization_mhm": {
+      "meetings": ["EN2002a", "ES2004a", "IS1009a", "TS3003a"],
+      "condition": "Mix-Headset (92.28 min total)",
+      "audio_mirror_rev": "722d8891643e1e4dc62cfd0d198fa05a1646c3cc",
+      "rttm_rev": "9527b7c64846fb38316a610f32e9d3466bd6d8b7"
+    }
+  }
+}

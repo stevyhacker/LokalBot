@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxtral 3.1 Evaluation vs LokalBot ASR Baselines</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground, #111827);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .section { margin-bottom: 16px; }
+  .section:last-child { margin-bottom: 0; }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 560px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .kpi {
+    background: var(--card, rgba(127,127,127,0.08));
+    border: 1px solid var(--border, rgba(127,127,127,0.22));
+    border-radius: var(--radius, 8px);
+    padding: 12px;
+  }
+  .kpi-label {
+    font-size: 11px;
+    color: var(--muted-foreground, #6b7280);
+    margin-bottom: 3px;
+  }
+  .kpi-val {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 16.5px;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  .kpi-sub {
+    font-size: 11px;
+    color: var(--muted-foreground, #6b7280);
+    margin-top: 3px;
+  }
+  .good { color: var(--success, #16a34a); }
+  .bad { color: var(--destructive, #dc2626); }
+  .warn { color: var(--warning, #d97706); }
+  .panel {
+    background: var(--card, rgba(127,127,127,0.06));
+    border: 1px solid var(--border, rgba(127,127,127,0.22));
+    border-radius: var(--radius, 8px);
+    padding: 16px;
+  }
+  .panel-title {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0 0 4px 0;
+  }
+  .panel-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #6b7280);
+    margin: 0 0 12px 0;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    font-size: 11.5px;
+    margin-bottom: 10px;
+    color: var(--muted-foreground, #6b7280);
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .bar-group { margin-bottom: 10px; }
+  .bar-group:last-child { margin-bottom: 0; }
+  .bar-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 500;
+    margin-bottom: 4px;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 142px 1fr 48px;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 3px;
+    font-size: 11.5px;
+  }
+  .bar-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted-foreground, #6b7280);
+  }
+  .bar-name.hl { color: var(--foreground, #111827); font-weight: 600; }
+  .track {
+    height: 10px;
+    background: var(--secondary, rgba(127,127,127,0.14));
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .fill { height: 100%; border-radius: 3px; }
+  .val {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11px;
+    text-align: right;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 600px) {
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+  th, td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border, rgba(127,127,127,0.2));
+    text-align: right;
+    white-space: nowrap;
+  }
+  th:first-child, td:first-child { text-align: left; }
+  th {
+    font-weight: 600;
+    color: var(--muted-foreground, #6b7280);
+    font-size: 11px;
+  }
+  td.mono { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
+  tr.hl-row td { font-weight: 600; background: var(--accent-surface, rgba(59,130,246,0.08)); }
+</style>
+</head>
+<body>
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">South Slavic 6-Lang</div>
+      <div class="kpi-val good">4.67%</div>
+      <div class="kpi-sub">vs 8.39% TinyASR / 15.72% Qwen</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">AMI-400 IHM / SDM</div>
+      <div class="kpi-val good">6.1 / 21.0%</div>
+      <div class="kpi-sub">vs 14.4 / 37.4% TinyASR</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">sr+en Code-Switch</div>
+      <div class="kpi-val good">15.2% / 14.0%</div>
+      <div class="kpi-sub">12 holdout / 24 total (languages)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Vocab Bias / Price</div>
+      <div class="kpi-val">100% / $0.24</div>
+      <div class="kpi-sub">45/45 hits, 0 forb, per audio hr</div>
+    </div>
+  </div>
+
+  <div class="section grid-2">
+    <div class="panel">
+      <div class="panel-title">South Slavic, Ukrainian &amp; Montenegrin WER (lower is better)</div>
+      <div class="panel-sub">5,997 speech clips: FLEURS sr/hr/bs/sl/bg/mk/uk + WorldSpeech cnr (250)</div>
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-1,#2563eb)"></span>Voxtral Small 3.1</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-2,#10b981)"></span>TinyASR 35 MiB</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-3,#f59e0b)"></span>OmniASR-LLM-7B</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-4,#8b5cf6)"></span>Qwen3 1.7B v5</span>
+      </div>
+      <div id="chart-ss"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">English Meetings, Dictation &amp; Code-Switch WER (lower is better)</div>
+      <div class="panel-sub">AMI-400 (Whisper norm), Long Dictation (32), Holdout sr+en (12) &amp; EU4</div>
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-1,#2563eb)"></span>Voxtral Small 3.1</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-5,#ec4899)"></span>Voxtral Mini 3.1</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-4,#8b5cf6)"></span>Qwen3 1.7B v5/v4</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--chart-2,#10b981)"></span>TinyASR en-ru-uk</span>
+      </div>
+      <div id="chart-en"></div>
+    </div>
+  </div>
+
+  <div class="section grid-2">
+    <div class="panel">
+      <div class="panel-title">Serbian/English Code-Switching Modes (24 clips)</div>
+      <div class="panel-sub">12 holdout + 12 dev clips. Exact 2-language forcing halves Small WER.</div>
+      <div id="chart-cs"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Context Biasing &amp; Silence Guardrails</div>
+      <div class="panel-sub">Holdout vocab bias (45 target terms), distractors (30 clips), silence (74 clips).</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Test</th><th>Small</th><th>Mini</th><th>TinyASR</th></tr>
+          </thead>
+          <tbody>
+            <tr class="hl-row"><td>Vocab EN (24 terms)</td><td class="mono good">24/24</td><td class="mono good">24/24</td><td class="mono">23/24</td></tr>
+            <tr class="hl-row"><td>Vocab SR (21 terms)</td><td class="mono good">21/21</td><td class="mono good">21/21</td><td class="mono">20/21</td></tr>
+            <tr><td>Distractor leaks (30)</td><td class="mono good">0</td><td class="mono good">0</td><td class="mono good">0</td></tr>
+            <tr><td>Silence plain auto (74)</td><td class="mono good">0/74</td><td class="mono good">0/74</td><td class="mono good">0/74</td></tr>
+            <tr><td>Silence retlang (74)</td><td class="mono bad">16/74*</td><td class="mono bad">16/74*</td><td class="mono">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel-sub" style="margin:8px 0 0 0">* return_language=true triggers a 41-word Spanish hallucination on 16/16 digital-zero clips. Omit it in production.</div>
+    </div>
+  </div>
+
+  <div class="section panel">
+    <div class="panel-title">AMI Mix-Headset Full-Meeting Diarization (4 meetings, 92.3 min)</div>
+    <div class="panel-sub">Zero-collar and 250 ms collar DER with overlap scored. Local Nemotron offline beats Voxtral 3.1 API on every meeting.</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>System</th><th>EN2002a</th><th>ES2004a</th><th>IS1009a</th><th>TS3003a</th><th>Pooled 0 ms</th><th>Pooled 250 ms</th><th>Speakers</th><th>RTFx</th></tr>
+        </thead>
+        <tbody>
+          <tr class="hl-row"><td>Nemotron offline (local)</td><td class="mono good">14.73%</td><td class="mono good">9.68%</td><td class="mono good">19.49%</td><td class="mono good">9.45%</td><td class="mono good">13.61%</td><td class="mono good">7.80%</td><td class="mono good">4/4</td><td class="mono">420x</td></tr>
+          <tr><td>Voxtral Mini 3.1 API</td><td class="mono">29.23%</td><td class="mono">22.44%</td><td class="mono">30.87%</td><td class="mono bad">61.80%*</td><td class="mono warn">34.09%</td><td class="mono">24.15%</td><td class="mono warn">3/4</td><td class="mono">26.6x</td></tr>
+          <tr><td>Voxtral Small 3.1 API</td><td class="mono bad">85.93%*</td><td class="mono">24.58%</td><td class="mono">32.55%</td><td class="mono">32.14%</td><td class="mono bad">56.93%</td><td class="mono bad">46.83%</td><td class="mono">4/4</td><td class="mono">7.0x</td></tr>
+          <tr><td>Old FluidAudio (local)</td><td class="mono">45.69%</td><td class="mono">36.90%</td><td class="mono">33.68%</td><td class="mono">48.54%</td><td class="mono">42.74%</td><td class="mono">29.96%</td><td class="mono warn">3/4</td><td class="mono">206x</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="panel-sub" style="margin:8px 0 0 0">* Server long-audio timestamp shifts: -240.0 s dropped chunk on EN2002a (Small) and +30.0 s shift with 3/4 speakers on TS3003a (Mini).</div>
+  </div>
+
+<script>
+const C1 = "var(--chart-1, #2563eb)";
+const C2 = "var(--chart-2, #10b981)";
+const C3 = "var(--chart-3, #f59e0b)";
+const C4 = "var(--chart-4, #8b5cf6)";
+const C5 = "var(--chart-5, #ec4899)";
+
+const ssData = [
+  { group: "sr / hr / bs FLEURS (2,538)", max: 18, items: [
+    { name: "Voxtral Small (pinned)", val: 4.77, col: C1, hl: true },
+    { name: "OmniASR-LLM-7B", val: 6.73, col: C3 },
+    { name: "TinyASR (pinned)", val: 8.21, col: C2 },
+    { name: "Qwen3 1.7B v5", val: 14.33, col: C4 }
+  ]},
+  { group: "sl / bg / mk FLEURS (2,459)", max: 18, items: [
+    { name: "Voxtral Small (pinned)", val: 4.57, col: C1, hl: true },
+    { name: "OmniASR-LLM-7B", val: 7.45, col: C3 },
+    { name: "TinyASR (pinned)", val: 8.57, col: C2 },
+    { name: "Qwen3 1.7B v5", val: 17.09, col: C4 }
+  ]},
+  { group: "Ukrainian FLEURS (750)", max: 10, items: [
+    { name: "Voxtral Small (pinned)", val: 3.29, col: C1, hl: true },
+    { name: "TinyASR (pinned)", val: 6.59, col: C2 }
+  ]},
+  { group: "Montenegrin cnr (250)", max: 18, items: [
+    { name: "Voxtral Small (sr / hr)", val: 8.19, col: C1, hl: true },
+    { name: "TinyASR (bs)", val: 9.62, col: C2 },
+    { name: "OmniASR-LLM-7B", val: 11.71, col: C3 },
+    { name: "Qwen3 1.7B v5", val: 17.35, col: C4 }
+  ]}
+];
+
+const enData = [
+  { group: "AMI-400 Close-Mic IHM (200)", max: 16, items: [
+    { name: "Voxtral Mini (en)", val: 6.10, col: C5, hl: true },
+    { name: "Voxtral Small (en)", val: 6.14, col: C1, hl: true },
+    { name: "Qwen3 1.7B v5", val: 8.39, col: C4 },
+    { name: "TinyASR en-ru-uk", val: 14.38, col: C2 }
+  ]},
+  { group: "AMI-400 Far-Field SDM (200)", max: 40, items: [
+    { name: "Voxtral Small (en)", val: 20.98, col: C1, hl: true },
+    { name: "Voxtral Mini (en)", val: 22.35, col: C5 },
+    { name: "Qwen3 1.7B v5", val: 22.76, col: C4 },
+    { name: "TinyASR en-ru-uk", val: 37.39, col: C2 }
+  ]},
+  { group: "Long Dictation 30-120s (32)", max: 8, items: [
+    { name: "Voxtral Small (auto)", val: 1.86, col: C1, hl: true },
+    { name: "Voxtral Mini (en)", val: 2.41, col: C5 },
+    { name: "Qwen3 1.7B v3", val: 3.15, col: C4 },
+    { name: "TinyASR en-ru-uk", val: 7.54, col: C2 }
+  ]},
+  { group: "Holdout sr+en Code-Switch (12)", max: 65, items: [
+    { name: "Qwen3 1.7B v4", val: 12.35, col: C4 },
+    { name: "Voxtral Small [sr,en]", val: 15.23, col: C1, hl: true },
+    { name: "Voxtral Mini [sr,en]", val: 25.10, col: C5 },
+    { name: "TinyASR auto", val: 61.11, col: C2 }
+  ]}
+];
+
+const csData = [
+  { group: "Combined sr+en (12 holdout + 12 dev = 24)", max: 35, items: [
+    { name: "Small [sr, en]", val: 14.04, col: C1, hl: true },
+    { name: "Small [hr, en]", val: 22.83, col: C3 },
+    { name: "Small [sr, hr, en]", val: 24.09, col: C3 },
+    { name: "Mini [sr, en]", val: 26.60, col: C5 },
+    { name: "Small auto (retlang)", val: 27.85, col: C4 },
+    { name: "Small plain auto", val: 31.51, col: C2 }
+  ]}
+];
+
+function render(targetId, data) {
+  const el = document.getElementById(targetId);
+  el.innerHTML = data.map(g => {
+    const rows = g.items.map(it => {
+      const pct = Math.min(100, (it.val / g.max) * 100);
+      return `<div class="bar-row">
+        <div class="bar-name ${it.hl ? 'hl' : ''}">${it.name}</div>
+        <div class="track"><div class="fill" style="width:${pct.toFixed(1)}%;background:${it.col}"></div></div>
+        <div class="val">${it.val.toFixed(2)}%</div>
+      </div>`;
+    }).join("");
+    return `<div class="bar-group"><div class="bar-head"><span>${g.group}</span></div>${rows}</div>`;
+  }).join("");
+}
+
+render("chart-ss", ssData);
+render("chart-en", enData);
+render("chart-cs", csData);
+</script>
+</body>
+</html>
