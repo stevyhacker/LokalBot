@@ -106,7 +106,7 @@ struct DreamStore {
                   let report = optionalDecode(DreamReport.self, at: reportJSONURL(forDayKey: key)),
                   report.day == key,
                   (1...DreamReport.currentVersion).contains(report.version),
-                  !isInvalidated(report.evidenceProvenance, by: state) else {
+                  !isInvalidated(report.evidenceProvenance, by: state, requiresWorkMemory: true) else {
                 return nil
             }
             return report
@@ -128,7 +128,7 @@ struct DreamStore {
     func save(_ report: DreamReport) throws {
         try withLock {
             try requireAvailableEvidence()
-            guard !isInvalidated(report.evidenceProvenance, by: try evidenceState()) else {
+            guard !isInvalidated(report.evidenceProvenance, by: try evidenceState(), requiresWorkMemory: true) else {
                 throw CancellationError()
             }
             try writeMarkdown(report.markdown(),
@@ -210,7 +210,7 @@ struct DreamStore {
                 for name in names where name.hasSuffix(".json") {
                     let key = String(name.dropLast(".json".count))
                     if let report = optionalDecode(DreamReport.self, at: reportJSONURL(forDayKey: key)),
-                       isInvalidated(report.evidenceProvenance, by: state) {
+                       isInvalidated(report.evidenceProvenance, by: state, requiresWorkMemory: true) {
                         keys.insert(key)
                     }
                 }
@@ -368,7 +368,8 @@ struct DreamStore {
             let state = try evidenceState()
             if let cleared = state.memoryClearedRevision, revision < cleared { throw CancellationError() }
             if let provenance = report.evidenceProvenance {
-                guard provenance.revision <= revision, !isInvalidated(provenance, by: state) else {
+                guard provenance.revision <= revision,
+                      !isInvalidated(provenance, by: state, requiresWorkMemory: true) else {
                     throw CancellationError()
                 }
             } else {
@@ -399,12 +400,19 @@ struct DreamStore {
     }
 
     func evidenceCheck() -> ((DreamEvidenceProvenance) -> Bool)? {
+        guard let check = claimEvidenceCheck() else { return nil }
+        return { provenance in check(provenance, false) }
+    }
+
+    func claimEvidenceCheck() -> ((DreamEvidenceProvenance, Bool) -> Bool)? {
         let state: EvidenceState?? = try? withLock {
             guard evidenceIsAvailable else { return nil }
             return try evidenceState()
         }
         guard let state = state ?? nil else { return nil }
-        return { provenance in self.isInvalidated(provenance, by: state) }
+        return { provenance, requiresWorkMemory in
+            self.isInvalidated(provenance, by: state, requiresWorkMemory: requiresWorkMemory)
+        }
     }
 
     private func evidenceState() throws -> EvidenceState {
@@ -433,25 +441,30 @@ struct DreamStore {
         }
         return memory.retractingEvidence(invalidations: state.invalidatedDays, revision: state.revision,
                                          meetingInvalidations: state.invalidatedMeetings ?? [:],
-                                         activityInvalidations: state.invalidatedActivityDays ?? [:])
+                                         activityInvalidations: state.invalidatedActivityDays ?? [:],
+                                         memoryClearedRevision: state.memoryClearedRevision)
     }
 
     private func writeMemory(_ memory: DreamMemory, state: EvidenceState) throws {
         var memory = memory.retractingEvidence(invalidations: state.invalidatedDays, revision: state.revision,
                                                meetingInvalidations: state.invalidatedMeetings ?? [:],
-                                               activityInvalidations: state.invalidatedActivityDays ?? [:])
+                                               activityInvalidations: state.invalidatedActivityDays ?? [:],
+                                               memoryClearedRevision: state.memoryClearedRevision)
         memory.version = DreamMemory.currentVersion
         try write(memory, to: memoryDirectory.appendingPathComponent("\(Self.memoryFileName).json", isDirectory: false))
         try writeMarkdown(memory.markdown(),
                           to: memoryDirectory.appendingPathComponent("\(Self.memoryFileName).md", isDirectory: false))
     }
 
-    private func isInvalidated(_ provenance: DreamEvidenceProvenance?, by state: EvidenceState) -> Bool {
+    private func isInvalidated(_ provenance: DreamEvidenceProvenance?, by state: EvidenceState,
+                               requiresWorkMemory: Bool = false) -> Bool {
         guard state.revision > 0 else { return false }
         guard let provenance else { return true }
         return provenance.isInvalidated(by: state.invalidatedDays, currentRevision: state.revision,
                                         meetingRevisions: state.invalidatedMeetings ?? [:],
-                                        activityRevisions: state.invalidatedActivityDays ?? [:])
+                                        activityRevisions: state.invalidatedActivityDays ?? [:],
+                                        memoryClearedRevision: state.memoryClearedRevision,
+                                        requiresWorkMemory: requiresWorkMemory)
     }
 
     private func withLock<T>(_ body: () throws -> T) throws -> T {

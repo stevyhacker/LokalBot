@@ -8,15 +8,29 @@ struct GmailSyncer: Sendable {
     let now: Date
     var threadLimit = EmailScope.maxThreadsPerScan
 
-    func sync(_ account: EmailAccount, attendees: Set<String>) async throws -> EmailAccount {
+    func sync(_ account: EmailAccount, attendees: [String: Date]) async throws -> EmailAccount {
         var account = account
         let windowStart = EmailScope.windowStart(now: now)
-        var people = account.sync.people.filter { $0.value >= windowStart }
-        for address in EmailScope.knownPeople(attendees, excluding: account.ownedAddresses) {
-            people[address] = now
+        var people = account.sync.people.filter { $0.value >= windowStart && $0.value <= now }
+        var upcoming: Set<String> = []
+        for (rawAddress, meetingDate) in attendees {
+            let address = rawAddress.lowercased()
+            guard !account.ownedAddresses.contains(address),
+                  !EmailScope.isAutomated(address),
+                  address.contains("@"),
+                  meetingDate >= windowStart else { continue }
+            if meetingDate <= now {
+                if let existing = people[address] {
+                    people[address] = max(existing, meetingDate)
+                } else {
+                    people[address] = meetingDate
+                }
+            } else {
+                upcoming.insert(address)
+            }
         }
         account.sync.people = people
-        let everyone = Set(people.keys)
+        let everyone = Set(people.keys).union(upcoming)
         account.sync.searchedAddresses.formIntersection(everyone)
 
         if let historyID = account.sync.historyID {

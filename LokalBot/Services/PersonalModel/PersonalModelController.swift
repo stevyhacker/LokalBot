@@ -3,27 +3,60 @@ import Foundation
 
 @MainActor
 final class PersonalModelController: ObservableObject {
+    enum EvidenceVerification: Equatable, Sendable {
+        case supported
+        case missing
+        case unavailable
+    }
+
     @Published private(set) var claims: [PersonalClaim] = []
     @Published private(set) var loadError: String?
 
     private let store: PersonalModelStore
     private let now: () -> Date
-    private let evidenceCheck: () -> ((DreamEvidenceProvenance) -> Bool)?
-    private let sourceStillQuotes: (PersonalClaim) -> Bool
+    private let claimEvidenceCheck: () -> ((DreamEvidenceProvenance, Bool) -> Bool)?
+    private let verifySource: (PersonalClaim) -> EvidenceVerification
     private let currentRevision: () -> UInt64?
     private var model = PersonalModel()
     private var loaded = false
     private var writable = false
     var onChange: ((_ claims: [PersonalClaim]?) -> Void)?
 
+    convenience init(store: PersonalModelStore, now: @escaping () -> Date = Date.init,
+                     evidenceCheck: @escaping () -> ((DreamEvidenceProvenance) -> Bool)? = { { _ in false } },
+                     sourceStillQuotes: @escaping (PersonalClaim) -> Bool = { _ in false },
+                     currentRevision: @escaping () -> UInt64? = { nil }) {
+        self.init(
+            store: store,
+            now: now,
+            claimEvidenceCheck: {
+                guard let check = evidenceCheck() else { return nil }
+                return { provenance, _ in check(provenance) }
+            },
+            verifySource: { claim in sourceStillQuotes(claim) ? .supported : .missing },
+            currentRevision: currentRevision)
+    }
+
+    convenience init(store: PersonalModelStore, now: @escaping () -> Date = Date.init,
+                     claimEvidenceCheck: @escaping () -> ((DreamEvidenceProvenance, Bool) -> Bool)?,
+                     sourceStillQuotes: @escaping (PersonalClaim) -> Bool,
+                     currentRevision: @escaping () -> UInt64? = { nil }) {
+        self.init(
+            store: store,
+            now: now,
+            claimEvidenceCheck: claimEvidenceCheck,
+            verifySource: { claim in sourceStillQuotes(claim) ? .supported : .missing },
+            currentRevision: currentRevision)
+    }
+
     init(store: PersonalModelStore, now: @escaping () -> Date = Date.init,
-         evidenceCheck: @escaping () -> ((DreamEvidenceProvenance) -> Bool)? = { { _ in false } },
-         sourceStillQuotes: @escaping (PersonalClaim) -> Bool = { _ in false },
+         claimEvidenceCheck: @escaping () -> ((DreamEvidenceProvenance, Bool) -> Bool)?,
+         verifySource: @escaping (PersonalClaim) -> EvidenceVerification = { _ in .missing },
          currentRevision: @escaping () -> UInt64? = { nil }) {
         self.store = store
         self.now = now
-        self.evidenceCheck = evidenceCheck
-        self.sourceStillQuotes = sourceStillQuotes
+        self.claimEvidenceCheck = claimEvidenceCheck
+        self.verifySource = verifySource
         self.currentRevision = currentRevision
     }
 
@@ -44,11 +77,21 @@ final class PersonalModelController: ObservableObject {
 
     func usableClaims(includeEvidenceBacked: Bool = true) -> [PersonalClaim] {
         loadIfNeeded()
-        let evidenceUsable = includeEvidenceBacked && retractInvalidated()
+        guard includeEvidenceBacked else {
+            return model.claims.filter {
+                $0.status == .confirmed && $0.evidence == nil && $0.authority == .stated
+            }
+        }
+        let hasEvidence = model.claims.contains { $0.evidence != nil }
+        if hasEvidence {
+            _ = retractLoadedClaims()
+        }
+        let check = hasEvidence ? claimEvidenceCheck() : nil
         return model.claims.filter { claim in
             guard claim.status == .confirmed else { return false }
-            if includeEvidenceBacked { return claim.evidence == nil || evidenceUsable }
-            return claim.evidence == nil && claim.authority == .stated
+            guard let evidence = claim.evidence else { return true }
+            guard let check else { return false }
+            return !check(evidence, claim.isFromWorkMemory)
         }
     }
 
@@ -62,23 +105,54 @@ final class PersonalModelController: ObservableObject {
     @discardableResult
     func retractInvalidated() -> Bool {
         loadIfNeeded()
-        guard model.claims.contains(where: { $0.evidence != nil }) else { return true }
-        guard let check = evidenceCheck() else { return false }
-        let changed = model.claims.filter { claim in claim.evidence.map(check) ?? false }
-        guard !changed.isEmpty else { return true }
+        return retractLoadedClaims().succeeded
+    }
+
+    private func retractLoadedClaims() -> (succeeded: Bool, notified: Bool) {
+        guard model.claims.contains(where: { $0.evidence != nil }) else { return (true, false) }
+        guard let check = claimEvidenceCheck() else {
+            onChange?(agentEligibleClaims())
+            return (false, true)
+        }
+        let changed = model.claims.filter { claim in
+            claim.evidence.map { check($0, claim.isFromWorkMemory) } ?? false
+        }
+        guard !changed.isEmpty else { return (true, false) }
         let revision = currentRevision()
         var kept: Set<UUID> = []
         var stale: Set<UUID> = []
+        var deferred = false
         for claim in changed {
-            if revision != nil, sourceStillQuotes(claim) { kept.insert(claim.id) } else { stale.insert(claim.id) }
+            switch verifySource(claim) {
+            case .supported:
+                if revision != nil {
+                    kept.insert(claim.id)
+                } else {
+                    deferred = true
+                }
+            case .missing:
+                stale.insert(claim.id)
+            case .unavailable:
+                deferred = true
+            }
         }
-        let result: Result<Void, PersonalModel.EditError> = mutate { model, _ in
-            if let revision { model.refreshEvidence(ids: kept, revision: revision) }
-            model.retract(ids: stale)
-            return .success(())
+        let before = model
+        if !kept.isEmpty || !stale.isEmpty {
+            let result: Result<Void, PersonalModel.EditError> = mutate { model, _ in
+                if let revision, !kept.isEmpty { model.refreshEvidence(ids: kept, revision: revision) }
+                if !stale.isEmpty { model.retract(ids: stale) }
+                return .success(())
+            }
+            if case .failure = result {
+                onChange?(agentEligibleClaims())
+                return (false, true)
+            }
         }
-        if case .failure = result { return false }
-        return true
+        let mutated = model != before
+        if !mutated {
+            onChange?(agentEligibleClaims())
+        }
+        return (!deferred, true)
     }
 
     func retractIfLoaded() {
@@ -88,12 +162,12 @@ final class PersonalModelController: ObservableObject {
 
     private func agentEligibleClaims() -> [PersonalClaim]? {
         guard writable else { return nil }
-        let check = model.claims.contains { $0.evidence != nil } ? evidenceCheck() : nil
+        let check = model.claims.contains { $0.evidence != nil } ? claimEvidenceCheck() : nil
         return model.claims.filter { claim in
             guard claim.status == .confirmed else { return false }
             guard let evidence = claim.evidence else { return true }
             guard let check else { return false }
-            return !check(evidence)
+            return !check(evidence, claim.isFromWorkMemory)
         }
     }
 
@@ -120,7 +194,10 @@ final class PersonalModelController: ObservableObject {
             lokalbotLog("personal model load failed: \(error)")
         }
         claims = model.claims
-        onChange?(agentEligibleClaims())
+        let notified = writable && retractLoadedClaims().notified
+        if !notified {
+            onChange?(agentEligibleClaims())
+        }
     }
 
     @discardableResult

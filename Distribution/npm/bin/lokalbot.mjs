@@ -56,10 +56,21 @@ LokalBot gives your coding agents local memory of your meetings (no bot,
 free, GPLv3): ${WEBSITE} · ${REPOSITORY}
 `;
 
-main().catch((error) => {
-  process.stderr.write(`lokalbot: ${error?.message ?? error}\n`);
-  process.exitCode = 1;
-});
+if (isDirectExecution()) {
+  main().catch((error) => {
+    process.stderr.write(`lokalbot: ${error?.message ?? error}\n`);
+    process.exitCode = 1;
+  });
+}
+
+function isDirectExecution() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  }
+}
 
 async function main() {
   let parsed;
@@ -170,14 +181,19 @@ async function main() {
 
   const shouldShare = values.share || Boolean(values.out) || Boolean(values.wide) || Boolean(values.light) || (Boolean(process.stdout.isTTY) && !values['no-share']);
   if (shouldShare && !values['no-share']) {
-    const file = path.resolve(values.out ?? path.join(os.tmpdir(), `agent-wrapped-${year}.html`));
-    fs.writeFileSync(file, renderPage(result, {
+    const file = createShareOutputPath(year, values.out);
+    const html = renderPage(result, {
       layout: values.wide ? 'wide' : 'portrait',
       theme: values.light ? 'light' : 'dark',
       showProjects: values.projects,
       showApiValue: !values['no-api-value'],
       platform: process.platform,
-    }));
+    });
+    if (values.out) {
+      fs.writeFileSync(file, html);
+    } else {
+      fs.writeFileSync(file, html, { mode: 0o600, flag: 'wx' });
+    }
     process.stdout.write(`\n  Your image is on this page: ${pathToFileURL(file).href}\n`);
     if (!values['no-open']) open(file);
   } else {
@@ -204,14 +220,44 @@ function progressLine(enabled) {
   };
 }
 
-function open(file) {
-  const [command, args] = process.platform === 'darwin'
-    ? ['open', [file]]
-    : process.platform === 'win32'
-      ? ['cmd', ['/c', 'start', '', file]]
-      : ['xdg-open', [file]];
+export function createShareOutputPath(year, out, tmpdir = os.tmpdir()) {
+  if (out) return path.resolve(out);
+  const dir = fs.mkdtempSync(path.join(tmpdir, 'lokalbot-wrapped-'));
   try {
-    const child = spawn(command, args, { stdio: 'ignore', detached: true });
+    fs.chmodSync(dir, 0o700);
+  } catch {
+  }
+  return path.join(dir, `agent-wrapped-${year}.html`);
+}
+
+export function openInvocation(file, platform = process.platform, env = process.env) {
+  if (platform === 'darwin') {
+    return { command: 'open', args: [file], options: { stdio: 'ignore', detached: true } };
+  }
+  if (platform === 'win32') {
+    return {
+      command: 'powershell.exe',
+      args: [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Start-Process -FilePath $env:LOKALBOT_OPEN_PATH',
+      ],
+      options: {
+        stdio: 'ignore',
+        detached: true,
+        windowsHide: true,
+        env: { ...env, LOKALBOT_OPEN_PATH: file },
+      },
+    };
+  }
+  return { command: 'xdg-open', args: [file], options: { stdio: 'ignore', detached: true } };
+}
+
+function open(file) {
+  const { command, args, options } = openInvocation(file);
+  try {
+    const child = spawn(command, args, options);
     child.on('error', () => {});
     child.unref();
   } catch {

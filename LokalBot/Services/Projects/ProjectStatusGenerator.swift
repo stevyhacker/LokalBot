@@ -65,8 +65,10 @@ enum ProjectStatusGenerator {
         let projectName: String
         let otherNames: [String]
         let meetings: [MeetingEvidence]
+        let additionalMeetingIDs: [UUID]
         let otherActions: [String]
         let reviewNotes: [String]
+        let reviewDayKeys: [String]
         let digests: [DigestEvidence]
         let agentSessions: [AgentEvidence]
         let workSessions: [TimelineEvidence]
@@ -76,8 +78,10 @@ enum ProjectStatusGenerator {
             projectName: String,
             otherNames: [String],
             meetings: [MeetingEvidence],
+            additionalMeetingIDs: [UUID] = [],
             otherActions: [String],
             reviewNotes: [String],
+            reviewDayKeys: [String] = [],
             digests: [DigestEvidence] = [],
             agentSessions: [AgentEvidence] = [],
             workSessions: [TimelineEvidence] = [],
@@ -86,8 +90,10 @@ enum ProjectStatusGenerator {
             self.projectName = projectName
             self.otherNames = otherNames
             self.meetings = meetings
+            self.additionalMeetingIDs = additionalMeetingIDs
             self.otherActions = otherActions
             self.reviewNotes = reviewNotes
+            self.reviewDayKeys = reviewDayKeys
             self.digests = digests
             self.agentSessions = agentSessions
             self.workSessions = workSessions
@@ -95,7 +101,7 @@ enum ProjectStatusGenerator {
         }
 
         var isEmpty: Bool {
-            meetings.isEmpty && reviewNotes.isEmpty && digests.isEmpty
+            meetings.isEmpty && otherActions.isEmpty && reviewNotes.isEmpty && digests.isEmpty
                 && agentSessions.isEmpty && workSessions.isEmpty && screenMoments.isEmpty
         }
 
@@ -103,7 +109,16 @@ enum ProjectStatusGenerator {
             !digests.isEmpty || !agentSessions.isEmpty || !workSessions.isEmpty || !screenMoments.isEmpty
         }
 
-        var meetingIDs: [UUID] { meetings.map(\.id) }
+        var usesDreamMemory: Bool { !reviewNotes.isEmpty }
+
+        var meetingIDs: [UUID] {
+            var seen: Set<UUID> = []
+            var result: [UUID] = []
+            for id in meetings.map(\.id) + additionalMeetingIDs where seen.insert(id).inserted {
+                result.append(id)
+            }
+            return result
+        }
 
         var sourceDayKeys: [String] {
             var keys: Set<String> = []
@@ -111,6 +126,7 @@ enum ProjectStatusGenerator {
             for item in agentSessions { keys.insert(item.dayKey) }
             for item in workSessions { keys.insert(item.dayKey) }
             for item in screenMoments { keys.insert(item.dayKey) }
+            for day in reviewDayKeys where !day.isEmpty { keys.insert(day) }
             return keys.sorted()
         }
 
@@ -163,9 +179,17 @@ enum ProjectStatusGenerator {
         for (meetingID, actions) in actionsByMeeting where !listed.contains(meetingID) {
             otherActions.append(contentsOf: actions)
         }
+        var extraMeetingIDs: Set<UUID> = []
+        for thread in threads {
+            for reference in thread.references where !listed.contains(reference.meetingID) {
+                extraMeetingIDs.insert(reference.meetingID)
+            }
+        }
+        let additionalMeetingIDs = extraMeetingIDs.sorted { $0.uuidString < $1.uuidString }
         let notes: [String] = project.reviewNotes.map { note in
             "\(note.name) (last active \(note.lastActiveDay)): \(note.status)"
         }
+        let reviewDayKeys = Array(Set(project.reviewNotes.map(\.lastActiveDay).filter { !$0.isEmpty })).sorted()
 
         var digestDayOrder: [String] = []
         var digestDayDate: [String: Date] = [:]
@@ -243,7 +267,8 @@ enum ProjectStatusGenerator {
             }
 
         return Evidence(projectName: project.name, otherNames: project.otherNames,
-                        meetings: meetings, otherActions: otherActions.sorted(), reviewNotes: notes,
+                        meetings: meetings, additionalMeetingIDs: additionalMeetingIDs,
+                        otherActions: otherActions.sorted(), reviewNotes: notes, reviewDayKeys: reviewDayKeys,
                         digests: digests, agentSessions: agentSessions, workSessions: workSessions,
                         screenMoments: screenMoments)
     }
@@ -465,7 +490,7 @@ enum ProjectStatusGenerator {
         }
         let questions: [String] = (reply.openQuestions ?? []).map(clean).filter { !$0.isEmpty }
         var sources: [ProjectStatusSummary.Point.SourceKind] = []
-        if !evidence.meetings.isEmpty { sources.append(.meeting) }
+        if !evidence.meetings.isEmpty || !evidence.otherActions.isEmpty { sources.append(.meeting) }
         if !evidence.reviewNotes.isEmpty { sources.append(.review) }
         if !evidence.digests.isEmpty { sources.append(.digest) }
         if !evidence.agentSessions.isEmpty { sources.append(.agent) }

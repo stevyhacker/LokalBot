@@ -519,11 +519,7 @@ impl ScreenReader {
                 continue;
             }
             out.push(AgentSession {
-                agent: match raw_agent {
-                    "claude-code" => "Claude Code".into(),
-                    "codex" => "Codex".into(),
-                    other => other.into(),
-                },
+                agent: agent_display_label(raw_agent),
                 project: value["project"].as_str().unwrap_or("").into(),
                 title: value["title"].as_str().unwrap_or("").into(),
                 start: epoch(start),
@@ -543,6 +539,16 @@ impl ScreenReader {
     }
 }
 
+fn agent_display_label(raw_agent: &str) -> String {
+    match raw_agent {
+        "claude-code" => "Claude Code".into(),
+        "codex" => "Codex".into(),
+        "antigravity" => "Antigravity".into(),
+        "t3-code" => "T3 Code".into(),
+        other => other.into(),
+    }
+}
+
 fn activity_row(row: &rusqlite::Row) -> rusqlite::Result<ActivityBlock> {
     let started = epoch(row.get(3)?);
     let ended = epoch(row.get(4)?);
@@ -554,4 +560,18 @@ fn activity_row(row: &rusqlite::Row) -> rusqlite::Result<ActivityBlock> {
         ended_at: ended,
         duration_seconds: seconds_between(started, ended),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_display_labels_cover_all_supported_coding_agents() {
+        assert_eq!(agent_display_label("claude-code"), "Claude Code");
+        assert_eq!(agent_display_label("codex"), "Codex");
+        assert_eq!(agent_display_label("antigravity"), "Antigravity");
+        assert_eq!(agent_display_label("t3-code"), "T3 Code");
+        assert_eq!(agent_display_label("custom"), "custom");
+    }
 }

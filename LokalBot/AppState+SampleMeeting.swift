@@ -1,7 +1,9 @@
 import Foundation
 
 extension AppState {
-    var sampleMeeting: Meeting? { meetings.first(where: \.isSample) }
+    var sampleMeeting: Meeting? {
+        meetings.first { $0.isSample && $0.extractedFromMeetingID == nil }
+    }
 
     func trySampleMeeting() {
         if let sample = sampleMeeting {
@@ -34,7 +36,7 @@ extension AppState {
         if let meetingIDs {
             targetsSample = meetingIDs == [sample.id]
         } else {
-            targetsSample = meetings.allSatisfy(\.isSample)
+            targetsSample = meetings.allSatisfy { $0.isSample && $0.extractedFromMeetingID == nil }
         }
         guard targetsSample,
               let answer = SampleMeeting.precomputedAskAnswer(for: sample, question: query) else {

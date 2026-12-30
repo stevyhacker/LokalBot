@@ -1307,6 +1307,8 @@ final class EmbeddingIndex {
         return ranges
     }
 
+    nonisolated static let loopbackSession: URLSession = InferenceURLSession.loopbackInference
+
     private static func embed(_ texts: [String], prefix: String, priority: InferencePriority,
                               storage: StorageManager) async throws -> [[Float]] {
         let modelPath = try await ensureModel(storage: storage)
@@ -1322,7 +1324,7 @@ final class EmbeddingIndex {
             request.timeoutInterval = 120
             request.httpBody = try JSONSerialization.data(
                 withJSONObject: embeddingRequestBody(texts, prefix: prefix))
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, _) = try await loopbackSession.data(for: request)
             return try embeddingVectors(fromResponse: data)
         }
     }

@@ -205,7 +205,8 @@ enum SampleMeeting {
         question: String,
         bundle: Bundle = .main
     ) -> String? {
-        guard let sampleID = meeting.sampleID,
+        guard meeting.extractedFromMeetingID == nil,
+              let sampleID = meeting.sampleID,
               let recording = recording(forSampleID: sampleID),
               let reference = loadReference(for: recording, bundle: bundle),
               let expected = loadExpected(for: recording, bundle: bundle) else { return nil }

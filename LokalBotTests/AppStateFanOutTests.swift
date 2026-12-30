@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 import Combine
 @testable import LokalBot
@@ -193,9 +194,204 @@ final class AppStateFanOutTests: XCTestCase {
         XCTAssertEqual(app.instantiatedTerminationServiceNamesForTesting, [])
     }
 
+    func testPrepareForTerminationStopsLiveTranscriberAndCancelsFollowThroughSession() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("termination-live-ft-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let app = AppState(storage: StorageManager(rootURL: root))
+        let folder = root.appendingPathComponent("meeting-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let transcriber = LiveMeetingTranscriber(
+            storageRoot: root,
+            detectSpeech: { _ in false },
+            transcribe: { _, _ in Transcript(segments: [], engine: "local") },
+            timing: .init(idlePoll: .milliseconds(5), retryBaseSeconds: 0.005),
+            settings: { app.settings })
+        app.installLiveTranscriberForTesting(transcriber)
+        transcriber.prepare(folder: folder)
+        transcriber.activate()
+        XCTAssertTrue(transcriber.isRunning)
+
+        let started = expectation(description: "follow-through started")
+        let cancelled = expectation(description: "follow-through cancelled")
+        let environment = TerminationFollowThroughEnvironment()
+        let target = FollowThroughTarget(
+            meetingID: UUID(), meetingTitle: "Sync", meetingDate: Date(),
+            actionID: "a1", text: "Send draft", owner: "Me", due: nil, evidence: [])
+        let session = FollowThroughSession(
+            target: target, briefing: "ACTION: Send draft", model: "test",
+            environment: environment,
+            call: { _, _ in
+                started.fulfill()
+                do {
+                    try await Task.sleep(for: .seconds(30))
+                } catch {
+                    if Task.isCancelled { cancelled.fulfill() }
+                    throw error
+                }
+                return MuseChatClient.Reply(content: "", toolCalls: [], usage: .init(), finishReason: "stop")
+            })
+        app.followThroughSession = session
+        session.start()
+        await fulfillment(of: [started], timeout: 2)
+
+        let finished = await app.prepareForTermination()
+        XCTAssertTrue(finished)
+        await fulfillment(of: [cancelled], timeout: 2)
+        XCTAssertFalse(transcriber.isRunning)
+        XCTAssertNil(app.followThroughSession)
+        XCTAssertEqual(session.state, .failed("Stopped."))
+    }
+
+    func testPersonalLearningWaitsForDeferredChatHistory() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("personal-learning-history-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let key = SymmetricKey(data: Data(repeating: 0x4D, count: 32))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 12, hour: 10)))
+        let chatStore = ChatStore(rootURL: root, encryptionKey: { key })
+        let savedConversation = Conversation(messages: [
+            ChatMessage(
+                role: .user,
+                text: "I am relocating to Lisbon next month, what should I prepare?",
+                createdAt: day),
+        ])
+        XCTAssertTrue(chatStore.save(savedConversation))
+
+        let deferredChat = ChatViewModel(
+            makeEngine: { throw CancellationError() },
+            tools: EmptyTerminationChatRunner(),
+            store: chatStore,
+            deferHistoryLoading: true)
+        let app = AppState(storage: StorageManager(rootURL: root))
+        app.installChatForTesting(deferredChat)
+
+        let target = DreamScheduler.target(for: day, calendar: calendar)
+        let result = await app.personalLearningTypedLines(for: target)
+        XCTAssertEqual(result.lines.map(\.text), ["I am relocating to Lisbon next month, what should I prepare?"])
+        XCTAssertEqual(result.lines.first?.source, .ask(conversationID: savedConversation.id))
+    }
+
+    func testPrimaryEvidenceDidChangeOnActivityDayAndClearDreamMemoryRetractDerivedMemory() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("retraction-appstate-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let key = SymmetricKey(data: Data(repeating: 0x6A, count: 32))
+        let app = AppState(storage: StorageManager(rootURL: root))
+        let day = Date(timeIntervalSince1970: 1_790_000_000)
+        let dayKey = DreamDay.key(for: day, calendar: .current)
+        let revision = try app.dreamStore.evidenceRevision()
+
+        let store = PersonalModelStore(root: root, encryptionKey: { key })
+        let personal = PersonalModelController(
+            store: store,
+            claimEvidenceCheck: { [dreamStore = app.dreamStore] in dreamStore.claimEvidenceCheck() })
+        app.installPersonalModelForTesting(personal)
+
+        let codingClaim = PersonalModel.LearningCandidate(
+            kind: .preference,
+            text: "I prefer small PRs.",
+            quote: "I prefer small PRs",
+            origin: .typed(source: .codingAgent(name: "Codex"), dayKey: dayKey),
+            evidence: DreamEvidenceProvenance(
+                sources: [DreamEvidenceSource(kind: .screenDay, id: dayKey, dayKey: dayKey)],
+                revision: revision),
+            needsReview: true)
+        let workMemoryClaim = PersonalModel.LearningCandidate(
+            kind: .goal,
+            text: "Ship LokalBot 1.0 this year.",
+            quote: nil,
+            origin: .workMemory(dayKey: dayKey),
+            evidence: DreamEvidenceProvenance(
+                sources: [DreamEvidenceSource(kind: .meeting, id: UUID().uuidString, dayKey: dayKey)],
+                revision: revision,
+                dependsOnWorkMemory: true),
+            needsReview: true)
+        personal.learn([codingClaim, workMemoryClaim])
+        XCTAssertEqual(personal.currentClaims().count, 2)
+
+        app.primaryEvidenceDidChange(on: [day])
+        XCTAssertEqual(personal.currentClaims().map(\.text), ["Ship LokalBot 1.0 this year."])
+
+        let projectID = try XCTUnwrap(app.projectStore.track(name: "Larkspur"))
+        let reviewProfile = ProjectProfile(
+            id: "tracked:" + projectID.uuidString, name: "Larkspur", kind: .tracked(projectID),
+            otherNames: [], meetings: [], myActions: [], othersActions: [], olderOthersActions: [],
+            decisions: [],
+            reviewNotes: [.init(name: "Larkspur", status: "Ready for launch", lastActiveDay: dayKey)],
+            days: [], windows: [], people: [], lastActive: day)
+        await app.projectStore.writeSummary(for: reviewProfile, automatic: false, location: "this Mac") {
+            ReviewStubEngine()
+        }
+        XCTAssertNotNil(app.projectStore.summaries[projectID])
+
+        let unloadedPersonal = PersonalModelController(
+            store: store,
+            claimEvidenceCheck: { [dreamStore = app.dreamStore] in dreamStore.claimEvidenceCheck() })
+        app.installPersonalModelForTesting(unloadedPersonal)
+
+        app.clearDreamMemory()
+
+        XCTAssertNil(app.projectStore.summaries[projectID])
+        XCTAssertNil(ProjectStore(directory: app.projectStore.directory).summaries[projectID])
+        XCTAssertTrue(unloadedPersonal.currentClaims().isEmpty)
+        XCTAssertTrue(PersonalModelController(store: store).currentClaims().isEmpty)
+    }
+
+    func testApplyFileSearchSettingDeletesOrphanedIndexWhenDisabled() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orphan-files-index-\(UUID().uuidString)", isDirectory: true)
+        let indexFolder = root.appendingPathComponent(FileSearchService.indexFolderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: indexFolder, withIntermediateDirectories: true)
+        try Data("orphan".utf8).write(to: indexFolder.appendingPathComponent("stale.db"))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let app = AppState(storage: StorageManager(rootURL: root))
+        app.settings.fileSearchEnabled = false
+        let service = FileSearchService(
+            indexFolder: indexFolder,
+            startEmbedder: { _ in throw CancellationError() })
+        app.installFileSearchForTesting(service)
+        app.setLibraryReadyForTesting(true)
+
+        app.applyFileSearchSetting()
+        await service.waitUntilIdle()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: indexFolder.path))
+    }
+
     private func drainMainQueue() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
+    }
+}
+
+@MainActor
+private final class TerminationFollowThroughEnvironment: FollowThroughEnvironment {
+    let readToolSpecs: [ChatToolSpec] = []
+    let codingAgents: [ActionAgentHandoff] = []
+    func runReadTool(_ call: ChatToolCall) async -> ChatToolResult { .init(text: "", summary: "") }
+    func perform(_ proposal: FollowThroughProposal, for target: FollowThroughTarget) async throws -> String { "" }
+}
+
+private final class EmptyTerminationChatRunner: ChatToolRunner {
+    let specs: [ChatToolSpec] = []
+    func libraryOverview() -> String { "" }
+    func run(_ call: ChatToolCall) async -> ChatToolResult { .init(text: "", summary: "") }
+}
+
+private struct ReviewStubEngine: TextEngine {
+    var displayName: String { "Stub" }
+    func generate(system: String, prompt: String, context: [String]) async throws -> String {
+        #"{"overview": "Review backed.", "points": [{"text": "Ready.", "source": "review"}], "open_questions": []}"#
     }
 }

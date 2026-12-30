@@ -393,7 +393,13 @@ impl SoundSource {
     }
 
     fn finish(self) {
-        if let Self::Pipe(mut child) = self {
+        drop(self);
+    }
+}
+
+impl Drop for SoundSource {
+    fn drop(&mut self) {
+        if let Self::Pipe(child) = self {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -554,6 +560,19 @@ pub fn average_hash(image: &Rgb) -> u64 {
 const MAX_FRAMES: f64 = 1200.0;
 const FRAME_PIXELS: u32 = 1024;
 
+struct ScratchCleanup<'a>(&'a Path);
+
+impl Drop for ScratchCleanup<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.0);
+    }
+}
+
+fn prepare_scratch_dir(scratch: &Path) -> Option<ScratchCleanup<'_>> {
+    lokalbot_core::access::ensure_private_dir(scratch).ok()?;
+    Some(ScratchCleanup(scratch))
+}
+
 pub fn keyframes(
     path: &Path,
     interval: f64,
@@ -564,9 +583,12 @@ pub fn keyframes(
     let Some(tool) = ffmpeg() else {
         return;
     };
-    if video_seconds <= 0.0 || std::fs::create_dir_all(scratch).is_err() {
+    if video_seconds <= 0.0 {
         return;
     }
+    let Some(_cleanup) = prepare_scratch_dir(scratch) else {
+        return;
+    };
     let step = interval.max(video_seconds / MAX_FRAMES);
     let first = 0.5f64.min(video_seconds / 2.0);
     let pattern = scratch.join("frame-%06d.jpg");
@@ -610,7 +632,6 @@ pub fn keyframes(
             }
         }
     }
-    let _ = std::fs::remove_dir_all(scratch);
 }
 
 #[cfg(test)]
@@ -760,5 +781,40 @@ mod tests {
         let mut half = flat(0);
         half.pixels[16 * 8 * 3..].fill(255);
         assert_ne!(average_hash(&half), average_hash(&flat(10)));
+    }
+
+    #[test]
+    fn scratch_dir_preparation_sets_private_mode_and_cleans_up_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("keyframes");
+        {
+            let _guard = prepare_scratch_dir(&scratch).unwrap();
+            assert!(scratch.is_dir());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                assert_eq!(
+                    std::fs::metadata(&scratch).unwrap().permissions().mode() & 0o077,
+                    0
+                );
+            }
+            std::fs::write(scratch.join("frame.jpg"), b"x").unwrap();
+        }
+        assert!(!scratch.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_sound_source_kills_and_reaps_pipe_child() {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id() as libc::pid_t;
+        let source = SoundSource::Pipe(child);
+        drop(source);
+        let rc = unsafe { libc::kill(pid, 0) };
+        assert_ne!(rc, 0, "child process {pid} survived SoundSource drop");
     }
 }

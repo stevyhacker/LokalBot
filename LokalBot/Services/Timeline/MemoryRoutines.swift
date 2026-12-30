@@ -235,7 +235,7 @@ enum MemoryRoutineRunner {
     ) throws -> Prepared {
         try Task.checkCancellation()
         let storage = StorageManager(rootURL: storageRoot)
-        let meetings = try SessionLookup.loadAllMeetings(root: storageRoot)
+        let meetings = try SessionLookup.loadAllMeetings(root: storageRoot).filter { !$0.isSample }
         try Task.checkCancellation()
 
         let output: (folder: String, file: String, text: String)

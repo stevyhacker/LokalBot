@@ -1,15 +1,74 @@
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use crate::i18n::h_flex;
 use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AppContext as _, Context, ParentElement as _, SharedString, Styled as _, px};
+use gpui_kit::{
+    AppContext as _, Context, Global, ParentElement as _, SharedString, Styled as _, px,
+};
+use lokalbot_platform::power::PowerState;
 
 use super::{Section, SettingsPage};
 use crate::state::AppEvent;
 use crate::ui::{Ico, settings_row};
+
+const POWER_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct PowerCache {
+    state: PowerState,
+    measured_at: Option<Instant>,
+    refreshing: bool,
+}
+
+impl Global for PowerCache {}
+
+impl PowerCache {
+    fn needs_refresh(&self, now: Instant) -> bool {
+        !self.refreshing
+            && self
+                .measured_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= POWER_REFRESH_INTERVAL)
+    }
+}
+
+fn cached_power(cx: &mut Context<SettingsPage>) -> PowerState {
+    let now = Instant::now();
+    let (state, start_refresh) = {
+        if cx.try_global::<PowerCache>().is_none() {
+            cx.set_global(PowerCache::default());
+        }
+        let cache = cx.global_mut::<PowerCache>();
+        let start = cache.needs_refresh(now);
+        if start {
+            cache.refreshing = true;
+        }
+        (cache.state, start)
+    };
+    if start_refresh {
+        cx.spawn(async move |this, cx| {
+            let measured = cx
+                .background_spawn(async move { lokalbot_platform::power::current() })
+                .await;
+            let changed = cx.update(|cx| {
+                let cache = cx.global_mut::<PowerCache>();
+                let changed = cache.state != measured;
+                cache.state = measured;
+                cache.measured_at = Some(Instant::now());
+                cache.refreshing = false;
+                changed
+            });
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    }
+    state
+}
 
 pub fn cli_install_path() -> PathBuf {
     lokalbot_cli::install::command_path_for_current_user().unwrap_or_else(|| {
@@ -408,7 +467,7 @@ impl SettingsPage {
                 ),
             );
 
-        let power = lokalbot_platform::power::current();
+        let power = cached_power(cx);
         let power_notice = if power.saving_power {
             Some(lokalbot_i18n::tr(
                 "Power saving is on — summaries may run slower.",
@@ -435,5 +494,23 @@ impl SettingsPage {
         let mut sections = self.memory_health_sections(cx);
         sections.extend([setup, diagnostics, resources, system]);
         sections
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_cache_throttles_background_refreshes() {
+        let now = Instant::now();
+        let mut cache = PowerCache::default();
+        assert!(cache.needs_refresh(now));
+        cache.refreshing = true;
+        assert!(!cache.needs_refresh(now));
+        cache.refreshing = false;
+        cache.measured_at = Some(now);
+        assert!(!cache.needs_refresh(now + Duration::from_secs(2)));
+        assert!(cache.needs_refresh(now + POWER_REFRESH_INTERVAL));
     }
 }

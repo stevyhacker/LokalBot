@@ -7,7 +7,9 @@ use lokalbot_core::control::protocol::{
     self as protocol, AppSecret, BACKGROUND_LAUNCH_ARGUMENT, ControlError, MODEL_PRESETS,
     PERMISSION_NAMES, Request, RequestState, SETTINGS_DESTINATIONS,
 };
-use lokalbot_core::control::registry::{self, SettingCategory, SettingSpec, SettingTier};
+use lokalbot_core::control::registry::{
+    self, SettingCategory, SettingKind, SettingSpec, SettingTier, TextFormat,
+};
 use lokalbot_core::control::reprocess;
 use lokalbot_core::control::setup::{self, Grant, SetupAnswer, SetupPlan, SetupRequest};
 use lokalbot_core::control::{change::ChangeRequest, socket};
@@ -24,6 +26,144 @@ pub const EXIT_EXPIRED: i32 = 5;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const PROCESSING_POLL: Duration = Duration::from_secs(2);
 const MAXIMUM_PROCESSING_WAIT: f64 = 3600.0;
+
+const MACOS_ONLY_KEYS: &[&str] = &[
+    "cotypingChromiumEnhancedAccessibility",
+    "cotypingInProcessRuntime",
+    "cotypingMirrorPreference",
+    "diarizationModel",
+    "dictationPauseMedia",
+    "funASRNanoModelDirectory",
+    "graniteSpeechModel",
+    "handOffActionsAfterSummary",
+    "includeRecapAttribution",
+    "liveAnswerFolders",
+    "liveAnswersEnabled",
+    "liveRadarEnabled",
+    "liveRadarPanelEnabled",
+    "liveRadarPanelHiddenFromCapture",
+    "museLiveTextEnabled",
+    "museScreenAnswersEnabled",
+    "screenshotsEnabled",
+    "shadowAllowMemoryTools",
+    "shadowEnabled",
+    "shadowShortcut",
+    "shadowSpeakReplies",
+    "shadowTriggerMode",
+    "startHandoffsAutomatically",
+    "turnByTurnLiveTextEnabled",
+    "windowHandoffEnabled",
+    "windowHandoffShortcut",
+];
+
+const MACOS_ONLY_CHOICE_VALUES: &[(&str, &[&str])] = &[
+    ("summarizerBackend", &["appleIntelligence"]),
+    (
+        "transcriptionModel",
+        &[
+            "appleSpeech",
+            "cohere",
+            "cohere2Nano",
+            "funASRNano",
+            "graniteSpeech",
+            "graniteSpeech5",
+            "parakeetUltra",
+        ],
+    ),
+];
+
+const MACOS_SHORTCUT_MODIFIERS: &[&str] = &["control", "option", "shift", "command"];
+
+#[derive(Debug, PartialEq, Eq)]
+struct SkippedImport {
+    key: String,
+    reason: String,
+}
+
+#[derive(Debug, PartialEq)]
+struct PreparedImport {
+    changes: Map<String, Value>,
+    skipped: Vec<SkippedImport>,
+    unknown_keys: Vec<String>,
+}
+
+fn is_macos_shortcut_object(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    let Some(modifiers) = map.get("modifiers").and_then(Value::as_array) else {
+        return false;
+    };
+    if !modifiers.iter().all(|item| {
+        item.as_str()
+            .is_some_and(|name| MACOS_SHORTCUT_MODIFIERS.contains(&name))
+    }) {
+        return false;
+    }
+    let key_code_valid = match map.get("keyCode") {
+        None | Some(Value::Null) => true,
+        Some(number) => number
+            .as_u64()
+            .is_some_and(|code| code <= u64::from(u16::MAX)),
+    };
+    key_code_valid
+        && map
+            .keys()
+            .all(|key| matches!(key.as_str(), "keyCode" | "modifiers"))
+}
+
+fn is_macos_only_choice(key: &str, value: &Value) -> bool {
+    let Some(token) = value.as_str() else {
+        return false;
+    };
+    MACOS_ONLY_CHOICE_VALUES
+        .iter()
+        .find(|(setting_key, _)| *setting_key == key)
+        .is_some_and(|(_, tokens)| tokens.contains(&token))
+}
+
+fn prepare_import(object: &Map<String, Value>) -> PreparedImport {
+    let mut keys: Vec<&String> = object.keys().collect();
+    keys.sort();
+    let mut changes = Map::new();
+    let mut skipped = Vec::new();
+    let mut unknown_keys = Vec::new();
+    for key in keys {
+        let value = &object[key];
+        if MACOS_ONLY_KEYS.contains(&key.as_str()) {
+            skipped.push(SkippedImport {
+                key: key.clone(),
+                reason: "only applies on macOS".to_string(),
+            });
+            continue;
+        }
+        let Some(spec) = registry::spec(key) else {
+            unknown_keys.push(key.clone());
+            continue;
+        };
+        if spec.kind == SettingKind::Text(TextFormat::Shortcut) && is_macos_shortcut_object(value) {
+            skipped.push(SkippedImport {
+                key: key.clone(),
+                reason: "macOS shortcut format is not used on Linux and Windows".to_string(),
+            });
+            continue;
+        }
+        if is_macos_only_choice(key, value) {
+            let token = value.as_str().unwrap_or_default();
+            skipped.push(SkippedImport {
+                key: key.clone(),
+                reason: format!("value \"{token}\" only applies on macOS"),
+            });
+            continue;
+        }
+        changes.insert(key.clone(), value.clone());
+    }
+    PreparedImport {
+        changes,
+        skipped,
+        unknown_keys,
+    }
+}
 
 /// How commands that need the running app reach it.
 #[derive(Args, Debug, Clone)]
@@ -787,13 +927,32 @@ pub fn run_config(command: ConfigCommand, client: &Client) -> Result<String, Cli
                     "{file} must hold a JSON object of setting keys and values."
                 )));
             };
-            for key in object.keys() {
-                require_spec(key)?;
+            let prepared = prepare_import(&object);
+            if let Some(unknown) = prepared.unknown_keys.first() {
+                require_spec(unknown)?;
+            }
+            for item in &prepared.skipped {
+                stderr(&format!("Skipped {}: {}.", item.key, item.reason));
+            }
+            if prepared.changes.is_empty() {
+                let skipped: Vec<Value> = prepared
+                    .skipped
+                    .iter()
+                    .map(|item| json!({"key": item.key, "reason": item.reason}))
+                    .collect();
+                let mut reply = Map::new();
+                reply.insert("applied".into(), json!(false));
+                if dry_run {
+                    reply.insert("dryRun".into(), json!(true));
+                }
+                reply.insert("changes".into(), json!([]));
+                reply.insert("skipped".into(), Value::Array(skipped));
+                return Ok(pretty(&Value::Object(reply)));
             }
             send_for_approval(
                 client,
                 protocol::METHOD_SETTINGS_SET,
-                change_request(object, Vec::new(), dry_run).params(),
+                change_request(prepared.changes, Vec::new(), dry_run).params(),
                 &launch,
                 approval.wait,
             )
@@ -1411,5 +1570,144 @@ mod tests {
         assert_eq!(plain(Some(&json!("x"))), "x");
         assert_eq!(plain(Some(&Value::Null)), "—");
         assert_eq!(plain(Some(&json!(["a"]))), "[\"a\"]");
+    }
+
+    #[test]
+    fn macos_only_metadata_does_not_overlap_local_registry() {
+        for key in MACOS_ONLY_KEYS {
+            assert!(
+                registry::spec(key).is_none(),
+                "{key} is now supported on Linux/Windows; remove it from MACOS_ONLY_KEYS"
+            );
+        }
+        for (key, tokens) in MACOS_ONLY_CHOICE_VALUES {
+            let choices = registry::spec(key)
+                .and_then(|spec| spec.kind.choices())
+                .unwrap_or_else(|| panic!("{key} must be a choice setting"));
+            for token in *tokens {
+                assert!(
+                    !choices.iter().any(|choice| choice.token == *token),
+                    "{key} choice {token} is now supported on Linux/Windows"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prepare_import_accepts_macos_export_and_skips_macos_only_keys_shortcuts_and_choices() {
+        let mut mac_export = Map::new();
+        mac_export.insert("appTheme".into(), json!("dark"));
+        mac_export.insert("noteTemplate".into(), json!("lecture"));
+        mac_export.insert("autoRecordMode".into(), json!("manual"));
+        mac_export.insert(
+            "dictationShortcut".into(),
+            json!({"keyCode": 49, "modifiers": ["option"]}),
+        );
+        mac_export.insert(
+            "quickRecallShortcut".into(),
+            json!({"keyCode": 49, "modifiers": ["control", "shift"]}),
+        );
+        mac_export.insert(
+            "selectionActionsShortcut".into(),
+            json!({"keyCode": 13, "modifiers": ["control", "shift"]}),
+        );
+        mac_export.insert(
+            "cotypingForceActivateShortcut".into(),
+            json!({"keyCode": 48, "modifiers": ["control", "shift"]}),
+        );
+        mac_export.insert("summarizerBackend".into(), json!("appleIntelligence"));
+        mac_export.insert("transcriptionModel".into(), json!("appleSpeech"));
+        for key in MACOS_ONLY_KEYS {
+            mac_export.insert((*key).to_string(), json!(true));
+        }
+
+        let prepared = prepare_import(&mac_export);
+        assert!(prepared.unknown_keys.is_empty());
+        let mut kept: Vec<&str> = prepared.changes.keys().map(String::as_str).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, vec!["appTheme", "autoRecordMode", "noteTemplate"]);
+        let skipped_keys: Vec<&str> = prepared
+            .skipped
+            .iter()
+            .map(|item| item.key.as_str())
+            .collect();
+        assert!(skipped_keys.contains(&"dictationShortcut"));
+        assert!(skipped_keys.contains(&"quickRecallShortcut"));
+        assert!(skipped_keys.contains(&"selectionActionsShortcut"));
+        assert!(skipped_keys.contains(&"cotypingForceActivateShortcut"));
+        assert!(skipped_keys.contains(&"summarizerBackend"));
+        assert!(skipped_keys.contains(&"transcriptionModel"));
+        for key in MACOS_ONLY_KEYS {
+            assert!(skipped_keys.contains(key), "missing skipped key {key}");
+        }
+
+        let defaults = lokalbot_core::Settings::default();
+        let encoded = lokalbot_core::control::encoded(&defaults);
+        let plan = lokalbot_core::control::change::ChangePlan::make(
+            &change_request(prepared.changes, Vec::new(), false),
+            &encoded,
+            &encoded,
+        )
+        .unwrap();
+        let applicable: Vec<_> = plan.applicable().into_iter().cloned().collect();
+        let updated =
+            lokalbot_core::control::change::apply_items(&applicable, &defaults, chrono::Utc::now())
+                .unwrap();
+        assert_eq!(updated.app_theme, lokalbot_core::settings::AppTheme::Dark);
+        assert_eq!(
+            updated.note_template,
+            lokalbot_core::settings::NoteTemplate::Lecture
+        );
+        assert_eq!(
+            updated.auto_record_mode,
+            lokalbot_core::settings::AutoRecordMode::Manual
+        );
+    }
+
+    #[test]
+    fn prepare_import_handles_foreign_only_and_still_rejects_typos_and_malformed_values() {
+        let mut foreign_only = Map::new();
+        foreign_only.insert("shadowEnabled".into(), json!(true));
+        foreign_only.insert(
+            "dictationShortcut".into(),
+            json!({"modifiers": ["control", "option"]}),
+        );
+        let prepared = prepare_import(&foreign_only);
+        assert!(prepared.changes.is_empty());
+        assert!(prepared.unknown_keys.is_empty());
+        assert_eq!(
+            prepared
+                .skipped
+                .iter()
+                .map(|item| item.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["dictationShortcut", "shadowEnabled"]
+        );
+
+        let mut typo = Map::new();
+        typo.insert("appThem".into(), json!("dark"));
+        typo.insert("shadowEnabled".into(), json!(true));
+        assert_eq!(prepare_import(&typo).unknown_keys, vec!["appThem"]);
+
+        let mut native_shortcut = Map::new();
+        native_shortcut.insert("dictationShortcut".into(), json!("Alt+Space"));
+        let native = prepare_import(&native_shortcut);
+        assert!(native.skipped.is_empty());
+        assert_eq!(native.changes["dictationShortcut"], json!("Alt+Space"));
+
+        let mut malformed = Map::new();
+        malformed.insert("dictationShortcut".into(), json!({"bogus": 1}));
+        malformed.insert("summarizerBackend".into(), json!("notARealBackend"));
+        let bad = prepare_import(&malformed);
+        assert!(bad.skipped.is_empty());
+        let defaults = lokalbot_core::control::encoded(&lokalbot_core::Settings::default());
+        assert!(
+            lokalbot_core::control::change::ChangePlan::make(
+                &change_request(bad.changes, Vec::new(), false),
+                &defaults,
+                &defaults,
+            )
+            .is_err()
+        );
     }
 }

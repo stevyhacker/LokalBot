@@ -160,6 +160,17 @@ final class AppSettingsTests: XCTestCase {
         settings.approvedRemoteInferenceOrigins.append("http://api.example.com")
         XCTAssertFalse(settings.usesRemoteMainLLM, "insecure remote inference stays blocked")
 
+        settings.openAIBaseURL = "http://192.168.1.20:1234/v1"
+        settings.approvedRemoteInferenceOrigins.append("http://192.168.1.20:1234")
+        XCTAssertFalse(settings.usesRemoteMainLLM, "private-network HTTP stays blocked for remote Think")
+        XCTAssertFalse(settings.allowsAutomaticMainInference)
+
+        settings.summarizerBackend = .ollama
+        settings.ollamaBaseURL = "http://100.64.0.7:11434"
+        settings.approvedRemoteInferenceOrigins.append("http://100.64.0.7:11434")
+        XCTAssertFalse(settings.usesRemoteMainLLM, "Tailscale HTTP stays blocked for remote Think")
+        XCTAssertFalse(settings.allowsAutomaticMainInference)
+
         settings.summarizerBackend = .appleIntelligence
         XCTAssertFalse(settings.usesRemoteMainLLM, "Apple Intelligence is on-device")
     }

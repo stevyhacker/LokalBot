@@ -103,6 +103,89 @@ final class MeetingSelectionExtractServiceTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(reloadedSource?.recordedDuration), 6.0, accuracy: 0.01)
     }
 
+    func testExtractFromSampleMeetingPreservesSampleProvenance() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("extract-sample-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let startedAt = Date(timeIntervalSince1970: 1_760_000_000)
+        let relative = try storage.reserveMeetingFolder(title: "Sample Call", startedAt: startedAt)
+        var source = Meeting(
+            id: UUID(),
+            title: "Sample Call",
+            appName: "Sample",
+            startedAt: startedAt,
+            endedAt: startedAt.addingTimeInterval(4),
+            relativePath: relative,
+            hasSystemTrack: false)
+        source.recordedDuration = 4
+        source.sampleID = "orders-api/en"
+        try storage.saveMeta(source)
+        try writeTone(to: source.folderURL(in: storage).appendingPathComponent("mic.m4a"), frequency: 440, duration: 4)
+
+        let extracted = try await MeetingSelectionExtractService.extract(
+            from: source,
+            range: .init(start: 0.5, end: 2.5),
+            storage: storage)
+
+        XCTAssertEqual(extracted.sampleID, "orders-api/en")
+        XCTAssertTrue(extracted.isSample)
+        XCTAssertFalse(extracted.isOwnWork)
+
+        let persisted = try XCTUnwrap(storage.loadMeetings().first { $0.id == extracted.id })
+        XCTAssertEqual(persisted.sampleID, "orders-api/en")
+        XCTAssertTrue(persisted.isSample)
+        XCTAssertFalse(persisted.isOwnWork)
+    }
+
+    @MainActor
+    func testAskScopedToExtractedSampleDoesNotReturnPrecomputedSampleAnswer() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("extract-sample-ask-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let sample = try SampleMeeting.hydratePrecomputed(recording: SampleMeeting.english, storage: storage)
+        let extracted = try await MeetingSelectionExtractService.extract(
+            from: sample,
+            range: .init(start: 2.0, end: 6.0),
+            storage: storage)
+
+        XCTAssertEqual(extracted.sampleID, sample.sampleID)
+        XCTAssertEqual(extracted.extractedFromMeetingID, sample.id)
+        XCTAssertTrue(extracted.isSample)
+
+        let app = AppState(storage: storage)
+        let previousSettings = app.settings
+        defer { app.settings = previousSettings }
+        if app.settings.summarizerBackend != .builtIn {
+            var local = app.settings
+            local.summarizerBackend = .builtIn
+            app.settings = local
+        }
+        XCTAssertFalse(app.modelRoles.snapshot[.think].isReady)
+
+        app.setMeetingsForTesting([extracted, sample])
+        XCTAssertEqual(app.sampleMeeting?.id, sample.id)
+
+        let question = SampleMeeting.askQuestion(for: sample, language: .english)
+        XCTAssertNil(SampleMeeting.precomputedAskAnswer(for: extracted, question: question))
+        XCTAssertNil(app.precomputedSampleAnswer(query: question, meetingIDs: [extracted.id]))
+        XCTAssertNil(app.precomputedSampleAnswer(query: question, meetingIDs: nil))
+
+        let originalAnswer = try XCTUnwrap(app.precomputedSampleAnswer(query: question, meetingIDs: [sample.id]))
+        XCTAssertEqual(originalAnswer.meetingTitle, sample.displayTitle)
+        XCTAssertFalse(originalAnswer.answer.isEmpty)
+
+        app.setMeetingsForTesting([extracted])
+        XCTAssertNil(app.sampleMeeting)
+        XCTAssertNil(app.precomputedSampleAnswer(query: question, meetingIDs: [extracted.id]))
+        XCTAssertNil(app.precomputedSampleAnswer(query: question, meetingIDs: nil))
+    }
+
     private func writeTone(
         to url: URL,
         frequency: Double,

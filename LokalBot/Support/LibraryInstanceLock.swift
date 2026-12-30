@@ -10,6 +10,7 @@ final class LibraryInstanceLock {
     }
 
     deinit {
+        guard descriptor >= 0 else { return }
         flock(descriptor, LOCK_UN)
         close(descriptor)
     }
@@ -17,13 +18,19 @@ final class LibraryInstanceLock {
     static func acquire(root: URL, timeout: TimeInterval = 10) -> LibraryInstanceLock? {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let path = root.appendingPathComponent(fileName).path
-        let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { return LibraryInstanceLock(descriptor: -1) }
+        let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else {
+            return nil
+        }
         let deadline = Date().addingTimeInterval(max(0, timeout))
         while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
             let error = errno
-            guard error == EWOULDBLOCK || error == EINTR else {
-                return LibraryInstanceLock(descriptor: descriptor)
+            if error == EINTR {
+                continue
+            }
+            guard error == EWOULDBLOCK else {
+                close(descriptor)
+                return nil
             }
             guard Date() < deadline else {
                 close(descriptor)

@@ -76,20 +76,69 @@ final class CodingAgentEvidenceTests: XCTestCase {
         XCTAssertEqual(revoked, [[day], [day]])
     }
 
-    func testApplyLeavesOtherAgentsAloneAndSkipsExpiredText() throws {
+    func testApplyRemovesDisabledAgentsAndSkipsExpiredText() throws {
         let store = makeStore()
+        var revoked: [[Date]] = []
         let claude = try burst("A", start: "2026-09-29T09:00:00Z", end: "2026-09-29T09:20:00Z")
         try store.upsertCodingAgentBursts([claude])
         let configuration = CodingAgentEvidenceIngestor.Configuration(agents: [.codex], retentionDays: 1)
-        let ingestor = makeIngestor(store: store, configuration: configuration)
+        let ingestor = makeIngestor(store: store, configuration: configuration, revoked: { revoked.append($0) })
         let expired = try burst("C", agent: .codex, start: "2026-09-29T08:00:00Z", end: "2026-09-29T08:10:00Z")
         let recent = try burst("D", agent: .codex, start: "2026-09-29T21:00:00Z", end: "2026-09-29T21:10:00Z")
 
         try ingestor.apply(
             scan([expired, recent]), configuration: configuration, scannedAt: try date("2026-09-30T12:00:00Z"))
 
-        XCTAssertEqual(store.codingAgentBursts(in: dayInterval), [claude, recent],
-                       "a disabled agent keeps its saved records; text past retention is never stored")
+        XCTAssertEqual(store.codingAgentBursts(in: dayInterval), [recent],
+                       "a disabled agent's stored rows are removed; text past retention is never stored")
+        XCTAssertEqual(revoked, [[day]])
+    }
+
+    func testDisablingSingleAgentRemovesStoredRowsAcrossAllDaysAndKeepsEnabledAgents() throws {
+        let store = makeStore()
+        var revoked: [[Date]] = []
+        let olderDay = try date("2026-09-05T00:00:00Z")
+        let olderInterval = DateInterval(start: olderDay, duration: 86_400)
+        let oldCodex = try burst("O1", agent: .codex, start: "2026-09-05T10:00:00Z", end: "2026-09-05T10:20:00Z")
+        let recentCodex = try burst("R1", agent: .codex, start: "2026-09-29T10:00:00Z", end: "2026-09-29T10:20:00Z")
+        let claude = try burst("C1", agent: .claudeCode, start: "2026-09-29T11:00:00Z", end: "2026-09-29T11:20:00Z")
+        try store.upsertCodingAgentBursts([oldCodex, recentCodex, claude])
+
+        let ingestor = makeIngestor(
+            store: store,
+            configuration: .init(agents: [.claudeCode]),
+            revoked: { revoked.append($0) })
+        try ingestor.removeBursts(for: [.codex])
+
+        XCTAssertTrue(store.codingAgentBursts(in: olderInterval).isEmpty)
+        XCTAssertEqual(store.codingAgentBursts(in: dayInterval), [claude])
+        XCTAssertEqual(revoked, [[olderDay, day]])
+    }
+
+    func testAppStateDisablingSingleCodingAgentDeletesItsStoredRows() throws {
+        let appRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CodingAgentAppState-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: appRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: appRoot) }
+
+        let app = AppState(storage: StorageManager(rootURL: appRoot))
+        let olderDay = try date("2026-09-05T00:00:00Z")
+        let oldCodex = try burst("O1", agent: .codex, start: "2026-09-05T10:00:00Z", end: "2026-09-05T10:20:00Z")
+        let recentCodex = try burst("R1", agent: .codex, start: "2026-09-29T10:00:00Z", end: "2026-09-29T10:20:00Z")
+        let claude = try burst("C1", agent: .claudeCode, start: "2026-09-29T11:00:00Z", end: "2026-09-29T11:20:00Z")
+        try app.activityStore.upsertCodingAgentBursts([oldCodex, recentCodex, claude])
+
+        var previous = app.settings
+        previous.codingAgentEvidenceEnabled = true
+        previous.codingAgentReadsCodex = true
+        previous.codingAgentReadsClaudeCode = true
+        var next = previous
+        next.codingAgentReadsCodex = false
+        app.settings = next
+        app.applyCodingAgentEvidenceSetting(previous: previous)
+
+        XCTAssertTrue(app.activityStore.codingAgentBursts(in: DateInterval(start: olderDay, duration: 86_400)).isEmpty)
+        XCTAssertEqual(app.activityStore.codingAgentBursts(in: dayInterval), [claude])
     }
 
     func testSameWorkReadAgainLeavesAFinishedDayAloneButChangedWorkReopensIt() throws {

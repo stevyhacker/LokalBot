@@ -18,6 +18,8 @@ const IDLE_UNLOAD: Duration = Duration::from_secs(120);
 
 pub struct SpeechCache {
     loaded: Mutex<Option<Loaded>>,
+    loading: Mutex<()>,
+    in_flight: Mutex<Option<ActiveLoad>>,
     remote_cancel: Mutex<Arc<AtomicBool>>,
     urgent: AtomicUsize,
     dictation_terms: Mutex<Option<(String, Vec<String>)>>,
@@ -28,12 +30,50 @@ impl Default for SpeechCache {
     fn default() -> Self {
         Self {
             loaded: Mutex::new(None),
+            loading: Mutex::new(()),
+            in_flight: Mutex::new(None),
             remote_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             urgent: AtomicUsize::new(0),
             dictation_terms: Mutex::new(None),
             voice_loaded: AtomicBool::new(false),
         }
     }
+}
+
+struct ActiveLoad {
+    base_model_id: String,
+    cancel: Arc<AtomicBool>,
+}
+
+struct ActiveLoadGuard<'a> {
+    slot: &'a Mutex<Option<ActiveLoad>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveLoadGuard<'_> {
+    fn drop(&mut self) {
+        let mut active = self.slot.lock();
+        if active
+            .as_ref()
+            .is_some_and(|entry| Arc::ptr_eq(&entry.cancel, &self.cancel))
+        {
+            *active = None;
+        }
+    }
+}
+
+fn base_model_id(identity: &str) -> &str {
+    identity.split('|').next().unwrap_or(identity)
+}
+
+fn is_supporting_model(model_id: &str) -> bool {
+    lokalbot_speech::models::find(model_id).is_some_and(|model| {
+        !matches!(
+            model.kind,
+            lokalbot_speech::models::ModelKind::Transcription(_)
+                | lokalbot_speech::models::ModelKind::SpeechSynthesis
+        )
+    })
 }
 
 struct Loaded {
@@ -221,16 +261,54 @@ impl SpeechCache {
     }
 
     pub fn cancel_and_evict_remote(&self) {
-        let mut loaded = self.loaded.lock();
-        let mut cancel_slot = self.remote_cancel.lock();
-        cancel_slot.store(true, Ordering::SeqCst);
-        *cancel_slot = Arc::new(AtomicBool::new(false));
-        if loaded
-            .as_ref()
-            .is_some_and(|entry| entry.model_id.split('|').next().is_some_and(is_remote))
-        {
-            *loaded = None;
-        }
+        let dropped = {
+            let mut loaded = self.loaded.lock();
+            let mut cancel_slot = self.remote_cancel.lock();
+            cancel_slot.store(true, Ordering::SeqCst);
+            *cancel_slot = Arc::new(AtomicBool::new(false));
+            if loaded
+                .as_ref()
+                .is_some_and(|entry| entry.model_id.split('|').next().is_some_and(is_remote))
+            {
+                loaded.take()
+            } else {
+                None
+            }
+        };
+        drop(dropped);
+    }
+
+    pub fn evict_model(&self, model_id: &str) {
+        let supporting = is_supporting_model(model_id);
+        let dropped = {
+            let mut loaded = self.loaded.lock();
+            if let Some(active) = self.in_flight.lock().as_ref()
+                && (supporting || active.base_model_id == model_id)
+            {
+                active.cancel.store(true, Ordering::SeqCst);
+            }
+            let should_evict = loaded
+                .as_ref()
+                .is_some_and(|entry| supporting || base_model_id(&entry.model_id) == model_id);
+            if should_evict { loaded.take() } else { None }
+        };
+        drop(dropped);
+    }
+
+    pub fn evict_llama_models(&self) {
+        let dropped = {
+            let mut loaded = self.loaded.lock();
+            if let Some(active) = self.in_flight.lock().as_ref()
+                && requires_llama_runtime(&active.base_model_id)
+            {
+                active.cancel.store(true, Ordering::SeqCst);
+            }
+            let should_evict = loaded
+                .as_ref()
+                .is_some_and(|entry| requires_llama_runtime(base_model_id(&entry.model_id)));
+            if should_evict { loaded.take() } else { None }
+        };
+        drop(dropped);
     }
 
     fn remote_cancel_still_current(&self, candidate: &Arc<AtomicBool>) -> bool {
@@ -258,6 +336,76 @@ impl SpeechCache {
         Ok(transcriber)
     }
 
+    fn load_or_cached(
+        &self,
+        identity: String,
+        remote_token: Option<&Arc<AtomicBool>>,
+        load: impl FnOnce() -> Result<Transcriber>,
+    ) -> Result<Arc<Transcriber>> {
+        {
+            let mut loaded = self.loaded.lock();
+            if let Some(candidate) = remote_token
+                && !self.remote_cancel_still_current(candidate)
+            {
+                return Err(SpeechError::Cancelled.into());
+            }
+            if let Some(entry) = loaded.as_mut().filter(|l| l.model_id == identity) {
+                entry.last_used = Instant::now();
+                return Ok(entry.transcriber.clone());
+            }
+        }
+        let _load_guard = self.loading.lock();
+        let active_cancel = {
+            let mut loaded = self.loaded.lock();
+            while loaded
+                .as_ref()
+                .is_some_and(|l| l.model_id != identity && Arc::strong_count(&l.transcriber) > 1)
+            {
+                drop(loaded);
+                std::thread::sleep(Duration::from_millis(50));
+                loaded = self.loaded.lock();
+            }
+            if let Some(candidate) = remote_token
+                && !self.remote_cancel_still_current(candidate)
+            {
+                return Err(SpeechError::Cancelled.into());
+            }
+            if let Some(entry) = loaded.as_mut().filter(|l| l.model_id == identity) {
+                entry.last_used = Instant::now();
+                return Ok(entry.transcriber.clone());
+            }
+            let evicted = loaded.take();
+            let cancel = Arc::new(AtomicBool::new(false));
+            *self.in_flight.lock() = Some(ActiveLoad {
+                base_model_id: base_model_id(&identity).to_string(),
+                cancel: cancel.clone(),
+            });
+            drop(loaded);
+            drop(evicted);
+            cancel
+        };
+        let _active_guard = ActiveLoadGuard {
+            slot: &self.in_flight,
+            cancel: active_cancel.clone(),
+        };
+        let transcriber = Arc::new(load()?);
+        let mut loaded = self.loaded.lock();
+        let cancelled = {
+            let mut active = self.in_flight.lock();
+            if active
+                .as_ref()
+                .is_some_and(|entry| Arc::ptr_eq(&entry.cancel, &active_cancel))
+            {
+                *active = None;
+            }
+            active_cancel.load(Ordering::SeqCst)
+        };
+        if cancelled {
+            return Err(SpeechError::Cancelled.into());
+        }
+        self.install_loaded(&mut loaded, identity, transcriber, remote_token)
+    }
+
     fn transcriber(&self, shared: &Shared, model_id: &str) -> Result<Arc<Transcriber>> {
         let settings = shared.settings();
         let remote_cancel = self.remote_cancel.lock().clone();
@@ -271,29 +419,14 @@ impl SpeechCache {
             }
             None => model_id.to_string(),
         };
-        let mut loaded = self.loaded.lock();
-        while loaded
-            .as_ref()
-            .is_some_and(|l| l.model_id != identity && Arc::strong_count(&l.transcriber) > 1)
-        {
-            drop(loaded);
-            std::thread::sleep(Duration::from_millis(50));
-            loaded = self.loaded.lock();
-        }
         let remote_token = is_remote(model_id).then_some(&remote_cancel);
-        if let Some(candidate) = remote_token
-            && !self.remote_cancel_still_current(candidate)
-        {
-            return Err(SpeechError::Cancelled.into());
-        }
-        if loaded.as_ref().is_none_or(|l| l.model_id != identity) {
-            *loaded = None;
+        self.load_or_cached(identity, remote_token, || {
             let threads = std::thread::available_parallelism()
                 .map(|n| n.get().clamp(2, 8))
                 .unwrap_or(4);
             let paths = shared.library.paths();
-            let transcriber = match server {
-                Some(client) => Transcriber::with_server(
+            match server {
+                Some(client) => Ok(Transcriber::with_server(
                     paths,
                     threads,
                     RemoteTranscription::from_settings(&settings).transcript_engine(),
@@ -301,7 +434,7 @@ impl SpeechCache {
                         client,
                         remote_cancel: remote_cancel.clone(),
                     }),
-                ),
+                )),
                 None => match lokalbot_speech::models::find(model_id) {
                     Some(model) if model.uses_llama_runtime() => {
                         if !lokalbot_speech::models::is_installed(paths, model) {
@@ -320,22 +453,18 @@ impl SpeechCache {
                             projector_path,
                         );
                         let backend = client.prepare()?;
-                        Transcriber::with_local_server(
+                        Ok(Transcriber::with_local_server(
                             paths,
                             threads,
                             model,
                             Arc::new(LlamaQwenClient(client)),
                             max_concurrent(backend),
-                        )
+                        ))
                     }
-                    _ => Transcriber::load(paths, model_id, threads)?,
+                    _ => Transcriber::load(paths, model_id, threads),
                 },
-            };
-            return self.install_loaded(&mut loaded, identity, Arc::new(transcriber), remote_token);
-        }
-        let entry = loaded.as_mut().expect("loaded above");
-        entry.last_used = Instant::now();
-        Ok(entry.transcriber.clone())
+            }
+        })
     }
 
     fn used(&self, transcriber: &Arc<Transcriber>) {
@@ -703,5 +832,228 @@ mod tests {
         let non_cancelled = server.map_error(ServerError::ConsentRevoked("origin denied".into()));
         assert!(non_cancelled.downcast_ref::<SpeechError>().is_none());
         assert!(non_cancelled.to_string().contains("origin denied"));
+    }
+
+    #[test]
+    fn cancel_and_evict_remote_does_not_stall_during_blocking_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Settings::default(), |_| {});
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel::<()>();
+        let loader = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                shared
+                    .speech
+                    .load_or_cached("parakeet-v3".into(), None, || {
+                        entered_tx.send(()).unwrap();
+                        let _ = release_rx.recv();
+                        Ok(Transcriber::with_server(
+                            shared.library.paths(),
+                            1,
+                            "test".into(),
+                            Arc::new(NoWords),
+                        ))
+                    })
+            })
+        };
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let started = Instant::now();
+        shared.speech.cancel_and_evict_remote();
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "cancel_and_evict_remote stalled for {:?}",
+            started.elapsed()
+        );
+
+        release_tx.send(()).unwrap();
+        assert!(loader.join().unwrap().is_ok());
+        assert!(shared.speech.is_loaded("parakeet-v3"));
+    }
+
+    #[test]
+    fn evict_drops_loaded_model_and_blocks_in_flight_load_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Settings::default(), |_| {});
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel::<()>();
+        let loader = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                shared.speech.load_or_cached(
+                    lokalbot_speech::models::TINYASR_MODEL.into(),
+                    None,
+                    || {
+                        entered_tx.send(()).unwrap();
+                        let _ = release_rx.recv();
+                        Ok(Transcriber::with_server(
+                            shared.library.paths(),
+                            1,
+                            "tinyasr".into(),
+                            Arc::new(NoWords),
+                        ))
+                    },
+                )
+            })
+        };
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        shared
+            .speech
+            .evict_model(lokalbot_speech::models::TINYASR_MODEL);
+        release_tx.send(()).unwrap();
+        let err = match loader.join().unwrap() {
+            Ok(_) => panic!("evicted in-flight load must not install"),
+            Err(err) => err,
+        };
+        assert!(matches!(
+            err.downcast_ref::<SpeechError>(),
+            Some(SpeechError::Cancelled)
+        ));
+        assert!(
+            !shared
+                .speech
+                .is_loaded(lokalbot_speech::models::TINYASR_MODEL)
+        );
+    }
+
+    #[test]
+    fn evict_llama_models_only_cancels_llama_backed_in_flight_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Settings::default(), |_| {});
+
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel::<()>();
+        let parakeet_loader = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                shared
+                    .speech
+                    .load_or_cached("parakeet-v3".into(), None, || {
+                        entered_tx.send(()).unwrap();
+                        let _ = release_rx.recv();
+                        Ok(Transcriber::with_server(
+                            shared.library.paths(),
+                            1,
+                            "parakeet".into(),
+                            Arc::new(NoWords),
+                        ))
+                    })
+            })
+        };
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        shared.speech.evict_llama_models();
+        release_tx.send(()).unwrap();
+        assert!(parakeet_loader.join().unwrap().is_ok());
+        assert!(shared.speech.is_loaded("parakeet-v3"));
+
+        let llama_id = lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL;
+        assert!(requires_llama_runtime(llama_id));
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel::<()>();
+        let llama_loader = {
+            let shared = shared.clone();
+            let identity = format!("{llama_id}|cpu");
+            std::thread::spawn(move || {
+                shared.speech.load_or_cached(identity, None, || {
+                    entered_tx.send(()).unwrap();
+                    let _ = release_rx.recv();
+                    Ok(Transcriber::with_server(
+                        shared.library.paths(),
+                        1,
+                        "qwen".into(),
+                        Arc::new(NoWords),
+                    ))
+                })
+            })
+        };
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        shared.speech.evict_llama_models();
+        release_tx.send(()).unwrap();
+        let err = match llama_loader.join().unwrap() {
+            Ok(_) => panic!("llama-backed load must be cancelled when llama runtime is evicted"),
+            Err(err) => err,
+        };
+        assert!(matches!(
+            err.downcast_ref::<SpeechError>(),
+            Some(SpeechError::Cancelled)
+        ));
+        assert!(!shared.speech.is_loaded(llama_id));
+    }
+
+    #[test]
+    fn evict_model_ignores_unrelated_models_but_cancels_self_and_supporting_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Settings::default(), |_| {});
+
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel::<()>();
+        let unrelated_loader = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                shared
+                    .speech
+                    .load_or_cached("parakeet-v3".into(), None, || {
+                        entered_tx.send(()).unwrap();
+                        let _ = release_rx.recv();
+                        Ok(Transcriber::with_server(
+                            shared.library.paths(),
+                            1,
+                            "parakeet".into(),
+                            Arc::new(NoWords),
+                        ))
+                    })
+            })
+        };
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        shared.speech.evict_model("whisper-large-v3-turbo");
+        release_tx.send(()).unwrap();
+        assert!(unrelated_loader.join().unwrap().is_ok());
+        assert!(shared.speech.is_loaded("parakeet-v3"));
+
+        shared.speech.evict_model("parakeet-v3");
+        assert!(!shared.speech.is_loaded("parakeet-v3"));
+
+        for evicted in ["parakeet-v3", lokalbot_speech::models::VAD_MODEL] {
+            let (entered_tx, entered_rx) = channel();
+            let (release_tx, release_rx) = channel::<()>();
+            let loader = {
+                let shared = shared.clone();
+                std::thread::spawn(move || {
+                    shared
+                        .speech
+                        .load_or_cached("parakeet-v3".into(), None, || {
+                            entered_tx.send(()).unwrap();
+                            let _ = release_rx.recv();
+                            Ok(Transcriber::with_server(
+                                shared.library.paths(),
+                                1,
+                                "parakeet".into(),
+                                Arc::new(NoWords),
+                            ))
+                        })
+                })
+            };
+            entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            shared.speech.evict_model(evicted);
+            release_tx.send(()).unwrap();
+            let err = match loader.join().unwrap() {
+                Ok(_) => panic!("evicting {evicted} must cancel in-flight parakeet-v3 load"),
+                Err(err) => err,
+            };
+            assert!(matches!(
+                err.downcast_ref::<SpeechError>(),
+                Some(SpeechError::Cancelled)
+            ));
+            assert!(!shared.speech.is_loaded("parakeet-v3"));
+        }
     }
 }

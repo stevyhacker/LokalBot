@@ -1,11 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(all(test, unix))]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(all(test, unix))]
+use std::time::Instant;
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -14,6 +17,7 @@ use serde_json::Value;
 use lokalbot_core::settings::ReasoningLevel;
 
 use super::PlanError;
+pub use super::cli::Output;
 use crate::anthropic::ModelTraits;
 use crate::error::AiError;
 use crate::json as model_json;
@@ -77,27 +81,12 @@ fn home_dir() -> Option<PathBuf> {
 }
 
 fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    path.is_file()
+    super::cli::is_executable(path)
 }
 
 #[cfg(unix)]
 fn locate_with_login_shell() -> Option<PathBuf> {
-    let shell = std::env::var_os("SHELL")
-        .map(PathBuf::from)
-        .filter(|s| s.is_absolute() && is_executable(s))
-        .unwrap_or_else(|| PathBuf::from("/bin/sh"));
-    let mut command = Command::new(shell);
-    command.args(["-lc", "command -v claude"]);
-    let output = crate::process::run_capture(command, Duration::from_secs(5)).ok()?;
-    let path = PathBuf::from(output.stdout.lines().last()?.trim());
-    (path.is_absolute() && is_executable(&path)).then_some(path)
+    super::cli::locate_with_login_shell("claude")
 }
 
 pub fn locate(refresh: bool) -> Option<PathBuf> {
@@ -861,11 +850,11 @@ pub fn arguments(
         ]
         .map(String::from),
     );
-    let model = model.trim();
-    if !model.is_empty() {
+    let model = super::cli::validate_model_arg(model).ok().flatten();
+    if let Some(model) = model {
         arguments.extend(["--model".into(), model.to_string()]);
     }
-    if let Some(effort) = effort(model, level, request.reasoning) {
+    if let Some(effort) = effort(model.unwrap_or_default(), level, request.reasoning) {
         arguments.extend([
             "--effort".into(),
             crate::think::effort_value(effort).to_string(),
@@ -1022,14 +1011,6 @@ pub(crate) fn parse_stream_line(line: &str) -> (Option<String>, Option<Value>) {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct Output {
-    pub status: Option<i32>,
-    pub stdout: String,
-    pub stderr_tail: String,
-    pub cancelled: bool,
-}
-
 pub trait Runner: Send + Sync {
     fn run(
         &self,
@@ -1065,181 +1046,37 @@ impl Runner for LiveRunner {
                 PlanError::ClaudeFailed("LokalBot couldn't prepare the Claude Code request.".into())
             })?;
         for (name, contents) in files {
-            write_private(&directory.path().join(name), contents).map_err(|_| {
+            super::cli::write_private(directory.path(), name, contents).map_err(|_| {
                 PlanError::ClaudeFailed("LokalBot couldn't prepare the Claude Code request.".into())
             })?;
         }
         let mut command = Launch::for_executable(&executable).command(arguments);
-        command
-            .current_dir(directory.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.current_dir(directory.path());
         let output = run_child(command, input, cancel, REQUEST_TIMEOUT, on_line);
         drop(directory);
         output
     }
 }
 
-fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    options.open(path)?.write_all(contents.as_bytes())
-}
-
 fn run_child(
-    #[cfg_attr(not(unix), allow(unused_mut))] mut command: Command,
+    command: Command,
     input: &str,
     cancel: Option<&AtomicBool>,
     timeout: Duration,
     on_line: &mut dyn FnMut(&str),
 ) -> Result<Output> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        command.process_group(0);
-    }
-    let mut child = crate::process::spawn_tied(command).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
-            anyhow::Error::from(PlanError::ClaudeNotInstalled)
-        } else {
-            PlanError::ClaudeFailed(format!("Claude Code couldn't start: {err}")).into()
-        }
-    })?;
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let input = input.to_string();
-    std::thread::spawn(move || {
-        if let Some(mut stdin) = stdin {
-            let _ = stdin.write_all(input.as_bytes());
-        }
-    });
-    let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let tail_writer = tail.clone();
-    let (stderr_done_tx, stderr_done_rx) = std::sync::mpsc::sync_channel::<()>(1);
-    std::thread::spawn(move || {
-        if let Some(mut stderr) = stderr {
-            let mut chunk = [0u8; 4096];
-            while let Ok(read) = stderr.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                let mut tail = tail_writer.lock();
-                tail.extend_from_slice(&chunk[..read]);
-                let excess = tail.len().saturating_sub(16_384);
-                tail.drain(..excess);
-            }
-        }
-        let _ = stderr_done_tx.send(());
-    });
-    let (lines, received) = std::sync::mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        let Some(stdout) = stdout else { return };
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 0 {
-            if lines.send(std::mem::take(&mut line)).is_err() {
-                return;
-            }
-        }
-    });
-    let deadline = Instant::now() + timeout;
-    let mut out = String::new();
-    let mut stopped: Option<&'static str> = None;
-    loop {
-        match received.recv_timeout(Duration::from_millis(50)) {
-            Ok(line) => {
-                out.push_str(&line);
-                on_line(line.trim_end_matches(['\n', '\r']));
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-        }
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            stopped = Some("cancelled");
-        } else if Instant::now() >= deadline {
-            stopped = Some("timed out");
-        }
-        if stopped.is_some() {
-            stop(&mut child);
-            break;
-        }
-    }
-    let mut status = None;
-    if stopped.is_none() {
-        loop {
-            match child.try_wait() {
-                Ok(Some(exit)) => {
-                    status = exit.code();
-                    break;
-                }
-                Ok(None) => {}
-                Err(_) => break,
-            }
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                stopped = Some("cancelled");
-            } else if Instant::now() >= deadline {
-                stopped = Some("timed out");
-            }
-            if stopped.is_some() {
-                stop(&mut child);
-                break;
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            std::thread::sleep(remaining.min(Duration::from_millis(20)));
-        }
-    }
-    if stopped.is_some() {
-        status = child.wait().ok().and_then(|s| s.code());
-    } else {
-        let wait = deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(500));
-        let _ = stderr_done_rx.recv_timeout(wait);
-    }
-    match stopped {
-        Some("timed out") => {
-            let seconds = timeout.as_secs();
-            let limit = if seconds < 60 {
-                format!("{seconds} seconds")
-            } else {
-                format!("{} minutes", seconds / 60)
-            };
-            Err(
-                PlanError::ClaudeFailed(format!("Claude Code didn't finish within {limit}."))
-                    .into(),
-            )
-        }
-        _ => Ok(Output {
-            status,
-            stdout: out,
-            stderr_tail: String::from_utf8_lossy(&tail.lock()).into_owned(),
-            cancelled: stopped.is_some(),
-        }),
-    }
-}
-
-fn stop(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    {
-        let group = child.id() as libc::pid_t;
-        unsafe { libc::kill(-group, libc::SIGTERM) };
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        unsafe { libc::kill(-group, libc::SIGKILL) };
-    }
-    crate::process::stop_child(child, Duration::ZERO);
+    super::cli::run_child(
+        command,
+        input,
+        cancel,
+        super::cli::ChildSpec {
+            program_name: "Claude Code",
+            timeout,
+            not_installed: || PlanError::ClaudeNotInstalled,
+            failed: PlanError::ClaudeFailed,
+        },
+        on_line,
+    )
 }
 
 #[derive(Clone)]
@@ -1256,6 +1093,7 @@ impl Engine {
         cancel: Option<&AtomicBool>,
         on_delta: Option<&mut dyn FnMut(&str)>,
     ) -> Result<Completion> {
+        super::cli::validate_model_arg(&self.model).map_err(PlanError::ClaudeFailed)?;
         let streaming = on_delta.is_some();
         let arguments = arguments(&self.model, self.level, request, streaming);
         let system = if request.system.trim().is_empty() {
@@ -1371,3 +1209,62 @@ pub(crate) fn reply(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    struct PanicRunner;
+
+    impl Runner for PanicRunner {
+        fn run(
+            &self,
+            _: &[String],
+            _: &str,
+            _: &[(&str, &str)],
+            _: Option<&AtomicBool>,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<Output> {
+            panic!("runner should not be invoked for invalid model arguments");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_model_arguments() {
+        for bad in ["-bad", "--flag", "sonnet\n--extra", "sonnet\r--extra"] {
+            let args = arguments(
+                bad,
+                ReasoningLevel::Automatic,
+                &ChatRequest::new("s", "u"),
+                false,
+            );
+            assert!(
+                !args.contains(&"--model".to_string()),
+                "bad={bad:?} args={args:?}"
+            );
+            let engine = Engine {
+                model: bad.into(),
+                level: ReasoningLevel::Automatic,
+                runner: Arc::new(PanicRunner),
+            };
+            let err = engine
+                .respond(&ChatRequest::new("s", "u"), None, None)
+                .unwrap_err();
+            assert!(matches!(
+                err.downcast_ref::<PlanError>(),
+                Some(PlanError::ClaudeFailed(_))
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_world_writable_claude_executable() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude");
+        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!is_executable(&bin));
+    }
+}

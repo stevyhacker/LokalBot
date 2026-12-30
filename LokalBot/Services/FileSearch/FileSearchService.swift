@@ -139,6 +139,7 @@ final class FileSearchService: ObservableObject {
     nonisolated static let leftUnread = "pending"
     nonisolated static let newFilesLimit = 50
     static let vectorIdleSeconds: TimeInterval = 600
+    private static let maxStartupCancellationRetries = 3
 
     @Published private(set) var state: State = .off
     @Published private(set) var totals = Totals()
@@ -156,7 +157,11 @@ final class FileSearchService: ObservableObject {
     private let reader: FileSearchReader
     private let startEmbedder: StartEmbedder
     private let stopFlag = FileIndexStopFlag()
-    private var passTask: Task<Void, Never>?
+    private var lifecycleGeneration: UInt64 = 0
+    private var nextPassID: UInt64 = 0
+    private var passTask: (id: UInt64, task: Task<Void, Never>)?
+    private var drainingPassTask: (id: UInt64, task: Task<Void, Never>)?
+    private var cleanupTask: (id: UInt64, task: Task<Void, Never>)?
     private var passWanted = false
     private var changeTask: Task<Void, Never>?
     private var watcher: FileFolderWatcher?
@@ -203,13 +208,31 @@ final class FileSearchService: ObservableObject {
     }
 
     var isAvailable: Bool { configuration.enabled && !configuration.folders.isEmpty }
+    private var indexExistsOnDisk: Bool { FileManager.default.fileExists(atPath: worker.folder.path) }
 
     func apply(_ next: Configuration) {
         let previous = configuration
         configuration = next
         guard next.enabled else {
-            if previous.enabled || state != .off { turnOff() }
+            if previous.enabled || state != .off || passTask != nil || indexExistsOnDisk {
+                turnOff()
+            }
             return
+        }
+        if next.folders.isEmpty {
+            if !previous.folders.isEmpty || passTask != nil || indexExistsOnDisk {
+                scheduleIndexDeletion(nextState: .noFolders)
+            } else {
+                stop()
+                state = .noFolders
+                totals = Totals()
+                lastPass = nil
+                secondsLeft = nil
+            }
+            return
+        }
+        if !previous.enabled || previous.folders.isEmpty {
+            lifecycleGeneration &+= 1
         }
         if next.folders != previous.folders || next.includesMedia != previous.includesMedia || watcher == nil {
             watcher?.stop()
@@ -217,11 +240,6 @@ final class FileSearchService: ObservableObject {
                                         options: Self.indexOptions(includesMedia: next.includesMedia)) { [weak self] _ in
                 Task { @MainActor in self?.foldersDidChange() }
             }
-        }
-        if next.folders.isEmpty {
-            stopFlag.set()
-            state = .noFolders
-            return
         }
         if previous.readsOnBattery, !next.readsOnBattery { stopFlag.set() }
         if releaseTimer == nil {
@@ -248,11 +266,31 @@ final class FileSearchService: ObservableObject {
 
     func stop() {
         stopFlag.set()
+        passWanted = false
+        cancelActivePass()
         changeTask?.cancel()
+        changeTask = nil
         watcher?.stop()
         watcher = nil
         releaseTimer?.invalidate()
         releaseTimer = nil
+    }
+
+    private func cancelActivePass() {
+        guard let current = passTask else { return }
+        current.task.cancel()
+        passTask = nil
+        let previous = drainingPassTask?.task
+        let drainID = current.id
+        drainingPassTask = (drainID, Task { @MainActor [weak self] in
+            defer {
+                if self?.drainingPassTask?.id == drainID {
+                    self?.drainingPassTask = nil
+                }
+            }
+            await previous?.value
+            await current.task.value
+        })
     }
 
     var pauseReason: PauseReason? { PauseReason.current(isRecording: isRecording()) }
@@ -260,17 +298,32 @@ final class FileSearchService: ObservableObject {
     var bigReadsWaitForPower: Bool { !configuration.readsOnBattery && isOnBattery() }
 
     private func turnOff() {
+        scheduleIndexDeletion(nextState: .off)
+    }
+
+    private func scheduleIndexDeletion(nextState: State) {
+        lifecycleGeneration &+= 1
+        let generation = lifecycleGeneration
         stop()
-        passWanted = false
-        state = .off
+        state = nextState
         totals = Totals()
         lastPass = nil
-        let running = passTask
-        Task { [reader, worker] in
-            await running?.value
+        secondsLeft = nil
+        let draining = drainingPassTask?.task
+        let previousCleanup = cleanupTask?.task
+        cleanupTask = (generation, Task { @MainActor [weak self, reader, worker] in
+            defer {
+                if self?.cleanupTask?.id == generation {
+                    self?.cleanupTask = nil
+                }
+            }
+            await previousCleanup?.value
+            await draining?.value
+            guard let self, self.lifecycleGeneration == generation else { return }
             await reader.close()
+            guard self.lifecycleGeneration == generation else { return }
             await worker.deleteIndex()
-        }
+        })
     }
 
     private func foldersDidChange() {
@@ -288,31 +341,61 @@ final class FileSearchService: ObservableObject {
         guard isAvailable else { return }
         passWanted = true
         guard passTask == nil else { return }
-        passTask = Task { [weak self] in
-            await self?.runPasses()
-        }
+        nextPassID &+= 1
+        let passID = nextPassID
+        let generation = lifecycleGeneration
+        let draining = drainingPassTask?.task
+        let pendingCleanup = cleanupTask?.task
+        passTask = (passID, Task { @MainActor [weak self] in
+            await self?.runPasses(
+                passID: passID,
+                generation: generation,
+                draining: draining,
+                pendingCleanup: pendingCleanup)
+        })
     }
 
     func waitUntilIdle() async {
-        while let running = passTask { await running.value }
+        while passTask != nil || drainingPassTask != nil || cleanupTask != nil {
+            if let running = passTask?.task { await running.value }
+            if let draining = drainingPassTask?.task { await draining.value }
+            if let cleanup = cleanupTask?.task { await cleanup.value }
+        }
     }
 
-    private func runPasses() async {
-        while passWanted, isAvailable {
+    private func isCurrentPass(_ passID: UInt64, generation: UInt64) -> Bool {
+        !Task.isCancelled && lifecycleGeneration == generation && passTask?.id == passID
+    }
+
+    private func runPasses(
+        passID: UInt64,
+        generation: UInt64,
+        draining: Task<Void, Never>?,
+        pendingCleanup: Task<Void, Never>?
+    ) async {
+        defer {
+            if passTask?.id == passID {
+                passTask = nil
+                if lifecycleGeneration == generation {
+                    secondsLeft = nil
+                    if case .indexing = state { state = .ready }
+                    if case .finishingLongFiles = state { state = .ready }
+                }
+            }
+        }
+        await draining?.value
+        await pendingCleanup?.value
+        while passWanted, isAvailable, isCurrentPass(passID, generation: generation) {
             passWanted = false
             if let reason = pauseReason {
                 state = .paused(reason)
                 break
             }
-            await runOnePass()
+            await runOnePass(passID: passID, generation: generation)
         }
-        passTask = nil
-        secondsLeft = nil
-        if case .indexing = state { state = .ready }
-        if case .finishingLongFiles = state { state = .ready }
     }
 
-    private func runOnePass() async {
+    private func runOnePass(passID: UInt64, generation: UInt64) async {
         stopFlag.clear()
         let started = Date()
         let roots = configuration.folders
@@ -325,10 +408,13 @@ final class FileSearchService: ObservableObject {
                 try Self.sync(store: store, roots: roots, options: options)
             }
         } catch {
+            guard isCurrentPass(passID, generation: generation) else { return }
             state = .failed("Couldn’t read the chosen folders: \(error)")
             return
         }
-        await refreshTotals()
+        guard isCurrentPass(passID, generation: generation) else { return }
+        await refreshTotals(passID: passID, generation: generation)
+        guard isCurrentPass(passID, generation: generation) else { return }
         guard synced.waiting > 0 else {
             state = .ready
             return
@@ -350,19 +436,47 @@ final class FileSearchService: ObservableObject {
         }
         let pacer = FileIndexPacer(pacing: pacing)
 
-        let session: EmbedderSession
-        do {
-            if FileSearchModels.missingDownloadBytes(storageRoot: worker.folder.deletingLastPathComponent()) > 0 {
-                state = .downloading(nil)
-            }
-            session = try await startEmbedder { [weak self] fraction in
-                Task { @MainActor in
-                    if case .downloading = self?.state { self?.state = .downloading(fraction) }
+        var startedSession: EmbedderSession?
+        for attempt in 0..<Self.maxStartupCancellationRetries {
+            do {
+                if FileSearchModels.missingDownloadBytes(storageRoot: worker.folder.deletingLastPathComponent()) > 0 {
+                    state = .downloading(nil)
                 }
+                startedSession = try await startEmbedder { [weak self] fraction in
+                    Task { @MainActor in
+                        guard self?.passTask?.id == passID, self?.lifecycleGeneration == generation else { return }
+                        if case .downloading = self?.state { self?.state = .downloading(fraction) }
+                    }
+                }
+                break
+            } catch is CancellationError {
+                guard isCurrentPass(passID, generation: generation) else { return }
+                guard !stop.isSet else {
+                    state = pauseReason.map(State.paused) ?? .ready
+                    return
+                }
+                if attempt + 1 < Self.maxStartupCancellationRetries {
+                    await Task.yield()
+                    guard isCurrentPass(passID, generation: generation) else { return }
+                    guard !stop.isSet else {
+                        state = pauseReason.map(State.paused) ?? .ready
+                        return
+                    }
+                    continue
+                }
+                lokalbotLog("file search: the media embedder startup was cancelled")
+                state = .failed("The image and text model couldn’t start.")
+                return
+            } catch {
+                guard isCurrentPass(passID, generation: generation) else { return }
+                lokalbotLog("file search: the media embedder did not start: \(error)")
+                state = .failed("The image and text model couldn’t start: \(error.localizedDescription)")
+                return
             }
-        } catch {
-            lokalbotLog("file search: the media embedder did not start: \(error)")
-            state = .failed("The image and text model couldn’t start: \(error.localizedDescription)")
+        }
+        guard let session = startedSession else { return }
+        guard isCurrentPass(passID, generation: generation) else {
+            await session.end()
             return
         }
 
@@ -370,7 +484,10 @@ final class FileSearchService: ObservableObject {
         readingStarted = Date()
         secondsLeft = nil
         let relay = FilePassProgress { [weak self] update in
-            Task { @MainActor in self?.apply(update) }
+            Task { @MainActor in
+                guard self?.passTask?.id == passID, self?.lifecycleGeneration == generation else { return }
+                self?.apply(update)
+            }
         }
         let outcome: Result<FilePassOutcome, Error>
         do {
@@ -383,9 +500,11 @@ final class FileSearchService: ObservableObject {
         }
         await session.end()
         reader.markStale()
+        guard isCurrentPass(passID, generation: generation) else { return }
         readingStarted = nil
         secondsLeft = nil
-        await refreshTotals()
+        await refreshTotals(passID: passID, generation: generation)
+        guard isCurrentPass(passID, generation: generation) else { return }
 
         switch outcome {
         case .success(let result):
@@ -428,11 +547,11 @@ final class FileSearchService: ObservableObject {
         }
     }
 
-    private func refreshTotals() async {
+    private func refreshTotals(passID: UInt64, generation: UInt64) async {
         let counts = try? await worker.perform { store -> (IndexStore.Counts, Int64) in
             (try store.counts(), IndexStore.size(of: store.file))
         }
-        guard let (counts, bytes) = counts else { return }
+        guard isCurrentPass(passID, generation: generation), let (counts, bytes) = counts else { return }
         var totals = Totals(indexBytes: bytes)
         for (kind, states) in counts.byKindAndState {
             let searchable = (states["done"] ?? 0) + (states["partial"] ?? 0)
@@ -583,7 +702,7 @@ final class FileSearchService: ObservableObject {
     }
 
     func hit(segment id: Int64) async -> FileSearchHit? {
-        guard configuration.enabled else { return nil }
+        guard isAvailable else { return nil }
         return await reader.hit(segment: id)
     }
 }

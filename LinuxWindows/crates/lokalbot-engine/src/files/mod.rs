@@ -293,14 +293,46 @@ impl Control {
             self.watcher = start_watcher(&next.folders, next.includes_media, self.sender.clone());
         }
         if next.folders.is_empty() {
-            self.stop.store(true, Ordering::Relaxed);
-            self.set_state(FileSearchState::NoFolders);
+            self.clear_index();
+            {
+                let mut status = self.status.lock();
+                status.totals = FileSearchTotals::default();
+                status.seconds_left = None;
+                status.state = FileSearchState::NoFolders;
+            }
+            self.publish();
             return;
         }
         if previous.reads_on_battery && !next.reads_on_battery {
             self.stop.store(true, Ordering::Relaxed);
         }
         self.request_pass();
+    }
+
+    fn clear_index(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if self.status.lock().state == FileSearchState::Downloading {
+            self.models.cancel(catalog::PROJECTOR_ID);
+        }
+        self.watcher = None;
+        self.change_deadline = None;
+        self.pass_wanted = false;
+        if let Some(pass) = self.pass.take() {
+            let _ = pass.join();
+            self.pass_running = false;
+        }
+        if let Some(moments) = self.shared.moments.lock().as_ref() {
+            moments.clear_cache();
+        }
+        let root = self.paths().root().to_path_buf();
+        FileReader::shared(&root).close();
+        let directory = files::index_dir(&root);
+        match std::fs::remove_dir_all(&directory) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                log::warn!("file search: the index wasn't deleted: {err}");
+            }
+            _ => {}
+        }
     }
 
     fn conditions_changed(&mut self) {
@@ -323,26 +355,7 @@ impl Control {
     }
 
     fn turn_off(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if self.status.lock().state == FileSearchState::Downloading {
-            self.models.cancel(catalog::PROJECTOR_ID);
-        }
-        self.watcher = None;
-        self.change_deadline = None;
-        self.pass_wanted = false;
-        if let Some(pass) = self.pass.take() {
-            let _ = pass.join();
-            self.pass_running = false;
-        }
-        let root = self.paths().root().to_path_buf();
-        FileReader::shared(&root).close();
-        let directory = files::index_dir(&root);
-        match std::fs::remove_dir_all(&directory) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-                log::warn!("file search: the index wasn't deleted: {err}");
-            }
-            _ => {}
-        }
+        self.clear_index();
         *self.status.lock() = FileSearchStatus::default();
         self.applied = false;
         self.publish();
@@ -481,6 +494,30 @@ fn change_facts(event: &notify::Event) -> impl Fn(&Path) -> ChangeFacts + use<> 
     }
 }
 
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn create() -> Result<Self> {
+        let path = std::env::temp_dir().join(format!(
+            "lokalbot-files-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        lokalbot_core::access::ensure_private_dir(&path)?;
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 struct PassRun {
     shared: Arc<Shared>,
     models: Models,
@@ -598,13 +635,9 @@ impl PassRun {
 
         let total = only.as_ref().map_or(waiting, HashSet::len);
         self.set_state(FileSearchState::Indexing { done: 0, total });
-        let scratch = std::env::temp_dir().join(format!(
-            "lokalbot-files-{}-{}",
-            std::process::id(),
-            uuid::Uuid::new_v4().simple()
-        ));
+        let scratch = ScratchDir::create()?;
         let mut words = ScreenshotWords::new(self.shared.library.paths());
-        let mut read_pass = pass::Pass::new(index, &options, &embedder, &mut words, &scratch);
+        let mut read_pass = pass::Pass::new(index, &options, &embedder, &mut words, scratch.path());
         read_pass.check_model()?;
         let big_read = only.is_none();
         let mut pacer = pacing::Pacer::live();
@@ -681,7 +714,7 @@ impl PassRun {
             status.last_pass = Some(report);
             status.seconds_left = None;
         }
-        let _ = std::fs::remove_dir_all(&scratch);
+        drop(scratch);
         FileReader::shared(root).mark_stale();
         self.refresh_totals(index);
         if self.stop.load(Ordering::Relaxed) {
@@ -955,5 +988,71 @@ mod tests {
         assert_eq!(estimate.unreadable, ["/no/such/folder"]);
         assert!(estimate.rough);
         assert_eq!(estimate.download_bytes, 309_855_456 + 554_821_024);
+    }
+
+    #[test]
+    fn removing_last_folder_deletes_index_and_clears_moments_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(LibraryPaths::new(dir.path().join("lib"))).unwrap();
+        let shared = Shared::for_tests(library, Settings::default(), |_| {});
+        let moments = Arc::new(moments::MomentTranscriber::new(&shared));
+        moments.insert_for_test("k1".into(), "cached".into());
+        *shared.moments.lock() = Some(moments.clone());
+
+        let index_dir = files::index_dir(shared.library.paths().root());
+        let _index = FileIndex::open(&index_dir).unwrap();
+        drop(_index);
+        assert!(index_dir.is_dir());
+
+        let (sender, _receiver) = unbounded();
+        let mut control = Control {
+            shared: shared.clone(),
+            models: Models::new(shared.clone()),
+            sender,
+            configuration: Configuration {
+                enabled: true,
+                folders: vec![dir.path().to_string_lossy().into_owned()],
+                includes_media: false,
+                reads_on_battery: true,
+            },
+            status: Arc::new(Mutex::new(FileSearchStatus::default())),
+            stop: Arc::new(AtomicBool::new(false)),
+            applied: true,
+            pass_running: false,
+            pass_wanted: false,
+            watcher: None,
+            change_deadline: None,
+            pass: None,
+        };
+        control.apply(Configuration {
+            enabled: true,
+            folders: Vec::new(),
+            includes_media: false,
+            reads_on_battery: true,
+        });
+
+        assert!(!index_dir.exists());
+        assert_eq!(control.status.lock().state, FileSearchState::NoFolders);
+        assert_eq!(moments.cache_len_for_test(), 0);
+    }
+
+    #[test]
+    fn scratch_dir_sets_private_permissions_and_cleans_up_on_drop() {
+        let path = {
+            let scratch = ScratchDir::create().unwrap();
+            let path = scratch.path().to_path_buf();
+            assert!(path.is_dir());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                assert_eq!(
+                    std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+                    0
+                );
+            }
+            path
+        };
+        assert!(!path.exists());
     }
 }

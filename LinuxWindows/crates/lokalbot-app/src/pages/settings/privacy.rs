@@ -1,3 +1,5 @@
+use std::collections::{HashMap, VecDeque};
+
 use crate::i18n::h_flex;
 use crate::ui::Pressable as _;
 use crate::ui::controls::ControlHeight as _;
@@ -6,8 +8,9 @@ use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, AppContext as _, AsyncApp, Context, Global, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, div, px,
 };
 use lokalbot_core::access::ScreenScope;
 
@@ -17,6 +20,107 @@ use crate::state::SettingsCategory;
 use crate::theme::{LbThemeExt as _, ty};
 use crate::ui::{self, Ico, settings_row};
 use lokalbot_i18n::fill;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum AccessWriteKind {
+    Meetings,
+    Files,
+    AgentNotes,
+    Screen,
+    PersonalContext,
+}
+
+type AccessWriteStep = Box<dyn FnOnce(u64, &mut AsyncApp) -> gpui_kit::Task<()> + 'static>;
+
+#[derive(Default)]
+struct AccessWriteLane {
+    generation: u64,
+    pending: VecDeque<(u64, AccessWriteStep)>,
+    running: bool,
+}
+
+#[derive(Default)]
+struct AccessWriteQueue {
+    lanes: HashMap<AccessWriteKind, AccessWriteLane>,
+}
+
+impl Global for AccessWriteQueue {}
+
+pub(super) fn is_latest_access_write(kind: AccessWriteKind, generation: u64, cx: &App) -> bool {
+    cx.try_global::<AccessWriteQueue>()
+        .and_then(|queue| queue.lanes.get(&kind).map(|lane| lane.generation))
+        == Some(generation)
+}
+
+fn enqueue_access_write_task<T: 'static>(
+    kind: AccessWriteKind,
+    cx: &mut App,
+    run: impl FnOnce(&mut AsyncApp) -> gpui_kit::Task<T> + 'static,
+    on_done: impl FnOnce(T, bool, &mut App) + 'static,
+) {
+    if cx.try_global::<AccessWriteQueue>().is_none() {
+        cx.set_global(AccessWriteQueue::default());
+    }
+    let start_runner = {
+        let queue = cx.global_mut::<AccessWriteQueue>();
+        let lane = queue.lanes.entry(kind).or_default();
+        lane.generation += 1;
+        let generation = lane.generation;
+        let step: AccessWriteStep = Box::new(move |generation, cx| {
+            let work = run(cx);
+            cx.spawn(async move |cx| {
+                let result = work.await;
+                cx.update(|cx| {
+                    let is_latest = is_latest_access_write(kind, generation, cx);
+                    on_done(result, is_latest, cx);
+                });
+            })
+        });
+        lane.pending.push_back((generation, step));
+        if lane.running {
+            false
+        } else {
+            lane.running = true;
+            true
+        }
+    };
+    if start_runner {
+        cx.spawn(async move |cx| {
+            loop {
+                let next = cx.update(|cx| {
+                    let queue = cx.global_mut::<AccessWriteQueue>();
+                    let lane = queue.lanes.get_mut(&kind)?;
+                    match lane.pending.pop_front() {
+                        Some(item) => Some(item),
+                        None => {
+                            lane.running = false;
+                            None
+                        }
+                    }
+                });
+                let Some((generation, step)) = next else {
+                    break;
+                };
+                step(generation, cx).await;
+            }
+        })
+        .detach();
+    }
+}
+
+pub(super) fn enqueue_access_write<T: Send + 'static>(
+    kind: AccessWriteKind,
+    cx: &mut App,
+    write: impl FnOnce() -> T + Send + 'static,
+    on_done: impl FnOnce(T, bool, &mut App) + 'static,
+) {
+    enqueue_access_write_task(
+        kind,
+        cx,
+        move |cx| cx.background_spawn(async move { write() }),
+        on_done,
+    );
+}
 
 const SCOPES: [ScreenScope; 3] = [
     ScreenScope::Today,
@@ -142,26 +246,35 @@ impl SettingsPage {
         self.meetings_access = Some(enabled);
         let paths = self.data.read(cx).library.paths().clone();
         let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    lokalbot_core::access::set_meetings_access(&paths, enabled)
-                })
-                .await;
-            if let Err(err) = result {
-                data.update(cx, |data, cx| {
-                    data.show_error(
-                        lokalbot_i18n::format(
-                            "Could not change agent access: {err}",
-                            &[("err", format!("{}", err))],
-                        ),
-                        cx,
-                    )
-                });
-            }
-            let _ = this.update(cx, |this, cx| this.reload_access(cx));
-        })
-        .detach();
+        let page = cx.entity().downgrade();
+        enqueue_access_write(
+            AccessWriteKind::Meetings,
+            cx,
+            move || {
+                let result = lokalbot_core::access::set_meetings_access(&paths, enabled);
+                let actual = lokalbot_core::access::meetings_access_enabled(&paths);
+                (result, actual)
+            },
+            move |(result, actual), is_latest, cx| {
+                if let Err(err) = result {
+                    data.update(cx, |data, cx| {
+                        data.show_error(
+                            lokalbot_i18n::format(
+                                "Could not change agent access: {err}",
+                                &[("err", format!("{}", err))],
+                            ),
+                            cx,
+                        )
+                    });
+                }
+                if is_latest {
+                    let _ = page.update(cx, |this, cx| {
+                        this.meetings_access = Some(actual);
+                        cx.notify();
+                    });
+                }
+            },
+        );
         cx.notify();
     }
 
@@ -177,33 +290,46 @@ impl SettingsPage {
             )
         };
         let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
+        let page = cx.entity().downgrade();
+        enqueue_access_write(
+            AccessWriteKind::Files,
+            cx,
+            move || {
+                let result = (|| {
                     lokalbot_core::files::access::set_enabled(&paths, enabled)?;
                     if enabled {
                         lokalbot_core::files::access::refresh(&paths, folders.as_deref())?;
                     }
                     anyhow::Ok(())
-                })
-                .await;
-            if let Err(err) = result {
-                let _ = this.update(cx, |this, cx| {
-                    this.files_access = Some(!enabled);
-                    cx.notify();
-                });
-                data.update(cx, |data, cx| {
-                    data.show_error(
-                        lokalbot_i18n::format(
-                            "LokalBot couldn't turn on file access: {err}",
-                            &[("err", format!("{err:#}"))],
-                        ),
-                        cx,
-                    )
-                });
-            }
-        })
-        .detach();
+                })();
+                let actual = lokalbot_core::files::access::is_enabled(&paths);
+                (result, actual)
+            },
+            move |(result, actual), is_latest, cx| {
+                if let Err(err) = result {
+                    if is_latest {
+                        let _ = page.update(cx, |this, cx| {
+                            this.files_access = Some(actual);
+                            cx.notify();
+                        });
+                    }
+                    data.update(cx, |data, cx| {
+                        data.show_error(
+                            lokalbot_i18n::format(
+                                "LokalBot couldn't turn on file access: {err}",
+                                &[("err", format!("{err:#}"))],
+                            ),
+                            cx,
+                        )
+                    });
+                } else if is_latest {
+                    let _ = page.update(cx, |this, cx| {
+                        this.files_access = Some(actual);
+                        cx.notify();
+                    });
+                }
+            },
+        );
         cx.notify();
     }
 
@@ -211,29 +337,40 @@ impl SettingsPage {
         self.agent_notes_access = Some(enabled);
         let paths = self.data.read(cx).library.paths().clone();
         let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    lokalbot_core::agent_notes::access::set_enabled(&paths, enabled)
-                })
-                .await;
-            if let Err(err) = result {
-                let _ = this.update(cx, |this, cx| {
-                    this.agent_notes_access = Some(!enabled);
-                    cx.notify();
-                });
-                data.update(cx, |data, cx| {
-                    data.show_error(
-                        lokalbot_i18n::format(
-                            "LokalBot couldn't turn on agent-notes access: {err}",
-                            &[("err", format!("{err:#}"))],
-                        ),
-                        cx,
-                    )
-                });
-            }
-        })
-        .detach();
+        let page = cx.entity().downgrade();
+        enqueue_access_write(
+            AccessWriteKind::AgentNotes,
+            cx,
+            move || {
+                let result = lokalbot_core::agent_notes::access::set_enabled(&paths, enabled);
+                let actual = lokalbot_core::agent_notes::access::is_enabled(&paths);
+                (result, actual)
+            },
+            move |(result, actual), is_latest, cx| {
+                if let Err(err) = result {
+                    if is_latest {
+                        let _ = page.update(cx, |this, cx| {
+                            this.agent_notes_access = Some(actual);
+                            cx.notify();
+                        });
+                    }
+                    data.update(cx, |data, cx| {
+                        data.show_error(
+                            lokalbot_i18n::format(
+                                "LokalBot couldn't turn on agent-notes access: {err}",
+                                &[("err", format!("{err:#}"))],
+                            ),
+                            cx,
+                        )
+                    });
+                } else if is_latest {
+                    let _ = page.update(cx, |this, cx| {
+                        this.agent_notes_access = Some(actual);
+                        cx.notify();
+                    });
+                }
+            },
+        );
         cx.notify();
     }
 
@@ -241,26 +378,35 @@ impl SettingsPage {
         self.screen_access = Some(scope);
         let paths = self.data.read(cx).library.paths().clone();
         let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(
-                    async move { lokalbot_core::access::set_screen_access(&paths, scope) },
-                )
-                .await;
-            if let Err(err) = result {
-                data.update(cx, |data, cx| {
-                    data.show_error(
-                        lokalbot_i18n::format(
-                            "Could not change screen memory access: {err}",
-                            &[("err", format!("{}", err))],
-                        ),
-                        cx,
-                    )
-                });
-            }
-            let _ = this.update(cx, |this, cx| this.reload_access(cx));
-        })
-        .detach();
+        let page = cx.entity().downgrade();
+        enqueue_access_write(
+            AccessWriteKind::Screen,
+            cx,
+            move || {
+                let result = lokalbot_core::access::set_screen_access(&paths, scope);
+                let actual = lokalbot_core::access::screen_access_scope(&paths);
+                (result, actual)
+            },
+            move |(result, actual), is_latest, cx| {
+                if let Err(err) = result {
+                    data.update(cx, |data, cx| {
+                        data.show_error(
+                            lokalbot_i18n::format(
+                                "Could not change screen memory access: {err}",
+                                &[("err", format!("{}", err))],
+                            ),
+                            cx,
+                        )
+                    });
+                }
+                if is_latest {
+                    let _ = page.update(cx, |this, cx| {
+                        this.screen_access = Some(actual);
+                        cx.notify();
+                    });
+                }
+            },
+        );
         cx.notify();
     }
 
@@ -1081,4 +1227,134 @@ fn page_row(
         false,
         cx,
     )
+}
+
+#[cfg(test)]
+mod access_serialization_tests {
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn rapid_access_writes_run_in_strict_fifo_order_and_mark_only_latest(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = lokalbot_core::LibraryPaths::new(dir.path());
+        let events = Arc::new(Mutex::new(Vec::<(bool, bool)>::new()));
+
+        cx.update(|cx| {
+            for desired in [true, false, true, false] {
+                let paths = paths.clone();
+                let events = events.clone();
+                enqueue_access_write(
+                    AccessWriteKind::Files,
+                    cx,
+                    move || {
+                        lokalbot_core::files::access::set_enabled(&paths, desired).unwrap();
+                        desired
+                    },
+                    move |value, is_latest, _| {
+                        events.lock().push((value, is_latest));
+                    },
+                );
+            }
+        });
+        cx.run_until_parked();
+
+        assert!(!lokalbot_core::files::access::is_enabled(&paths));
+        assert_eq!(
+            *events.lock(),
+            vec![(true, false), (false, false), (true, false), (false, true)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn blocked_personal_context_write_does_not_delay_meetings_revocation(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = lokalbot_core::LibraryPaths::new(dir.path());
+        let library = lokalbot_core::Library::open(paths.clone()).unwrap();
+        library
+            .create_meeting("Design Review", "Zoom", chrono::Utc::now())
+            .unwrap();
+        lokalbot_core::access::set_meetings_access(&paths, true).unwrap();
+
+        let provider = lokalbot_cli::mcp::Provider {
+            session: lokalbot_cli::session::Session::open(paths.clone()).unwrap(),
+            now: None,
+        };
+        let before = provider.call("list_meetings", &serde_json::json!({}));
+        assert!(!before.is_error);
+
+        let (personal_started_tx, personal_started_rx) = smol::channel::bounded::<()>(1);
+        let (release_personal_tx, release_personal_rx) = smol::channel::bounded::<()>(1);
+        let personal_events = Arc::new(Mutex::new(Vec::<(u32, bool)>::new()));
+        let meetings_done = Arc::new(AtomicBool::new(false));
+
+        cx.update(|cx| {
+            let events_first = personal_events.clone();
+            enqueue_access_write_task(
+                AccessWriteKind::PersonalContext,
+                cx,
+                move |cx| {
+                    cx.background_spawn(async move {
+                        let _ = personal_started_tx.send(()).await;
+                        let _ = release_personal_rx.recv().await;
+                        1u32
+                    })
+                },
+                move |step, is_latest, _| {
+                    events_first.lock().push((step, is_latest));
+                },
+            );
+
+            let events_second = personal_events.clone();
+            enqueue_access_write(
+                AccessWriteKind::PersonalContext,
+                cx,
+                move || 2u32,
+                move |step, is_latest, _| {
+                    events_second.lock().push((step, is_latest));
+                },
+            );
+
+            let revoke_paths = paths.clone();
+            let revoke_done = meetings_done.clone();
+            enqueue_access_write(
+                AccessWriteKind::Meetings,
+                cx,
+                move || lokalbot_core::access::set_meetings_access(&revoke_paths, false).unwrap(),
+                move |(), is_latest, _| {
+                    assert!(is_latest);
+                    revoke_done.store(true, Ordering::SeqCst);
+                },
+            );
+        });
+        cx.run_until_parked();
+
+        assert!(personal_started_rx.try_recv().is_ok());
+        assert!(personal_events.lock().is_empty());
+        assert!(meetings_done.load(Ordering::SeqCst));
+        assert!(!lokalbot_core::access::meetings_access_enabled(&paths));
+        assert!(
+            !paths
+                .control_dir()
+                .join(lokalbot_core::access::MEETINGS_MARKER)
+                .exists()
+        );
+        assert!(!lokalbot_core::access::meetings_access_authorized(&paths));
+        let after = provider.call("list_meetings", &serde_json::json!({}));
+        assert!(after.is_error);
+        assert!(after.text.starts_with("[access_disabled]"));
+
+        release_personal_tx.try_send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(*personal_events.lock(), vec![(1, false), (2, true)]);
+    }
 }

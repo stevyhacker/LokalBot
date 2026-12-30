@@ -337,6 +337,40 @@ final class DreamMemoryRetractionTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(store.loadMemory()).isEmpty)
         XCTAssertFalse(store.hasReport(forDayKey: otherDay))
     }
+
+    func testMemoryClearedRevisionInvalidatesWorkMemoryProvenanceAndLegacyJSONDecodes() throws {
+        let store = try temporaryStore()
+        let baseRevision = try store.evidenceRevision()
+        let plain = provenance(day, revision: baseRevision)
+        var workMemory = plain
+        workMemory.dependsOnWorkMemory = true
+
+        let legacyJSON = Data("""
+            {"sources":[{"kind":"meeting","id":"m1","dayKey":"2026-08-03"}],"revision":1,"includesUnattributedContext":false}
+            """.utf8)
+        let decodedLegacy = try JSONDecoder().decode(DreamEvidenceProvenance.self, from: legacyJSON)
+        XCTAssertFalse(decodedLegacy.dependsOnWorkMemory)
+
+        let encodedWork = try JSONEncoder().encode(workMemory)
+        let decodedWork = try JSONDecoder().decode(DreamEvidenceProvenance.self, from: encodedWork)
+        XCTAssertTrue(decodedWork.dependsOnWorkMemory)
+
+        try store.clearAll()
+        let clearedRevision = try store.evidenceRevision()
+        XCTAssertTrue(workMemory.isInvalidated(
+            by: [:], currentRevision: clearedRevision, memoryClearedRevision: clearedRevision))
+        XCTAssertTrue(plain.isInvalidated(
+            by: [:], currentRevision: clearedRevision, memoryClearedRevision: clearedRevision,
+            requiresWorkMemory: true))
+        XCTAssertFalse(plain.isInvalidated(
+            by: [:], currentRevision: clearedRevision, memoryClearedRevision: clearedRevision,
+            requiresWorkMemory: false))
+
+        let check = try XCTUnwrap(store.claimEvidenceCheck())
+        XCTAssertTrue(check(workMemory, false))
+        XCTAssertTrue(check(plain, true))
+        XCTAssertFalse(check(plain, false))
+    }
 }
 
 private struct RetractionEngine: TextEngine {

@@ -354,6 +354,21 @@ pub fn restrict_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
+pub fn restrict_sqlite_files(db_path: &Path) -> std::io::Result<()> {
+    restrict_file(db_path)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = db_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let path = std::path::PathBuf::from(sidecar);
+        match restrict_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 mod windows_acl {
     use std::ffi::c_void;
@@ -613,7 +628,7 @@ pub fn is_loopback_url(url: &str) -> bool {
         return false;
     };
     let name = host.strip_suffix('.').unwrap_or(&host);
-    if name == "localhost" || name.ends_with(".localhost") {
+    if name == "localhost" {
         return true;
     }
     match name.parse::<IpAddr>() {
@@ -951,7 +966,6 @@ mod tests {
         for url in [
             "http://localhost:11434",
             "http://localhost.:11434",
-            "http://api.localhost.:8080",
             "http://127.0.0.1:8080",
             "http://[::1]:8080",
             "http://[::ffff:127.0.0.1]:8080",
@@ -964,6 +978,8 @@ mod tests {
             "http://0.0.0.0:11434",
             "http://[::ffff:10.0.0.1]:8080",
             "http://localhost.example.com:8080",
+            "http://api.localhost.:8080",
+            "http://evil.localhost:11434",
         ] {
             assert!(!is_loopback_url(url), "{url}");
         }

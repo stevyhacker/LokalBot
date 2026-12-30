@@ -199,12 +199,20 @@ enum FollowThroughTools {
     static func mailtoURL(to: [String], cc: [String], subject: String, body: String) -> URL? {
         var components = URLComponents()
         components.scheme = "mailto"
-        components.path = to.filter { $0.contains("@") }.joined(separator: ",")
-        var items = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
-        let ccAddresses = cc.filter { $0.contains("@") }
-        if !ccAddresses.isEmpty { items.insert(URLQueryItem(name: "cc", value: ccAddresses.joined(separator: ",")), at: 0) }
-        components.queryItems = items
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        components.percentEncodedPath = to.compactMap(sanitizeEmailAddress)
+            .map(percentEncodeMailtoRecipient)
+            .joined(separator: ",")
+        components.queryItems = [
+            URLQueryItem(name: "subject", value: subject),
+            URLQueryItem(name: "body", value: body),
+        ]
+        var encodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
+        let ccAddresses = cc.compactMap(sanitizeEmailAddress)
+        if !ccAddresses.isEmpty {
+            let encodedCC = ccAddresses.map(percentEncodeMailtoRecipient).joined(separator: ",")
+            encodedQuery = encodedQuery.isEmpty ? "cc=\(encodedCC)" : "cc=\(encodedCC)&\(encodedQuery)"
+        }
+        components.percentEncodedQuery = encodedQuery
         return components.url
     }
 
@@ -214,21 +222,82 @@ enum FollowThroughTools {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        func escape(_ text: String) -> String {
-            text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ";", with: "\\;")
-                .replacingOccurrences(of: ",", with: "\\,").replacingOccurrences(of: "\n", with: "\\n")
+        let safeUID = sanitizeIdentifier(uid)
+        var addresses: [String] = []
+        var unnamed: [String] = []
+        for attendee in attendees {
+            if let email = sanitizeEmailAddress(attendee) {
+                addresses.append(email)
+            } else {
+                let trimmed = attendee.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { unnamed.append(trimmed) }
+            }
         }
-        let unnamed = attendees.filter { !$0.contains("@") }
         let description = unnamed.isEmpty ? notes : notes + "\n\nInvite: " + unnamed.joined(separator: ", ")
         var lines = [
             "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//LokalBot//Follow-through//EN", "BEGIN:VEVENT",
-            "UID:\(uid)@lokalbot", "DTSTAMP:\(formatter.string(from: now))",
+            "UID:\(safeUID)@lokalbot", "DTSTAMP:\(formatter.string(from: now))",
             "DTSTART:\(formatter.string(from: start))",
             "DTEND:\(formatter.string(from: start.addingTimeInterval(TimeInterval(minutes * 60))))",
-            "SUMMARY:\(escape(title))", "DESCRIPTION:\(escape(description))",
+            "SUMMARY:\(escapeICSText(title))", "DESCRIPTION:\(escapeICSText(description))",
         ]
-        lines += attendees.filter { $0.contains("@") }.map { "ATTENDEE;RSVP=TRUE:mailto:\($0)" }
+        lines += addresses.map { "ATTENDEE;RSVP=TRUE:mailto:\(percentEncodeMailtoRecipient($0))" }
         lines += ["END:VEVENT", "END:VCALENDAR"]
         return lines.joined(separator: "\r\n") + "\r\n"
+    }
+
+    private static func escapeICSText(_ text: String) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{0085}", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n")
+        var cleaned = String()
+        cleaned.reserveCapacity(normalized.count)
+        for scalar in normalized.unicodeScalars {
+            let value = scalar.value
+            if value == 0x09 || value == 0x0A || (value >= 0x20 && value != 0x7F) {
+                cleaned.unicodeScalars.append(scalar)
+            }
+        }
+        return cleaned
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: ";", with: "\\;")
+            .replacingOccurrences(of: ",", with: "\\,")
+            .replacingOccurrences(of: "\n", with: "\\n")
+    }
+
+    private static let mailtoRecipientAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~@")
+
+    private static func percentEncodeMailtoRecipient(_ address: String) -> String {
+        address.addingPercentEncoding(withAllowedCharacters: mailtoRecipientAllowed) ?? address
+    }
+
+    private static func sanitizeEmailAddress(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        let localPart = parts[0]
+        let domain = parts[1]
+        let commonForbidden = CharacterSet.whitespacesAndNewlines
+            .union(.controlCharacters)
+            .union(CharacterSet(charactersIn: ":;,\"\\<>\u{0085}\u{2028}\u{2029}"))
+        let domainForbidden = commonForbidden
+            .union(CharacterSet(charactersIn: "/?#&=%+!$'()*`^{|}~"))
+        guard localPart.unicodeScalars.allSatisfy({ !commonForbidden.contains($0) }),
+              domain.unicodeScalars.allSatisfy({ !domainForbidden.contains($0) }),
+              !domain.hasPrefix("."),
+              !domain.hasSuffix("."),
+              !domain.contains("..") else { return nil }
+        return trimmed
+    }
+
+    private static func sanitizeIdentifier(_ raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._"))
+        let filtered = String(raw.unicodeScalars.filter { $0.isASCII && allowed.contains($0) })
+        return filtered.isEmpty ? UUID().uuidString : filtered
     }
 }

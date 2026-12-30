@@ -186,6 +186,15 @@ public final class CompanionSession {
         askChanges += 1
     }
 
+    public var activeQuestionIDs: Set<String> {
+        askingIDs
+    }
+
+    public func didAnswerQueuedQuestion(_ request: AskRequest, result: AskResult) {
+        askHistoryDidChange()
+        onQueuedAnswer(request, result)
+    }
+
     private func answerQueuedQuestions(addresses: [String]) async {
         guard !answeringQueued else { return }
         answeringQueued = true

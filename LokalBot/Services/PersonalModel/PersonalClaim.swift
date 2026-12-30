@@ -78,6 +78,11 @@ struct PersonalClaim: Codable, Identifiable, Equatable, Sendable, PersonalContex
         }
     }
 
+    var isFromWorkMemory: Bool {
+        if case .workMemory = origin { return true }
+        return false
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, kind, text, origin, alwaysUse, sharing, status, authority, evidence, quote
         case createdAt, updatedAt, factUpdatedAt, lastUsedAt

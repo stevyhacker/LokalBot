@@ -77,6 +77,8 @@ pub(crate) struct Shared {
     pub dictation_working: AtomicBool,
     pub shadow_activity: shadow::Activity,
     pub dictation_state: Arc<Mutex<dictation::State>>,
+    pub recent_dictations: Arc<dictation::Recent>,
+    pub autocomplete_prune: Mutex<Option<autocomplete::LearningPruner>>,
     pub speech: Arc<speech::SpeechCache>,
     pub generation_metrics: resources::GenerationMetrics,
     pub runtime: lokalbot_ai::runtime::RuntimeManager,
@@ -97,6 +99,7 @@ pub(crate) struct Shared {
     pub files: Mutex<Option<files::FileSearch>>,
     pub moments: Mutex<Option<Arc<files::moments::MomentTranscriber>>>,
     pub screen_vectors: Mutex<Option<screen_vectors::ScreenVectors>>,
+    pub speaker_evict: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl Shared {
@@ -106,6 +109,7 @@ impl Shared {
         runtime: lokalbot_ai::runtime::RuntimeManager,
         emit: Box<dyn Fn(EngineEvent) + Send + Sync>,
     ) -> Arc<Self> {
+        let recent_dictations = Arc::new(dictation::Recent::new(library.paths().root()));
         Arc::new(Shared {
             library,
             settings: Arc::new(RwLock::new(settings)),
@@ -118,6 +122,8 @@ impl Shared {
             dictation_working: AtomicBool::new(false),
             shadow_activity: shadow::Activity::default(),
             dictation_state: Default::default(),
+            recent_dictations,
+            autocomplete_prune: Mutex::new(None),
             speech: Arc::new(speech::SpeechCache::default()),
             generation_metrics: Default::default(),
             runtime,
@@ -138,6 +144,7 @@ impl Shared {
             files: Mutex::new(None),
             moments: Mutex::new(None),
             screen_vectors: Mutex::new(None),
+            speaker_evict: Mutex::new(None),
         })
     }
 
@@ -231,6 +238,13 @@ impl Shared {
 
     pub fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::Relaxed)
+    }
+
+    pub fn evict_speaker(&self) {
+        let hook = self.speaker_evict.lock().clone();
+        if let Some(evict) = hook {
+            evict();
+        }
     }
 
     fn evidence_changed(&self, dates: &[chrono::DateTime<Utc>]) {
@@ -376,6 +390,10 @@ impl Engine {
     pub fn recent_generations(&self) -> Vec<GenerationMetric> {
         self.shared.generation_metrics.recent()
     }
+
+    pub fn is_recording(&self) -> bool {
+        self.shared.recording_active.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Engine {
@@ -470,14 +488,13 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
         selection::Controller::new(selection::LiveHost::new(shared.clone(), models.clone()));
     let live = live::LiveTranscriber::new(shared.clone(), models.clone());
     let speaker = speak::Speaker::new(shared.clone(), models.clone());
+    *shared.speaker_evict.lock() = Some(speaker.evict_hook());
     let model_checks = model_checks::ModelChecks::new(shared.clone(), models.clone());
     let mut autocomplete = autocomplete::Autocomplete::start(shared.clone(), models.clone());
+    *shared.autocomplete_prune.lock() = Some(autocomplete.pruner());
     models.publish_status();
     indexing::start(shared.clone(), models.clone());
-    *shared.moments.lock() = Some(Arc::new(files::moments::MomentTranscriber::new(
-        shared.clone(),
-        models.clone(),
-    )));
+    *shared.moments.lock() = Some(Arc::new(files::moments::MomentTranscriber::new(&shared)));
     let file_search = files::FileSearch::start(shared.clone(), models.clone());
     *shared.files.lock() = Some(file_search.clone());
     let screen_vectors = screen_vectors::ScreenVectors::start(shared.clone(), models.clone());
@@ -776,10 +793,12 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
     }
 
     shared.shutting_down.store(true, Ordering::Relaxed);
+    pipeline.stop();
     shared.companion.stop();
     file_search.shutdown();
-    speaker.stop();
+    speaker.evict();
     live.stop();
+    *shared.autocomplete_prune.lock() = None;
     autocomplete.stop();
     recording.prepare_for_quit();
     detector.stop();
@@ -788,7 +807,10 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
     screen.stop();
     digest.stop();
     dreaming::stop(&shared);
-    pipeline.stop();
+    *shared.files.lock() = None;
+    *shared.moments.lock() = None;
+    *shared.screen_vectors.lock() = None;
+    *shared.speaker_evict.lock() = None;
     shared.runtime.shutdown();
 }
 

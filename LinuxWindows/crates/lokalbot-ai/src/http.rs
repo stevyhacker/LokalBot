@@ -427,27 +427,96 @@ pub(crate) fn form_escaped(value: &str) -> String {
     out
 }
 
+const MAX_STREAM_LINE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_STREAM_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+enum BoundedLineError {
+    LimitExceeded,
+    InvalidUtf8,
+    Io(std::io::Error),
+}
+
+fn read_bounded_line(
+    reader: &mut impl BufRead,
+    max_line_bytes: usize,
+    remaining_total_bytes: usize,
+) -> std::result::Result<Option<(String, usize)>, BoundedLineError> {
+    let mut raw = Vec::new();
+    let mut consumed_total = 0usize;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(BoundedLineError::Io(err)),
+        };
+        if available.is_empty() {
+            if raw.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        let (take, found_newline) = match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos + 1, true),
+            None => (available.len(), false),
+        };
+        if raw.len().saturating_add(take) > max_line_bytes
+            || consumed_total.saturating_add(take) > remaining_total_bytes
+        {
+            reader.consume(take);
+            return Err(BoundedLineError::LimitExceeded);
+        }
+        raw.extend_from_slice(&available[..take]);
+        consumed_total += take;
+        reader.consume(take);
+        if found_newline {
+            break;
+        }
+    }
+    let mut line = String::from_utf8(raw).map_err(|_| BoundedLineError::InvalidUtf8)?;
+    while line.ends_with('\n') || line.ends_with('\r') {
+        line.pop();
+    }
+    Ok(Some((line, consumed_total)))
+}
+
 pub(crate) struct LineStream {
     pub status: u16,
     reader: Option<BufReader<ureq::BodyReader<'static>>>,
     pub error: Option<Reply>,
+    max_line_bytes: usize,
+    remaining_total_bytes: usize,
 }
 
 impl LineStream {
+    #[cfg(test)]
+    pub(crate) fn with_limits(mut self, max_line_bytes: usize, max_total_bytes: usize) -> Self {
+        self.max_line_bytes = max_line_bytes;
+        self.remaining_total_bytes = max_total_bytes;
+        self
+    }
+
     pub fn next_line(&mut self, base: &str) -> Result<Option<String>> {
         let Some(reader) = self.reader.as_mut() else {
             return Ok(None);
         };
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) => Ok(None),
-            Ok(_) => {
-                while line.ends_with('\n') || line.ends_with('\r') {
-                    line.pop();
-                }
+        match read_bounded_line(reader, self.max_line_bytes, self.remaining_total_bytes) {
+            Ok(None) => Ok(None),
+            Ok(Some((line, consumed))) => {
+                self.remaining_total_bytes = self.remaining_total_bytes.saturating_sub(consumed);
                 Ok(Some(line))
             }
-            Err(err) => {
+            Err(BoundedLineError::LimitExceeded) => {
+                self.reader = None;
+                Err(
+                    AiError::BadResponse("the server stream exceeded the allowed size".into())
+                        .into(),
+                )
+            }
+            Err(BoundedLineError::InvalidUtf8) => {
+                self.reader = None;
+                Err(AiError::BadResponse("the server stream returned invalid UTF-8".into()).into())
+            }
+            Err(BoundedLineError::Io(err)) => {
                 log::warn!(
                     "text engine stream failure host={} error={err}",
                     host_label(base)
@@ -496,6 +565,8 @@ pub(crate) fn post_stream_with<'a>(
             status,
             reader: None,
             error: Some(reply),
+            max_line_bytes: MAX_STREAM_LINE_BYTES,
+            remaining_total_bytes: MAX_STREAM_TOTAL_BYTES,
         });
     }
     let reader = Some(BufReader::new(response.into_body().into_reader()));
@@ -503,6 +574,8 @@ pub(crate) fn post_stream_with<'a>(
         status,
         reader,
         error: None,
+        max_line_bytes: MAX_STREAM_LINE_BYTES,
+        remaining_total_bytes: MAX_STREAM_TOTAL_BYTES,
     })
 }
 
@@ -1086,5 +1159,48 @@ mod tests {
             parse_http_date("Thursday, 01-Jan-05 00:00:00 GMT", now_2090),
             Some(jan_2105)
         );
+    }
+
+    #[test]
+    fn line_stream_enforces_line_and_total_byte_limits() {
+        let server = testing::StubServer::start(|request| match request.path.as_str() {
+            "/long-line" => testing::Reply::RawSse(format!("data: {}\n", "a".repeat(256))),
+            "/many-lines" => testing::Reply::RawSse(
+                (0..10)
+                    .map(|i| format!("data: line-{i:02}\n"))
+                    .collect::<String>(),
+            ),
+            _ => testing::Reply::Text(404, "not found".into()),
+        });
+
+        let url = server.url("/long-line");
+        let a = agent(&url, Duration::from_secs(5));
+        let mut stream = post_stream(&a, &url, None, &serde_json::json!({}))
+            .unwrap()
+            .with_limits(64, 1024);
+        let err = stream.next_line(&url).unwrap_err();
+        assert!(matches!(
+            crate::error::ai_error(&err),
+            Some(AiError::BadResponse(_))
+        ));
+
+        let url = server.url("/many-lines");
+        let a = agent(&url, Duration::from_secs(5));
+        let mut stream = post_stream(&a, &url, None, &serde_json::json!({}))
+            .unwrap()
+            .with_limits(64, 40);
+        assert_eq!(
+            stream.next_line(&url).unwrap().as_deref(),
+            Some("data: line-00")
+        );
+        assert_eq!(
+            stream.next_line(&url).unwrap().as_deref(),
+            Some("data: line-01")
+        );
+        let err = stream.next_line(&url).unwrap_err();
+        assert!(matches!(
+            crate::error::ai_error(&err),
+            Some(AiError::BadResponse(_))
+        ));
     }
 }

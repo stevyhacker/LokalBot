@@ -13,6 +13,7 @@ final class ProjectStore: ObservableObject {
     private var invalidationEpoch: UInt64 = 0
     private var invalidatedMeetings: [UUID: UInt64] = [:]
     private var invalidatedDays: [String: UInt64] = [:]
+    private var dreamMemoryInvalidatedEpoch: UInt64 = 0
 
     var currentEvidenceEpoch: UInt64 { invalidationEpoch }
 
@@ -162,6 +163,7 @@ final class ProjectStore: ObservableObject {
         guard !isInvalidated(
             meetingIDs: Set(evidence.meetingIDs),
             dayKeys: Set(evidence.sourceDayKeys),
+            usesDreamMemory: evidence.usesDreamMemory,
             since: epoch) else { return false }
         return !automaticAttempts.contains(id.uuidString + ProjectStatusGenerator.fingerprint(evidence))
     }
@@ -183,6 +185,7 @@ final class ProjectStore: ObservableObject {
         guard !isInvalidated(
             meetingIDs: Set(evidence.meetingIDs),
             dayKeys: Set(evidence.sourceDayKeys),
+            usesDreamMemory: evidence.usesDreamMemory,
             since: startedEpoch) else { return nil }
         let attemptKey = id.uuidString + ProjectStatusGenerator.fingerprint(evidence)
         if automatic { automaticAttempts.insert(attemptKey) }
@@ -211,8 +214,13 @@ final class ProjectStore: ObservableObject {
                 evidence: evidence, projectID: id, engine: engine, location: location, language: language)
             let citedMeetings = Set(evidence.meetingIDs).union(summary.meetingIDs)
             let citedDays = Set(evidence.sourceDayKeys).union(summary.sourceDayKeys)
+            let usesDreamMemory = evidence.usesDreamMemory || Self.usesDreamMemory(summary)
             guard curation.tracked(id) != nil,
-                  !isInvalidated(meetingIDs: citedMeetings, dayKeys: citedDays, since: startedEpoch) else {
+                  !isInvalidated(
+                    meetingIDs: citedMeetings,
+                    dayKeys: citedDays,
+                    usesDreamMemory: usesDreamMemory,
+                    since: startedEpoch) else {
                 automaticAttempts.remove(attemptKey)
                 return
             }
@@ -255,13 +263,44 @@ final class ProjectStore: ObservableObject {
         try? withdrawSummariesOrThrow(citingDays: dayKeys)
     }
 
+    func withdrawSummariesUsingDreamMemoryOrThrow() throws {
+        invalidationEpoch &+= 1
+        dreamMemoryInvalidatedEpoch = invalidationEpoch
+        automaticAttempts.removeAll()
+        let kept = summaries.filter { !Self.usesDreamMemory($0.value) }
+        guard kept.count != summaries.count else { return }
+        do {
+            try persistSummaries(kept)
+            summaries = kept
+            lastError = nil
+        } catch {
+            lastError = "Could not save project summaries: \(error.localizedDescription)"
+            throw error
+        }
+    }
+
+    func withdrawSummariesUsingDreamMemory() {
+        try? withdrawSummariesUsingDreamMemoryOrThrow()
+    }
+
+    static func usesDreamMemory(_ summary: ProjectStatusSummary) -> Bool {
+        summary.evidenceSources.contains(.review)
+            || summary.points.contains { $0.resolvedSourceKind == .review }
+    }
+
     func withdrawSummaries(missingFrom library: Set<UUID>) {
         let cited: Set<UUID> = Set(summaries.values.flatMap(\.meetingIDs))
         withdrawSummaries(citing: cited.subtracting(library))
     }
 
-    private func isInvalidated(meetingIDs: Set<UUID>, dayKeys: Set<String>, since epoch: UInt64) -> Bool {
+    private func isInvalidated(
+        meetingIDs: Set<UUID>,
+        dayKeys: Set<String>,
+        usesDreamMemory: Bool = false,
+        since epoch: UInt64
+    ) -> Bool {
         guard invalidationEpoch > epoch else { return false }
+        if usesDreamMemory, dreamMemoryInvalidatedEpoch > epoch { return true }
         if meetingIDs.contains(where: { (invalidatedMeetings[$0] ?? 0) > epoch }) { return true }
         if dayKeys.contains(where: { (invalidatedDays[$0] ?? 0) > epoch }) { return true }
         return false

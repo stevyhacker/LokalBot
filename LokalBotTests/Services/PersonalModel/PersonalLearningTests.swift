@@ -392,6 +392,279 @@ final class PersonalLearningRetractionTests: XCTestCase {
         XCTAssertEqual(reopened.currentClaims().count, 2, "retraction is saved, not just filtered")
     }
 
+    func testLoadingAfterDeletionRetractsInvalidatedClaimsAndPersists() throws {
+        let dreamStore = DreamStore(root: root)
+        let revision = try dreamStore.evidenceRevision()
+        let deletedMeeting = UUID()
+        let store = PersonalModelStore(root: root, encryptionKey: { [key] in key })
+        let writer = PersonalModelController(
+            store: store, now: { [now] in now }, claimEvidenceCheck: { dreamStore.claimEvidenceCheck() })
+        _ = writer.remember("Maya is my manager", origin: .added)
+        writer.learn([
+            candidate("I live in Belgrade.", meetingID: deletedMeeting, revision: revision),
+            PersonalModel.LearningCandidate(
+                kind: .preference,
+                text: "I prefer small PRs.",
+                quote: "I prefer small PRs",
+                origin: .typed(source: .codingAgent(name: "Codex"), dayKey: "2026-09-21"),
+                evidence: DreamEvidenceProvenance(
+                    sources: [DreamEvidenceSource(kind: .screenDay, id: "2026-09-21", dayKey: "2026-09-21")],
+                    revision: revision),
+                needsReview: true),
+        ])
+
+        let unloaded = PersonalModelController(
+            store: store, now: { [now] in now }, claimEvidenceCheck: { dreamStore.claimEvidenceCheck() })
+        _ = try dreamStore.invalidateEvidence(
+            affectedDayKeys: ["2026-09-21"], affectedMeetingIDs: [deletedMeeting], reportDayKeys: [])
+
+        XCTAssertEqual(unloaded.orderedClaims.map(\.text), ["Maya is my manager"])
+        XCTAssertTrue(unloaded.suggestions.isEmpty)
+
+        let reopened = PersonalModelController(store: store)
+        XCTAssertEqual(reopened.currentClaims().map(\.text), ["Maya is my manager"])
+    }
+
+    func testClearDreamMemoryRetractsWorkMemoryClaimsWithoutDroppingMeetingClaims() throws {
+        let dreamStore = DreamStore(root: root)
+        let revision = try dreamStore.evidenceRevision()
+        let meetingID = UUID()
+        let store = PersonalModelStore(root: root, encryptionKey: { [key] in key })
+        let legacyProvenance = DreamEvidenceProvenance(
+            sources: [DreamEvidenceSource(kind: .meeting, id: meetingID.uuidString, dayKey: "2026-09-21")],
+            revision: revision)
+        var promotedProvenance = legacyProvenance
+        promotedProvenance.dependsOnWorkMemory = true
+
+        let writer = PersonalModelController(
+            store: store, now: { [now] in now }, claimEvidenceCheck: { dreamStore.claimEvidenceCheck() })
+        writer.learn([
+            candidate("I live in Belgrade.", meetingID: meetingID, revision: revision),
+            PersonalModel.LearningCandidate(
+                kind: .goal,
+                text: "Ship LokalBot 1.0 this year.",
+                quote: nil,
+                origin: .workMemory(dayKey: "2026-09-01"),
+                evidence: promotedProvenance,
+                needsReview: true),
+            PersonalModel.LearningCandidate(
+                kind: .fact,
+                text: "I work on Atlas billing.",
+                quote: nil,
+                origin: .workMemory(dayKey: "2026-09-01"),
+                evidence: legacyProvenance,
+                needsReview: true),
+        ])
+        XCTAssertEqual(writer.currentClaims().count, 3)
+
+        try dreamStore.clearAll()
+
+        let reopened = PersonalModelController(
+            store: store, now: { [now] in now }, claimEvidenceCheck: { dreamStore.claimEvidenceCheck() })
+        XCTAssertEqual(reopened.orderedClaims.map(\.text), ["I live in Belgrade."])
+        XCTAssertTrue(reopened.suggestions.isEmpty)
+
+        let persisted = PersonalModelController(store: store)
+        XCTAssertEqual(persisted.currentClaims().map(\.text), ["I live in Belgrade."])
+
+        let oneArgCheck = try XCTUnwrap(dreamStore.evidenceCheck())
+        XCTAssertTrue(oneArgCheck(promotedProvenance))
+        XCTAssertFalse(oneArgCheck(legacyProvenance))
+    }
+
+    func testReloadBeforeLibraryReadyPreservesMeetingClaimsAndVerifiesWhenReady() throws {
+        let storage = StorageManager(rootURL: root)
+        let app = AppState(storage: storage)
+        let keptMeetingID = UUID()
+        let deletedMeetingID = UUID()
+        let keptRelative = try storage.reserveMeetingFolder(title: "Weekly sync", startedAt: now)
+        let keptMeeting = Meeting(
+            id: keptMeetingID,
+            title: "Weekly sync",
+            appName: "Zoom",
+            startedAt: now,
+            endedAt: now.addingTimeInterval(600),
+            relativePath: keptRelative)
+        try storage.saveMeta(keptMeeting)
+        let keptQuote = "I live in Belgrade with my family and work remotely."
+        let transcript = Transcript(
+            segments: [Transcript.Segment(start: 0, end: 5, speaker: "me", text: keptQuote, confidence: nil)],
+            engine: "test")
+        try JSONEncoder().encode(transcript).write(
+            to: keptMeeting.folderURL(in: storage).appendingPathComponent("transcript.json"),
+            options: .atomic)
+
+        let revision = try app.dreamStore.evidenceRevision()
+        let store = PersonalModelStore(root: root, encryptionKey: { [key] in key })
+        let writer = PersonalModelController(
+            store: store,
+            now: { [now] in now },
+            claimEvidenceCheck: { app.dreamStore.claimEvidenceCheck() })
+        _ = writer.remember("Maya is my manager", origin: .added)
+        writer.learn([
+            PersonalModel.LearningCandidate(
+                kind: .fact,
+                text: "I live in Belgrade.",
+                quote: keptQuote,
+                meetingID: keptMeetingID,
+                dayKey: "2026-09-21",
+                evidence: DreamEvidenceProvenance(
+                    sources: [DreamEvidenceSource(kind: .meeting, id: keptMeetingID.uuidString, dayKey: "2026-09-21")],
+                    revision: revision)),
+            PersonalModel.LearningCandidate(
+                kind: .fact,
+                text: "I work in Zurich.",
+                quote: "I work in Zurich with the platform team.",
+                meetingID: deletedMeetingID,
+                dayKey: "2026-09-21",
+                evidence: DreamEvidenceProvenance(
+                    sources: [DreamEvidenceSource(kind: .meeting, id: deletedMeetingID.uuidString, dayKey: "2026-09-21")],
+                    revision: revision)),
+        ])
+
+        _ = try app.dreamStore.invalidateEvidence(
+            affectedDayKeys: [],
+            affectedMeetingIDs: [keptMeetingID, deletedMeetingID],
+            reportDayKeys: [])
+
+        var projectedHistory: [[String]] = []
+        let controller = PersonalModelController(
+            store: store,
+            now: { [now] in now },
+            claimEvidenceCheck: { app.dreamStore.claimEvidenceCheck() },
+            verifySource: { app.verifyLearnedClaimSource($0) },
+            currentRevision: { try? app.dreamStore.evidenceRevision() })
+        controller.onChange = { claims in
+            projectedHistory.append((claims ?? []).map(\.text).sorted())
+        }
+        app.installPersonalModelForTesting(controller)
+
+        XCTAssertFalse(app.libraryReady)
+        controller.reload()
+
+        XCTAssertEqual(controller.currentClaims().count, 3)
+        XCTAssertEqual(PersonalModelController(store: store).currentClaims().count, 3)
+        XCTAssertEqual(controller.usableClaims().map(\.text), ["Maya is my manager"])
+        XCTAssertEqual(controller.readableClaims()?.map(\.text), ["Maya is my manager"])
+        XCTAssertEqual(projectedHistory.last, ["Maya is my manager"])
+        XCTAssertFalse(controller.retractInvalidated())
+
+        app.setMeetingsForTesting([keptMeeting])
+        app.setLibraryReadyForTesting(true)
+
+        XCTAssertEqual(controller.currentClaims().map(\.text).sorted(), ["I live in Belgrade.", "Maya is my manager"])
+        XCTAssertEqual(controller.usableClaims().map(\.text).sorted(), ["I live in Belgrade.", "Maya is my manager"])
+        XCTAssertEqual(controller.readableClaims()?.map(\.text).sorted(), ["I live in Belgrade.", "Maya is my manager"])
+        XCTAssertEqual(projectedHistory.last, ["I live in Belgrade.", "Maya is my manager"])
+        let keptClaim = try XCTUnwrap(controller.currentClaims().first { $0.text == "I live in Belgrade." })
+        XCTAssertEqual(keptClaim.evidence?.revision, try app.dreamStore.evidenceRevision())
+        XCTAssertEqual(
+            PersonalModelController(store: store).currentClaims().map(\.text).sorted(),
+            ["I live in Belgrade.", "Maya is my manager"])
+    }
+
+    func testBurstQueryFailurePreservesCodingAgentClaimsAndRetriesWhenQuerySucceeds() throws {
+        let app = AppState(storage: StorageManager(rootURL: root))
+        let previousSettings = app.settings
+        defer { app.settings = previousSettings }
+        var updatedSettings = previousSettings
+        updatedSettings.codingAgentEvidenceEnabled = true
+        app.settings = updatedSettings
+
+        XCTAssertThrowsError(try ActivityStore(databaseURL: root).codingAgentBurstsChecked(on: now))
+
+        let dayKey = DreamDay.key(for: now, calendar: .current)
+        let keptQuote = "I prefer small pull requests that are easy to review"
+        let burst = CodingAgentBurst(
+            agent: .codex,
+            sessionID: "session-1",
+            title: "Small PRs",
+            project: "LokalBot",
+            branch: nil,
+            start: now,
+            end: now.addingTimeInterval(60),
+            activeDuration: 60,
+            prompts: [keptQuote],
+            promptCount: 1,
+            finalReply: nil,
+            changedFiles: [],
+            changedFileCount: 0,
+            actions: [],
+            pullRequests: [],
+            toolCallCount: 0)
+        try app.activityStore.upsertCodingAgentBursts([burst])
+
+        let revision = try app.dreamStore.evidenceRevision()
+        let store = PersonalModelStore(root: root, encryptionKey: { [key] in key })
+        let writer = PersonalModelController(
+            store: store,
+            now: { [now] in now },
+            claimEvidenceCheck: { app.dreamStore.claimEvidenceCheck() })
+        let outcome = writer.learn([
+            PersonalModel.LearningCandidate(
+                kind: .preference,
+                text: "I prefer small pull requests.",
+                quote: keptQuote,
+                origin: .typed(source: .codingAgent(name: "Codex"), dayKey: dayKey),
+                evidence: DreamEvidenceProvenance(
+                    sources: [DreamEvidenceSource(kind: .screenDay, id: dayKey, dayKey: dayKey)],
+                    revision: revision),
+                needsReview: true),
+            PersonalModel.LearningCandidate(
+                kind: .preference,
+                text: "I use Vim keybindings everywhere.",
+                quote: "I always use Vim keybindings everywhere when editing code",
+                origin: .typed(source: .codingAgent(name: "Codex"), dayKey: dayKey),
+                evidence: DreamEvidenceProvenance(
+                    sources: [DreamEvidenceSource(kind: .screenDay, id: dayKey, dayKey: dayKey)],
+                    revision: revision),
+                needsReview: true),
+        ])
+        XCTAssertNoThrow(try writer.confirm(Set(outcome.proposed.map(\.id))).get())
+
+        _ = try app.dreamStore.invalidateEvidence(
+            affectedDayKeys: [dayKey],
+            affectedMeetingIDs: [],
+            reportDayKeys: [],
+            activityOnly: true)
+
+        let database = try XCTUnwrap(SQLiteDatabase(url: app.activityStore.databaseURL, readOnly: false))
+        try database.execute("DROP TABLE coding_agent_bursts; CREATE TABLE coding_agent_bursts (broken INTEGER);")
+        XCTAssertThrowsError(try app.activityStore.codingAgentBurstsChecked(on: now))
+
+        let controller = PersonalModelController(
+            store: store,
+            now: { [now] in now },
+            claimEvidenceCheck: { app.dreamStore.claimEvidenceCheck() },
+            verifySource: { app.verifyLearnedClaimSource($0) },
+            currentRevision: { try? app.dreamStore.evidenceRevision() })
+
+        XCTAssertFalse(controller.retractInvalidated())
+        XCTAssertEqual(controller.currentClaims().count, 2)
+        XCTAssertEqual(PersonalModelController(store: store).currentClaims().count, 2)
+        XCTAssertTrue(controller.usableClaims().isEmpty)
+        XCTAssertEqual(controller.readableClaims(), [])
+
+        try database.execute("""
+            DROP TABLE coding_agent_bursts;
+            CREATE TABLE coding_agent_bursts (
+                id TEXT PRIMARY KEY,
+                agent TEXT NOT NULL,
+                start REAL NOT NULL,
+                end REAL NOT NULL,
+                payload TEXT NOT NULL
+            );
+            """)
+        try app.activityStore.upsertCodingAgentBursts([burst])
+
+        XCTAssertTrue(controller.retractInvalidated())
+        XCTAssertEqual(controller.currentClaims().map(\.text), ["I prefer small pull requests."])
+        XCTAssertEqual(controller.usableClaims().map(\.text), ["I prefer small pull requests."])
+        XCTAssertEqual(controller.readableClaims()?.map(\.text), ["I prefer small pull requests."])
+        XCTAssertEqual(controller.currentClaims().first?.evidence?.revision, try app.dreamStore.evidenceRevision())
+        XCTAssertEqual(PersonalModelController(store: store).currentClaims().map(\.text), ["I prefer small pull requests."])
+    }
+
     func testPendingRevocationWithholdsLearnedClaimsAndScopedQuestionsSkipThem() throws {
         var available = true
         let controller = PersonalModelController(
@@ -410,6 +683,59 @@ final class PersonalLearningRetractionTests: XCTestCase {
         XCTAssertEqual(controller.currentClaims().count, 2, "withheld, not deleted")
         available = true
         XCTAssertEqual(controller.usableClaims().count, 2)
+    }
+
+    func testDeferredVerificationDuringUsableClaimsPublishesWithheldProjectionWithoutMutating() throws {
+        let dreamStore = DreamStore(root: root)
+        let revision = try dreamStore.evidenceRevision()
+        let meetingID = UUID()
+        var verification: PersonalModelController.EvidenceVerification = .supported
+        let store = PersonalModelStore(root: root, encryptionKey: { [key] in key })
+        let controller = PersonalModelController(
+            store: store,
+            now: { [now] in now },
+            claimEvidenceCheck: { dreamStore.claimEvidenceCheck() },
+            verifySource: { _ in verification },
+            currentRevision: { try? dreamStore.evidenceRevision() })
+        let gate = PersonalContextAccessGate(root: root)
+        let access = PersonalContextAccessManager(
+            gate: gate, claims: { controller.readableClaims() }, now: { [now] in now })
+        var projectedHistory: [[String]] = []
+        controller.onChange = { claims in
+            projectedHistory.append((claims ?? []).filter { $0.sharing == .agents }.map(\.text).sorted())
+            access.refresh(claims)
+        }
+        access.setEnabled(true)
+
+        let stated = try controller.remember("Maya is my manager", origin: .added).get()
+        _ = try controller.update(stated.id, sharing: .agents).get()
+        let learned = try XCTUnwrap(controller.learn([
+            candidate("I live in Belgrade.", meetingID: meetingID, revision: revision),
+        ]).saved.first)
+        _ = try controller.update(learned.id, sharing: .agents).get()
+
+        XCTAssertEqual(
+            gate.readProjection()?.claims.map(\.text).sorted(),
+            ["I live in Belgrade.", "Maya is my manager"])
+        XCTAssertEqual(projectedHistory.last, ["I live in Belgrade.", "Maya is my manager"])
+
+        let beforeInvalidationCount = projectedHistory.count
+        _ = try dreamStore.invalidateEvidence(
+            affectedDayKeys: [], affectedMeetingIDs: [meetingID], reportDayKeys: [])
+        verification = .unavailable
+
+        XCTAssertEqual(controller.usableClaims().map(\.text), ["Maya is my manager"])
+        XCTAssertEqual(projectedHistory.count, beforeInvalidationCount + 1)
+        XCTAssertEqual(projectedHistory.last, ["Maya is my manager"])
+        XCTAssertEqual(gate.readProjection()?.claims.map(\.text), ["Maya is my manager"])
+        XCTAssertEqual(controller.currentClaims().count, 2)
+        XCTAssertEqual(PersonalModelController(store: store).currentClaims().count, 2)
+
+        let beforeReloadCount = projectedHistory.count
+        controller.reload()
+        XCTAssertEqual(projectedHistory.count, beforeReloadCount + 1)
+        XCTAssertEqual(projectedHistory.last, ["Maya is my manager"])
+        XCTAssertEqual(gate.readProjection()?.claims.map(\.text), ["Maya is my manager"])
     }
 
     func testLearnedClaimsAreLabelledForAskAndAgents() throws {

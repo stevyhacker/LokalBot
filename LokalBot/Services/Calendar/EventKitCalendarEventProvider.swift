@@ -105,14 +105,43 @@ final class EventKitCalendarEventProvider: ObservableObject, CalendarEventProvid
     }
 
     func attendeeAddresses(from start: Date, to end: Date) -> Set<String> {
-        guard authorizationStatus == .fullAccess, start < end else { return [] }
-        var addresses: Set<String> = []
+        Set(attendeeDates(from: start, to: end).keys)
+    }
+
+    func attendeeDates(from start: Date, to end: Date, now: Date = Date()) -> [String: Date] {
+        guard authorizationStatus == .fullAccess, start < end else { return [:] }
+        var dates: [String: Date] = [:]
         for candidate in fetchCandidates(from: start, to: end) {
             for identity in candidate.resolvedParticipantIdentities {
-                if let address = identity.emailAddress { addresses.insert(address) }
+                if let address = identity.emailAddress {
+                    Self.recordAttendee(address, meetingDate: candidate.startDate, now: now, into: &dates)
+                }
             }
         }
-        return addresses
+        return dates
+    }
+
+    static func recordAttendee(
+        _ rawAddress: String,
+        meetingDate: Date,
+        now: Date,
+        into dates: inout [String: Date]
+    ) {
+        let address = rawAddress.lowercased()
+        guard !address.isEmpty else { return }
+        guard let existing = dates[address] else {
+            dates[address] = meetingDate
+            return
+        }
+        let existingIsPast = existing <= now
+        let candidateIsPast = meetingDate <= now
+        if existingIsPast && candidateIsPast {
+            dates[address] = max(existing, meetingDate)
+        } else if candidateIsPast {
+            dates[address] = meetingDate
+        } else if !existingIsPast {
+            dates[address] = min(existing, meetingDate)
+        }
     }
 
     private func fetchCandidates(from start: Date, to end: Date) -> [CalendarMeetingCandidate] {

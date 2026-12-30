@@ -15,6 +15,7 @@ enum MeetingMergeService {
         case recordingStillActive(String)
         case processingInProgress(String)
         case alreadyMerged(String)
+        case cannotMixSampleAndReal
         case noUsableEvidence(String)
         case invalidDuration(String)
         case cannotCreateMeeting(String)
@@ -31,6 +32,8 @@ enum MeetingMergeService {
                 "\(title) is still being processed. Wait for it to finish before merging."
             case .alreadyMerged(let title):
                 "\(title) is already folded into another merged meeting."
+            case .cannotMixSampleAndReal:
+                "Sample meetings can’t be merged with your own meetings."
             case .noUsableEvidence(let title):
                 "\(title) has no readable audio or transcript to merge."
             case .invalidDuration(let title):
@@ -96,6 +99,9 @@ enum MeetingMergeService {
             merged.mergedSourceMeetingIDs = sources.map { $0.meeting.id }
             let importedFileNames = sources.flatMap { $0.meeting.importedFileNames ?? [] }
             merged.importedFileNames = importedFileNames.isEmpty ? nil : importedFileNames
+            if sources.allSatisfy({ $0.meeting.isSample }) {
+                merged.sampleID = sources.first?.meeting.sampleID
+            }
 
             let transcriptBuild = try makeTranscript(from: sources)
             let mergedTranscript = transcriptBuild.transcript
@@ -200,6 +206,11 @@ enum MeetingMergeService {
         }
 
         guard sources.count >= 2 else { throw MergeError.needsAtLeastTwo }
+        let hasSample = sources.contains { $0.meeting.isSample }
+        let hasReal = sources.contains { !$0.meeting.isSample }
+        if hasSample && hasReal {
+            throw MergeError.cannotMixSampleAndReal
+        }
         return sources
     }
 

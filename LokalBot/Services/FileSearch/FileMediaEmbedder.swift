@@ -23,13 +23,17 @@ final class FileMediaEmbedder: Embedder, @unchecked Sendable {
         var active: [UUID: (task: URLSessionDataTask, semaphore: DispatchSemaphore)] = [:]
     }
 
+    static let defaultSession: URLSession = InferenceURLSession.loopbackInference
+
     let info = FileMediaEmbedder.workerInfo
     private let endpoint: Endpoint
-    private let session: URLSession
+    let session: URLSession
     private let timeout: TimeInterval
     private let state = OSAllocatedUnfairLock(initialState: RequestState())
 
-    init(endpoint: Endpoint, session: URLSession = .shared, timeout: TimeInterval = FileMediaEmbedder.requestTimeout) {
+    init(endpoint: Endpoint,
+         session: URLSession = FileMediaEmbedder.defaultSession,
+         timeout: TimeInterval = FileMediaEmbedder.requestTimeout) {
         self.endpoint = endpoint
         self.session = session
         self.timeout = timeout

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { createShareOutputPath, openInvocation } from '../bin/lokalbot.mjs';
 import { at, temporaryFolder, writeLines, YEAR } from './helpers.mjs';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'lokalbot.mjs');
@@ -102,4 +103,68 @@ test('--share writes the page and --no-open leaves the browser alone', (t) => {
   run(['--demo', '--year', '2026', '--wide', '--no-open', '--out', file]);
   const widePage = fs.readFileSync(file, 'utf8');
   assert.ok(widePage.includes('width="1600" height="900"'));
+});
+
+test('--share without --out uses a private temp directory and avoids predictable symlink paths', (t) => {
+  const tempRoot = temporaryFolder(t);
+  const decoyTarget = path.join(tempRoot, 'victim.txt');
+  fs.writeFileSync(decoyTarget, 'untouched');
+  const predictable = path.join(tempRoot, 'agent-wrapped-2026.html');
+  fs.symlinkSync(decoyTarget, predictable);
+
+  const first = run(['wrapped', '--demo', '--year', '2026', '--share', '--no-open'], {
+    TMPDIR: tempRoot,
+    TMP: tempRoot,
+    TEMP: tempRoot,
+  });
+  assert.equal(first.code, 0);
+  assert.equal(fs.readFileSync(decoyTarget, 'utf8'), 'untouched');
+
+  const match = first.out.match(/Your image is on this page: (file:\/\/\S+)/);
+  assert.ok(match);
+  const writtenPath = fileURLToPath(match[1]);
+  const parentDir = path.dirname(writtenPath);
+  assert.notEqual(writtenPath, predictable);
+  assert.equal(path.dirname(parentDir), tempRoot);
+  assert.ok(path.basename(parentDir).startsWith('lokalbot-wrapped-'));
+  assert.equal(path.basename(writtenPath), 'agent-wrapped-2026.html');
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(parentDir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(writtenPath).mode & 0o777, 0o600);
+  }
+  assert.ok(fs.readFileSync(writtenPath, 'utf8').includes('<svg xmlns='));
+
+  const secondPath = createShareOutputPath(2026, undefined, tempRoot);
+  assert.notEqual(path.dirname(secondPath), parentDir);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.dirname(secondPath)).mode & 0o777, 0o700);
+  }
+});
+
+test('Windows opener avoids cmd shell parsing for paths with metacharacters', () => {
+  const nastyPath = "C:\\Users\\O'Connor\\a&calc|echo%COMSPEC%$(whoami);`id`\"\\wrapped.html";
+  const win = openInvocation(nastyPath, 'win32', { PATH: 'C:\\Windows\\System32' });
+  assert.equal(win.command, 'powershell.exe');
+  assert.notEqual(win.command.toLowerCase(), 'cmd');
+  assert.notEqual(win.command.toLowerCase(), 'cmd.exe');
+  assert.equal(win.args.some((arg) => arg.includes(nastyPath)), false);
+  assert.deepEqual(win.args, [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    'Start-Process -FilePath $env:LOKALBOT_OPEN_PATH',
+  ]);
+  assert.equal(win.options.env.LOKALBOT_OPEN_PATH, nastyPath);
+  assert.equal(win.options.env.PATH, 'C:\\Windows\\System32');
+  assert.equal(win.options.windowsHide, true);
+  assert.equal(win.options.detached, true);
+  assert.equal(win.options.stdio, 'ignore');
+
+  const mac = openInvocation('/tmp/wrapped.html', 'darwin');
+  assert.equal(mac.command, 'open');
+  assert.deepEqual(mac.args, ['/tmp/wrapped.html']);
+
+  const linux = openInvocation('/tmp/wrapped.html', 'linux');
+  assert.equal(linux.command, 'xdg-open');
+  assert.deepEqual(linux.args, ['/tmp/wrapped.html']);
 });

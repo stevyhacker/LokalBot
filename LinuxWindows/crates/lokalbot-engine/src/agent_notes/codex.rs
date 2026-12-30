@@ -85,7 +85,7 @@ fn task_groups(contents: &str, file: &Path, exclusions: &Exclusions) -> Parsed {
     let mut excluded = 0;
     let mut seen = HashMap::new();
     for section in text::sections(contents, &[1]) {
-        if section.level != 1 {
+        if section.level != 1 || section.body.trim().is_empty() {
             continue;
         }
         let mut scope: Option<String> = None;
@@ -103,6 +103,7 @@ fn task_groups(contents: &str, file: &Path, exclusions: &Exclusions) -> Parsed {
         }
         if exclusions.excludes_working_directory(working_directory.as_deref())
             || exclusions.mentions_excluded_folder(&section.heading)
+            || exclusions.mentions_excluded_folder(&section.body)
         {
             excluded += 1;
             continue;
@@ -142,11 +143,15 @@ fn summary_sections(contents: &str, file: &Path, exclusions: &Exclusions) -> Par
         if section.level == 2 {
             parent = section.heading.clone();
         }
+        if section.body.trim().is_empty() {
+            continue;
+        }
         let working_directory = text::is_folder_path(&section.heading)
             .then(|| section.heading.split(" / ").next().map(str::to_string))
             .flatten();
         if exclusions.excludes_working_directory(working_directory.as_deref())
             || exclusions.mentions_excluded_folder(&section.heading)
+            || exclusions.mentions_excluded_folder(&section.body)
         {
             excluded += 1;
             continue;
@@ -197,10 +202,12 @@ fn rollout_summary(contents: &str, file: &Path, exclusions: &Exclusions) -> Pars
         }
         body_start = index + 1;
     }
-    if exclusions.excludes_working_directory(working_directory.as_deref()) {
+    let body = lines[body_start..].join("\n");
+    if exclusions.excludes_working_directory(working_directory.as_deref())
+        || exclusions.mentions_excluded_folder(&body)
+    {
         return (Vec::new(), 1);
     }
-    let body = lines[body_start..].join("\n");
     let note_text = text::body(&body);
     if note_text.is_empty() {
         return (Vec::new(), 0);
@@ -262,5 +269,42 @@ mod tests {
         assert_eq!(anchor(&mut seen, "Release"), "Release");
         assert_eq!(anchor(&mut seen, "Release"), "Release#2");
         assert_eq!(anchor(&mut seen, "Build"), "Build");
+    }
+
+    #[test]
+    fn exclusions_fail_closed_without_working_directory_and_check_body_mentions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".codex").join("memories");
+        std::fs::create_dir_all(root.join("rollout_summaries")).unwrap();
+        std::fs::write(
+            root.join("MEMORY.md"),
+            "# Task Group: Safe heading\n\nscope: Inspect deployment logs.\napplies_to: cwd=/Users/me/GitHub/app; reuse_rule=always\n\nReferenced notes from /Users/me/GitHub/secret/config.yml during triage.\n\n# Task Group: Unscoped task\n\nscope: Missing working directory.\n\nSome notes without a cwd header.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("memory_summary.md"),
+            "## What's in Memory\n\n### /Users/me/GitHub/app\n\nCopied findings from /Users/me/GitHub/secret/runbook.md.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("rollout_summaries/2026-11-10T10-00-00-no-cwd.md"),
+            "thread_id: 01a1c509\n\n# Missing cwd summary\n\nOutcome: success.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("rollout_summaries/2026-11-10T11-00-00-body-mention.md"),
+            "thread_id: 01a1c510\ncwd: /Users/me/GitHub/app\n\n# Safe rollout heading\n\nChecked /Users/me/GitHub/secret/keys.txt before shipping.\n",
+        )
+        .unwrap();
+
+        let reader = CodexNotesReader { root };
+        let exclusions = Exclusions::new(&["/Users/me/GitHub/secret".into()], Some("/Users/me"));
+        let excluded_scan = reader.scan(&exclusions);
+        assert!(excluded_scan.notes.is_empty());
+        assert_eq!(excluded_scan.excluded_notes, 5);
+
+        let open_scan = reader.scan(&Exclusions::default());
+        assert_eq!(open_scan.notes.len(), 5);
+        assert_eq!(open_scan.excluded_notes, 0);
     }
 }

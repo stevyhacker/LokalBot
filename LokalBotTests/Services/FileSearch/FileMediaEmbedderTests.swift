@@ -221,6 +221,18 @@ final class FileMediaEmbedderTests: XCTestCase {
         XCTAssertTrue(errorBox.withLock { $0 } is WorkerError)
     }
 
+    func testDefaultSessionUsesDirectLoopbackConfigurationInsteadOfShared() throws {
+        let embedder = FileMediaEmbedder(
+            endpoint: .init(baseURL: URL(string: "http://127.0.0.1:1")!, token: "secret"))
+        XCTAssertFalse(embedder.session === URLSession.shared)
+        XCTAssertTrue(embedder.session === InferenceURLSession.loopbackInference)
+        let proxies = try XCTUnwrap(embedder.session.configuration.connectionProxyDictionary)
+        XCTAssertTrue(proxies.isEmpty)
+        XCTAssertFalse(embedder.session.configuration.httpShouldSetCookies)
+        XCTAssertNil(embedder.session.configuration.urlCache)
+        XCTAssertNotNil(embedder.session.delegate)
+    }
+
     private func makeEmbedder() -> FileMediaEmbedder {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MediaEmbedderURLProtocolStub.self]

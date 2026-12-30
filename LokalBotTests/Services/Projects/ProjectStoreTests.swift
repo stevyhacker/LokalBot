@@ -291,4 +291,54 @@ final class ProjectStoreTests: XCTestCase {
         await store.writeSummary(for: refreshedProfile, automatic: true, location: "this Mac") { NoteEngine() }
         XCTAssertNotNil(store.summaries[id])
     }
+
+    func testDeletingActionMeetingBeyondCapOrClearingDreamMemoryWithdrawsPersistedSummary() async throws {
+        let store = ProjectStore(directory: directory)
+        let dreamProjectID = try XCTUnwrap(store.track(name: "Larkspur"))
+        let meetingOnlyID = try XCTUnwrap(store.track(name: "Cedar"))
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+
+        let meetings = (0..<11).map { index in
+            ProjectProfile.MeetingRef(
+                id: UUID(), title: "Sync \(index + 1)",
+                startedAt: now.addingTimeInterval(-Double(index + 1) * 86_400),
+                mentions: [.init(text: "Larkspur mention \(index + 1)", seek: nil)])
+        }
+        let eleventhMeeting = Meeting(
+            id: meetings[10].id, title: "Sync 11", appName: "Meet",
+            startedAt: meetings[10].startedAt, endedAt: meetings[10].startedAt.addingTimeInterval(1_800),
+            relativePath: "meetings/\(meetings[10].id.uuidString)")
+        let eleventhOutcomes = MeetingOutcomes(actionItems: [.init(text: "Close Larkspur action", owner: "Me")])
+        let eleventhProjection = MeetingOutcomeProjection(
+            meeting: eleventhMeeting, outcomes: eleventhOutcomes, state: MeetingOutcomeState(),
+            followUp: FollowUpDraft.seeded(for: eleventhMeeting, outcomes: eleventhOutcomes))
+        let eleventhThread = ActionThreadClusterer.cluster(eleventhProjection.actionReferences)[0]
+
+        let profileWithActionBeyondCap = ProjectProfile(
+            id: "tracked:" + dreamProjectID.uuidString, name: "Larkspur", kind: .tracked(dreamProjectID),
+            otherNames: [], meetings: meetings, myActions: [eleventhThread], othersActions: [],
+            olderOthersActions: [], decisions: [],
+            reviewNotes: [.init(name: "Larkspur", status: "In review", lastActiveDay: "2026-05-20")],
+            days: [], windows: [], people: [], lastActive: now)
+        let meetingOnlyProfile = project(meetingOnlyID)
+
+        await store.writeSummary(for: profileWithActionBeyondCap, automatic: false, location: "this Mac") { NoteEngine() }
+        await store.writeSummary(for: meetingOnlyProfile, automatic: false, location: "this Mac") { NoteEngine() }
+        XCTAssertNotNil(store.summaries[dreamProjectID])
+        XCTAssertNotNil(store.summaries[meetingOnlyID])
+
+        try store.withdrawSummariesOrThrow(citing: [meetings[10].id])
+        XCTAssertNil(store.summaries[dreamProjectID])
+        XCTAssertNil(ProjectStore(directory: directory).summaries[dreamProjectID])
+        XCTAssertNotNil(store.summaries[meetingOnlyID])
+
+        await store.writeSummary(for: profileWithActionBeyondCap, automatic: false, location: "this Mac") { NoteEngine() }
+        XCTAssertNotNil(store.summaries[dreamProjectID])
+
+        try store.withdrawSummariesUsingDreamMemoryOrThrow()
+        XCTAssertNil(store.summaries[dreamProjectID])
+        XCTAssertNil(ProjectStore(directory: directory).summaries[dreamProjectID])
+        XCTAssertNotNil(store.summaries[meetingOnlyID])
+        XCTAssertNotNil(ProjectStore(directory: directory).summaries[meetingOnlyID])
+    }
 }

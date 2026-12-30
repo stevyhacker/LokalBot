@@ -201,3 +201,118 @@ public actor UnpairedRecordingsVault {
         return size.int64Value
     }
 }
+
+public actor AsyncSerialGate {
+    private var locked = false
+    private var nextID: UInt64 = 0
+    private var pendingIDs: Set<UInt64> = []
+    private var cancelledPendingIDs: Set<UInt64> = []
+    private var waiters: [(id: UInt64, continuation: CheckedContinuation<Bool, Never>)] = []
+
+    public init() {}
+
+    public func withLockIfNotCancelled(_ operation: @Sendable () async -> Void) async {
+        guard await acquire() else { return }
+        defer { release() }
+        guard !Task.isCancelled else { return }
+        await operation()
+    }
+
+    private func acquire() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if !locked {
+            locked = true
+            return true
+        }
+        let id = nextID
+        nextID &+= 1
+        pendingIDs.insert(id)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                enqueueWaiter(id: id, continuation: continuation)
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: id) }
+        }
+    }
+
+    private func enqueueWaiter(id: UInt64, continuation: CheckedContinuation<Bool, Never>) {
+        pendingIDs.remove(id)
+        if cancelledPendingIDs.remove(id) != nil || Task.isCancelled {
+            continuation.resume(returning: false)
+            return
+        }
+        if !locked {
+            locked = true
+            continuation.resume(returning: true)
+            return
+        }
+        waiters.append((id: id, continuation: continuation))
+    }
+
+    private func cancelWaiter(id: UInt64) {
+        if let index = waiters.firstIndex(where: { $0.id == id }) {
+            let waiter = waiters.remove(at: index)
+            waiter.continuation.resume(returning: false)
+        } else if pendingIDs.contains(id) {
+            cancelledPendingIDs.insert(id)
+        }
+    }
+
+    private func release() {
+        if waiters.isEmpty {
+            locked = false
+        } else {
+            waiters.removeFirst().continuation.resume(returning: true)
+        }
+    }
+}
+
+public struct UnpairedRecordingsMigrator: Sendable {
+    private let vault: UnpairedRecordingsVault
+    private let gate = AsyncSerialGate()
+
+    public init(vault: UnpairedRecordingsVault) {
+        self.vault = vault
+    }
+
+    public func migrate(
+        canMigrate: @escaping @Sendable () async -> Bool,
+        importItem: @escaping @Sendable (RecordingItem) async throws -> Void,
+        onError: @escaping @Sendable (Error) -> Void = { _ in }
+    ) async {
+        guard !Task.isCancelled else { return }
+        await gate.withLockIfNotCancelled {
+            await self.migrateLocked(canMigrate: canMigrate, importItem: importItem, onError: onError)
+        }
+    }
+
+    private func migrateLocked(
+        canMigrate: @Sendable () async -> Bool,
+        importItem: @Sendable (RecordingItem) async throws -> Void,
+        onError: @Sendable (Error) -> Void
+    ) async {
+        guard !Task.isCancelled else { return }
+        guard await canMigrate(), !Task.isCancelled else { return }
+        let pending = await vault.waitingForMigration()
+        guard !pending.isEmpty, !Task.isCancelled else { return }
+        for item in pending {
+            guard !Task.isCancelled else { return }
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: item.filePath)[.size] as? NSNumber)?.int64Value ?? 0
+            guard FileManager.default.fileExists(atPath: item.filePath), fileSize > 0 else {
+                try? await vault.discard(id: item.id)
+                continue
+            }
+            guard !Task.isCancelled else { return }
+            do {
+                try await importItem(item)
+                try? await vault.discard(id: item.id)
+            } catch is CancellationError {
+                return
+            } catch {
+                onError(error)
+                break
+            }
+        }
+    }
+}

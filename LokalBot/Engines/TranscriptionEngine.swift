@@ -306,9 +306,56 @@ actor IdleTimer {
 
 actor AsyncSingleFlight {
     private var task: Task<Void, Never>?
-    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var taskCancelled = false
+    private var waiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
+    private var cleanupWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
 
     func run(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+        while true {
+            try Task.checkCancellation()
+            if try await waitIfCancelling() { continue }
+            let id = UUID()
+            let joined = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
+                    guard !Task.isCancelled else {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    if task != nil && taskCancelled {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                    waiters[id] = continuation
+                    guard task == nil else { return }
+                    taskCancelled = false
+                    task = Task {
+                        let result: Result<Void, Error>
+                        do {
+                            try await operation()
+                            try Task.checkCancellation()
+                            result = .success(())
+                        } catch {
+                            result = .failure(error)
+                        }
+                        finish(result)
+                    }
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter(id) }
+            }
+            if joined {
+                try Task.checkCancellation()
+                return
+            }
+        }
+    }
+
+    var isRunning: Bool { task != nil }
+    var waiterCount: Int { waiters.count }
+    var cleanupWaiterCount: Int { cleanupWaiters.count }
+
+    private func waitIfCancelling() async throws -> Bool {
+        guard task != nil, taskCancelled else { return false }
         let id = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -316,40 +363,42 @@ actor AsyncSingleFlight {
                     continuation.resume(throwing: CancellationError())
                     return
                 }
-                waiters[id] = continuation
-                guard task == nil else { return }
-                task = Task {
-                    let result: Result<Void, Error>
-                    do {
-                        try await operation()
-                        try Task.checkCancellation()
-                        result = .success(())
-                    } catch {
-                        result = .failure(error)
-                    }
-                    finish(result)
+                guard task != nil, taskCancelled else {
+                    continuation.resume()
+                    return
                 }
+                cleanupWaiters[id] = continuation
             }
         } onCancel: {
-            Task { await self.cancelWaiter(id) }
+            Task { await self.cancelCleanupWaiter(id) }
         }
-        try Task.checkCancellation()
+        return true
     }
-
-    var isRunning: Bool { task != nil }
-    var waiterCount: Int { waiters.count }
 
     private func cancelWaiter(_ id: UUID) {
         guard let waiter = waiters.removeValue(forKey: id) else { return }
         waiter.resume(throwing: CancellationError())
-        if waiters.isEmpty { task?.cancel() }
+        if waiters.isEmpty, task != nil {
+            taskCancelled = true
+            task?.cancel()
+        }
+    }
+
+    private func cancelCleanupWaiter(_ id: UUID) {
+        guard let waiter = cleanupWaiters.removeValue(forKey: id) else { return }
+        waiter.resume(throwing: CancellationError())
     }
 
     private func finish(_ result: Result<Void, Error>) {
         task = nil
+        taskCancelled = false
+        let mapped = result.map { true }
         let completed = waiters.values
         waiters.removeAll()
-        for waiter in completed { waiter.resume(with: result) }
+        for waiter in completed { waiter.resume(with: mapped) }
+        let waitingForCleanup = cleanupWaiters.values
+        cleanupWaiters.removeAll()
+        for waiter in waitingForCleanup { waiter.resume() }
     }
 }
 

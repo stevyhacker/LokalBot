@@ -127,8 +127,26 @@ struct ConfigImportCommand: ParsableCommand {
         guard let object = (try? JSONDecoder().decode(JSONValue.self, from: data))?.objectValue, !object.isEmpty else {
             throw ValidationError("\(file) must hold a JSON object of setting keys and values.")
         }
-        for key in object.keys { _ = try ControlOutput.requireSpec(key) }
-        let request = SettingsChangeRequest(changes: object, dryRun: dryRun)
+        let prepared = SettingRegistry.prepareImport(object)
+        if let unknown = prepared.unknownKeys.first {
+            _ = try ControlOutput.requireSpec(unknown)
+        }
+        for item in prepared.skipped {
+            ControlOutput.standardError("Skipped \(item.key): \(item.reason).")
+        }
+        if prepared.changes.isEmpty {
+            var reply: [String: JSONValue] = [
+                "applied": false,
+                "changes": .array([]),
+                "skipped": .array(prepared.skipped.map {
+                    ["key": .string($0.key), "reason": .string($0.reason)]
+                }),
+            ]
+            if dryRun { reply["dryRun"] = true }
+            print(ControlOutput.json(.object(reply)))
+            return
+        }
+        let request = SettingsChangeRequest(changes: prepared.changes, dryRun: dryRun)
         try ControlOutput.sendForApproval(.settingsSet, params: request.params, launch: launch, wait: approval.wait)
     }
 }

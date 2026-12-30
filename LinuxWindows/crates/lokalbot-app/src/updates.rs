@@ -15,6 +15,64 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const TICK: Duration = Duration::from_secs(60);
 const REFUSED_RELAUNCH: &str = "The update is installed, but a recording could not be saved. Resolve the storage error, then quit and open LokalBot again.";
+const RECORDING_BLOCKS_INSTALL: &str = "Stop the recording before installing the update.";
+
+fn recording_blocks_install(
+    recording: &RecordingState,
+    engine: Option<&lokalbot_engine::Engine>,
+) -> bool {
+    matches!(recording, RecordingState::Recording { .. })
+        || engine.is_some_and(lokalbot_engine::Engine::is_recording)
+}
+
+enum InstallAttempt {
+    Installed(install::Installed),
+    DeferredForRecording,
+    Failed(String),
+}
+
+enum PreparedInstall {
+    Proceed(Option<Arc<lokalbot_engine::Engine>>),
+    DeferredForRecording,
+}
+
+async fn finish_staged_update<F>(
+    this: &gpui_kit::WeakEntity<Updates>,
+    release: &Release,
+    cleanup: impl FnOnce(&gpui_kit::AsyncApp) -> F,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Option<Option<Arc<lokalbot_engine::Engine>>>
+where
+    F: std::future::Future<Output = ()>,
+{
+    let prepared = this
+        .update(cx, |this, cx| {
+            let engine = cx
+                .try_global::<crate::bridge::EngineHandle>()
+                .map(|e| e.0.clone());
+            if recording_blocks_install(&this.data.read(cx).recording, engine.as_deref()) {
+                return PreparedInstall::DeferredForRecording;
+            }
+            this.status = Status::Installing(release.clone());
+            cx.notify();
+            PreparedInstall::Proceed(engine)
+        })
+        .ok();
+    match prepared {
+        Some(PreparedInstall::Proceed(engine)) => Some(engine),
+        Some(PreparedInstall::DeferredForRecording) => {
+            cleanup(cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.defer_install_for_recording(release.clone(), cx);
+            });
+            None
+        }
+        None => {
+            cleanup(cx).await;
+            None
+        }
+    }
+}
 
 pub struct UpdatesHandle(pub Entity<Updates>);
 
@@ -320,16 +378,12 @@ impl Updates {
                 return;
             }
         }
-        let recording = matches!(
-            self.data.read(cx).recording,
-            RecordingState::Recording { .. }
-        );
-        if recording {
+        let engine = cx
+            .try_global::<crate::bridge::EngineHandle>()
+            .map(|e| e.0.clone());
+        if recording_blocks_install(&self.data.read(cx).recording, engine.as_deref()) {
             self.data.update(cx, |data, cx| {
-                data.show_error(
-                    lokalbot_i18n::tr("Stop the recording before installing the update."),
-                    cx,
-                )
+                data.show_error(lokalbot_i18n::tr(RECORDING_BLOCKS_INSTALL), cx)
             });
             return;
         }
@@ -342,11 +396,13 @@ impl Updates {
         };
         cx.notify();
         let (progress_tx, progress_rx) = smol::channel::unbounded::<f32>();
-        let (done_tx, done_rx) = smol::channel::bounded::<Result<install::Installed, String>>(1);
+        let (staged_tx, staged_rx) =
+            smol::channel::bounded::<Result<std::path::PathBuf, String>>(1);
         let job_release = release.clone();
+        let prepare_updater = updater.clone();
         cx.background_spawn(async move {
             let cancel = AtomicBool::new(false);
-            let result = updater
+            let result = prepare_updater
                 .prepare(&job_release, &cancel, &mut |done, total| {
                     if total > 0 {
                         let _ = progress_tx.try_send(done as f32 / total as f32);
@@ -354,50 +410,83 @@ impl Updates {
                 })
                 .map_err(|err| {
                     log::warn!("updates: {err}");
+                    prepare_updater.clear_work_dir();
                     install_error(&err)
-                })
-                .and_then(|staged| {
-                    let _ = progress_tx.try_send(-1.0);
+                });
+            let _ = staged_tx.send(result).await;
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            while let Ok(progress) = progress_rx.recv().await {
+                let alive = this.update(cx, |this, cx| {
+                    if let Status::Downloading { release, .. } = &this.status {
+                        this.status = Status::Downloading {
+                            release: release.clone(),
+                            progress,
+                        };
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+            let Ok(staged_result) = staged_rx.recv().await else {
+                return;
+            };
+            let staged = match staged_result {
+                Ok(staged) => staged,
+                Err(message) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.status = Status::InstallFailed {
+                            release,
+                            message: message.into(),
+                        };
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let cleanup_updater = updater.clone();
+            let Some(install_engine) = finish_staged_update(
+                &this,
+                &release,
+                move |cx| cx.background_spawn(async move { cleanup_updater.clear_work_dir() }),
+                cx,
+            )
+            .await
+            else {
+                return;
+            };
+            let install_version = release.version;
+            let install_updater = updater.clone();
+            let outcome = cx
+                .background_spawn(async move {
+                    if install_engine.as_ref().is_some_and(|e| e.is_recording()) {
+                        install_updater.clear_work_dir();
+                        return InstallAttempt::DeferredForRecording;
+                    }
                     let installed = install::install(&staged, &targets, install::SwapStyle::NATIVE)
                         .map_err(|err| {
                             log::error!("updates: install failed: {err}");
                             err.to_string()
                         });
                     if installed.is_ok() {
-                        record_installed_version(&targets.dir, &job_release.version);
+                        record_installed_version(&targets.dir, &install_version);
                     }
-                    updater.clear_work_dir();
-                    installed
-                });
-            let _ = done_tx.send(result).await;
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-            while let Ok(progress) = progress_rx.recv().await {
-                let alive = this.update(cx, |this, cx| {
-                    let next = match &this.status {
-                        Status::Downloading { release, .. } if progress < 0.0 => {
-                            Status::Installing(release.clone())
-                        }
-                        Status::Downloading { release, .. } => Status::Downloading {
-                            release: release.clone(),
-                            progress,
-                        },
-                        other => other.clone(),
-                    };
-                    this.status = next;
-                    cx.notify();
-                });
-                if alive.is_err() {
-                    return;
+                    install_updater.clear_work_dir();
+                    match installed {
+                        Ok(installed) => InstallAttempt::Installed(installed),
+                        Err(message) => InstallAttempt::Failed(message),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match outcome {
+                InstallAttempt::Installed(installed) => this.relaunch(installed, release, cx),
+                InstallAttempt::DeferredForRecording => {
+                    this.defer_install_for_recording(release, cx);
                 }
-            }
-            let Ok(result) = done_rx.recv().await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(installed) => this.relaunch(installed, release, cx),
-                Err(message) => {
+                InstallAttempt::Failed(message) => {
                     this.status = Status::InstallFailed {
                         release,
                         message: message.into(),
@@ -407,6 +496,18 @@ impl Updates {
             });
         })
         .detach();
+    }
+
+    fn defer_install_for_recording(&mut self, release: Release, cx: &mut Context<Self>) {
+        log::info!(
+            "updates: deferred installing LokalBot {} because a recording started mid-download",
+            release.version
+        );
+        self.status = Status::Available(release);
+        self.data.update(cx, |data, cx| {
+            data.show_error(lokalbot_i18n::tr(RECORDING_BLOCKS_INSTALL), cx)
+        });
+        cx.notify();
     }
 
     fn relaunch(
@@ -752,5 +853,153 @@ mod tests {
             route(true, Some(&package(Manager::Pacman, "lokalbot-bin"))),
             Route::Install
         );
+    }
+
+    #[test]
+    fn active_recording_blocks_update_install() {
+        assert!(!recording_blocks_install(&RecordingState::Idle, None));
+        let meeting = lokalbot_core::Meeting::new("Standup", "Zoom", chrono::Utc::now(), "m");
+        assert!(recording_blocks_install(
+            &RecordingState::Recording {
+                meeting,
+                started: Instant::now(),
+                has_system_audio: false,
+            },
+            None
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn recording_deferral_waits_for_cleanup_before_restoring_available(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        let meeting = lokalbot_core::Meeting::new("Standup", "Zoom", chrono::Utc::now(), "m");
+        test.data.update(cx, |data, _| {
+            data.recording = RecordingState::Recording {
+                meeting,
+                started: Instant::now(),
+                has_system_audio: false,
+            };
+        });
+        let release = release(true);
+        let staged_release = release.clone();
+        let data = test.data.clone();
+        let updates = cx.update(|cx| {
+            cx.new(|_: &mut Context<Updates>| Updates {
+                data,
+                updater: None,
+                installation: None,
+                package: None,
+                status: Status::Downloading {
+                    release: staged_release,
+                    progress: 1.0,
+                },
+                next_check: Instant::now(),
+                announced: None,
+                install_when_found: false,
+            })
+        });
+
+        let work_dir = tempfile::tempdir().unwrap();
+        let staged_dir = work_dir.path().join("staged");
+        std::fs::create_dir_all(&staged_dir).unwrap();
+        std::fs::write(staged_dir.join("payload.bin"), b"staged").unwrap();
+
+        let (cleanup_started_tx, cleanup_started_rx) = smol::channel::bounded::<()>(1);
+        let (release_cleanup_tx, release_cleanup_rx) = smol::channel::bounded::<()>(1);
+        let weak = updates.downgrade();
+        let run_release = release.clone();
+        let cleanup_path = staged_dir.clone();
+        cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                let outcome = finish_staged_update(
+                    &weak,
+                    &run_release,
+                    move |cx| {
+                        cx.background_spawn(async move {
+                            let _ = cleanup_started_tx.send(()).await;
+                            let _ = release_cleanup_rx.recv().await;
+                            let _ = std::fs::remove_dir_all(&cleanup_path);
+                        })
+                    },
+                    cx,
+                )
+                .await;
+                assert!(outcome.is_none());
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+
+        assert!(cleanup_started_rx.try_recv().is_ok());
+        assert!(staged_dir.exists());
+        updates.read_with(cx, |updates, _| {
+            assert!(updates.status.busy());
+            assert!(matches!(updates.status, Status::Downloading { .. }));
+        });
+
+        release_cleanup_tx.try_send(()).unwrap();
+        cx.run_until_parked();
+
+        assert!(!staged_dir.exists());
+        updates.read_with(cx, |updates, _| {
+            assert_eq!(updates.status, Status::Available(release.clone()));
+            assert!(!updates.status.busy());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn dropped_updates_entity_still_cleans_up_staged_work_dir(cx: &mut gpui_kit::TestAppContext) {
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        let release = release(true);
+        let staged_release = release.clone();
+        let data = test.data.clone();
+        let updates = cx.update(|cx| {
+            cx.new(|_: &mut Context<Updates>| Updates {
+                data,
+                updater: None,
+                installation: None,
+                package: None,
+                status: Status::Downloading {
+                    release: staged_release,
+                    progress: 1.0,
+                },
+                next_check: Instant::now(),
+                announced: None,
+                install_when_found: false,
+            })
+        });
+        let weak = updates.downgrade();
+        drop(updates);
+        cx.update(|_| {});
+
+        let work_dir = tempfile::tempdir().unwrap();
+        let staged_dir = work_dir.path().join("staged");
+        std::fs::create_dir_all(&staged_dir).unwrap();
+        std::fs::write(staged_dir.join("payload.bin"), b"staged").unwrap();
+
+        let cleanup_path = staged_dir.clone();
+        let run_release = release.clone();
+        cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                let outcome = finish_staged_update(
+                    &weak,
+                    &run_release,
+                    move |cx| {
+                        cx.background_spawn(async move {
+                            let _ = std::fs::remove_dir_all(&cleanup_path);
+                        })
+                    },
+                    cx,
+                )
+                .await;
+                assert!(outcome.is_none());
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+
+        assert!(!staged_dir.exists());
     }
 }

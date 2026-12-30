@@ -1184,6 +1184,7 @@ pub fn free_space(dir: &Path) -> Option<u64> {
 
 const MAX_EXTRACTED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 200_000;
+const MAX_SYMLINK_TARGET_BYTES: u64 = 4096;
 
 pub fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     let name = file_name(archive).to_ascii_lowercase();
@@ -1267,6 +1268,46 @@ fn copy_limited(
     Ok(())
 }
 
+fn ensure_no_symlink_components(dest: &Path, relative: &Path, include_final: bool) -> Result<()> {
+    let check_path = if include_final {
+        relative
+    } else {
+        match relative.parent() {
+            Some(parent) => parent,
+            None => return Ok(()),
+        }
+    };
+    let mut cursor = dest.to_path_buf();
+    for component in check_path.components() {
+        let Component::Normal(part) = component else {
+            bail!(
+                "The archive contains an unsafe path: {}",
+                relative.display()
+            );
+        };
+        cursor.push(part);
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    bail!(
+                        "The archive contains a symlink parent: {}",
+                        relative.display()
+                    );
+                }
+                if !meta.is_dir() {
+                    bail!(
+                        "The archive path collides with a non-directory: {}",
+                        relative.display()
+                    );
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
 fn extract_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
     let mut archive = tar::Archive::new(reader);
     let mut budget = Budget {
@@ -1283,9 +1324,11 @@ fn extract_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
         let target = dest.join(&relative);
         let kind = entry.header().entry_type();
         if kind.is_dir() {
+            ensure_no_symlink_components(dest, &relative, true)?;
             fs::create_dir_all(&target)?;
             continue;
         }
+        ensure_no_symlink_components(dest, &relative, false)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -1313,7 +1356,7 @@ fn extract_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
                     .with_context(|| format!("linking {}", target.display()))?;
                 continue;
             }
-            deferred_copies.push((dest.join(inside), target));
+            deferred_copies.push((inside, relative));
             continue;
         }
         if !(kind.is_file()
@@ -1334,8 +1377,13 @@ fn extract_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
         #[cfg(not(unix))]
         let _ = mode;
     }
-    for (source, target) in deferred_copies {
-        if source.is_file() {
+    for (source_rel, target_rel) in deferred_copies {
+        ensure_no_symlink_components(dest, &source_rel, false)?;
+        ensure_no_symlink_components(dest, &target_rel, false)?;
+        let source = dest.join(&source_rel);
+        let target = dest.join(&target_rel);
+        if fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            let _ = fs::remove_file(&target);
             fs::copy(&source, &target).with_context(|| format!("copying {}", target.display()))?;
         }
     }
@@ -1357,15 +1405,25 @@ fn extract_zip(file: File, dest: &Path) -> Result<()> {
         };
         let target = dest.join(&relative);
         if entry.is_dir() {
+            ensure_no_symlink_components(dest, &relative, true)?;
             fs::create_dir_all(&target)?;
             continue;
         }
+        ensure_no_symlink_components(dest, &relative, false)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
         if entry.is_symlink() {
-            let mut link = String::new();
-            entry.read_to_string(&mut link)?;
+            let mut raw_link = Vec::new();
+            entry
+                .by_ref()
+                .take(MAX_SYMLINK_TARGET_BYTES + 1)
+                .read_to_end(&mut raw_link)?;
+            if raw_link.len() as u64 > MAX_SYMLINK_TARGET_BYTES {
+                bail!("The archive contains a symlink target that is too long: {name}");
+            }
+            let link = String::from_utf8(raw_link)
+                .with_context(|| format!("invalid symlink target in archive: {name}"))?;
             if link_inside(&relative, Path::new(&link)).is_none() {
                 bail!("The archive contains a link that points outside it: {name}");
             }
@@ -1379,6 +1437,7 @@ fn extract_zip(file: File, dest: &Path) -> Result<()> {
         }
         let size = entry.size();
         let mode = entry.unix_mode();
+        let _ = fs::remove_file(&target);
         copy_limited(&mut entry, &target, &mut budget, size)?;
         #[cfg(unix)]
         if let Some(mode) = mode {
@@ -2244,6 +2303,136 @@ mod tests {
             safe_relative(Path::new("./a/b")),
             Some(PathBuf::from("a/b"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_chained_symlink_escape_in_tar() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let out = dir.path().join("dest");
+        let archive = dir.path().join("chain.tar.gz");
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        {
+            let mut builder = tar::Builder::new(&mut encoder);
+            let mut dir_header = tar::Header::new_gnu();
+            dir_header.set_entry_type(tar::EntryType::Directory);
+            dir_header.set_size(0);
+            dir_header.set_mode(0o755);
+            builder
+                .append_data(&mut dir_header, "x", io::empty())
+                .unwrap();
+
+            let mut link1 = tar::Header::new_gnu();
+            link1.set_entry_type(tar::EntryType::Symlink);
+            link1.set_size(0);
+            builder
+                .append_link(&mut link1, "d1/d2/d3", "../../x")
+                .unwrap();
+
+            let mut link2 = tar::Header::new_gnu();
+            link2.set_entry_type(tar::EntryType::Symlink);
+            link2.set_size(0);
+            builder
+                .append_link(&mut link2, "d1/d2/d3/e", "../../../outside")
+                .unwrap();
+
+            let payload = b"escaped";
+            let mut file_header = tar::Header::new_gnu();
+            file_header.set_size(payload.len() as u64);
+            file_header.set_mode(0o644);
+            builder
+                .append_data(&mut file_header, "x/e/pwned.txt", &payload[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        fs::write(&archive, encoder.finish().unwrap()).unwrap();
+
+        let err = extract_archive(&archive, &out).unwrap_err();
+        assert!(err.to_string().contains("symlink parent"), "{err}");
+        assert!(!outside.join("pwned.txt").exists());
+    }
+
+    #[test]
+    fn rejects_chained_symlink_escape_oversized_symlink_and_symlink_overwrite_in_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+
+        let oversized = dir.path().join("oversized.zip");
+        {
+            let mut zip = zip::ZipWriter::new(File::create(&oversized).unwrap());
+            zip.add_symlink(
+                "huge-link",
+                "a/".repeat(2500),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let err = extract_archive(&oversized, &dir.path().join("out-oversized")).unwrap_err();
+        assert!(err.to_string().contains("too long"), "{err}");
+
+        #[cfg(unix)]
+        {
+            let chain = dir.path().join("chain.zip");
+            {
+                let mut zip = zip::ZipWriter::new(File::create(&chain).unwrap());
+                zip.add_directory("x/", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.add_symlink(
+                    "d1/d2/d3",
+                    "../../x",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.add_symlink(
+                    "d1/d2/d3/e",
+                    "../../../outside",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.start_file("x/e/pwned.txt", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(b"escaped").unwrap();
+                zip.finish().unwrap();
+            }
+            let err = extract_archive(&chain, &dir.path().join("out-chain")).unwrap_err();
+            assert!(err.to_string().contains("symlink parent"), "{err}");
+            assert!(!outside.join("pwned.txt").exists());
+
+            let replace = dir.path().join("replace.zip");
+            {
+                let mut zip = zip::ZipWriter::new(File::create(&replace).unwrap());
+                zip.start_file("victim.txt", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(b"original").unwrap();
+                zip.add_symlink(
+                    "alias",
+                    "victim.txt",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.start_file("./alias", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(b"replacement").unwrap();
+                zip.finish().unwrap();
+            }
+            let out_replace = dir.path().join("out-replace");
+            extract_archive(&replace, &out_replace).unwrap();
+            assert_eq!(
+                fs::read(out_replace.join("victim.txt")).unwrap(),
+                b"original"
+            );
+            assert_eq!(fs::read(out_replace.join("alias")).unwrap(), b"replacement");
+            assert!(
+                !fs::symlink_metadata(out_replace.join("alias"))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
     }
 
     #[test]

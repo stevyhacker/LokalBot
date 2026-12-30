@@ -81,10 +81,48 @@ struct DreamEvidenceProvenance: Codable, Equatable, Sendable {
     var sources: [DreamEvidenceSource]
     var revision: UInt64
     var includesUnattributedContext: Bool = false
+    var dependsOnWorkMemory: Bool = false
+
+    init(sources: [DreamEvidenceSource], revision: UInt64,
+         includesUnattributedContext: Bool = false, dependsOnWorkMemory: Bool = false) {
+        self.sources = sources
+        self.revision = revision
+        self.includesUnattributedContext = includesUnattributedContext
+        self.dependsOnWorkMemory = dependsOnWorkMemory
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sources, revision, includesUnattributedContext, dependsOnWorkMemory
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sources = try container.decode([DreamEvidenceSource].self, forKey: .sources)
+        revision = try container.decode(UInt64.self, forKey: .revision)
+        includesUnattributedContext = try container.decodeIfPresent(
+            Bool.self, forKey: .includesUnattributedContext) ?? false
+        dependsOnWorkMemory = try container.decodeIfPresent(Bool.self, forKey: .dependsOnWorkMemory) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(sources, forKey: .sources)
+        try container.encode(revision, forKey: .revision)
+        try container.encode(includesUnattributedContext, forKey: .includesUnattributedContext)
+        if dependsOnWorkMemory {
+            try container.encode(dependsOnWorkMemory, forKey: .dependsOnWorkMemory)
+        }
+    }
 
     func isInvalidated(by revisions: [String: UInt64], currentRevision: UInt64,
                        meetingRevisions: [String: UInt64] = [:],
-                       activityRevisions: [String: UInt64] = [:]) -> Bool {
+                       activityRevisions: [String: UInt64] = [:],
+                       memoryClearedRevision: UInt64? = nil,
+                       requiresWorkMemory: Bool = false) -> Bool {
+        if dependsOnWorkMemory || requiresWorkMemory,
+           let memoryClearedRevision, revision < memoryClearedRevision {
+            return true
+        }
         if includesUnattributedContext || sources.isEmpty {
             return revision < currentRevision
         }
@@ -367,13 +405,16 @@ struct DreamMemory: Codable, Equatable, Sendable {
 
     func retractingEvidence(invalidations: [String: UInt64], revision: UInt64,
                             meetingInvalidations: [String: UInt64] = [:],
-                            activityInvalidations: [String: UInt64] = [:]) -> DreamMemory {
+                            activityInvalidations: [String: UInt64] = [:],
+                            memoryClearedRevision: UInt64? = nil) -> DreamMemory {
         guard revision > 0 else { return self }
         func keep(_ provenance: DreamEvidenceProvenance?) -> Bool {
             guard let provenance else { return false }
             return !provenance.isInvalidated(by: invalidations, currentRevision: revision,
                                             meetingRevisions: meetingInvalidations,
-                                            activityRevisions: activityInvalidations)
+                                            activityRevisions: activityInvalidations,
+                                            memoryClearedRevision: memoryClearedRevision,
+                                            requiresWorkMemory: true)
         }
         var memory = self
         memory.activeProjects.removeAll { !keep($0.provenance) }

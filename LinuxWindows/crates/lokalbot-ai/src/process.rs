@@ -128,12 +128,58 @@ mod windows {
     use std::process::Child;
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
+        SetInformationJobObject, TerminateJobObject,
     };
+
+    pub(super) struct ScopedJob(HANDLE);
+
+    impl ScopedJob {
+        pub(super) fn new() -> Option<Self> {
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    handle,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const core::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if ok == 0 {
+                    CloseHandle(handle);
+                    return None;
+                }
+                Some(Self(handle))
+            }
+        }
+
+        pub(super) fn assign(&self, child: &Child) {
+            unsafe {
+                AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE);
+            }
+        }
+
+        pub(super) fn terminate(&self) {
+            unsafe {
+                TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for ScopedJob {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
 
     struct Job(HANDLE);
     unsafe impl Send for Job {}
@@ -307,22 +353,35 @@ pub(crate) struct Captured {
     pub stderr: String,
 }
 
+const MAX_CAPTURE_BYTES: u64 = 16 * 1024 * 1024;
+
 pub(crate) fn run_capture(mut command: Command, timeout: Duration) -> io::Result<Captured> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         command.creation_flags(0x0800_0000);
     }
     let mut child = command.spawn()?;
+    #[cfg(windows)]
+    let job = windows::ScopedJob::new();
+    #[cfg(windows)]
+    if let Some(job) = job.as_ref() {
+        job.assign(&child);
+    }
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut text = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut text);
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(MAX_CAPTURE_BYTES).read_to_end(&mut text);
             }
             String::from_utf8_lossy(&text).into_owned()
         })
@@ -345,12 +404,22 @@ pub(crate) fn run_capture(mut command: Command, timeout: Duration) -> io::Result
             break Some(status);
         }
         if Instant::now() >= deadline {
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+            }
+            #[cfg(windows)]
+            if let Some(job) = job.as_ref() {
+                job.terminate();
+            }
             let _ = child.kill();
             let _ = child.wait();
             break None;
         }
         std::thread::sleep(Duration::from_millis(25));
     };
+    #[cfg(windows)]
+    drop(job);
     Ok(Captured {
         status,
         stdout: out.join().unwrap_or_default(),
@@ -406,6 +475,21 @@ mod tests {
                 .unwrap()
                 .status
                 .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_kills_grandchild_holding_pipes_on_timeout() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30 & wait"]);
+        let started = Instant::now();
+        let captured = run_capture(command, Duration::from_millis(200)).unwrap();
+        assert!(captured.status.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "elapsed={:?}",
+            started.elapsed()
         );
     }
 

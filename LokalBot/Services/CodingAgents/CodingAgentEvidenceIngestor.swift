@@ -117,6 +117,15 @@ final class CodingAgentEvidenceIngestor {
     private func performRefresh(including day: Date?) async {
         let configuration = configuration()
         guard !configuration.agents.isEmpty else { return }
+        let disabledAgents = Set(CodingAgentKind.allCases).subtracting(configuration.agents)
+        if !disabledAgents.isEmpty {
+            do {
+                try removeBursts(for: disabledAgents)
+            } catch {
+                lastError = error.localizedDescription
+                lokalbotLog("coding-agent disabled agent cleanup failed: \(error.localizedDescription)")
+            }
+        }
         let scanTime = now()
         let today = calendar.startOfDay(for: scanTime)
         let windowStart = calendar.date(byAdding: .day, value: -(Self.windowDays - 1), to: today) ?? today
@@ -141,6 +150,22 @@ final class CodingAgentEvidenceIngestor {
         }
     }
 
+    func removeBursts(for disabledAgents: Set<CodingAgentKind>) throws {
+        guard !disabledAgents.isEmpty else { return }
+        let starts = try store.codingAgentBurstStarts()
+        guard let minStart = starts.values.min(), let maxStart = starts.values.max() else { return }
+        let removed = store.codingAgentBursts(
+            in: DateInterval(start: minStart, end: maxStart.addingTimeInterval(1)))
+            .filter { disabledAgents.contains($0.agent) }
+        guard !removed.isEmpty else { return }
+        let revokedDays = days(of: removed)
+        try mutateEvidence(revokedDays) {
+            try store.deleteCodingAgentBursts(ids: removed.map(\.id))
+        }
+        onChange(revokedDays)
+        NotificationCenter.default.post(name: .codingAgentEvidenceChanged, object: nil)
+    }
+
     func apply(_ scan: CodingAgentDayScan, configuration: Configuration, scannedAt: Date) throws {
         let cutoff = configuration.retentionDays.map {
             scannedAt.addingTimeInterval(-Double($0) * 86_400)
@@ -149,8 +174,9 @@ final class CodingAgentEvidenceIngestor {
             burst.isSettled(at: scannedAt) && configuration.agents.contains(burst.agent)
                 && cutoff.map { burst.end >= $0 } != false
         }
-        var existing = store.codingAgentBursts(in: scan.interval)
-            .filter { configuration.agents.contains($0.agent) }
+        let allExisting = store.codingAgentBursts(in: scan.interval)
+        let disabledExisting = allExisting.filter { !configuration.agents.contains($0.agent) }
+        var existing = allExisting.filter { configuration.agents.contains($0.agent) }
         let today = calendar.startOfDay(for: scannedAt)
         let unchanged = sessionDaysWithUnchangedWork(existing: existing, fresh: fresh, before: today)
         fresh.removeAll { unchanged.contains(sessionDay(of: $0)) }
@@ -163,7 +189,8 @@ final class CodingAgentEvidenceIngestor {
             guard let stored = existingByID[burst.id], stored != burst else { return false }
             return burst.start >= today || !stored.hasSameWork(as: burst)
         }
-        let removed = scan.unreadableFiles.isEmpty ? existing.filter { !freshIDs.contains($0.id) } : []
+        let removed = (scan.unreadableFiles.isEmpty ? existing.filter { !freshIDs.contains($0.id) } : [])
+            + disabledExisting
 
         let revokedDays = days(of: removed + corrected)
         if !revokedDays.isEmpty {

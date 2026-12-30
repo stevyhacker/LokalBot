@@ -108,11 +108,29 @@ protocol MuseRealtimeSocket: AnyObject, Sendable {
 }
 
 final class URLSessionMuseRealtimeSocket: MuseRealtimeSocket, @unchecked Sendable {
-    private static let session = URLSession(configuration: .ephemeral)
+    private final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
+    }()
+
     private let task: URLSessionWebSocketTask
 
-    init(url: URL) {
-        task = Self.session.webSocketTask(with: url)
+    init(url: URL, session: URLSession = URLSessionMuseRealtimeSocket.session) {
+        task = session.webSocketTask(with: url)
         task.maximumMessageSize = 1 << 20
         task.resume()
     }

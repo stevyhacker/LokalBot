@@ -50,8 +50,10 @@ struct AgentMemoryExclusions: Equatable, Sendable {
     }
 
     func excludes(workingDirectory: String?) -> Bool {
-        guard let workingDirectory else { return false }
-        let path = (workingDirectory as NSString).standardizingPath
+        guard !folders.isEmpty else { return false }
+        guard let workingDirectory else { return true }
+        let expanded = (workingDirectory as NSString).expandingTildeInPath
+        let path = (expanded as NSString).standardizingPath
         return folders.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
@@ -66,16 +68,69 @@ struct AgentMemoryExclusions: Equatable, Sendable {
         folders.contains { folder in
             var search = text.startIndex..<text.endIndex
             while let found = text.range(of: folder, range: search) {
-                let rest = text[found.upperBound...]
-                let continuesName: Bool
-                switch rest.first {
-                case nil: continuesName = false
-                case "."?: continuesName = rest.dropFirst().first.map { $0.isLetter || $0.isNumber } ?? false
-                case let next?: continuesName = next.isLetter || next.isNumber || next == "-" || next == "_"
+                if Self.hasLeadingBoundary(in: text, before: found.lowerBound, folder: folder),
+                   Self.hasTrailingBoundary(in: text, after: found.upperBound) {
+                    return true
                 }
-                if !continuesName { return true }
-                search = found.upperBound..<text.endIndex
+                search = text.index(after: found.lowerBound)..<text.endIndex
             }
+            return false
+        }
+    }
+
+    private static func hasLeadingBoundary(in text: String, before start: String.Index, folder: String) -> Bool {
+        guard start > text.startIndex else { return true }
+        let prefix = text[..<start]
+        guard let previous = prefix.last else { return true }
+        let continuesPathSegment: Bool
+        if previous.isLetter || previous.isNumber || previous == "_" {
+            continuesPathSegment = true
+        } else if previous == "-" {
+            let beforeDash = prefix.dropLast().last
+            continuesPathSegment = beforeDash.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false
+        } else {
+            continuesPathSegment = false
+        }
+        guard continuesPathSegment else { return true }
+        guard folder.hasPrefix("/") else { return false }
+        return endsWithURISchemeAuthority(prefix)
+    }
+
+    private static func hasTrailingBoundary(in text: String, after end: String.Index) -> Bool {
+        let rest = text[end...]
+        switch rest.first {
+        case nil: return true
+        case "."?: return !(rest.dropFirst().first.map { $0.isLetter || $0.isNumber } ?? false)
+        case let next?: return !(next.isLetter || next.isNumber || next == "-" || next == "_")
+        }
+    }
+
+    private static func endsWithURISchemeAuthority(_ prefix: Substring) -> Bool {
+        guard let separator = prefix.range(of: "://", options: .backwards) else { return false }
+        let authority = prefix[separator.upperBound...]
+        guard authority.allSatisfy(isURIAuthorityCharacter) else { return false }
+        var schemeStart = separator.lowerBound
+        while schemeStart > prefix.startIndex {
+            let prev = prefix.index(before: schemeStart)
+            guard isURISchemeCharacter(prefix[prev]) else { break }
+            schemeStart = prev
+        }
+        let scheme = prefix[schemeStart..<separator.lowerBound]
+        guard let first = scheme.first, first.isASCII, first.isLetter else { return false }
+        return true
+    }
+
+    private static func isURISchemeCharacter(_ character: Character) -> Bool {
+        character.isASCII && (character.isLetter || character.isNumber
+            || character == "+" || character == "-" || character == ".")
+    }
+
+    private static func isURIAuthorityCharacter(_ character: Character) -> Bool {
+        if character.isLetter || character.isNumber { return true }
+        switch character {
+        case "-", ".", "_", "~", ":", "@", "%", "+", "[", "]":
+            return true
+        default:
             return false
         }
     }
