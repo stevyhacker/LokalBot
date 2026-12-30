@@ -126,7 +126,12 @@ final class AsyncSingleFlightTests: XCTestCase {
                 await counter.increment()
             }
         }
-        try await Task.sleep(for: .milliseconds(30))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await flight.cleanupWaiterCount == 0, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        let registeredCleanupWaiters = await flight.cleanupWaiterCount
+        XCTAssertEqual(registeredCleanupWaiters, 1)
         await gate.release()
         try await second.value
         let count = await counter.value

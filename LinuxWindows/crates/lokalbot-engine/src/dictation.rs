@@ -1556,6 +1556,7 @@ pub(crate) struct Recent {
     path: PathBuf,
     state: Mutex<RecentState>,
     files: Mutex<()>,
+    publish: Mutex<()>,
 }
 
 impl Recent {
@@ -1564,7 +1565,14 @@ impl Recent {
             path: dictation_history::path(root),
             state: Mutex::new(RecentState::default()),
             files: Mutex::new(()),
+            publish: Mutex::new(()),
         }
+    }
+
+    fn publish(&self, shared: &Shared) {
+        let _publish = self.publish.lock();
+        let snapshot = self.state.lock().history.entries().to_vec();
+        shared.emit(EngineEvent::RecentDictations(snapshot));
     }
 
     fn load(&self, shared: &Shared) {
@@ -1630,14 +1638,15 @@ impl Recent {
                 }
             }
         }
-        shared.emit(EngineEvent::RecentDictations(snapshot));
+        drop(_files);
+        self.publish(shared);
     }
 
     fn keep(&self, shared: &Shared, text: &str, outcome: Outcome, started_in: &StartedIn) {
         if started_in.password_manager {
             return;
         }
-        let snapshot = {
+        {
             let mut state = self.state.lock();
             if !state
                 .history
@@ -1646,9 +1655,8 @@ impl Recent {
                 return;
             }
             state.disk_dirty = true;
-            state.history.entries().to_vec()
-        };
-        shared.emit(EngineEvent::RecentDictations(snapshot));
+        }
+        self.publish(shared);
         self.write();
     }
 
@@ -1675,7 +1683,7 @@ impl Recent {
             state.disk_loaded = true;
             state.disk_dirty = true;
         }
-        shared.emit(EngineEvent::RecentDictations(Vec::new()));
+        self.publish(shared);
         let recent = self.clone();
         std::thread::spawn(move || recent.write());
     }
@@ -1711,18 +1719,38 @@ impl Recent {
         shared: &Shared,
         now: chrono::DateTime<Utc>,
     ) -> Result<Option<Vec<dictation_history::Entry>>> {
-        let updated = self.prune_with(now, || secrets::recent_dictations_key(false))?;
-        if let Some(entries) = &updated {
-            shared.emit(EngineEvent::RecentDictations(entries.clone()));
-        }
-        Ok(updated)
+        self.prune_and_publish(shared, now, || secrets::recent_dictations_key(false), || {})
     }
 
+    fn prune_and_publish(
+        &self,
+        shared: &Shared,
+        now: chrono::DateTime<Utc>,
+        key_source: impl FnOnce() -> Result<[u8; dictation_history::KEY_BYTES]>,
+        before_publish: impl FnOnce(),
+    ) -> Result<Option<Vec<dictation_history::Entry>>> {
+        let (result, mem_changed) = self.prune_inner(now, key_source);
+        if mem_changed || matches!(result, Ok(Some(_))) {
+            before_publish();
+            self.publish(shared);
+        }
+        result
+    }
+
+    #[cfg(test)]
     pub(crate) fn prune_with(
         &self,
         now: chrono::DateTime<Utc>,
         key_source: impl FnOnce() -> Result<[u8; dictation_history::KEY_BYTES]>,
     ) -> Result<Option<Vec<dictation_history::Entry>>> {
+        self.prune_inner(now, key_source).0
+    }
+
+    fn prune_inner(
+        &self,
+        now: chrono::DateTime<Utc>,
+        key_source: impl FnOnce() -> Result<[u8; dictation_history::KEY_BYTES]>,
+    ) -> (Result<Option<Vec<dictation_history::Entry>>>, bool) {
         let _files = self.files.lock();
         let mut key_source = Some(key_source);
         let mut cached_key: Option<[u8; dictation_history::KEY_BYTES]> = None;
@@ -1738,43 +1766,40 @@ impl Recent {
             Ok(key)
         };
 
-        let (disk_loaded, needs_write, in_memory_remaining_non_empty) = {
-            let state = self.state.lock();
-            let before = state.history.entries();
-            let pruned = DictationHistory::new(before.to_vec(), now);
-            (
-                state.disk_loaded,
-                state.disk_dirty || pruned.entries() != before,
-                !pruned.entries().is_empty(),
-            )
-        };
-
+        let disk_loaded = self.state.lock().disk_loaded;
         let loaded_from_disk = if !disk_loaded && self.path.exists() {
-            let bytes = std::fs::read(&self.path)?;
-            let key = get_key()?;
+            let bytes = match std::fs::read(&self.path) {
+                Ok(bytes) => bytes,
+                Err(err) => return (Err(err.into()), false),
+            };
+            let key = match get_key() {
+                Ok(key) => key,
+                Err(err) => return (Err(err), false),
+            };
             let Some(saved) = dictation_history::open(&key, &bytes) else {
-                anyhow::bail!("could not decrypt recent dictations");
+                return (Err(anyhow!("could not decrypt recent dictations")), false);
             };
             Some(saved)
         } else {
-            if needs_write && in_memory_remaining_non_empty {
-                let _ = get_key()?;
-            }
             None
         };
 
-        let (to_write, changed) = {
+        let (to_write, changed, mem_changed) = {
             let mut state = self.state.lock();
             if let Some(saved) = loaded_from_disk {
                 if state.disk_loaded {
                     let before = state.history.entries();
                     let pruned = DictationHistory::new(before.to_vec(), now);
-                    let changed = pruned.entries() != before;
-                    if changed {
+                    let mem_changed = pruned.entries() != before;
+                    if mem_changed {
                         state.history = pruned;
                     }
                     state.disk_dirty = true;
-                    (Some(state.history.entries().to_vec()), changed)
+                    (
+                        Some(state.history.entries().to_vec()),
+                        mem_changed,
+                        mem_changed,
+                    )
                 } else {
                     let mut combined = saved.clone();
                     for entry in state.history.entries() {
@@ -1789,7 +1814,11 @@ impl Recent {
                     state.disk_loaded = true;
                     state.disk_dirty = disk_changed;
                     let entries = state.history.entries().to_vec();
-                    (disk_changed.then_some(entries), disk_changed || mem_changed)
+                    (
+                        disk_changed.then_some(entries),
+                        disk_changed || mem_changed,
+                        mem_changed,
+                    )
                 }
             } else {
                 state.disk_loaded = true;
@@ -1804,16 +1833,18 @@ impl Recent {
                     state.disk_dirty = true;
                 }
                 let entries = state.history.entries().to_vec();
-                (should_write.then_some(entries), should_write)
+                (should_write.then_some(entries), should_write, mem_changed)
             }
         };
 
         if let Some(entries) = to_write {
-            if entries.is_empty() {
-                dictation_history::delete(&self.path)?;
+            let commit = if entries.is_empty() {
+                dictation_history::delete(&self.path)
             } else {
-                let key = get_key()?;
-                dictation_history::save(&self.path, &key, &entries)?;
+                get_key().and_then(|key| dictation_history::save(&self.path, &key, &entries))
+            };
+            if let Err(err) = commit {
+                return (Err(err), mem_changed);
             }
             let mut state = self.state.lock();
             if state.history.entries() == entries.as_slice() {
@@ -1821,11 +1852,12 @@ impl Recent {
             }
         }
 
-        if changed {
+        let result = if changed {
             Ok(Some(self.state.lock().history.entries().to_vec()))
         } else {
             Ok(None)
-        }
+        };
+        (result, mem_changed)
     }
 
     #[cfg(test)]
@@ -1837,15 +1869,14 @@ impl Recent {
         now: chrono::DateTime<Utc>,
         key_source: impl FnOnce() -> Result<[u8; dictation_history::KEY_BYTES]>,
     ) {
-        let snapshot = {
+        {
             let mut state = self.state.lock();
             if !state.history.record(text, outcome, None, now) {
                 return;
             }
             state.disk_dirty = true;
-            state.history.entries().to_vec()
-        };
-        shared.emit(EngineEvent::RecentDictations(snapshot));
+        }
+        self.publish(shared);
         self.write_with(key_source);
     }
 
@@ -2660,6 +2691,7 @@ mod tests {
                 path: dir.path().join("recent.bin"),
                 state: Mutex::new(RecentState::default()),
                 files: Mutex::new(()),
+                publish: Mutex::new(()),
             }),
             notice: Arc::new(Mutex::new(None)),
         };
@@ -2804,5 +2836,229 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn recent_prune_publishes_in_memory_changes_when_disk_persistence_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let shared = Shared::for_tests(library, Settings::default(), move |event| {
+            if let EngineEvent::RecentDictations(entries) = event {
+                sink.lock().push(entries);
+            }
+        });
+        let key = [6u8; dictation_history::KEY_BYTES];
+        let t0 = Utc::now();
+        let old = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "expired".into(),
+            date: t0 - chrono::Duration::days(2),
+            outcome: Outcome::Copied,
+            app_name: None,
+        };
+        let fresh = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "fresh".into(),
+            date: t0,
+            outcome: Outcome::Inserted,
+            app_name: None,
+        };
+        let path = dictation_history::path(dir.path());
+        let backup = dir.path().join("recent-backup.enc");
+        dictation_history::save(&path, &key, &[old, fresh]).unwrap();
+
+        let recent = Recent::new(dir.path());
+        assert_eq!(
+            recent
+                .prune_and_publish(&shared, t0, || Ok(key), || {})
+                .unwrap()
+                .unwrap()
+                .len(),
+            2
+        );
+        events.lock().clear();
+
+        let t1 = t0 + chrono::Duration::days(dictation_history::MAXIMUM_AGE_DAYS - 1);
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("blocker"), b"busy").unwrap();
+
+        assert!(
+            recent
+                .prune_and_publish(&shared, t1, || Ok(key), || {})
+                .is_err()
+        );
+        assert_eq!(recent.entries().len(), 1);
+        assert_eq!(recent.entries()[0].text, "fresh");
+        assert!(recent.state.lock().disk_dirty);
+
+        let emitted = events.lock().clone();
+        assert_eq!(emitted.len(), 1);
+        let texts: Vec<&str> = emitted[0].iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, vec!["fresh"]);
+
+        events.lock().clear();
+        let t2 = t0 + chrono::Duration::days(dictation_history::MAXIMUM_AGE_DAYS + 1);
+        assert!(
+            recent
+                .prune_and_publish(&shared, t2, || Ok(key), || {})
+                .is_err()
+        );
+        assert!(recent.entries().is_empty());
+        assert!(recent.state.lock().disk_dirty);
+        let emitted = events.lock().clone();
+        assert_eq!(emitted.len(), 1);
+        assert!(emitted[0].is_empty());
+
+        std::fs::remove_dir_all(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+    }
+
+    #[test]
+    fn delayed_prune_racing_with_clear_never_overwrites_cleared_ui_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let shared = Shared::for_tests(library, Settings::default(), move |event| {
+            if let EngineEvent::RecentDictations(entries) = event {
+                sink.lock().push(entries);
+            }
+        });
+        let key = [7u8; dictation_history::KEY_BYTES];
+        let t0 = Utc::now();
+        let old = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "expired".into(),
+            date: t0 - chrono::Duration::days(2),
+            outcome: Outcome::Copied,
+            app_name: None,
+        };
+        let fresh = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "fresh".into(),
+            date: t0,
+            outcome: Outcome::Inserted,
+            app_name: None,
+        };
+        let path = dictation_history::path(dir.path());
+        dictation_history::save(&path, &key, &[old, fresh]).unwrap();
+
+        let recent = Arc::new(Recent::new(dir.path()));
+        recent
+            .prune_and_publish(&shared, t0, || Ok(key), || {})
+            .unwrap();
+        events.lock().clear();
+
+        let t1 = t0 + chrono::Duration::days(dictation_history::MAXIMUM_AGE_DAYS - 1);
+        let (entered_tx, entered_rx) = bounded(1);
+        let (release_tx, release_rx) = bounded(1);
+        let prune_recent = recent.clone();
+        let prune_shared = shared.clone();
+        let prune_thread = std::thread::spawn(move || {
+            prune_recent
+                .prune_and_publish(
+                    &prune_shared,
+                    t1,
+                    || Ok(key),
+                    || {
+                        entered_tx.send(()).unwrap();
+                        let _ = release_rx.recv();
+                    },
+                )
+                .unwrap()
+        });
+
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        recent.clear(&shared);
+        assert_eq!(events.lock().len(), 1);
+        assert!(events.lock()[0].is_empty());
+
+        release_tx.send(()).unwrap();
+        prune_thread.join().unwrap();
+
+        let emitted = events.lock().clone();
+        let first_empty = emitted.iter().position(Vec::is_empty).unwrap();
+        assert!(emitted[first_empty..].iter().all(Vec::is_empty));
+        assert!(recent.entries().is_empty());
+
+        let dir2 = tempfile::tempdir().unwrap();
+        let library2 =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir2.path())).unwrap();
+        let events2 = Arc::new(Mutex::new(Vec::new()));
+        let sink2 = events2.clone();
+        let (emit_entered_tx, emit_entered_rx) = bounded(1);
+        let (emit_release_tx, emit_release_rx) = bounded(1);
+        let pause_first_non_empty = Arc::new(AtomicBool::new(false));
+        let pause_flag = pause_first_non_empty.clone();
+        let shared2 = Shared::for_tests(library2, Settings::default(), move |event| {
+            if let EngineEvent::RecentDictations(entries) = event {
+                if !entries.is_empty() && pause_flag.swap(false, Ordering::SeqCst) {
+                    let _ = emit_entered_tx.send(());
+                    let _ = emit_release_rx.recv();
+                }
+                sink2.lock().push(entries);
+            }
+        });
+        let path2 = dictation_history::path(dir2.path());
+        let old2 = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "expired".into(),
+            date: t0 - chrono::Duration::days(2),
+            outcome: Outcome::Copied,
+            app_name: None,
+        };
+        let fresh2 = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "fresh".into(),
+            date: t0,
+            outcome: Outcome::Inserted,
+            app_name: None,
+        };
+        dictation_history::save(&path2, &key, &[old2, fresh2]).unwrap();
+        let recent2 = Arc::new(Recent::new(dir2.path()));
+        recent2
+            .prune_and_publish(&shared2, t0, || Ok(key), || {})
+            .unwrap();
+        events2.lock().clear();
+
+        pause_first_non_empty.store(true, Ordering::SeqCst);
+        let prune_recent2 = recent2.clone();
+        let prune_shared2 = shared2.clone();
+        let prune_thread2 = std::thread::spawn(move || {
+            prune_recent2
+                .prune_and_publish(&prune_shared2, t1, || Ok(key), || {})
+                .unwrap()
+        });
+
+        emit_entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        let clear_recent2 = recent2.clone();
+        let clear_shared2 = shared2.clone();
+        let (clear_done_tx, clear_done_rx) = bounded(1);
+        let clear_thread2 = std::thread::spawn(move || {
+            clear_recent2.clear(&clear_shared2);
+            let _ = clear_done_tx.send(());
+        });
+        assert!(
+            clear_done_rx
+                .recv_timeout(Duration::from_millis(80))
+                .is_err()
+        );
+
+        emit_release_tx.send(()).unwrap();
+        prune_thread2.join().unwrap();
+        clear_thread2.join().unwrap();
+
+        let emitted2 = events2.lock().clone();
+        assert_eq!(emitted2.len(), 2);
+        assert_eq!(emitted2[0].len(), 1);
+        assert_eq!(emitted2[0][0].text, "fresh");
+        assert!(emitted2[1].is_empty());
     }
 }

@@ -352,6 +352,7 @@ actor AsyncSingleFlight {
 
     var isRunning: Bool { task != nil }
     var waiterCount: Int { waiters.count }
+    var cleanupWaiterCount: Int { cleanupWaiters.count }
 
     private func waitIfCancelling() async throws -> Bool {
         guard task != nil, taskCancelled else { return false }

@@ -27,6 +27,7 @@ pub fn mark_settings_flushed() {
     SETTINGS_FLUSHED.store(true, Ordering::SeqCst);
 }
 
+#[cfg(any(windows, test))]
 fn flush_once(flushed: &Mutex<bool>, flush_engine: impl FnOnce() -> bool) -> bool {
     let mut completed = flushed.lock();
     if *completed {
@@ -44,8 +45,10 @@ fn finish_on_app_quit(
     flush_engine: impl FnOnce() -> bool,
     on_unsaved: impl FnOnce(),
 ) -> bool {
-    let saved = flush_once(flushed, flush_engine);
+    let mut completed = flushed.lock();
+    let saved = flush_engine();
     if !saved {
+        *completed = false;
         on_unsaved();
     }
     saved
@@ -223,7 +226,22 @@ mod tests {
                 false
             }
         ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
         assert!(super::finish_on_app_quit(
+            &flushed,
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                true
+            },
+            || {
+                errors.fetch_add(1, Ordering::SeqCst);
+            },
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(errors.load(Ordering::SeqCst), 0);
+
+        assert!(!super::finish_on_app_quit(
             &flushed,
             || {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -233,12 +251,12 @@ mod tests {
                 errors.fetch_add(1, Ordering::SeqCst);
             },
         ));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(errors.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(errors.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn failed_shutdown_flush_does_not_skip_app_quit_wait_or_error_logging() {
+    fn failed_shutdown_flush_retries_and_app_quit_always_runs_engine_barrier() {
         use parking_lot::Mutex;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::time::Duration;
@@ -259,6 +277,28 @@ mod tests {
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
+        assert!(super::flush_with_engine(
+            &settings_done,
+            &flushed,
+            Duration::from_secs(1),
+            |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        assert!(super::flush_with_engine(
+            &settings_done,
+            &flushed,
+            Duration::from_secs(1),
+            |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                false
+            }
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
         assert!(!super::finish_on_app_quit(
             &flushed,
             || {
@@ -269,7 +309,7 @@ mod tests {
                 errors.fetch_add(1, Ordering::SeqCst);
             },
         ));
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert_eq!(errors.load(Ordering::SeqCst), 1);
 
         assert!(super::finish_on_app_quit(
@@ -282,10 +322,10 @@ mod tests {
                 errors.fetch_add(1, Ordering::SeqCst);
             },
         ));
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
         assert_eq!(errors.load(Ordering::SeqCst), 1);
 
-        assert!(super::finish_on_app_quit(
+        assert!(!super::finish_on_app_quit(
             &flushed,
             || {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -295,8 +335,8 @@ mod tests {
                 errors.fetch_add(1, Ordering::SeqCst);
             },
         ));
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
-        assert_eq!(errors.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+        assert_eq!(errors.load(Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -306,7 +346,9 @@ mod tests {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::time::Duration;
 
-        for (shutdown_result, expect_app_quit_call) in [(true, false), (false, true)] {
+        for (shutdown_result, quit_result) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
             let settings_done = Arc::new(AtomicBool::new(true));
             let flushed = Arc::new(Mutex::new(false));
             let in_flight = Arc::new(AtomicUsize::new(0));
@@ -346,7 +388,7 @@ mod tests {
                         q_max.fetch_max(active, Ordering::SeqCst);
                         q_calls.fetch_add(1, Ordering::SeqCst);
                         q_in_flight.fetch_sub(1, Ordering::SeqCst);
-                        false
+                        quit_result
                     },
                     || {
                         q_logs.fetch_add(1, Ordering::SeqCst);
@@ -359,15 +401,12 @@ mod tests {
 
             release_tx.send(()).unwrap();
             assert_eq!(shutdown_thread.join().unwrap(), shutdown_result);
-            assert_eq!(quit_thread.join().unwrap(), shutdown_result);
+            assert_eq!(quit_thread.join().unwrap(), quit_result);
             assert_eq!(max_in_flight.load(Ordering::SeqCst), 1);
-            assert_eq!(
-                app_quit_calls.load(Ordering::SeqCst),
-                usize::from(expect_app_quit_call)
-            );
+            assert_eq!(app_quit_calls.load(Ordering::SeqCst), 1);
             assert_eq!(
                 unsaved_logs.load(Ordering::SeqCst),
-                usize::from(expect_app_quit_call)
+                usize::from(!quit_result)
             );
         }
     }

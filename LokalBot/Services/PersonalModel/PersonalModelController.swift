@@ -108,9 +108,12 @@ final class PersonalModelController: ObservableObject {
         return retractLoadedClaims().succeeded
     }
 
-    private func retractLoadedClaims() -> (succeeded: Bool, mutated: Bool) {
+    private func retractLoadedClaims() -> (succeeded: Bool, notified: Bool) {
         guard model.claims.contains(where: { $0.evidence != nil }) else { return (true, false) }
-        guard let check = claimEvidenceCheck() else { return (false, false) }
+        guard let check = claimEvidenceCheck() else {
+            onChange?(agentEligibleClaims())
+            return (false, true)
+        }
         let changed = model.claims.filter { claim in
             claim.evidence.map { check($0, claim.isFromWorkMemory) } ?? false
         }
@@ -140,9 +143,16 @@ final class PersonalModelController: ObservableObject {
                 if !stale.isEmpty { model.retract(ids: stale) }
                 return .success(())
             }
-            if case .failure = result { return (false, false) }
+            if case .failure = result {
+                onChange?(agentEligibleClaims())
+                return (false, true)
+            }
         }
-        return (!deferred, model != before)
+        let mutated = model != before
+        if !mutated {
+            onChange?(agentEligibleClaims())
+        }
+        return (!deferred, true)
     }
 
     func retractIfLoaded() {
@@ -184,7 +194,7 @@ final class PersonalModelController: ObservableObject {
             lokalbotLog("personal model load failed: \(error)")
         }
         claims = model.claims
-        let notified = writable && retractLoadedClaims().mutated
+        let notified = writable && retractLoadedClaims().notified
         if !notified {
             onChange?(agentEligibleClaims())
         }

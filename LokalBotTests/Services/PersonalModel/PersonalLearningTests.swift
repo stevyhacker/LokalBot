@@ -685,6 +685,59 @@ final class PersonalLearningRetractionTests: XCTestCase {
         XCTAssertEqual(controller.usableClaims().count, 2)
     }
 
+    func testDeferredVerificationDuringUsableClaimsPublishesWithheldProjectionWithoutMutating() throws {
+        let dreamStore = DreamStore(root: root)
+        let revision = try dreamStore.evidenceRevision()
+        let meetingID = UUID()
+        var verification: PersonalModelController.EvidenceVerification = .supported
+        let store = PersonalModelStore(root: root, encryptionKey: { [key] in key })
+        let controller = PersonalModelController(
+            store: store,
+            now: { [now] in now },
+            claimEvidenceCheck: { dreamStore.claimEvidenceCheck() },
+            verifySource: { _ in verification },
+            currentRevision: { try? dreamStore.evidenceRevision() })
+        let gate = PersonalContextAccessGate(root: root)
+        let access = PersonalContextAccessManager(
+            gate: gate, claims: { controller.readableClaims() }, now: { [now] in now })
+        var projectedHistory: [[String]] = []
+        controller.onChange = { claims in
+            projectedHistory.append((claims ?? []).filter { $0.sharing == .agents }.map(\.text).sorted())
+            access.refresh(claims)
+        }
+        access.setEnabled(true)
+
+        let stated = try controller.remember("Maya is my manager", origin: .added).get()
+        _ = try controller.update(stated.id, sharing: .agents).get()
+        let learned = try XCTUnwrap(controller.learn([
+            candidate("I live in Belgrade.", meetingID: meetingID, revision: revision),
+        ]).saved.first)
+        _ = try controller.update(learned.id, sharing: .agents).get()
+
+        XCTAssertEqual(
+            gate.readProjection()?.claims.map(\.text).sorted(),
+            ["I live in Belgrade.", "Maya is my manager"])
+        XCTAssertEqual(projectedHistory.last, ["I live in Belgrade.", "Maya is my manager"])
+
+        let beforeInvalidationCount = projectedHistory.count
+        _ = try dreamStore.invalidateEvidence(
+            affectedDayKeys: [], affectedMeetingIDs: [meetingID], reportDayKeys: [])
+        verification = .unavailable
+
+        XCTAssertEqual(controller.usableClaims().map(\.text), ["Maya is my manager"])
+        XCTAssertEqual(projectedHistory.count, beforeInvalidationCount + 1)
+        XCTAssertEqual(projectedHistory.last, ["Maya is my manager"])
+        XCTAssertEqual(gate.readProjection()?.claims.map(\.text), ["Maya is my manager"])
+        XCTAssertEqual(controller.currentClaims().count, 2)
+        XCTAssertEqual(PersonalModelController(store: store).currentClaims().count, 2)
+
+        let beforeReloadCount = projectedHistory.count
+        controller.reload()
+        XCTAssertEqual(projectedHistory.count, beforeReloadCount + 1)
+        XCTAssertEqual(projectedHistory.last, ["Maya is my manager"])
+        XCTAssertEqual(gate.readProjection()?.claims.map(\.text), ["Maya is my manager"])
+    }
+
     func testLearnedClaimsAreLabelledForAskAndAgents() throws {
         let controller = PersonalModelController(
             store: PersonalModelStore(root: root, encryptionKey: { [key] in key }), now: { [now] in now })

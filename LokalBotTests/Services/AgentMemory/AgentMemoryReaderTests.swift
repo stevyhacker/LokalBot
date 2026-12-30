@@ -214,6 +214,31 @@ final class AgentMemoryReaderTests: XCTestCase {
         XCTAssertTrue(AgentMemoryExclusions(folders: ["/", "  "]).folders.isEmpty)
     }
 
+    func testFolderMentionsRequireLeadingPathBoundaryAndHandleURIPrefixes() {
+        let exclusions = AgentMemoryExclusions(folders: ["/home/me/secret"])
+
+        XCTAssertFalse(exclusions.mentionsExcludedFolder("/mnt/archive/home/me/secret/config"))
+        XCTAssertFalse(exclusions.mentionsExcludedFolder("See /mnt/archive/home/me/secret/config"))
+        XCTAssertFalse(exclusions.mentionsExcludedFolder("file:///mnt/archive/home/me/secret/x"))
+        XCTAssertFalse(exclusions.mentionsExcludedFolder("vscode://file/mnt/archive/home/me/secret"))
+        XCTAssertFalse(exclusions.mentionsExcludedFolder("vscode://file/home/me/secret-old"))
+
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("/home/me/secret/config"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("See /home/me/secret/config"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("cwd=/home/me/secret"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("path:/home/me/secret"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("\"/home/me/secret\""))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("(/home/me/secret)"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("file:///home/me/secret/x"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("file://localhost/home/me/secret/x"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("vscode://file/home/me/secret"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("[open](vscode://file/home/me/secret/config)"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("vscode-remote://ssh-remote+dev/home/me/secret"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("Moved /mnt/archive/home/me/secret to /home/me/secret"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("-/home/me/secret"))
+        XCTAssertTrue(exclusions.mentionsExcludedFolder("/mnt/../home/me/secret"))
+    }
+
     func testExclusionsFailClosedWithoutWorkingDirectoryAndCheckBodyMentions() throws {
         try writeCodex("MEMORY.md", """
             # Task Group: Safe heading
