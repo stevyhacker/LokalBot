@@ -40,7 +40,7 @@ has its own section, [LokalBot for Linux and Windows](#lokalbot-for-linux-and-wi
 | Qwen3.5 4B (LokalBot v4) (downloaded on request; LokalBot fine-tune of Qwen/Qwen3.5-4B) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-4B / https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF |
 | Qwen3.5 2B (LokalBot v4) (downloaded on request; LokalBot fine-tune of Qwen/Qwen3.5-2B) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-2B / https://huggingface.co/stevyhacker/Qwen3.5-2B-LokalBot-GGUF |
 | Gemma 4 E2B (LokalBot v4) (downloaded on request; LokalBot fine-tune of google/gemma-4-E2B) | Apache-2.0 | https://ai.google.dev/gemma/docs/gemma_4_license / https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF |
-| Qwen3-ASR 1.7B (LokalBot v3) and Qwen3-ASR 0.6B (LokalBot v1) (downloaded on request; LokalBot fine-tunes of Qwen/Qwen3-ASR-1.7B and Qwen/Qwen3-ASR-0.6B) | Apache-2.0 | https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF / https://huggingface.co/stevyhacker/Qwen3-ASR-0.6B-LokalBot-GGUF |
+| Qwen3-ASR 1.7B (LokalBot v5, legacy v3) and Qwen3-ASR 0.6B (LokalBot v1) (downloaded on request; LokalBot fine-tunes of Qwen/Qwen3-ASR-1.7B and Qwen/Qwen3-ASR-0.6B) | Apache-2.0 | https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF / https://huggingface.co/stevyhacker/Qwen3-ASR-0.6B-LokalBot-GGUF |
 
 Downloaded AI models are not bundled with LokalBot. Each model remains subject
 to the license shown by its publisher; review that license before downloading
@@ -288,7 +288,7 @@ also includes:
 | Jetpack Compose, Material 3 and AndroidX (Activity, Core, Lifecycle, DataStore, WindowManager, WorkManager, Biometric, CameraX) | Apache-2.0 | https://developer.android.com/jetpack/androidx |
 | Kotlin standard library, kotlinx.coroutines and kotlinx.serialization | Apache-2.0 | https://github.com/JetBrains/kotlin |
 | JNA, used under Apache-2.0 (it is also offered under LGPL-2.1) | Apache-2.0 | https://github.com/java-native-access/jna |
-| ML Kit Barcode Scanning, with its bundled model, for scanning the pairing code | ML Kit Terms of Service | https://developers.google.com/ml-kit/terms |
+| ZXing Core (`com.google.zxing:core`), for decoding pairing QR codes | Apache-2.0 | https://github.com/zxing/zxing |
 
 ## MIT License
 

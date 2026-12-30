@@ -116,6 +116,11 @@ struct MeetingListView: View {
         .recordingImportDropTarget(app)
         .task { app.selectDefaultMeetingIfNeeded(); searchContent() }
         .onChange(of: query) { app.evidenceMeetingID = nil; searchContent() }
+        .onReceive(app.searchIndexDidUpdate) {
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                searchContent()
+            }
+        }
         .onDisappear { searchTask?.cancel() }
         .sheet(item: $renaming) { MeetingRenameSheet(meeting: $0) }
         .sheet(item: $mergeDraft) { draft in
@@ -123,7 +128,12 @@ struct MeetingListView: View {
                 .environmentObject(app)
         }
         .onChange(of: app.libraryReady) { _, ready in
-            if ready { app.selectDefaultMeetingIfNeeded() }
+            if ready {
+                app.selectDefaultMeetingIfNeeded()
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    searchContent()
+                }
+            }
         }
     }
 
@@ -231,6 +241,10 @@ struct MeetingListView: View {
         searchTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled else { return }
+            if !needle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                await app.waitForSearchIndexing()
+                guard !Task.isCancelled else { return }
+            }
             contentMatches = app.searchIndex.matchingMeetingIDs(needle)
             let visible = Set(groupedMeetings.flatMap(\.items).map(\.id))
             app.selectedMeetingIDs.formIntersection(visible)

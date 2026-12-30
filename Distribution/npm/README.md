@@ -1,6 +1,13 @@
-# Agent Wrapped
+# LokalBot Agent Wrapped (`npx lokalbot`)
 
-Your year with coding agents, counted from the session logs on your own computer.
+Your year with coding agents, counted locally from the session logs on your own computer.
+
+> **Looking for the LokalBot desktop memory CLI or MCP server (`lokalbot-cli`)?**
+> This npm package (`lokalbot`) is **LokalBot Agent Wrapped**, the standalone local coding-agent recap generator. It is not `lokalbot-cli` and does not connect to LokalBot's meeting library or MCP server.
+>
+> To install `lokalbot-cli` and the MCP server:
+> - **macOS:** `brew install --cask stevyhacker/tap/lokalbot` (or download from [GitHub Releases](https://github.com/stevyhacker/LokalBot/releases/latest)), then install the CLI in **LokalBot > Settings > AI agents** (or run `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli`).
+> - **Windows & Linux:** Download the desktop app from [GitHub Releases](https://github.com/stevyhacker/LokalBot/releases/latest), then install the CLI from **Settings > AI agents > Agent CLI**.
 
 ```bash
 npx lokalbot

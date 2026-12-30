@@ -473,16 +473,26 @@ struct LokalBotApp: App {
 actor SearchIndexWorkQueue {
     private let databaseURL: URL
     private let rootURL: URL
+    private let onReindex: (@Sendable (Meeting.ID) -> Void)?
+    private let onDrainComplete: (@Sendable () -> Void)?
     private var index: SearchIndex?
     private var storage: StorageManager?
     private var pending: [Meeting.ID: Meeting] = [:]
+    private var pendingOrder: [Meeting.ID] = []
     private var deleted: Set<Meeting.ID> = []
     private var drainTask: Task<Void, Never>?
     private var stopped = false
 
-    init(databaseURL: URL, rootURL: URL) {
+    init(
+        databaseURL: URL,
+        rootURL: URL,
+        onReindex: (@Sendable (Meeting.ID) -> Void)? = nil,
+        onDrainComplete: (@Sendable () -> Void)? = nil
+    ) {
         self.databaseURL = databaseURL
         self.rootURL = rootURL
+        self.onReindex = onReindex
+        self.onDrainComplete = onDrainComplete
     }
 
     func enqueue(_ meeting: Meeting) {
@@ -492,6 +502,9 @@ actor SearchIndexWorkQueue {
     func enqueue(_ meetings: [Meeting]) {
         guard !stopped else { return }
         for meeting in meetings where !deleted.contains(meeting.id) {
+            if pending[meeting.id] == nil {
+                pendingOrder.append(meeting.id)
+            }
             pending[meeting.id] = meeting
         }
         startDrainIfNeeded()
@@ -500,7 +513,9 @@ actor SearchIndexWorkQueue {
     @discardableResult
     func remove(_ meetingID: Meeting.ID) -> (search: Bool, embedding: Bool) {
         deleted.insert(meetingID)
-        pending.removeValue(forKey: meetingID)
+        if pending.removeValue(forKey: meetingID) != nil {
+            pendingOrder.removeAll { $0 == meetingID }
+        }
         let searchClean = searchIndex.remove(meetingID)
         let embeddingClean = EmbeddingIndex.remove(
             meetingID, databaseURL: databaseURL)
@@ -521,6 +536,9 @@ actor SearchIndexWorkQueue {
         let restored = try workerStorage.restoreMergedSource(meeting)
         deleted.remove(meeting.id)
         searchIndex.noteRestoration(meeting.id)
+        if pending[meeting.id] == nil {
+            pendingOrder.append(meeting.id)
+        }
         pending[meeting.id] = restored
         startDrainIfNeeded()
         return restored
@@ -537,6 +555,7 @@ actor SearchIndexWorkQueue {
     func stop() {
         stopped = true
         pending.removeAll()
+        pendingOrder.removeAll()
         drainTask?.cancel()
         drainTask = nil
         index = nil
@@ -563,19 +582,26 @@ actor SearchIndexWorkQueue {
     }
 
     private func startDrainIfNeeded() {
-        guard drainTask == nil, !pending.isEmpty, !stopped else { return }
+        guard drainTask == nil, !pendingOrder.isEmpty, !stopped else { return }
         drainTask = Task(priority: .utility) { [weak self] in
             await self?.drain()
         }
     }
 
     private func drain() async {
-        while !Task.isCancelled, !stopped, let (meetingID, meeting) = pending.first {
-            pending.removeValue(forKey: meetingID)
+        var didReindex = false
+        while !Task.isCancelled, !stopped, !pendingOrder.isEmpty {
+            let meetingID = pendingOrder.removeFirst()
+            guard let meeting = pending.removeValue(forKey: meetingID) else { continue }
+            onReindex?(meeting.id)
             searchIndex.reindex(meeting, storage: workerStorage)
+            didReindex = true
             await Task.yield()
         }
         drainTask = nil
         startDrainIfNeeded()
+        if didReindex, !stopped, drainTask == nil {
+            onDrainComplete?()
+        }
     }
 }

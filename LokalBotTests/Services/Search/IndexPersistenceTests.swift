@@ -385,6 +385,55 @@ final class IndexPersistenceTests: XCTestCase {
         XCTAssertTrue(index.search("stoppedqueuetitle").isEmpty)
     }
 
+    func testSearchWorkQueueDrainsOffMainThreadInFIFOOrder() async throws {
+        let storage = StorageManager(
+            rootURL: root.appendingPathComponent("queue-order-library", isDirectory: true))
+        let first = Meeting(
+            id: UUID(), title: "firstfifomeeting", appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_100),
+            relativePath: "meetings/fifo-first", hasSystemTrack: false)
+        let second = Meeting(
+            id: UUID(), title: "secondfifomeeting", appName: "Tests",
+            startedAt: Date(timeIntervalSince1970: 1_700_000_200),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_300),
+            relativePath: "meetings/fifo-second", hasSystemTrack: false)
+        for (meeting, text) in [(first, "firstfifotoken"), (second, "secondfifotoken")] {
+            let folder = meeting.folderURL(in: storage)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try writeTranscript(
+                text: text,
+                to: folder.appendingPathComponent("transcript.json"),
+                modificationDate: Date(timeIntervalSince1970: 1_700_000_400))
+        }
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entries: [(Meeting.ID, Bool)] = []
+            func append(_ id: Meeting.ID, _ isMainThread: Bool) {
+                lock.withLock { entries.append((id, isMainThread)) }
+            }
+            func snapshot() -> [(Meeting.ID, Bool)] { lock.withLock { entries } }
+        }
+
+        let recorder = Recorder()
+        let databaseURL = storage.rootURL.appendingPathComponent("lokalbotv3.sqlite")
+        let queue = SearchIndexWorkQueue(databaseURL: databaseURL, rootURL: storage.rootURL) { id in
+            recorder.append(id, Thread.isMainThread)
+        }
+        await queue.enqueue([first, second])
+        await queue.waitUntilIdle()
+        await queue.stop()
+
+        let entries = recorder.snapshot()
+        XCTAssertEqual(entries.map(\.0), [first.id, second.id])
+        XCTAssertEqual(entries.map(\.1), [false, false])
+
+        let index = SearchIndex(databaseURL: databaseURL)
+        XCTAssertEqual(index.search("firstfifotoken").map(\.meetingID), [first.id])
+        XCTAssertEqual(index.search("secondfifotoken").map(\.meetingID), [second.id])
+    }
+
     func testEmbeddingIndexAddsMeetingIDIndexWithoutDiscardingCurrentRows() throws {
         let url = root.appendingPathComponent("embedding-migration.sqlite")
         let database = try XCTUnwrap(SQLiteDatabase(url: url))

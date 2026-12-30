@@ -166,7 +166,9 @@ private struct AskContent: View {
         .onKeyPress(.downArrow) { moveCursor(.down) }
         .onKeyPress(.upArrow) { moveCursor(.up) }
         .onKeyPress(.escape) { leaveMatches() }
-        .onChange(of: app.navigationHandoff.revision) { consumeNavigationHandoff() }
+        .onReceive(app.navigationHandoff.$revision.dropFirst().receive(on: RunLoop.main)) { _ in
+            consumeNavigationHandoff()
+        }
         .onChange(of: model.currentID) {
             openSelectedConversation()
         }

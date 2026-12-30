@@ -1,7 +1,7 @@
 {
   "name": "lokalbot",
   "version": "0.3.2",
-  "description": "Agent Wrapped: your year with Claude Code, Codex, Cursor, Pi, OMP, OpenCode, Antigravity, and Gemini CLI, counted locally. Nothing is uploaded.",
+  "description": "LokalBot Agent Wrapped: local coding-agent recap generator (not the LokalBot desktop memory CLI/MCP lokalbot-cli). Counts Claude Code, Codex, Cursor, Pi, OMP, OpenCode, Antigravity, and Gemini CLI logs locally with zero uploads.",
   "keywords": [
     "claude-code",
     "codex",

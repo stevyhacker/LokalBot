@@ -47,9 +47,10 @@ struct YesterdayBriefPanel: View {
                         .workspaceTextRole(.trust)
                 }
                 if TodayDreamSelection.isRetryableFailure(report, referenceDate: day) {
-                    Button(app.dreaming.isDreaming ? "Updating…" : "Retry previous-day summary") { app.dreamNow() }
-                        .disabled(app.dreaming.isDreaming || !app.libraryReady)
-                        .accessibilityIdentifier("today.dream.retry")
+                    YesterdayBriefRetryButton(
+                        dreaming: app.dreaming,
+                        libraryReady: app.libraryReady,
+                        action: app.dreamNow)
                 }
             }
             .padding(.horizontal, SectionPanelMetric.inset)
@@ -144,5 +145,17 @@ struct YesterdayBriefPanel: View {
         case .previousWorkday: Text("Priorities from a previous workday")
         case .day(let name): Text("Priorities from \(name)")
         }
+    }
+}
+
+private struct YesterdayBriefRetryButton: View {
+    @ObservedObject var dreaming: DreamScheduler
+    let libraryReady: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(dreaming.isDreaming ? "Updating…" : "Retry previous-day summary", action: action)
+            .disabled(dreaming.isDreaming || !libraryReady)
+            .accessibilityIdentifier("today.dream.retry")
     }
 }

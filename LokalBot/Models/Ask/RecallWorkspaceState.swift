@@ -246,6 +246,13 @@ extension RecallSearch {
     static func search(_ query: String, state: RecallWorkspaceState, dateScope: AskDateScope?, app: AppState,
                        onLexical: ((Result) -> Void)? = nil) async -> Result {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Result() }
+        let facet = state.facet
+        let searchMeetings = state.sources.contains(.meetings) && facet != .screen && facet != .files
+            && facet != .agentNotes
+        if searchMeetings {
+            await app.waitForSearchIndexing()
+            guard !Task.isCancelled else { return Result() }
+        }
         var meetingIDs = state.meetingIDs
         if let dateScope {
             let dayIDs = Set(app.meetings.filter { dateScope.contains($0.startedAt) }.map(\.id))
@@ -256,9 +263,6 @@ extension RecallSearch {
         filter.snapshotIDs = state.screenIDs
         let screenFilter = filter
         let url = app.activityStore.databaseURL
-        let facet = state.facet
-        let searchMeetings = state.sources.contains(.meetings) && facet != .screen && facet != .files
-            && facet != .agentNotes
         let searchNotes = state.sources.contains(.agentNotes) && (facet == .all || facet == .agentNotes)
             && app.settings.codingAgentNotesEnabled
         let notesIndex = app.agentNotesIndex

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GettingStartedCard: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject var calendar: EventKitCalendarEventProvider
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("lokalbotv3.gettingStartedDismissed") private var dismissed = false
 
@@ -12,7 +13,7 @@ struct GettingStartedCard: View {
     @State private var modelError: String?
 
     private var calendarConnected: Bool {
-        app.settings.calendarDetectionEnabled && app.calendar.authorizationStatus == .fullAccess
+        app.settings.calendarDetectionEnabled && calendar.authorizationStatus == .fullAccess
     }
 
     var body: some View {

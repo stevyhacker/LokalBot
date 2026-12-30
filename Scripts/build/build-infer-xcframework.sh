@@ -114,7 +114,24 @@ framework module LokalBotInferFFI {
     use "_Builtin_stdint"
 }
 MODULEMAP
-cat > "$fw/Versions/A/Resources/Info.plist" <<'PLIST'
+bundle_version() {
+  local plist="$ROOT/LokalBot/Info.plist"
+  local version=""
+  if [ -x /usr/libexec/PlistBuddy ]; then
+    version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || true)
+  fi
+  if [ -z "$version" ] && command -v python3 >/dev/null; then
+    version=$(python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["CFBundleShortVersionString"])' "$plist")
+  fi
+  if [ -z "$version" ]; then
+    log "could not read CFBundleShortVersionString from $plist"
+    exit 1
+  fi
+  printf '%s\n' "$version"
+}
+
+SHORT_VERSION=$(bundle_version)
+cat > "$fw/Versions/A/Resources/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -132,7 +149,7 @@ cat > "$fw/Versions/A/Resources/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>FMWK</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.15.1</string>
+  <string>${SHORT_VERSION}</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>MinimumOSVersion</key>

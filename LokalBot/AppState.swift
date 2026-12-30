@@ -220,139 +220,202 @@ final class AppState: ObservableObject {
         lastRemoteOriginByConsumer[consumer] = origin
     }
 
+    private var isApplyingSettings = false
+#if DEBUG
+    private var settingsApplyDepthForTesting = 0
+    private(set) var settingsApplyPassCountForTesting = 0
+    private(set) var maxSettingsApplyDepthForTesting = 0
+#endif
+
+    func updateSettingsWithoutReentry(_ mutate: (inout AppSettings) -> Void) {
+        let previous = settings
+        var updated = previous
+        mutate(&updated)
+        guard updated != previous else { return }
+        let wasApplying = isApplyingSettings
+        isApplyingSettings = true
+        defer { isApplyingSettings = wasApplying }
+        settings = updated
+        if !wasApplying {
+            settingsStore.current = settings
+        }
+    }
+
+    private func normalizeDreamingFirstEligibleDayKey() {
+        updateSettingsWithoutReentry { updated in
+            if updated.dreamingEnabled,
+               updated.dreamingFirstEligibleDayKey?.isEmpty != false {
+                let calendar = Calendar.current
+                updated.dreamingFirstEligibleDayKey = DreamDay.key(
+                    for: DreamScheduler.previousDay(of: Date(), calendar: calendar),
+                    calendar: calendar)
+            } else if !updated.dreamingEnabled,
+                      updated.dreamingFirstEligibleDayKey != nil {
+                updated.dreamingFirstEligibleDayKey = nil
+            }
+        }
+    }
+
     @Published var settings: AppSettings {
         didSet {
-            guard settings != oldValue else { return }
+            guard !isApplyingSettings, settings != oldValue else { return }
+            isApplyingSettings = true
+#if DEBUG
+            settingsApplyDepthForTesting += 1
+            settingsApplyPassCountForTesting += 1
+            maxSettingsApplyDepthForTesting = max(
+                maxSettingsApplyDepthForTesting,
+                settingsApplyDepthForTesting)
+#endif
+            defer {
+#if DEBUG
+                settingsApplyDepthForTesting -= 1
+#endif
+                isApplyingSettings = false
+            }
+            applySettingsChange(from: oldValue)
+        }
+    }
+
+    private func applySettingsChange(from oldValue: AppSettings) {
+        if interactive {
+            if settings.quickRecallEnabled != oldValue.quickRecallEnabled
+                || settings.quickRecallShortcut != oldValue.quickRecallShortcut {
+                applyQuickRecallSetting(replacing: oldValue.quickRecallShortcut)
+            }
+            if settings.selectionActionsEnabled != oldValue.selectionActionsEnabled
+                || settings.selectionActionsShortcut != oldValue.selectionActionsShortcut {
+                applySelectionActionsSetting(replacing: oldValue.selectionActionsShortcut)
+            }
+            if settings.cotypingForceActivateEnabled != oldValue.cotypingForceActivateEnabled
+                || settings.cotypingForceActivateShortcut != oldValue.cotypingForceActivateShortcut {
+                applyCotypingForceActivateSetting(replacing: oldValue.cotypingForceActivateShortcut)
+            }
+            if settings.windowHandoffEnabled != oldValue.windowHandoffEnabled
+                || settings.windowHandoffShortcut != oldValue.windowHandoffShortcut {
+                applyWindowHandoffSetting(replacing: oldValue.windowHandoffShortcut)
+            }
+            if Self.dreamingChanged(from: oldValue, to: settings) {
+                normalizeDreamingFirstEligibleDayKey()
+            }
+        }
+        guard settings != oldValue else { return }
+        settingsStore.current = settings
+        remoteInferenceConsent.update(settings: settings)
+        if let transcriber = cachedLiveTranscriber,
+           transcriber.isRunning,
+           transcriber.engine == .muse,
+           !settings.museLiveTextEnabled || !settings.metaModelAPIApproved {
+            transcriber.stop()
+        }
+        let approved = Set(settings.approvedRemoteInferenceOrigins)
+        let revoked = Set(oldValue.approvedRemoteInferenceOrigins).subtracting(approved)
+        if !revoked.isEmpty {
+            cancelActiveRemoteInference(revokedOrigins: revoked, previousSettings: oldValue)
+        }
+        if settings.appTheme != oldValue.appTheme {
+            AppAppearance.apply(theme: settings.appTheme)
+        }
+        if settings.textSize != oldValue.textSize {
+            AppAppearance.apply(textSize: settings.textSize)
+        }
+        modelRoles.settingsDidChange(from: oldValue, to: settings)
+        if settings.startConfirmationSeconds != oldValue.startConfirmationSeconds {
+            detector.startConfirmationSeconds = AppSettings.normalizedStartConfirmationSeconds(
+                settings.startConfirmationSeconds)
+        }
+        if settings.stopDebounceSeconds != oldValue.stopDebounceSeconds {
+            detector.stopDebounce = settings.stopDebounceSeconds
+        }
+        if settings.calendarDetectionEnabled != oldValue.calendarDetectionEnabled {
+            detector.calendarEnabled = settings.calendarDetectionEnabled
+        }
+        if settings.useCalendarAgenda != oldValue.useCalendarAgenda {
+            calendar.invalidateCaches()
+        }
+        if settings.requireCalendarForBrowser != oldValue.requireCalendarForBrowser {
+            detector.requireCalendarForBrowser = settings.requireCalendarForBrowser
+        }
+        detector.detectOtherBrowserCalls = settings.detectOtherBrowserCalls
+        detector.additionalCallBundleIDs = settings.additionalCallBundleIDs
+        if oldValue.semanticSearchEnabled, !settings.semanticSearchEnabled {
+            cachedEmbeddingIndex?.stopScreenBackfill()
+        }
+        if settings.fileSearchEnabled != oldValue.fileSearchEnabled
+            || settings.fileSearchFolders != oldValue.fileSearchFolders
+            || settings.fileSearchIncludesMedia != oldValue.fileSearchIncludesMedia
+            || settings.fileSearchReadsOnBattery != oldValue.fileSearchReadsOnBattery {
+            applyFileSearchSetting()
+        }
+        if settings.semanticSearchEnabled != oldValue.semanticSearchEnabled
+            || settings.effectiveScreenContextCaptureMode != oldValue.effectiveScreenContextCaptureMode {
+            applyScreenImageSetting()
+        }
+        if interactive {
+            if Self.dictationLifecycleChanged(from: oldValue, to: settings) {
+                dictation.applySettings()
+            }
+            if Self.cotypingLifecycleChanged(from: oldValue, to: settings) {
+                cotyping.applySettings()
+                if oldValue.cotypingEnabled && !settings.cotypingEnabled {
+                    scheduleCotypingRuntimeUnload()
+                }
+            }
+            if Self.cotypingRuntimeChanged(from: oldValue, to: settings) {
+                scheduleCotypingPrewarm()
+            }
+            if settings.shadowEnabled != oldValue.shadowEnabled
+                || settings.shadowLocalEnabled != oldValue.shadowLocalEnabled
+                || settings.shadowLiveEnabled != oldValue.shadowLiveEnabled
+                || settings.shadowLiveModel != oldValue.shadowLiveModel
+                || settings.shadowControlEnabled != oldValue.shadowControlEnabled
+                || settings.shadowMeetingsEnabled != oldValue.shadowMeetingsEnabled
+                || settings.excludedApps != oldValue.excludedApps
+                || settings.excludedScreenDomains != oldValue.excludedScreenDomains
+                || settings.dictationMicrophoneID != oldValue.dictationMicrophoneID
+                || settings.transcriptionModel != oldValue.transcriptionModel
+                || settings.builtInModelID != oldValue.builtInModelID
+                || settings.shadowShortcut != oldValue.shadowShortcut
+                || settings.shadowTriggerMode != oldValue.shadowTriggerMode {
+                applyShadowSetting()
+            }
+            if Self.dailyMemoryExportChanged(from: oldValue, to: settings) {
+                applyDailyMemoryExportSetting()
+            }
+            if Self.meetingNoteExportChanged(from: oldValue, to: settings) {
+                applyMeetingNoteExportSetting()
+            }
+            if Self.dayDigestChanged(from: oldValue, to: settings) {
+                applyDayDigestSetting()
+            }
+            if Self.codingAgentEvidenceChanged(from: oldValue, to: settings) {
+                applyCodingAgentEvidenceSetting(previous: oldValue)
+            }
+            if AgentMemoryIngestor.Configuration(settings: oldValue)
+                != AgentMemoryIngestor.Configuration(settings: settings) {
+                applyCodingAgentNotesSetting()
+            }
+            if Self.screenContextChanged(from: oldValue, to: settings) {
+                applyTrackingSetting()
+            }
+            if Self.memoryRoutinesChanged(from: oldValue, to: settings) {
+                applyMemoryRoutineSetting()
+            }
+            if Self.dreamingChanged(from: oldValue, to: settings) {
+                applyDreamingSetting()
+            }
+            if settings.learnsFromDictation != oldValue.learnsFromDictation {
+                applyDictationLearningSetting()
+            }
+            if Self.companionChanged(from: oldValue, to: settings) {
+                applyCompanionSetting()
+            }
+            if settings.openRouterDataPolicy != oldValue.openRouterDataPolicy {
+                agentSessions.openRouterDataPolicyDidChange()
+            }
+        }
+        if settingsStore.current != settings {
             settingsStore.current = settings
-            remoteInferenceConsent.update(settings: settings)
-            if let transcriber = cachedLiveTranscriber,
-               transcriber.isRunning,
-               transcriber.engine == .muse,
-               !settings.museLiveTextEnabled || !settings.metaModelAPIApproved {
-                transcriber.stop()
-            }
-            let approved = Set(settings.approvedRemoteInferenceOrigins)
-            let revoked = Set(oldValue.approvedRemoteInferenceOrigins).subtracting(approved)
-            if !revoked.isEmpty {
-                cancelActiveRemoteInference(revokedOrigins: revoked, previousSettings: oldValue)
-            }
-            if settings.appTheme != oldValue.appTheme {
-                AppAppearance.apply(theme: settings.appTheme)
-            }
-            if settings.textSize != oldValue.textSize {
-                AppAppearance.apply(textSize: settings.textSize)
-            }
-            modelRoles.settingsDidChange(from: oldValue, to: settings)
-            if settings.startConfirmationSeconds != oldValue.startConfirmationSeconds {
-                detector.startConfirmationSeconds = AppSettings.normalizedStartConfirmationSeconds(
-                    settings.startConfirmationSeconds)
-            }
-            if settings.stopDebounceSeconds != oldValue.stopDebounceSeconds {
-                detector.stopDebounce = settings.stopDebounceSeconds
-            }
-            if settings.calendarDetectionEnabled != oldValue.calendarDetectionEnabled {
-                detector.calendarEnabled = settings.calendarDetectionEnabled
-            }
-            if settings.useCalendarAgenda != oldValue.useCalendarAgenda {
-                calendar.invalidateCaches()
-            }
-            if settings.requireCalendarForBrowser != oldValue.requireCalendarForBrowser {
-                detector.requireCalendarForBrowser = settings.requireCalendarForBrowser
-            }
-            detector.detectOtherBrowserCalls = settings.detectOtherBrowserCalls
-            detector.additionalCallBundleIDs = settings.additionalCallBundleIDs
-            if oldValue.semanticSearchEnabled, !settings.semanticSearchEnabled {
-                cachedEmbeddingIndex?.stopScreenBackfill()
-            }
-            if settings.fileSearchEnabled != oldValue.fileSearchEnabled
-                || settings.fileSearchFolders != oldValue.fileSearchFolders
-                || settings.fileSearchIncludesMedia != oldValue.fileSearchIncludesMedia
-                || settings.fileSearchReadsOnBattery != oldValue.fileSearchReadsOnBattery {
-                applyFileSearchSetting()
-            }
-            if settings.semanticSearchEnabled != oldValue.semanticSearchEnabled
-                || settings.effectiveScreenContextCaptureMode != oldValue.effectiveScreenContextCaptureMode {
-                applyScreenImageSetting()
-            }
-            if interactive {
-                if Self.dictationLifecycleChanged(from: oldValue, to: settings) {
-                    dictation.applySettings()
-                }
-                if Self.cotypingLifecycleChanged(from: oldValue, to: settings) {
-                    cotyping.applySettings()
-                    if oldValue.cotypingEnabled && !settings.cotypingEnabled {
-                        scheduleCotypingRuntimeUnload()
-                    }
-                }
-                if Self.cotypingRuntimeChanged(from: oldValue, to: settings) {
-                    scheduleCotypingPrewarm()
-                }
-                if settings.quickRecallEnabled != oldValue.quickRecallEnabled
-                    || settings.quickRecallShortcut != oldValue.quickRecallShortcut {
-                    applyQuickRecallSetting(replacing: oldValue.quickRecallShortcut)
-                }
-                if settings.selectionActionsEnabled != oldValue.selectionActionsEnabled
-                    || settings.selectionActionsShortcut != oldValue.selectionActionsShortcut {
-                    applySelectionActionsSetting(replacing: oldValue.selectionActionsShortcut)
-                }
-                if settings.cotypingForceActivateEnabled != oldValue.cotypingForceActivateEnabled
-                    || settings.cotypingForceActivateShortcut != oldValue.cotypingForceActivateShortcut {
-                    applyCotypingForceActivateSetting(replacing: oldValue.cotypingForceActivateShortcut)
-                }
-                if settings.windowHandoffEnabled != oldValue.windowHandoffEnabled
-                    || settings.windowHandoffShortcut != oldValue.windowHandoffShortcut {
-                    applyWindowHandoffSetting(replacing: oldValue.windowHandoffShortcut)
-                }
-                if settings.shadowEnabled != oldValue.shadowEnabled
-                    || settings.shadowLocalEnabled != oldValue.shadowLocalEnabled
-                    || settings.shadowLiveEnabled != oldValue.shadowLiveEnabled
-                    || settings.shadowLiveModel != oldValue.shadowLiveModel
-                    || settings.shadowControlEnabled != oldValue.shadowControlEnabled
-                    || settings.shadowMeetingsEnabled != oldValue.shadowMeetingsEnabled
-                    || settings.excludedApps != oldValue.excludedApps
-                    || settings.excludedScreenDomains != oldValue.excludedScreenDomains
-                    || settings.dictationMicrophoneID != oldValue.dictationMicrophoneID
-                    || settings.transcriptionModel != oldValue.transcriptionModel
-                    || settings.builtInModelID != oldValue.builtInModelID
-                    || settings.shadowShortcut != oldValue.shadowShortcut
-                    || settings.shadowTriggerMode != oldValue.shadowTriggerMode {
-                    applyShadowSetting()
-                }
-                if Self.dailyMemoryExportChanged(from: oldValue, to: settings) {
-                    applyDailyMemoryExportSetting()
-                }
-                if Self.meetingNoteExportChanged(from: oldValue, to: settings) {
-                    applyMeetingNoteExportSetting()
-                }
-                if Self.dayDigestChanged(from: oldValue, to: settings) {
-                    applyDayDigestSetting()
-                }
-                if Self.codingAgentEvidenceChanged(from: oldValue, to: settings) {
-                    applyCodingAgentEvidenceSetting(previous: oldValue)
-                }
-                if AgentMemoryIngestor.Configuration(settings: oldValue)
-                    != AgentMemoryIngestor.Configuration(settings: settings) {
-                    applyCodingAgentNotesSetting()
-                }
-                if Self.screenContextChanged(from: oldValue, to: settings) {
-                    applyTrackingSetting()
-                }
-                if Self.memoryRoutinesChanged(from: oldValue, to: settings) {
-                    applyMemoryRoutineSetting()
-                }
-                if Self.dreamingChanged(from: oldValue, to: settings) {
-                    applyDreamingSetting()
-                }
-                if settings.learnsFromDictation != oldValue.learnsFromDictation {
-                    applyDictationLearningSetting()
-                }
-                if Self.companionChanged(from: oldValue, to: settings) {
-                    applyCompanionSetting()
-                }
-                if settings.openRouterDataPolicy != oldValue.openRouterDataPolicy {
-                    agentSessions.openRouterDataPolicyDidChange()
-                }
-            }
         }
     }
 
@@ -1100,17 +1163,10 @@ final class AppState: ObservableObject {
     }
     @Published var latestDreamReport: DreamReport?
     @Published private(set) var dreamMemory: DreamMemory?
-    private var dreamObserver: AnyCancellable?
     private(set) lazy var dreamStore = DreamStore(root: storage.rootURL)
     private var cachedDreaming: DreamScheduler?
     var dreaming: DreamScheduler {
-        cached(&cachedDreaming) {
-            let scheduler = DreamScheduler()
-            dreamObserver = scheduler.objectWillChange.sink { [weak self] in
-                self?.objectWillChange.send()
-            }
-            return scheduler
-        }
+        cached(&cachedDreaming) { DreamScheduler() }
     }
     let calendar = EventKitCalendarEventProvider()
     private var cachedEmail: EmailController?
@@ -1666,10 +1722,7 @@ final class AppState: ObservableObject {
     private var dayMemoryPauseObserver: AnyCancellable?
     private var recordingStatusObserver: AnyCancellable?
     private var audioMonitorObserver: AnyCancellable?
-    private var audioMonitorChangeForwarder: AnyCancellable?
-    private var calendarObserver: AnyCancellable?
     private var modelRolesObserver: AnyCancellable?
-    private var navigationHandoffObserver: AnyCancellable?
     private var interactive = false
     private var postOnboardingServicesStarted = false
     var isInteractiveLaunch: Bool { interactive }
@@ -1701,12 +1754,18 @@ final class AppState: ObservableObject {
         source: String,
         systemAudioPolicy: RecordingSystemAudioPolicy
     )?
+    let searchIndexDidUpdate = PassthroughSubject<Void, Never>()
     private var cachedSearchIndexWorkQueue: SearchIndexWorkQueue?
     private var searchIndexWorkQueue: SearchIndexWorkQueue {
         cached(&cachedSearchIndexWorkQueue) {
             SearchIndexWorkQueue(
                 databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"),
-                rootURL: storage.rootURL)
+                rootURL: storage.rootURL,
+                onDrainComplete: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.searchIndexDidUpdate.send()
+                    }
+                })
         }
     }
     private var searchIndexEnqueueTask: Task<Void, Never>?
@@ -1761,7 +1820,7 @@ final class AppState: ObservableObject {
                 await self.recording.waitForSettlements()
                 guard !Task.isCancelled else { return }
                 if let finished = self.meetings.first(where: { $0.id == radarMeetingID }) {
-                    self.searchIndex.reindex(finished, storage: self.storage)
+                    self.reindexSearchInBackground(finished)
                 }
             }
         }
@@ -1812,70 +1871,9 @@ final class AppState: ObservableObject {
             outcomeIndex.refresh(meetings: meetings)
         }
         LiveMeetingTranscriber.sweepOrphanedSnapshots(storageRoot: storage.rootURL)
-        pipelineObserver = pipeline.objectWillChange.sink { [weak self] in
-            self?.objectWillChange.send()
-        }
-        outcomeObserver = outcomeIndex.objectWillChange.sink { [weak self] in
-            self?.objectWillChange.send()
-        }
-        dictationObserver = Publishers.MergeMany([
-            dictation.$state.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            dictation.$isStarting.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            dictation.$isShortcutMonitoringActive.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            dictation.$lastTranscript.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            dictation.$lastComposedText.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            dictation.$lastEngine.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-        ]).sink { [weak self] in
-            self?.objectWillChange.send()
-        }
-        recordingObserver = Publishers.CombineLatest(
-            recording.$status,
-            recording.$currentMeeting
-        ).dropFirst().sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
-        recordingStatusObserver = recording.$status
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] status in
-                self?.pipeline.setCaptureActive(status != .idle)
-                switch status {
-                case .recording: self?.meetingRecordingStateDidChange(active: true)
-                case .idle: self?.meetingRecordingStateDidChange(active: false)
-                case .starting: break
-                }
-            }
-        audioMonitorChangeForwarder = audioMonitor.objectWillChange.sink { [weak self] in
-            self?.objectWillChange.send()
-        }
-        calendar.includeAgenda = { [weak self] in self?.settings.useCalendarAgenda ?? false }
-        calendarObserver = calendar.objectWillChange.sink { [weak self] in
-            self?.objectWillChange.send()
-        }
-        modelRolesObserver = modelRoles.readinessChanges.sink { [weak self] in
-            self?.objectWillChange.send()
-            self?.modelChecksRefreshTask?.cancel()
-            self?.modelChecksRefreshTask = Task { @MainActor [weak self] in
-                guard let self, !Task.isCancelled else { return }
-                self.modelChecks.readinessChanged(app: self)
-            }
-        }
-        navigationHandoffObserver = navigationHandoff.objectWillChange.sink { [weak self] in
-            self?.objectWillChange.send()
-        }
-        pipeline.onArtifactsWillChange = { [weak self] meeting in
-            self?.meetingArtifactsWillChange(meeting)
-        }
-        pipeline.onArtifactsWritten = { [weak self] meeting in
-            self?.meetingArtifactsWritten(meeting)
-        }
-        pipeline.onSummaryCompleted = { [weak self] meeting in
-            guard !meeting.isSample else { return }
-            self?.githubStar.recordSummaryCompleted()
-            self?.handOffActionsAfterSummary(meeting)
-        }
+        bindStateObservers()
         if needsSynchronousLibrary {
-            searchIndex.reindexAll(meetings, storage: storage)
+            reindexLibraryInBackground(meetings)
         }
         if let command = headlessCommand {
             HeadlessCommandRunner(app: self).run(command)
@@ -2019,6 +2017,67 @@ final class AppState: ObservableObject {
         loadLibraryInBackground()
     }
 
+    private func bindStateObservers() {
+        pipelineObserver = pipeline.$stages
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+        outcomeObserver = outcomeIndex.objectWillChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }
+        dictationObserver = Publishers.MergeMany([
+            dictation.$state.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            dictation.$isStarting.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            dictation.$isShortcutMonitoringActive.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            dictation.$lastTranscript.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            dictation.$lastComposedText.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            dictation.$lastEngine.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+        ]).sink { [weak self] in
+            self?.objectWillChange.send()
+        }
+        recordingObserver = Publishers.CombineLatest(
+            recording.$status,
+            recording.$currentMeeting
+        ).removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+        recordingStatusObserver = recording.$status
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] status in
+                self?.pipeline.setCaptureActive(status != .idle)
+                switch status {
+                case .recording: self?.meetingRecordingStateDidChange(active: true)
+                case .idle: self?.meetingRecordingStateDidChange(active: false)
+                case .starting: break
+                }
+            }
+        calendar.includeAgenda = { [weak self] in self?.settings.useCalendarAgenda ?? false }
+        modelRolesObserver = modelRoles.readinessChanges.sink { [weak self] in
+            self?.objectWillChange.send()
+            self?.modelChecksRefreshTask?.cancel()
+            self?.modelChecksRefreshTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.modelChecks.readinessChanged(app: self)
+            }
+        }
+        pipeline.onArtifactsWillChange = { [weak self] meeting in
+            self?.meetingArtifactsWillChange(meeting)
+        }
+        pipeline.onArtifactsWritten = { [weak self] meeting in
+            self?.meetingArtifactsWritten(meeting)
+        }
+        pipeline.onSummaryCompleted = { [weak self] meeting in
+            guard !meeting.isSample else { return }
+            self?.githubStar.recordSummaryCompleted()
+            self?.handOffActionsAfterSummary(meeting)
+        }
+    }
+
     private func loadLibraryInBackground() {
         libraryLoadTask?.cancel()
         let rootURL = storage.rootURL
@@ -2085,7 +2144,7 @@ final class AppState: ObservableObject {
         for await ready in $libraryReady.values where ready { return }
     }
 
-    private func reindexLibraryInBackground(_ meetings: [Meeting]) {
+    func reindexLibraryInBackground(_ meetings: [Meeting]) {
         enqueueSearchIndex { await $0.enqueue(meetings) }
     }
 
@@ -2128,16 +2187,33 @@ final class AppState: ObservableObject {
         }
     }
 
-    func finishSearchIndexingForTesting() async {
-        while let task = searchIndexEnqueueTask {
-            await task.value
-            if searchIndexEnqueueTask == task {
-                searchIndexEnqueueTask = nil
-                break
+    func waitForSearchIndexing() async {
+        while !Task.isCancelled {
+            if let loadTask = libraryLoadTask {
+                await loadTask.value
+                if libraryLoadTask == loadTask {
+                    libraryLoadTask = nil
+                }
+                continue
+            }
+            if let task = searchIndexEnqueueTask {
+                await task.value
+                if searchIndexEnqueueTask == task {
+                    searchIndexEnqueueTask = nil
+                }
+                continue
+            }
+            guard let worker = cachedSearchIndexWorkQueue else { return }
+            await worker.waitUntilIdle()
+            if libraryLoadTask == nil, searchIndexEnqueueTask == nil {
+                return
             }
         }
-        await searchIndexWorkQueue.waitUntilIdle()
-        await searchIndexWorkQueue.stop()
+    }
+
+    func finishSearchIndexingForTesting() async {
+        await waitForSearchIndexing()
+        await cachedSearchIndexWorkQueue?.stop()
     }
 
     private func reindexEmbeddingLibraryInBackground(_ meetings: [Meeting]) {
@@ -2278,6 +2354,24 @@ final class AppState: ObservableObject {
 
     func setLibraryReadyForTesting(_ ready: Bool) {
         libraryReady = ready
+    }
+
+    func bindStateObserversForTesting() {
+        bindStateObservers()
+    }
+
+    func setInteractiveForTesting(_ value: Bool) {
+        interactive = value
+    }
+
+    func installSearchIndexWorkQueueForTesting(_ queue: SearchIndexWorkQueue) {
+        cachedSearchIndexWorkQueue = queue
+    }
+
+    func resetSettingsApplyDiagnosticsForTesting() {
+        settingsApplyDepthForTesting = 0
+        settingsApplyPassCountForTesting = 0
+        maxSettingsApplyDepthForTesting = 0
     }
 #endif
 
@@ -2609,9 +2703,12 @@ final class AppState: ObservableObject {
         if let worker = cachedSearchIndexWorkQueue {
             await worker.clearDeletion(meetingIDs)
         } else {
-            _ = SearchIndex.clearStaleTombstones(
-                liveMeetingIDs: meetingIDs,
-                databaseURL: activityStore.databaseURL)
+            let databaseURL = activityStore.databaseURL
+            await Task.detached(priority: .utility) {
+                _ = SearchIndex.clearStaleTombstones(
+                    liveMeetingIDs: meetingIDs,
+                    databaseURL: databaseURL)
+            }.value
         }
     }
 
@@ -2850,7 +2947,7 @@ final class AppState: ObservableObject {
         if let index = meetings.firstIndex(where: { $0.id == updated.id }) { meetings[index] = updated }
         outcomeIndex.refresh(meeting: updated)
         primaryEvidenceDidChange(for: updated)
-        searchIndex.reindex(updated, storage: storage)
+        reindexSearchInBackground(updated)
         embeddingIndexTasks.removeValue(forKey: updated.id)?.task.cancel()
         embeddingIndex.clearVectors(for: updated.id)
         reprocess(updated, transcribe: true, summarize: true)
@@ -3165,9 +3262,9 @@ final class AppState: ObservableObject {
         guard !quickRecallHotKey.setShortcut(shortcut) else { return }
         lastError = "The Quick Recall shortcut could not register \(shortcut.displayLabel). Another app may already use it."
         if let previous, previous != shortcut, quickRecallHotKey.setShortcut(previous) {
-            settings.quickRecallShortcut = previous
+            updateSettingsWithoutReentry { $0.quickRecallShortcut = previous }
         } else {
-            settings.quickRecallEnabled = false
+            updateSettingsWithoutReentry { $0.quickRecallEnabled = false }
         }
     }
 
@@ -3573,28 +3670,9 @@ final class AppState: ObservableObject {
     }
 
     func applyDreamingSetting() {
-        let snapshot = settings
         dreaming.stop()
-
-        if snapshot.dreamingEnabled,
-           snapshot.dreamingFirstEligibleDayKey?.isEmpty != false {
-            let calendar = Calendar.current
-            var updated = snapshot
-            updated.dreamingFirstEligibleDayKey = DreamDay.key(
-                for: DreamScheduler.previousDay(of: Date(), calendar: calendar),
-                calendar: calendar)
-            settings = updated
-            return
-        }
-
-        if !snapshot.dreamingEnabled,
-           snapshot.dreamingFirstEligibleDayKey != nil {
-            var updated = snapshot
-            updated.dreamingFirstEligibleDayKey = nil
-            settings = updated
-            return
-        }
-
+        normalizeDreamingFirstEligibleDayKey()
+        let snapshot = settings
         let storageRoot = storage.rootURL
         dreaming.configure(
             DreamScheduler.Configuration(

@@ -18,9 +18,9 @@ extension AppState {
         guard !windowHandoffHotKey.setShortcut(shortcut) else { return }
         lastError = "The Hand off shortcut could not register \(shortcut.displayLabel). Another app may already use it."
         if let previous, previous != shortcut, windowHandoffHotKey.setShortcut(previous) {
-            settings.windowHandoffShortcut = previous
+            updateSettingsWithoutReentry { $0.windowHandoffShortcut = previous }
         } else {
-            settings.windowHandoffEnabled = false
+            updateSettingsWithoutReentry { $0.windowHandoffEnabled = false }
         }
     }
 

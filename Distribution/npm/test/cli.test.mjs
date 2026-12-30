@@ -29,6 +29,18 @@ test('help explains the command and what it reads', () => {
   assert.match(run(['--version']).out, /^\d+\.\d+\.\d+\n$/);
 });
 
+test('help distinguishes Agent Wrapped from lokalbot-cli and points to desktop install options', () => {
+  for (const args of [['--help'], ['help']]) {
+    const { code, out } = run(args);
+    assert.equal(code, 0);
+    assert.match(out, /LokalBot Agent Wrapped/);
+    assert.match(out, /not the LokalBot\s+desktop memory CLI or MCP server \(lokalbot-cli\)/);
+    assert.match(out, /Settings > AI agents/);
+    assert.match(out, /brew install --cask stevyhacker\/tap\/lokalbot/);
+    assert.match(out, /github\.com\/stevyhacker\/LokalBot\/releases\/latest/);
+  }
+});
+
 test('running with no subcommand runs Agent Wrapped directly', () => {
   const card = run(['--demo', '--year', '2026']);
   assert.equal(card.code, 0);
@@ -39,6 +51,9 @@ test('a command this package does not have points to the app', () => {
   const { code, err } = run(['search', 'database']);
   assert.equal(code, 2);
   assert.match(err, /"search" is not a command here/);
+  assert.match(err, /LokalBot Agent Wrapped/);
+  assert.match(err, /lokalbot-cli/);
+  assert.match(err, /Settings > AI agents/);
   assert.match(err, /github\.com\/stevyhacker\/LokalBot/);
   assert.equal(run(['wrapped', '--year', 'soon']).code, 2);
   assert.equal(run(['wrapped', '--no-such-flag']).code, 2);

@@ -290,9 +290,12 @@ test("privacy.html matches December 4, 2026 policy disclosures and preserves in-
     "Google API Services User Data Policy",
     "Google Workspace API User Data and Developer Policy",
     "Limited Use",
+    "require explicit per-origin approval and HTTPS (no plain HTTP even on LAN/Tailscale)",
+    "decodes pairing QR codes offline with open-source ZXing (no Google ML Kit or Play Services telemetry)",
   ]) {
     assert.ok(privacy.includes(snippet), `missing privacy.html disclosure: ${snippet}`);
   }
+  assert.ok(!privacy.includes("ML Kit DataTransport"), "stale ML Kit DataTransport mention in privacy.html");
 });
 
 test("render_web.py softwareVersion stays current and never drifts to 0.14.0", () => {

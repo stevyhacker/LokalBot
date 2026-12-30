@@ -10,7 +10,6 @@ struct SettingsView: View {
     @ObservedObject private var updates = AppUpdateManager.shared
     @State private var cliMessage: String?
     @State private var exportingDiagnostics = false
-    @State private var confirmingDreamMemoryClear = false
     @State private var subpage: SettingsSubpage?
     @State private var sheet: SettingsSheet?
 
@@ -233,7 +232,10 @@ struct SettingsView: View {
         case .personalContext:
             PersonalContextSettings(personalModel: app.personalModel, access: app.agentReadAccess)
         case .daily:
-            dayDigestSection; dreamingSection; routinesSection; dailyNoteExportSection
+            dayDigestSection
+            DreamingSettingsSection(dreaming: app.dreaming)
+            routinesSection
+            dailyNoteExportSection
         case .writing:
             AutocompleteSettingsSections(server: app.cotypingServer, subpage: openSubpage,
                                          open: { subpage = $0 }, changeModel: { sheet = .model(.autocomplete) })
@@ -1097,97 +1099,6 @@ struct SettingsView: View {
             }
     }
 
-    private var dreamingSection: some View {
-            Section("Overnight review") {
-                Toggle(isOn: Binding(
-                    get: { app.settings.dreamingEnabled },
-                    set: { app.setDreamingEnabled($0) })) {
-                    SettingsLabel("Review the day overnight",
-                                  help: "After the chosen time, once your Mac is on power and LokalBot isn't recording or processing, LokalBot turns the previous day into a morning retrospective on Today. It uses your Think model; if that model is remote, the compiled evidence is sent to it.")
-                }
-                    .settingTarget("settings.dreamingEnabled", selected: app.focusedSettingID)
-                if app.settings.dreamingEnabled {
-                    Stepper(
-                        "Review after \(HourLabel.format(app.settings.dreamingHour))",
-                        value: $app.settings.dreamingHour,
-                        in: 0...23)
-                    HStack(spacing: 8) {
-                        Button("Review now") { app.dreamNow() }
-                            .disabled(app.dreaming.isDreaming || !app.libraryReady)
-                        if app.dreaming.isDreaming {
-                            LoadingStateLabel("Reviewing…", font: .scaled(.caption))
-                        } else if let last = app.dreaming.lastDreamedAt {
-                            SettingsHelp("Last reviewed " + last.formatted(.relative(presentation: .named)))
-                        }
-                    }
-                    if let error = app.dreaming.lastError {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(AppFont.scaled(.body)).foregroundStyle(Brand.error)
-                    }
-                }
-                if let memory = app.dreamMemory,
-                   !memory.activeProjects.isEmpty || !memory.workGoals.isEmpty {
-                    DisclosureGroup("Projects and goals") {
-                        SettingsHelp("Pin items to keep them during automatic memory cleanup.")
-                        if !memory.activeProjects.isEmpty {
-                            Text("Active projects")
-                                .font(.scaled(.caption).weight(.semibold))
-                                .settingsSecondary()
-                            ForEach(memory.activeProjects, id: \.name) { project in
-                                dreamMemoryPinRow(
-                                    title: project.name,
-                                    detail: project.status,
-                                    isPinned: project.pinned,
-                                    entry: .project(name: project.name))
-                            }
-                        }
-                        if !memory.workGoals.isEmpty {
-                            Text("Current goals")
-                                .font(.scaled(.caption).weight(.semibold))
-                                .settingsSecondary()
-                            ForEach(memory.workGoals, id: \.text) { goal in
-                                dreamMemoryPinRow(
-                                    title: goal.text,
-                                    detail: goal.horizon,
-                                    isPinned: goal.pinned,
-                                    entry: .goal(text: goal.text))
-                            }
-                        }
-                    }
-                }
-                if app.dreamMemory != nil || app.latestDreamReport != nil {
-                    Button("Clear work memory…", role: .destructive) { confirmingDreamMemoryClear = true }
-                        .disabled(!app.libraryReady)
-                        .confirmationDialog("Clear work memory?", isPresented: $confirmingDreamMemoryClear) {
-                            Button("Clear work memory", role: .destructive) { app.clearDreamMemory() }
-                        } message: {
-                            Text("Deletes every overnight review and the remembered projects, goals, and patterns, including pinned ones. Reviews start again from today.")
-                        }
-                }
-                SettingsDetails("What the review uses",
-                                "It compiles meetings, outcomes, the day digest, and time totals, and keeps an evolving memory of active projects and goals. "
-                                    + "Nights the Mac slept through catch up at the next launch. Evidence and generated files stay in the local library. If no model is reachable, a plain evidence summary is written instead. "
-                                    + "Reviews and memory are kept after screen text expires; deleting or correcting a meeting or capture they used removes what depended on it, and Clear work memory removes all of it.")
-            }
-    }
-
-    private func dreamMemoryPinRow(
-        title: String,
-        detail: String,
-        isPinned: Bool,
-        entry: DreamMemoryEntry
-    ) -> some View {
-        Toggle(isOn: Binding(
-            get: { isPinned },
-            set: { app.setDreamMemoryPinned($0, for: entry) })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    SettingsHelp(detail)
-                }
-            }
-            .disabled(app.dreaming.isDreaming)
-    }
-
     private var agentAccessSection: some View {
         Section {
             AgentReadAccessRows(access: app.agentReadAccess, focusedSettingID: app.focusedSettingID)
@@ -1766,5 +1677,102 @@ private struct ShadowVisionProjectorRow: View {
             Text(verbatim: error)
                 .workspaceTextRole(.warning)
         }
+    }
+}
+
+private struct DreamingSettingsSection: View {
+    @EnvironmentObject private var app: AppState
+    @ObservedObject var dreaming: DreamScheduler
+    @State private var confirmingDreamMemoryClear = false
+
+    var body: some View {
+        Section("Overnight review") {
+            Toggle(isOn: Binding(
+                get: { app.settings.dreamingEnabled },
+                set: { app.setDreamingEnabled($0) })) {
+                SettingsLabel("Review the day overnight",
+                              help: "After the chosen time, once your Mac is on power and LokalBot isn't recording or processing, LokalBot turns the previous day into a morning retrospective on Today. It uses your Think model; if that model is remote, the compiled evidence is sent to it.")
+            }
+                .settingTarget("settings.dreamingEnabled", selected: app.focusedSettingID)
+            if app.settings.dreamingEnabled {
+                Stepper(
+                    "Review after \(HourLabel.format(app.settings.dreamingHour))",
+                    value: $app.settings.dreamingHour,
+                    in: 0...23)
+                HStack(spacing: 8) {
+                    Button("Review now") { app.dreamNow() }
+                        .disabled(dreaming.isDreaming || !app.libraryReady)
+                    if dreaming.isDreaming {
+                        LoadingStateLabel("Reviewing…", font: .scaled(.caption))
+                    } else if let last = dreaming.lastDreamedAt {
+                        SettingsHelp("Last reviewed " + last.formatted(.relative(presentation: .named)))
+                    }
+                }
+                if let error = dreaming.lastError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(AppFont.scaled(.body)).foregroundStyle(Brand.error)
+                }
+            }
+            if let memory = app.dreamMemory,
+               !memory.activeProjects.isEmpty || !memory.workGoals.isEmpty {
+                DisclosureGroup("Projects and goals") {
+                    SettingsHelp("Pin items to keep them during automatic memory cleanup.")
+                    if !memory.activeProjects.isEmpty {
+                        Text("Active projects")
+                            .font(.scaled(.caption).weight(.semibold))
+                            .settingsSecondary()
+                        ForEach(memory.activeProjects, id: \.name) { project in
+                            dreamMemoryPinRow(
+                                title: project.name,
+                                detail: project.status,
+                                isPinned: project.pinned,
+                                entry: .project(name: project.name))
+                        }
+                    }
+                    if !memory.workGoals.isEmpty {
+                        Text("Current goals")
+                            .font(.scaled(.caption).weight(.semibold))
+                            .settingsSecondary()
+                        ForEach(memory.workGoals, id: \.text) { goal in
+                            dreamMemoryPinRow(
+                                title: goal.text,
+                                detail: goal.horizon,
+                                isPinned: goal.pinned,
+                                entry: .goal(text: goal.text))
+                        }
+                    }
+                }
+            }
+            if app.dreamMemory != nil || app.latestDreamReport != nil {
+                Button("Clear work memory…", role: .destructive) { confirmingDreamMemoryClear = true }
+                    .disabled(!app.libraryReady)
+                    .confirmationDialog("Clear work memory?", isPresented: $confirmingDreamMemoryClear) {
+                        Button("Clear work memory", role: .destructive) { app.clearDreamMemory() }
+                    } message: {
+                        Text("Deletes every overnight review and the remembered projects, goals, and patterns, including pinned ones. Reviews start again from today.")
+                    }
+            }
+            SettingsDetails("What the review uses",
+                            "It compiles meetings, outcomes, the day digest, and time totals, and keeps an evolving memory of active projects and goals. "
+                                + "Nights the Mac slept through catch up at the next launch. Evidence and generated files stay in the local library. If no model is reachable, a plain evidence summary is written instead. "
+                                + "Reviews and memory are kept after screen text expires; deleting or correcting a meeting or capture they used removes what depended on it, and Clear work memory removes all of it.")
+        }
+    }
+
+    private func dreamMemoryPinRow(
+        title: String,
+        detail: String,
+        isPinned: Bool,
+        entry: DreamMemoryEntry
+    ) -> some View {
+        Toggle(isOn: Binding(
+            get: { isPinned },
+            set: { app.setDreamMemoryPinned($0, for: entry) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    SettingsHelp(detail)
+                }
+            }
+            .disabled(dreaming.isDreaming)
     }
 }
