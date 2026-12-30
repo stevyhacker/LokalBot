@@ -1,6 +1,6 @@
 # LokalBot Privacy Policy
 
-Effective: December 4, 2026
+Effective: December 30, 2026
 
 LokalBot is a local-first work-memory app for macOS, with Windows and Linux in alpha and companion apps for iPhone, iPad, and Android. There is no LokalBot account, analytics service, advertising SDK, telemetry backend, or hosted AI service. The project never receives your recordings, transcripts, summaries, screenshots, prompts, files, email, calendar events, or usage history.
 
@@ -50,6 +50,7 @@ Any remote service receives standard network metadata (IP address, request heade
 
 Companion apps for iPhone, iPad, and Android can record meetings strictly into private local device storage (excluded from backups, zero network transmission) before pairing. Syncing with your computer under Settings (Phones & tablets) is off by default and independent of all other grants.
 
+- **Optional on-device transcription:** Tapping Download detector or Download TinyASR requests the optional language detector or chosen language pack from Hugging Face and its download hosts over HTTPS. Both use the same voice detector, which downloads only when missing or damaged. The hosts see the requested file names and standard connection information including the IP address. This device remembers your manual language choice and whether automatic detection is on. No recording, text or pairing details accompany these requests. Language detection and transcription run locally. If you turn on Multiple languages, the app keeps the list of language changes in memory while the sheet is open. The app asks before downloading each missing pack. Removing a model keeps existing transcripts. Local transcripts are excluded from backup and deleted with the audio on discard or confirmed transfer. A paired computer processes the audio independently.
 - **What is shared:** Only the data classes you enable: meetings, transcripts, Day Digests (without raw activity logs), Timeline (window titles off by default), People (display names only), and tracked Projects. Shared history defaults to the last 90 days (configurable to 30 days, 365 days, or all).
 - **What is never shared:** Attendee email addresses, speaker evidence and voice profiles, screenshots and file paths, captured screen text, Files indexes, coding-agent notes, email, Personal Context, overnight Dream memory, Mac Ask conversations, settings, API keys, and the sample meeting.
 - **Direct encrypted sync:** Traffic travels directly between your computer and paired devices over your LAN or Tailscale using Noise Protocol mutual authentication and encryption (X25519, ChaChaPoly, BLAKE2s), with no LokalBot server or relay. Your computer refuses non-private/non-Tailscale IPs before handshaking, enforces per-IP connection and handshake rate limits, and enables SQLite `secure_delete`. Optional Bonjour advertising uses a neutral `LokalBot-<fingerprint>` name.

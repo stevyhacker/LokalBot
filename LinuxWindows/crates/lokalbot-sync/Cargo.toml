@@ -19,9 +19,12 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
+phone-asr = ["dep:phone-tinyasr", "dep:symphonia"]
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
+phone-tinyasr = { package = "tinyasr", git = "https://github.com/dkaraush/tinyasr", rev = "ded454fb883c967cbb970a866170ada4b7f85fc9", optional = true }
+symphonia = { version = "0.6.1", default-features = false, features = ["aac"], optional = true }
 lokalbot-retrieval.workspace = true
 thiserror.workspace = true
 serde.workspace = true

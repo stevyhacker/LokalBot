@@ -151,6 +151,9 @@ fun DeviceRecordingRow(
                 Text(text.headline, style = LokalBotType.secondary, color = headlineColor)
             }
             text.detail?.let { Text(it, style = LokalBotType.caption, color = palette.attentionText) }
+            if (recording.filePath.isNotBlank() && (status is RecordingStatus.Waiting || status is RecordingStatus.Failed)) {
+                PhoneTranscriptButton(recording)
+            }
             if (status is RecordingStatus.Failed) {
                 Row(Modifier.offset(x = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     RowAction(stringResource(R.string.recording_retry), palette.accentText, onRetry)

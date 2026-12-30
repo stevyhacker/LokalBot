@@ -21,6 +21,46 @@ fn parse_pairing_payload(payload: string) -> PairingInfo   // { mac_name, mac_ke
 fn protocol_version() -> u32                     // 1
 ```
 
+## On-device speech
+
+The `phone-asr` build feature adds local calls without changing the wire
+protocol. `default_phone_language` maps a device locale to a supported choice.
+`phone_speech_setup` takes a local directory, a preferred language code, an
+optional recording path and a `CancelToken`. The result lists the available
+languages, the status of the TinyLID detector and an optional speech pack.
+Omit the path to select the preferred language directly. Supply a finished
+AAC recording to detect its language on the device. If the detector needs
+files, or speech is insufficient, uncertain or unsupported, the pack is
+absent. Never start a download based on a detection result alone.
+
+Each status gives a code, the languages in the pack, the rounded download
+size and HTTPS sources still needed. An empty source list means the model
+and shared Silero voice detector passed verification. Pass the status code
+and temporary files in source order to `install_phone_pack`, then delete the
+temporary files. If installation fails, request fresh status before retrying.
+A verified file may already be installed. Download only the remaining
+sources in the new list. Use `remove_phone_pack` with the same code to remove the
+model. The reserved code `auto` identifies TinyLID for installation and
+removal. Silero stays until all speech packs and TinyLID are gone.
+
+Before scanning for language changes, check the detector status from
+`phone_speech_setup`. If files are missing, ask the user before installing
+them with the detector's status code. Once its source list is empty, call
+`scan_phone_languages` with
+the directory, recording path, preferred language and a `CancelToken`.
+The returned `PhoneLanguageScan` stores the sections in memory. Show its
+`languages()` in order of first appearance. If empty, offer manual selection.
+Otherwise ask `next_pack(cancel)` for the next missing pack. After the user
+chooses to install it, repeat that check on the same scan until it returns
+no pack. Call `transcribe(cancel)` on the scan to save one transcript.
+Release the scan on dismissal. A new recording requires a new scan.
+
+`transcribe_on_device` takes a specific language code, checks the files
+again, reads a finished AAC recording and returns the text. An empty result
+means no speech was detected. `phone_transcript` reads a saved preview
+while the recording exists. Installation and transcription also accept a
+`CancelToken`. All paths are app-private.
+
 ## Local meeting export
 
 `render_meeting_share(meeting: MeetingShare, format: ShareFormat, include_attribution: bool) -> MeetingShareContent`

@@ -62,7 +62,7 @@ struct RecordingScreen: View {
                 VStack(spacing: 8) {
                     Text("Let everyone know you're recording.")
                     if session.mode != .paired {
-                        Text("Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.")
+                        Text("Recordings stay on this device until you pair.")
                     } else if let manifest = session.manifest, manifest.recordingsEnabled != true {
                         Text("\(session.macName) isn't set to accept recordings yet. This one stays on this device until it is.")
                     }
@@ -188,7 +188,7 @@ struct HeldRecordingsNotice: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("\(held.count) recordings on this device")
                     .font(LBTokens.Typography.body.weight(.semibold))
-                Text("Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.")
+                Text("Recordings stay on this device until you pair.")
                     .font(LBTokens.Typography.secondary)
                     .workspaceSupportingForeground()
                     .fixedSize(horizontal: false, vertical: true)
@@ -218,6 +218,9 @@ struct HeldRecordingsNotice: View {
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Delete \(item.displayTitle)")
                             }
+                        }
+                        if item.canTranscribe {
+                            PhoneTranscriptButton(recording: item)
                         }
                         if item.id != held.last?.id {
                             Divider()
@@ -263,6 +266,8 @@ struct HeldRecordingsNotice: View {
 }
 
 private extension RecordingItem {
+    var canTranscribe: Bool { (state == .waiting || state == .failed) && !filePath.isEmpty }
+
     var displayTitle: String { title.isEmpty ? String(localized: "recording.noun", defaultValue: "Recording") : title }
 }
 
@@ -287,6 +292,9 @@ struct DeviceRecordingsSection: View {
                             }
                         }
                         .contextMenu { menu(for: item) }
+                    if item.canTranscribe && session.uploadProgress[item.id] == nil {
+                        PhoneTranscriptButton(recording: item)
+                    }
                 }
             } header: {
                 SectionHeader("From this device")
@@ -407,7 +415,7 @@ struct RecordingRow: View {
             return String(localized: "Recording")
         case .waiting:
             if session.mode != .paired {
-                return String(localized: "Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.")
+                return String(localized: "Recordings stay on this device until you pair.")
             }
             if let progress { return String(localized: "Sending… \(progress.formatted(.percent.precision(.fractionLength(0))))") }
             return item.message ?? String(localized: "Waiting for \(session.macName)")

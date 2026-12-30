@@ -148,6 +148,7 @@ class AppContainer(private val app: Application) {
     fun storageBytes(): Long =
         listOf("", "-wal", "-shm").sumOf { File(databaseFile.path + it).length() } +
             (recordingsDir.listFiles()?.sumOf { it.length() } ?: 0) +
+            (File(recordingsDir, "TinyASR").listFiles()?.sumOf { it.length() } ?: 0) +
             unpairedRecordings.storageBytes()
 
     suspend fun openSample() {

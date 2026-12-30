@@ -88,7 +88,7 @@ done
 
 for target in "${TARGETS[@]}"; do
   log "building $target"
-  cargo rustc --release --locked -p lokalbot-sync --lib --target "$target" --crate-type staticlib
+  cargo rustc --release --locked -p lokalbot-sync --features phone-asr --lib --target "$target" --crate-type staticlib
 done
 
 work=$(mktemp -d)

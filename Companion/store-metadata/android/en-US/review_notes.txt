@@ -13,4 +13,8 @@ To test the full work-memory UI without pairing a computer:
 Desktop pairing and Data Safety:
 - Pairing connects directly to the user's own LokalBot desktop app (macOS, Windows, or Linux) over LAN or Tailscale using Noise Protocol end-to-end encryption.
 - Camera permission is used only for QR pairing codes.
-- LokalBot operates no backend server and collects or shares zero user data with third parties.
+- Optional model downloads let Hugging Face and its download hosts see the requested file and the device's IP address. They receive no recordings or transcripts.
+
+To try on-device transcription, save a short recording in English or Spanish. Tap "On-device transcription" below the recording. Select the language manually or turn on "Detect language automatically". If asked, tap "Download detector". Check the language and tap "Download TinyASR" if prompted. Once the pack is ready, tap "Transcribe". Transcription and search work offline without pairing.
+
+For a second test, record several sentences in English, pause and speak several sentences in Spanish. With the detector installed and automatic detection on, turn on "Multiple languages" below the recording. The app lists the languages it detects. Download any missing pack and tap "Transcribe". Both passages should appear in one transcript.

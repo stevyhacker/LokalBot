@@ -212,6 +212,10 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
           Scripts/build/build-sync-android.sh
 
+      - name: Test the shared phone transcription engine
+        working-directory: LinuxWindows
+        run: cargo test --locked -p lokalbot-sync --features phone-asr --lib phone_asr
+
       - name: Build the stand-in computer
         id: host
         background: true

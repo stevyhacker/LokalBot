@@ -138,7 +138,8 @@ adb shell am start -a android.intent.action.VIEW -d "lokalbot://pair?d=…" me.d
 A person can record a meeting on the phone immediately after install (before
 pairing) as well as while exploring the sample library or while paired. Before
 pairing, `UnpairedRecordingsStore` keeps the ADTS AAC files and metadata inside
-`noBackupFilesDir/unpaired-recordings/` with zero network access; once paired,
+`noBackupFilesDir/unpaired-recordings/`. You can [transcribe saved audio](../README.md#transcribe-a-recording-without-a-computer)
+offline after downloading a pack for the spoken language. When paired,
 they migrate into the Rust core (`Companion/protocol/ffi.md`), upload over the
 end-to-end encrypted link, and delete from the phone after the computer confirms
 receipt. The app owns the microphone:
@@ -171,9 +172,10 @@ under `uploads/` as `received-<id>.aac`. The stand-in makes no meeting, so the r
   **Try it without a computer** to browse the sample library. Review notes and
   store listing copy live in
   [Companion/store-metadata/android/en-US/](../store-metadata/android/en-US/).
-- **Data safety.** LokalBot collects nothing; data stays on the person's own
-  devices. Unpaired recordings remain strictly local; paired recordings go only
-  to the paired Mac, Windows, or Linux computer.
+- **Data safety.** Recordings and transcripts stay on the user's devices.
+  Optional speech downloads expose the requested file and IP address to
+  Hugging Face and its download hosts. Recordings go only to the paired
+  Mac, Windows, or Linux computer.
 - **Foreground service.** Recording declares `FOREGROUND_SERVICE_MICROPHONE`, which
   Play asks to have explained and shown in a video.
 - **targetSdk 37.** At 37, local network access needs the runtime permission

@@ -329,14 +329,18 @@ class RecordingTest {
             reopened.setRecordingTitle(crashed.id, "Recovered")
             assertThat(reopened.recordings.value.first().title).isEqualTo("Recovered")
 
+            val transcript = File(dir, "${first.id}.txt").apply { writeText("Local text") }
             reopened.discardRecording(first.id)
+            assertThat(transcript.exists()).isFalse()
             assertThat(File(first.filePath).exists()).isFalse()
             assertThat(reopened.recordings.value.map { it.id }).containsExactly(crashed.id)
 
             tick = tick.plusSeconds(60)
             val active = reopened.beginRecording("Live")
             File(active.filePath).writeBytes(byteArrayOf(8, 9))
+            val recovered = File(dir, "${crashed.id}.txt").apply { writeText("Private") }
             reopened.clearAll()
+            assertThat(recovered.exists()).isFalse()
             assertThat(reopened.recordings.value.map { it.id }).containsExactly(active.id)
             assertThat(File(crashed.filePath).exists()).isFalse()
             assertThat(File(active.filePath).exists()).isTrue()

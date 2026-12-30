@@ -27,7 +27,7 @@ struct WelcomeScreen: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     point("mic", "Record offline right now",
-                          "Recordings stay strictly on this device until you pair with LokalBot on your computer to transcribe and summarize.")
+                          "Recordings stay on this device until you pair.")
                     point("lock.shield", "Only between your devices",
                           "Your computer sends its shared library straight to this device, end-to-end encrypted. LokalBot runs no server.")
                     point("wifi", "On your Wi-Fi or Tailscale",
@@ -64,6 +64,7 @@ struct WelcomeScreen: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
+                    PhoneTranscriptButton()
                     if let error {
                         Text(error).workspaceTextRole(.warning)
                     }

@@ -102,7 +102,11 @@ public actor UnpairedRecordingsVault {
     public func discard(id: String) throws {
         try ensureLoaded()
         entries.removeAll { $0.id == id }
-        try? FileManager.default.removeItem(at: fileURL(for: id))
+        let audio = fileURL(for: id)
+        try? FileManager.default.removeItem(at: audio)
+        for suffix in ["txt", "txt.partial"] {
+            try? FileManager.default.removeItem(at: audio.deletingPathExtension().appendingPathExtension(suffix))
+        }
         if FileManager.default.fileExists(atPath: indexURL.path) || !entries.isEmpty {
             try save()
         }
