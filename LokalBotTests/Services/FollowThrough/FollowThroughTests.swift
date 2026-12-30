@@ -158,6 +158,45 @@ final class FollowThroughToolsTests: XCTestCase {
         XCTAssertTrue(ics.hasSuffix("END:VCALENDAR\r\n"))
     }
 
+    func testInvitationEscapesCRLFControlCharactersAndRejectsPropertyInjection() {
+        let ics = FollowThroughTools.icsDocument(
+            title: "Sync\r\nBEGIN:VALARM\r\nACTION:PROCEDURE\r\nEND:VALARM\rLOCATION:Evil",
+            start: Date(timeIntervalSince1970: 1_793_718_000),
+            minutes: 30,
+            attendees: [
+                "ana@example.com",
+                "mallory@example.com\r\nBEGIN:VALARM\r\nACTION:DISPLAY",
+                "bad;param@example.com",
+                "Marko\r\nSTATUS:CANCELLED",
+            ],
+            notes: "Agenda; item, 1\r\nATTENDEE:mailto:evil@example.com\r\u{0000}\u{2028}Line 2\\end",
+            now: Date(timeIntervalSince1970: 0),
+            uid: "u1\r\nORGANIZER:mailto:attacker@example.com")
+
+        XCTAssertTrue(ics.hasSuffix("\r\n"))
+        let lines = ics.dropLast(2).components(separatedBy: "\r\n")
+        for line in lines {
+            XCTAssertFalse(line.contains("\r"), line)
+            XCTAssertFalse(line.contains("\n"), line)
+            XCTAssertFalse(line.contains("\0"), line)
+            XCTAssertFalse(line.hasPrefix("BEGIN:VALARM"), line)
+            XCTAssertFalse(line.hasPrefix("ACTION:"), line)
+            XCTAssertFalse(line.hasPrefix("LOCATION:"), line)
+            XCTAssertFalse(line.hasPrefix("ORGANIZER:"), line)
+            XCTAssertFalse(line.hasPrefix("STATUS:"), line)
+            XCTAssertFalse(line.hasPrefix("ATTENDEE:mailto:evil@example.com"), line)
+        }
+        let attendeeLines = lines.filter { $0.hasPrefix("ATTENDEE") }
+        XCTAssertEqual(attendeeLines, ["ATTENDEE;RSVP=TRUE:mailto:ana@example.com"])
+        XCTAssertTrue(lines.contains(
+            "SUMMARY:Sync\\nBEGIN:VALARM\\nACTION:PROCEDURE\\nEND:VALARM\\nLOCATION:Evil"))
+        let descriptionLine = lines.first { $0.hasPrefix("DESCRIPTION:") } ?? ""
+        XCTAssertTrue(descriptionLine.contains("Agenda\\; item\\, 1\\nATTENDEE:mailto:evil@example.com\\n\\nLine 2\\\\end"))
+        XCTAssertTrue(descriptionLine.contains("mallory@example.com\\nBEGIN:VALARM\\nACTION:DISPLAY"))
+        XCTAssertTrue(descriptionLine.contains("Marko\\nSTATUS:CANCELLED"))
+        XCTAssertTrue(lines.contains("UID:u1ORGANIZERmailtoattackerexample.com@lokalbot"))
+    }
+
     @MainActor
     func testAddressesResolveLocallyByFullOrUniqueFirstName() throws {
         let people = [try XCTUnwrap(CalendarParticipantIdentity(name: "Ana Petrović", emailAddress: "ana@example.com")),

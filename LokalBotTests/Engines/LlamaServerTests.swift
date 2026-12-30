@@ -906,4 +906,176 @@ final class LlamaServerTests: XCTestCase {
             modelBytes: 2_741_241_952)
         XCTAssertEqual(configSmall.runtimeAllowanceBytes, 1_536 * mib)
     }
+
+    func testConcurrentStopAndEnsureRunningDoNotRacePortOrClobberOwnershipLock() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llama-server-stop-race-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let port = try (52_000...58_000).first(where: { LlamaServer.listeningPIDs(onPort: $0).isEmpty })
+            ?? { throw XCTSkip("No free loopback port available") }()
+        let modelURL = tempDir.appendingPathComponent("fake.gguf")
+        try Data("GGUFxxxx".utf8).write(to: modelURL)
+        let scriptURL = tempDir.appendingPathComponent("llama-server")
+        let script = """
+        #!/usr/bin/env python3
+        import http.server, json, os, signal, sys, time
+
+        def slow_exit(*_):
+            time.sleep(0.35)
+            os._exit(0)
+
+        signal.signal(signal.SIGTERM, slow_exit)
+        args = sys.argv[1:]
+        port = int(args[args.index("--port") + 1])
+        model = args[args.index("-m") + 1]
+        key_file = args[args.index("--api-key-file") + 1]
+        with open(key_file, "r", encoding="utf-8") as fh:
+            token = fh.read().strip()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+            def do_GET(self):
+                if self.headers.get("Authorization") != f"Bearer {token}":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                if self.path == "/health":
+                    body = b'{"status":"ok"}'
+                elif self.path == "/v1/models":
+                    body = json.dumps({"data": [{"id": model}]}).encode("utf-8")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class Server(http.server.ThreadingHTTPServer):
+            allow_reuse_address = True
+
+        Server(("127.0.0.1", port), Handler).serve_forever()
+        """
+        try Data(script.utf8).write(to: scriptURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        let markerFile = LocalLlamaServerAuthentication.markerURL(port: port)
+        let lockFile = markerFile.appendingPathExtension("owner-lock")
+        let server = LlamaServer(
+            port: port,
+            contextTokens: 512,
+            extraArgs: [],
+            unifiedSettingLoader: { false },
+            binaryProvider: { scriptURL },
+            processPathResolver: { _ in scriptURL.path })
+        defer {
+            Task { await server.stop() }
+            try? FileManager.default.removeItem(at: markerFile)
+            try? FileManager.default.removeItem(at: lockFile)
+        }
+
+        try await server.ensureRunning(modelAt: modelURL)
+        let firstPID = try XCTUnwrap(LocalLlamaServerAuthentication.readMarker(port: port)?.pid)
+        XCTAssertThrowsError(try LocalRuntimeOwnershipLock.acquire(at: lockFile))
+
+        let stopTask = Task { await server.stop() }
+        try await Task.sleep(for: .milliseconds(60))
+        try await server.ensureRunning(modelAt: modelURL)
+        await stopTask.value
+
+        let secondPID = try XCTUnwrap(LocalLlamaServerAuthentication.readMarker(port: port)?.pid)
+        XCTAssertNotEqual(secondPID, firstPID)
+        XCTAssertThrowsError(
+            try LocalRuntimeOwnershipLock.acquire(at: lockFile),
+            "Earlier stop must not clobber the replacement server's ownership lock")
+
+        let token = await server.authenticationToken()
+        var healthRequest = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
+        LocalLlamaServerAuthentication.apply(to: &healthRequest, token: token)
+        let (_, response) = try await InferenceURLSession.loopbackHealth.data(for: healthRequest)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+
+        let concurrentStopA = Task { await server.stop() }
+        try await Task.sleep(for: .milliseconds(40))
+        let concurrentStopB = Task { await server.stop() }
+        await concurrentStopB.value
+        XCTAssertTrue(
+            LlamaServer.listeningPIDs(onPort: port).isEmpty,
+            "Concurrent stop must wait until the exiting process releases the port")
+        await concurrentStopA.value
+        let acquiredAfterStop = try LocalRuntimeOwnershipLock.acquire(at: lockFile)
+        acquiredAfterStop.release()
+    }
+
+    func testStopDuringStartupAbortsCleanlyWithoutLeavingProcessOrLock() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llama-server-stop-during-start-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let port = try (52_000...58_000).first(where: { LlamaServer.listeningPIDs(onPort: $0).isEmpty })
+            ?? { throw XCTSkip("No free loopback port available") }()
+        let modelURL = tempDir.appendingPathComponent("fake.gguf")
+        try Data("GGUFxxxx".utf8).write(to: modelURL)
+        let scriptURL = tempDir.appendingPathComponent("llama-server")
+        let script = """
+        #!/usr/bin/env python3
+        import http.server, os, signal, sys
+
+        signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+        args = sys.argv[1:]
+        port = int(args[args.index("--port") + 1])
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+            def do_GET(self):
+                self.send_response(503)
+                self.end_headers()
+
+        class Server(http.server.ThreadingHTTPServer):
+            allow_reuse_address = True
+
+        Server(("127.0.0.1", port), Handler).serve_forever()
+        """
+        try Data(script.utf8).write(to: scriptURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        let markerFile = LocalLlamaServerAuthentication.markerURL(port: port)
+        let lockFile = markerFile.appendingPathExtension("owner-lock")
+        let server = LlamaServer(
+            port: port,
+            contextTokens: 512,
+            extraArgs: [],
+            unifiedSettingLoader: { false },
+            binaryProvider: { scriptURL },
+            processPathResolver: { _ in scriptURL.path })
+        defer {
+            Task { await server.stop() }
+            try? FileManager.default.removeItem(at: markerFile)
+            try? FileManager.default.removeItem(at: lockFile)
+        }
+
+        let startTask = Task { try await server.ensureRunning(modelAt: modelURL) }
+        let deadline = Date().addingTimeInterval(5)
+        while LlamaServer.listeningPIDs(onPort: port).isEmpty, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(LlamaServer.listeningPIDs(onPort: port).isEmpty)
+
+        await server.stop()
+        do {
+            try await startTask.value
+            XCTFail("Expected startup to abort when stopped")
+        } catch {}
+
+        XCTAssertTrue(LlamaServer.listeningPIDs(onPort: port).isEmpty)
+        let acquired = try LocalRuntimeOwnershipLock.acquire(at: lockFile)
+        acquired.release()
+    }
 }

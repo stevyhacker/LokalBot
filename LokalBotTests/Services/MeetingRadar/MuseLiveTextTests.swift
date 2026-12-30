@@ -1,4 +1,6 @@
 import AVFoundation
+import Network
+import os
 import XCTest
 @testable import LokalBot
 
@@ -361,4 +363,101 @@ final class MuseLiveTextTests: XCTestCase {
         XCTAssertFalse(transcriber.isRunning)
         XCTAssertEqual(transcriber.state, .off)
     }
+
+    func testRealtimeSocketRefusesWebSocketRedirects() async throws {
+        let session = URLSessionMuseRealtimeSocket.session
+        XCTAssertFalse(session.configuration.httpShouldSetCookies)
+        XCTAssertNil(session.configuration.urlCache)
+        let delegate = try XCTUnwrap(session.delegate as? URLSessionTaskDelegate)
+        let sourceURL = URL(string: "https://api.meta.ai/v1/asr/realtime")!
+        let redirectURL = URL(string: "https://attacker.example/steal")!
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: sourceURL,
+            statusCode: 307,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": redirectURL.absoluteString]))
+        let dummyTask = session.dataTask(with: sourceURL)
+        let decided = expectation(description: "redirect decision")
+        let nextRequest = OSAllocatedUnfairLock<URLRequest?>(initialState: URLRequest(url: redirectURL))
+        delegate.urlSession?(
+            session,
+            task: dummyTask,
+            willPerformHTTPRedirection: response,
+            newRequest: URLRequest(url: redirectURL)) { result in
+                nextRequest.withLock { $0 = result }
+                decided.fulfill()
+            }
+        await fulfillment(of: [decided], timeout: 2)
+        XCTAssertNil(nextRequest.withLock { $0 })
+
+        let destination = try MuseRedirectFixture { _ in
+            Data("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+        }
+        try await destination.start()
+        defer { destination.stop() }
+
+        let source = try MuseRedirectFixture { _ in
+            Data(("HTTP/1.1 307 Temporary Redirect\r\n"
+                + "Location: ws://127.0.0.1:\(destination.port)/hijack\r\n"
+                + "Content-Length: 0\r\nConnection: close\r\n\r\n").utf8)
+        }
+        try await source.start()
+        defer { source.stop() }
+
+        let socket = URLSessionMuseRealtimeSocket(
+            url: URL(string: "ws://127.0.0.1:\(source.port)/v1/asr/realtime")!)
+        defer { socket.close() }
+        do {
+            _ = try await socket.receive()
+            XCTFail("Expected redirected WebSocket upgrade to fail")
+        } catch {}
+        XCTAssertEqual(source.connectionCount, 1)
+        XCTAssertEqual(destination.connectionCount, 0)
+    }
+}
+
+private final class MuseRedirectFixture: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "muse-redirect-fixture")
+    private let reply: @Sendable (String) -> Data
+    private var connections = 0
+    var connectionCount: Int { queue.sync { connections } }
+    var port: UInt16 { listener.port!.rawValue }
+
+    init(reply: @escaping @Sendable (String) -> Data) throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        self.reply = reply
+    }
+
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    self?.listener.stateUpdateHandler = nil
+                    continuation.resume()
+                case .failed(let error):
+                    self?.listener.stateUpdateHandler = nil
+                    continuation.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { connection.cancel(); return }
+                self.connections += 1
+                connection.start(queue: self.queue)
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
+                    let request = String(decoding: data ?? Data(), as: UTF8.self)
+                    connection.send(content: self.reply(request), completion: .contentProcessed { _ in
+                        connection.cancel()
+                    })
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() { listener.cancel() }
 }

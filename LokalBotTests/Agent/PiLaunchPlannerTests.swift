@@ -49,6 +49,7 @@ final class PiLaunchPlannerTests: XCTestCase {
 
     func testArgumentsMatchTheSpecContract() {
         XCTAssertEqual(makePlan().arguments, [
+            "--no-install",
             "/rt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
             "--mode", "rpc",
             "--provider", "lokalbot",
@@ -62,6 +63,14 @@ final class PiLaunchPlannerTests: XCTestCase {
             "--session-dir", "/store/agent/sessions",
             "--offline",
         ])
+    }
+
+    func testBunNoInstallPrecedesPiCLIScript() {
+        let arguments = makePlan().arguments
+        XCTAssertEqual(arguments.first, "--no-install")
+        XCTAssertEqual(
+            arguments.dropFirst().first,
+            "/rt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
     }
 
     func testEnvironmentCarriesEndpointAndPrivacyGuards() {

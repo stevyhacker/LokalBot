@@ -94,4 +94,30 @@ final class HeadlessCommandParseTests: XCTestCase {
         first = nil
         XCTAssertNotNil(LibraryInstanceLock.acquire(root: root, timeout: 0))
     }
+
+    func testLibraryInstanceLockFailsClosedWhenLockCannotBeOpenedOrIsSymlink() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headless-lock-failclosed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let fileAsRoot = base.appendingPathComponent("not-a-directory")
+        try Data("x".utf8).write(to: fileAsRoot)
+        XCTAssertNil(LibraryInstanceLock.acquire(root: fileAsRoot, timeout: 0))
+
+        let symlinkRoot = base.appendingPathComponent("symlink-root", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkRoot, withIntermediateDirectories: true)
+        let outsideTarget = base.appendingPathComponent("outside-target")
+        try FileManager.default.createSymbolicLink(
+            at: symlinkRoot.appendingPathComponent(LibraryInstanceLock.fileName),
+            withDestinationURL: outsideTarget)
+        XCTAssertNil(LibraryInstanceLock.acquire(root: symlinkRoot, timeout: 0))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outsideTarget.path))
+
+        let readOnlyRoot = base.appendingPathComponent("readonly-root", isDirectory: true)
+        try FileManager.default.createDirectory(at: readOnlyRoot, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: readOnlyRoot.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnlyRoot.path) }
+        XCTAssertNil(LibraryInstanceLock.acquire(root: readOnlyRoot, timeout: 0))
+    }
 }

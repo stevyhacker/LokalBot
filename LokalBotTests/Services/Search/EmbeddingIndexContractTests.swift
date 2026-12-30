@@ -73,4 +73,15 @@ final class EmbeddingIndexContractTests: XCTestCase {
         XCTAssertEqual(remaining, kept.sorted())
         XCTAssertFalse(EmbeddingIndex.obsoleteModelFiles.contains(EmbeddingIndex.modelFile))
     }
+
+    func testLoopbackSessionBypassesProxiesCookiesCacheAndRedirects() throws {
+        let session = EmbeddingIndex.loopbackSession
+        XCTAssertFalse(session === URLSession.shared)
+        XCTAssertTrue(session === InferenceURLSession.loopbackInference)
+        let proxies = try XCTUnwrap(session.configuration.connectionProxyDictionary)
+        XCTAssertTrue(proxies.isEmpty)
+        XCTAssertFalse(session.configuration.httpShouldSetCookies)
+        XCTAssertNil(session.configuration.urlCache)
+        XCTAssertNotNil(session.delegate)
+    }
 }

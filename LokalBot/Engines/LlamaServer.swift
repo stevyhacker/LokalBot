@@ -387,6 +387,15 @@ actor LlamaServer {
     private let startup = AsyncSingleFlight()
     private let ownerID = UUID()
     private var ownershipLock: LocalRuntimeOwnershipLock?
+    private var lifecycleGeneration: UInt64 = 0
+    private var activeStop: (id: UUID, task: Task<Void, Never>)?
+
+    private var hasLiveRuntimeState: Bool {
+        process != nil
+            || ownershipLock != nil
+            || residencyGeneration != nil
+            || launchAuthenticationTokenURL != nil
+    }
 
     func authenticationToken() -> String {
         sessionAuthenticationToken
@@ -540,6 +549,7 @@ actor LlamaServer {
     private nonisolated var residencyID: String { role?.residencyID ?? "llama-server:\(port)" }
 
     private func registerResidency(modelAt url: URL, projectorAt projectorURL: URL?) async {
+        let startGeneration = lifecycleGeneration
         let identity = activeProcessIdentity(modelAt: url, projectorAt: projectorURL)
         let generation = UUID()
         residencyGeneration = generation
@@ -551,6 +561,11 @@ actor LlamaServer {
             processStartTime: identity?.startTime,
             generation: generation,
             unload: { [weak self] in await self?.stop() })
+        if lifecycleGeneration != startGeneration {
+            await ModelResidency.shared.unregister(
+                id: residencyID,
+                ifGenerationMatches: generation)
+        }
     }
 
     private func activeProcessIdentity(
@@ -576,8 +591,27 @@ actor LlamaServer {
         return usage.identity
     }
 
+    private func prepareForStart() async {
+        while activeStop != nil || hasLiveRuntimeState {
+            await performStop(expectedGeneration: nil)
+        }
+    }
+
+    private func releaseOwnershipLock() {
+        let lock = ownershipLock
+        ownershipLock = nil
+        lock?.release()
+    }
+
+    private func clearActiveStop(id: UUID) {
+        if activeStop?.id == id {
+            activeStop = nil
+        }
+    }
+
     private func start(modelAt url: URL, projectorAt projectorURL: URL?, preferUnified: Bool) async throws {
-        await stop()
+        await prepareForStart()
+        let startGeneration = lifecycleGeneration
         do {
             try Self.ensurePrivateRuntimeDirectory()
         } catch {
@@ -587,16 +621,23 @@ actor LlamaServer {
         ownershipLock = try LocalRuntimeOwnershipLock.acquire(
             at: pidMarkerURL.appendingPathExtension("owner-lock"))
         let binary: URL
-        do { binary = try installedBinary() } catch { ownershipLock = nil; throw error }
+        do { binary = try installedBinary() } catch { releaseOwnershipLock(); throw error }
         if claimOrphanedMarker() {
-            await stopRecordedServerIfOwned()
+            await Self.stopRecordedServerIfOwned(
+                markerURL: pidMarkerURL,
+                ownerID: ownerID,
+                port: port,
+                processPathResolver: processPathResolver)
+            guard lifecycleGeneration == startGeneration else { throw CancellationError() }
         }
         var listeners = Self.listeningPIDs(onPort: port)
         if !listeners.isEmpty, !(await Self.stopOrphanedHelpers(listeners, port: port)).isEmpty {
+            guard lifecycleGeneration == startGeneration else { throw CancellationError() }
             listeners = Self.listeningPIDs(onPort: port)
         }
+        guard lifecycleGeneration == startGeneration else { throw CancellationError() }
         guard listeners.isEmpty else {
-            ownershipLock = nil
+            releaseOwnershipLock()
             throw ServerError.failedToStart(
                 "port \(port) is already in use. Close the other LokalBot instance or local server and try again")
         }
@@ -612,6 +653,7 @@ actor LlamaServer {
         var attemptedUnified = false
         do {
             try Task.checkCancellation()
+            guard lifecycleGeneration == startGeneration else { throw CancellationError() }
             let authenticationToken = sessionAuthenticationToken
             let authenticationTokenURL = try writeAuthenticationTokenFile(authenticationToken)
             let launchEnvironment = ProcessInfo.processInfo.environment.merging(environment) { _, added in added }
@@ -688,11 +730,13 @@ actor LlamaServer {
 
             for _ in 0..<Self.startupHealthAttempts {
                 try await Task.sleep(for: Self.startupHealthInterval)
+                guard lifecycleGeneration == startGeneration else { throw CancellationError() }
                 if !process.isRunning {
                     throw ServerError.failedToStart(
                         await startupFailure("llama-server exited during startup", output: output))
                 }
                 if await healthy() {
+                    guard lifecycleGeneration == startGeneration else { throw CancellationError() }
                     removeAuthenticationTokenFile()
                     output.serverIsReady()
                     return
@@ -702,8 +746,11 @@ actor LlamaServer {
                 await startupFailure("server did not become healthy in time", output: output))
         } catch {
             await ModelResidency.shared.cancelLoad(loadReservation)
-            await stop()
-            guard !Task.isCancelled, !(error is CancellationError) else { throw error }
+            let superseded = lifecycleGeneration != startGeneration
+            if !superseded {
+                await performStop(expectedGeneration: startGeneration)
+            }
+            guard !superseded, !Task.isCancelled, !(error is CancellationError) else { throw error }
             if attemptedUnified {
                 lokalbotLog("lokalbot-inferd startup failed port=\(port), retrying with local llama-server")
                 recordUnifiedFailure(modelPath: url.path)
@@ -815,8 +862,30 @@ actor LlamaServer {
     }
 
     func stop() async {
+        lifecycleGeneration &+= 1
+        await performStop(expectedGeneration: nil)
+    }
+
+    private func performStop(expectedGeneration: UInt64?) async {
+        while let active = activeStop {
+            await active.task.value
+            if let expectedGeneration, expectedGeneration != lifecycleGeneration {
+                return
+            }
+        }
+        if let expectedGeneration, expectedGeneration != lifecycleGeneration {
+            return
+        }
         let old = process
         let generation = residencyGeneration
+        let oldLock = ownershipLock
+        let oldTokenURL = launchAuthenticationTokenURL
+        guard old != nil || generation != nil || oldLock != nil || oldTokenURL != nil else {
+            return
+        }
+        if expectedGeneration == nil {
+            lifecycleGeneration &+= 1
+        }
         process = nil
         processStartedAt = nil
         loadedModelPath = nil
@@ -825,28 +894,60 @@ actor LlamaServer {
         loadedRuntime.withLock { $0 = nil }
         residencyGeneration = nil
         outputTail = nil
-        removeAuthenticationTokenFile()
+        ownershipLock = nil
+        launchAuthenticationTokenURL = nil
+        if let oldTokenURL {
+            try? FileManager.default.removeItem(at: oldTokenURL)
+        }
         if let old {
             removePidMarker(ifMatching: old.processIdentifier)
-            if old.isRunning {
-                old.terminate()
-                for _ in 0..<40 {
-                    if !old.isRunning { break }
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-                if old.isRunning {
-                    kill(old.processIdentifier, SIGKILL)
-                }
+        }
+        let stopID = UUID()
+        let boxedProcess = old.map(UncheckedSendable.init)
+        let shouldStopRecorded = old == nil && oldLock != nil
+        let markerURL = pidMarkerURL
+        let currentOwnerID = ownerID
+        let currentPort = port
+        let currentResidencyID = residencyID
+        let resolver = processPathResolver
+        let task = Task<Void, Never> { [weak self] in
+            defer {
+                oldLock?.release()
             }
-        } else if ownershipLock != nil {
-            await stopRecordedServerIfOwned()
+            if let boxedProcess {
+                await Self.terminateProcess(boxedProcess.value)
+            } else if shouldStopRecorded {
+                await Self.stopRecordedServerIfOwned(
+                    markerURL: markerURL,
+                    ownerID: currentOwnerID,
+                    port: currentPort,
+                    processPathResolver: resolver)
+            }
+            if let generation {
+                await ModelResidency.shared.unregister(
+                    id: currentResidencyID,
+                    ifGenerationMatches: generation)
+            }
+            await self?.clearActiveStop(id: stopID)
         }
-        if let generation {
-            await ModelResidency.shared.unregister(
-                id: residencyID,
-                ifGenerationMatches: generation)
+        activeStop = (stopID, task)
+        await task.value
+    }
+
+    private nonisolated static func terminateProcess(_ process: Process) async {
+        guard process.isRunning else { return }
+        process.terminate()
+        for _ in 0..<40 {
+            if !process.isRunning { return }
+            try? await Task.sleep(for: .milliseconds(50))
         }
-        ownershipLock = nil
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            for _ in 0..<20 {
+                if !process.isRunning { return }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
     }
 
     private func processDidTerminate(
@@ -879,7 +980,7 @@ actor LlamaServer {
         loadedAuthenticationToken = nil
         loadedRuntime.withLock { $0 = nil }
         residencyGeneration = nil
-        ownershipLock = nil
+        releaseOwnershipLock()
         removeAuthenticationTokenFile()
         removePidMarker(ifMatching: processIdentifier)
         if let generation {
@@ -899,31 +1000,50 @@ actor LlamaServer {
                 + (lastOutput.isEmpty ? "" : " output: " + lastOutput.joined(separator: " | ")))
     }
 
-    private func stopRecordedServerIfOwned() async {
-        guard ownershipLock != nil, let marker = readPidMarker(),
+    private nonisolated static func stopRecordedServerIfOwned(
+        markerURL: URL,
+        ownerID: UUID,
+        port: Int,
+        processPathResolver: @Sendable (pid_t) -> String?
+    ) async {
+        func readMarker() -> LocalLlamaServerMarker? {
+            guard let data = try? Data(contentsOf: markerURL) else { return nil }
+            return try? JSONDecoder().decode(LocalLlamaServerMarker.self, from: data)
+        }
+        func removeMarker(ifMatching pid: pid_t) {
+            guard readMarker()?.pid == pid else { return }
+            try? FileManager.default.removeItem(at: markerURL)
+        }
+        guard let marker = readMarker(),
               marker.ownerID == ownerID,
               let startTime = marker.processStartTime,
               SystemResourceSampler.processUsage(for: marker.pid)?.startTime == startTime else { return }
         let pid = marker.pid
         guard marker.port == port else {
-            removePidMarker(ifMatching: pid)
+            removeMarker(ifMatching: pid)
             return
         }
         guard kill(pid, 0) == 0 else {
-            removePidMarker(ifMatching: pid)
+            removeMarker(ifMatching: pid)
             return
         }
-        guard Self.processPath(for: pid) == marker.binaryPath else { return }
+        guard processPathResolver(pid) == marker.binaryPath else { return }
         kill(pid, SIGTERM)
         for _ in 0..<40 {
             if SystemResourceSampler.processUsage(for: pid)?.startTime != startTime {
-                removePidMarker(ifMatching: pid)
+                removeMarker(ifMatching: pid)
                 return
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        if SystemResourceSampler.processUsage(for: pid)?.startTime == startTime { kill(pid, SIGKILL) }
-        removePidMarker(ifMatching: pid)
+        if SystemResourceSampler.processUsage(for: pid)?.startTime == startTime {
+            kill(pid, SIGKILL)
+            for _ in 0..<20 {
+                if SystemResourceSampler.processUsage(for: pid)?.startTime != startTime { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        removeMarker(ifMatching: pid)
     }
 
     private func claimOrphanedMarker() -> Bool {
@@ -1373,8 +1493,13 @@ enum OrphanedLlamaServerPolicy {
     }
 }
 
-final class LocalRuntimeOwnershipLock {
-    private let descriptor: Int32
+private struct UncheckedSendable<Value>: @unchecked Sendable {
+    let value: Value
+}
+
+final class LocalRuntimeOwnershipLock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32
     private init(_ descriptor: Int32) { self.descriptor = descriptor }
 
     static func acquire(at path: URL) throws -> LocalRuntimeOwnershipLock {
@@ -1390,7 +1515,19 @@ final class LocalRuntimeOwnershipLock {
         return LocalRuntimeOwnershipLock(descriptor)
     }
 
-    deinit { close(descriptor) }
+    func release() {
+        let fd: Int32 = lock.withLock {
+            let current = descriptor
+            descriptor = -1
+            return current
+        }
+        if fd >= 0 {
+            flock(fd, LOCK_UN)
+            close(fd)
+        }
+    }
+
+    deinit { release() }
 }
 
 final class LlamaServerOutputTail: @unchecked Sendable {

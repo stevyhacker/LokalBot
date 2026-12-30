@@ -106,19 +106,16 @@ actor KokoroSpeechEngine {
         let config = try Self.modelConfig(in: modelDir)
         let speed = min(2.0, max(0.5, request.speed))
         let lengthScale = 1.0 / speed
-        let args = [
-            "--debug=0",
-            "--kokoro-model=\(config.model.path)",
-            "--kokoro-voices=\(config.voices.path)",
-            "--kokoro-tokens=\(config.tokens.path)",
-            "--kokoro-data-dir=\(config.dataDir.path)",
-            "--kokoro-lexicon=\(config.lexicon)",
-            "--num-threads=2",
-            "--sid=\(request.voice.speakerID)",
-            "--kokoro-length-scale=\(Self.formatScale(lengthScale))",
-            "--output-filename=\(output.path)",
-            text,
-        ]
+        let args = Self.synthesisArguments(
+            modelPath: config.model.path,
+            voicesPath: config.voices.path,
+            tokensPath: config.tokens.path,
+            dataDirPath: config.dataDir.path,
+            lexicon: config.lexicon,
+            speakerID: request.voice.speakerID,
+            lengthScale: lengthScale,
+            outputPath: output.path,
+            text: text)
 
         try await Self.run(runtime: runtime, args: args, modelAt: config.model)
         guard FileManager.default.fileExists(atPath: output.path) else {
@@ -270,12 +267,51 @@ actor KokoroSpeechEngine {
         String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), scale)
     }
 
-    private nonisolated static func run(runtime: (binary: URL, libDir: URL),
-                                        args: [String], modelAt modelURL: URL) async throws {
-        let cancellation = ProcessCancellationController()
+    nonisolated static func synthesisArguments(
+        modelPath: String,
+        voicesPath: String,
+        tokensPath: String,
+        dataDirPath: String,
+        lexicon: String,
+        speakerID: Int,
+        lengthScale: Double,
+        outputPath: String,
+        text: String
+    ) -> [String] {
+        [
+            "--debug=0",
+            "--kokoro-model=\(modelPath)",
+            "--kokoro-voices=\(voicesPath)",
+            "--kokoro-tokens=\(tokensPath)",
+            "--kokoro-data-dir=\(dataDirPath)",
+            "--kokoro-lexicon=\(lexicon)",
+            "--num-threads=2",
+            "--sid=\(speakerID)",
+            "--kokoro-length-scale=\(Self.formatScale(lengthScale))",
+            "--output-filename=\(outputPath)",
+            "--",
+            text,
+        ]
+    }
+
+    private nonisolated static func readPipeToEnd(_ handle: FileHandle) async -> Data {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = (try? handle.readToEnd()) ?? Data()
+                continuation.resume(returning: data)
+            }
+        }
+    }
+
+    nonisolated static func run(runtime: (binary: URL, libDir: URL),
+                                args: [String],
+                                modelAt modelURL: URL,
+                                killGracePeriod: TimeInterval = 1.5) async throws {
+        let cancellation = ProcessCancellationController(killGracePeriod: killGracePeriod)
         try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
+                if cancellation.isCancelled { throw CancellationError() }
 
                 let runtimeID = "speech:kokoro:\(UUID().uuidString)"
                 let estimatedBytes = ModelRuntimeRegistry.fileBytes(at: modelURL)
@@ -315,14 +351,16 @@ actor KokoroSpeechEngine {
                     processStartTime: processUsage?.startTime
                 )
 
-                if Task.isCancelled {
+                if Task.isCancelled || cancellation.isCancelled {
                     cancellation.cancel()
                 }
-                let stdout = out.fileHandleForReading.readDataToEndOfFile()
-                let stderr = err.fileHandleForReading.readDataToEndOfFile()
+                async let stdoutData = Self.readPipeToEnd(out.fileHandleForReading)
+                async let stderrData = Self.readPipeToEnd(err.fileHandleForReading)
+                let (stdout, stderr) = await (stdoutData, stderrData)
                 await exitSignal.wait()
                 await ModelRuntimeRegistry.shared.unregister(id: runtimeID)
                 try Task.checkCancellation()
+                if cancellation.isCancelled { throw CancellationError() }
                 guard process.terminationStatus == 0 else {
                     let message = String(decoding: stderr, as: UTF8.self)
                         + String(decoding: stdout, as: UTF8.self)
@@ -368,20 +406,29 @@ actor KokoroSpeechEngine {
 
 private final class ProcessCancellationController: @unchecked Sendable {
     private let lock = NSLock()
+    private let killGracePeriod: TimeInterval
     private var process: Process?
     private var cancelled = false
+    private var killWorkItem: DispatchWorkItem?
+
+    init(killGracePeriod: TimeInterval = 1.5) {
+        self.killGracePeriod = max(0, killGracePeriod)
+    }
+
+    var isCancelled: Bool {
+        lock.withLock { cancelled }
+    }
 
     func track(_ process: Process) {
         var shouldTerminate = false
         lock.lock()
+        self.process = process
         if cancelled {
             shouldTerminate = true
-        } else {
-            self.process = process
         }
         lock.unlock()
-        if shouldTerminate, process.isRunning {
-            process.terminate()
+        if shouldTerminate {
+            terminateAndScheduleKill(process)
         }
     }
 
@@ -389,6 +436,8 @@ private final class ProcessCancellationController: @unchecked Sendable {
         lock.lock()
         if self.process === process {
             self.process = nil
+            killWorkItem?.cancel()
+            killWorkItem = nil
         }
         lock.unlock()
     }
@@ -399,8 +448,32 @@ private final class ProcessCancellationController: @unchecked Sendable {
         cancelled = true
         active = process
         lock.unlock()
-        if active?.isRunning == true {
-            active?.terminate()
+        if let active {
+            terminateAndScheduleKill(active)
+        }
+    }
+
+    private func terminateAndScheduleKill(_ active: Process) {
+        guard active.isRunning else { return }
+        active.terminate()
+        let workItem: DispatchWorkItem? = lock.withLock {
+            guard self.process === active, self.killWorkItem == nil else { return nil }
+            let item = DispatchWorkItem { [weak self, weak active] in
+                guard let self, let active else { return }
+                self.lock.lock()
+                let shouldKill = self.process === active && active.isRunning
+                if shouldKill {
+                    kill(active.processIdentifier, SIGKILL)
+                }
+                self.lock.unlock()
+            }
+            self.killWorkItem = item
+            return item
+        }
+        if let workItem {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(
+                deadline: .now() + killGracePeriod,
+                execute: workItem)
         }
     }
 }

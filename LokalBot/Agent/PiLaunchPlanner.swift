@@ -35,6 +35,7 @@ enum PiLaunchPlanner {
                      specificSession: URL? = nil,
                      baseEnvironment: [String: String] = ProcessInfo.processInfo.environment) -> PiLaunchPlan {
         var arguments = [
+            "--no-install",
             piCLI.path,
             "--mode", "rpc",
             "--provider", "lokalbot",

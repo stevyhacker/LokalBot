@@ -107,4 +107,35 @@ final class ThinkExecutionTests: XCTestCase {
         } catch is ThinkExecutionError {
         }
     }
+
+    func testRemoteThinkRejectsPrivateNetworkAndInternetHTTPEvenWhenListedInApprovals() async throws {
+        let execution = ThinkExecution(storage: StorageManager())
+        let endpoints: [(AppSettings.SummarizerBackend, String, String)] = [
+            (.ollama, "http://192.168.1.20:11434", "http://192.168.1.20:11434"),
+            (.ollama, "http://100.64.0.7:11434", "http://100.64.0.7:11434"),
+            (.ollama, "http://ollama.example.com:11434", "http://ollama.example.com:11434"),
+            (.openAICompatible, "http://192.168.1.20:1234/v1", "http://192.168.1.20:1234"),
+            (.openAICompatible, "http://studio.local:8080/v1", "http://studio.local:8080"),
+            (.openAICompatible, "http://inference.example.com/v1", "http://inference.example.com"),
+        ]
+        for (backend, rawURL, origin) in endpoints {
+            var settings = AppSettings()
+            settings.summarizerBackend = backend
+            settings.ollamaBaseURL = rawURL
+            settings.ollamaModel = "llama3"
+            settings.openAIBaseURL = rawURL
+            settings.openAIModel = "test-model"
+            settings.approvedRemoteInferenceOrigins = [origin]
+
+            do {
+                _ = try await execution.makeTextEngine(settings, includingCredentials: false)
+                XCTFail("Expected non-loopback HTTP Think endpoint \(rawURL) to be rejected")
+            } catch let error as InferenceEndpointPolicy.PolicyError {
+                XCTAssertEqual(error, .insecureRemoteEndpoint(origin))
+            }
+            if case .ready = ThinkExecution.agentResolution(settings: settings, includingCredentials: false) {
+                XCTFail("Expected Agent Mode to reject non-loopback HTTP endpoint \(rawURL)")
+            }
+        }
+    }
 }
