@@ -106,6 +106,17 @@ pub(super) const LANGUAGES: &[(&str, &str, &str)] = &[
     ("vi", "Tiếng Việt", "Vietnamese"),
 ];
 
+pub(super) const DETECTOR: Pack = Pack {
+    codes: &[],
+    model: Asset {
+        name: "tinylid.bin",
+        bytes: 4_443_098,
+        digest: "fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc",
+        compressed_bytes: 3_877_996,
+        compressed_digest: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+    },
+};
+
 pub(super) const VAD: Asset<'static> = Asset {
     name: "silero_vad.onnx",
     bytes: 2_204_103,

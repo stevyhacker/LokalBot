@@ -282,7 +282,7 @@ are used under MIT ([`LICENSES/MIT.txt`](LICENSES/MIT.txt)):
 The companion sync builds include Symphonia 0.6.1 for AAC (MPL-2.0, unmodified)
 and [tinyasr 0.1.0 at ded454f](https://github.com/dkaraush/tinyasr/tree/ded454fb883c967cbb970a866170ada4b7f85fc9)
 (Apache-2.0). This pin is independent of the desktop transcription engine.
-The [TinyASR language packs](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239)
+The [TinyASR language packs and TinyLID detector](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239)
 (Apache-2.0) and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT)
 download only on request. Both apps include their [notices](Companion/licenses/TinyASR/).
 

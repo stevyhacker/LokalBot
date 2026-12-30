@@ -1,4 +1,5 @@
 mod catalog;
+mod detect;
 mod pack;
 
 use std::fs::{self, File};
@@ -15,8 +16,8 @@ use symphonia::default::{get_codecs, get_probe};
 use crate::cancel::{CancelToken, check};
 use crate::error::{Result, SyncError};
 pub use pack::{
-    PhonePackSource, PhonePackStatus, PhoneSpeechLanguage, default_phone_language,
-    install_phone_pack, phone_pack_status, remove_phone_pack,
+    PhonePackSource, PhonePackStatus, PhoneSpeechLanguage, PhoneSpeechSetup,
+    default_phone_language, install_phone_pack, phone_speech_setup, remove_phone_pack,
 };
 
 fn acquire() -> Result<MutexGuard<'static, ()>> {
@@ -25,7 +26,18 @@ fn acquire() -> Result<MutexGuard<'static, ()>> {
         .ok_or_else(|| SyncError::Interrupted("Speech model in use".into()))
 }
 
-fn decode(file: File, cancel: &CancelToken, mut push: impl FnMut(&[f32])) -> Result<()> {
+fn open_recording(path: &Path) -> Result<File> {
+    if path.extension().is_none_or(|ext| ext != "aac") {
+        return Err(SyncError::invalid("Expected AAC"));
+    }
+    Ok(File::open(path)?)
+}
+
+fn decode(
+    file: File,
+    cancel: &CancelToken,
+    mut push: impl FnMut(&[f32]) -> std::ops::ControlFlow<()>,
+) -> Result<()> {
     let invalid = || SyncError::invalid("Invalid AAC recording");
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -59,13 +71,15 @@ fn decode(file: File, cancel: &CancelToken, mut push: impl FnMut(&[f32])) -> Res
         frame.copy_to_slice_interleaved(&mut pcm[offset..]);
         let second = hz as usize;
         if pcm.len() >= second {
-            push(&resample(&pcm[..second], hz, 16000));
+            if push(&resample(&pcm[..second], hz, 16000)).is_break() {
+                return check(Some(cancel));
+            }
             pcm.drain(..second);
         }
     }
     let hz = rate.ok_or_else(invalid)?;
     if !pcm.is_empty() {
-        push(&resample(&pcm, hz, 16000));
+        let _ = push(&resample(&pcm, hz, 16000));
     }
     check(Some(cancel))
 }
@@ -125,10 +139,7 @@ pub fn transcribe_on_device(
     let dir = Path::new(&directory);
     let pack = pack::select(dir, &language)?;
     let audio = Path::new(&recording);
-    if audio.extension().is_none_or(|ext| ext != "aac") {
-        return Err(SyncError::invalid("Expected AAC"));
-    }
-    let file = File::open(audio)?;
+    let file = open_recording(audio)?;
     let mut model = pack.load(dir)?;
     model.set_threads(2);
     let mut job = Transcription::new(&model, pack::decoder(&language), 1)
@@ -143,6 +154,7 @@ pub fn transcribe_on_device(
     decode(file, &cancel, |samples| {
         job.push(samples);
         drain(&mut job);
+        std::ops::ControlFlow::Continue(())
     })?;
     job.finish();
     drain(&mut job);

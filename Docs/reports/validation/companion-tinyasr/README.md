@@ -1,5 +1,49 @@
 # On-device transcription in Companion
 
+## Automatic language detection
+
+30 December 2026. I turned on **Detect language automatically** and tapped
+**Download detector** on both devices. The 6 MiB download included Silero.
+The apps identified Spanish and offered a separate 31 MiB pack. I installed
+it and turned off Wi-Fi and mobile data on Android. Both devices transcribed
+the Spanish and English samples with that pack. The iPhone simulator had
+network access throughout.
+
+With only that pack installed, both apps identified French and offered the
+French and German pack. Five seconds of silence brought up **Choose language**
+without a pack suggestion. Choosing a language manually switched off detection.
+I removed TinyLID from the welcome screen and checked that both transcripts,
+the installed pack and Silero remained. Both apps offered a 4 MiB detector
+download. I also tried the download offline on Android and could retry it.
+
+### Two-second clips
+
+The first 1.5 seconds of speech from the Serbian sample favored Croatian
+with a score of 0.71. The full clip favored Serbian at 0.88. I raised the
+minimum score to 0.80 for less than four seconds of speech, rebuilt both
+apps and tried two short clips. I copied just TinyLID and Silero into each
+test installation. Android was in airplane mode. Both devices suggested
+Spanish for the synthetic Spanish clip and asked me to choose a language
+for the start of the public Serbian clip.
+
+| Device | Spanish | Uncertain Serbian |
+| --- | --- | --- |
+| iPhone 17 simulator, iOS 27.2 | ![iPhone suggests Spanish](iOS-short-es.png) | ![iPhone offers manual selection](iOS-brief.png) |
+| Android 16 emulator, x86_64 | ![Android suggests Spanish offline](Android-short-es.png) | ![Android offers manual selection offline](Android-brief.png) |
+
+### Shared code
+
+The Linux tests read the pinned model's 79 labels. Of those, 74 mapped to
+a transcription pack. Catalan, Nepali, Swahili, Tagalog and `other` fell back
+to manual selection. Another test put over 12 seconds of silence before
+the Serbian sample and checked the Latin and Cyrillic choices. It also
+checked that corrupting TinyLID prompted only a 4 MiB detector download.
+
+The eight full speech samples described below all selected the expected
+language, including when its pack was missing. In a separate check with
+two-second cuts, Spanish and French produced suggestions. English and
+Serbian required a manual choice. A few short clips cannot establish accuracy across speakers.
+
 ## Language selection and offline use
 
 30 December 2026. I searched for Spanish in both apps, selected Español and

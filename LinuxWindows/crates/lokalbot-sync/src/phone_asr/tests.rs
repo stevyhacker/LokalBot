@@ -1,6 +1,12 @@
 use super::*;
 use tempfile::tempdir;
 
+static SPEECH_JOB: Mutex<()> = Mutex::new(());
+
+fn manual(directory: String, language: &str) -> PhoneSpeechSetup {
+    phone_speech_setup(directory, language.into(), None, CancelToken::new()).unwrap()
+}
+
 #[test]
 fn adts_decode_is_bounded_and_keeps_the_last_fraction_of_a_second() {
     let dir = tempdir().unwrap();
@@ -13,15 +19,25 @@ fn adts_decode_is_bounded_and_keeps_the_last_fraction_of_a_second() {
     decode(File::open(&audio).unwrap(), &CancelToken::new(), |pcm| {
         counts.push(pcm.len());
         assert!(pcm.iter().all(|x| x.abs() < 0.0001));
+        std::ops::ControlFlow::Continue(())
     })
     .unwrap();
     assert_eq!(counts, [16000, 16000, 768]);
+
+    let mut early = Vec::new();
+    decode(File::open(&audio).unwrap(), &CancelToken::new(), |pcm| {
+        early.push(pcm.len());
+        std::ops::ControlFlow::Break(())
+    })
+    .unwrap();
+    assert_eq!(early, [16000]);
 
     let stop = CancelToken::new();
     let mut chunks = 0;
     let result = decode(File::open(&audio).unwrap(), &stop, |_| {
         chunks += 1;
         stop.cancel();
+        std::ops::ControlFlow::Continue(())
     });
     assert!(result.is_err());
     assert_eq!(chunks, 1);
@@ -56,20 +72,15 @@ fn late_or_cancelled_work_cannot_resurrect_a_deleted_recording_or_overwrite_a_tr
 
 #[test]
 fn bad_downloads_and_unsupported_languages_never_produce_a_transcript() {
+    let _job = SPEECH_JOB.lock();
     let dir = tempdir().unwrap();
     let path = dir.path().to_str().unwrap().to_owned();
     let invalid = dir.path().join("invalid.gz");
     fs::write(&invalid, b"short").unwrap();
     let files = vec![invalid.to_str().unwrap().to_owned(); 2];
     assert!(install_phone_pack(path.clone(), "en".into(), files, CancelToken::new()).is_err());
-    assert_eq!(
-        phone_pack_status(path.clone(), "en".into())
-            .unwrap()
-            .sources
-            .len(),
-        2
-    );
-    assert!(phone_pack_status(path.clone(), "../../en".into()).is_err());
+    assert_eq!(manual(path.clone(), "en").pack.unwrap().sources.len(), 2);
+    assert!(phone_speech_setup(path.clone(), "../../en".into(), None, CancelToken::new()).is_err());
     assert!(
         transcribe_on_device(
             path.clone(),
@@ -94,11 +105,13 @@ fn bad_downloads_and_unsupported_languages_never_produce_a_transcript() {
 #[test]
 #[ignore = "Needs the public Serbian FLEURS AAC clip and the two pinned model downloads"]
 fn serbian_aac_repeats_survive_long_recordings() {
+    let _job = SPEECH_JOB.lock();
     let fixture =
         std::path::PathBuf::from(std::env::var_os("LOKALBOT_PHONE_ASR_FIXTURES").unwrap());
     let temp = tempdir().unwrap();
     let directory = temp.path().to_str().unwrap().to_owned();
-    let files = phone_pack_status(directory.clone(), "sr_latn".into())
+    let files = manual(directory.clone(), "sr_latn")
+        .pack
         .unwrap()
         .sources
         .into_iter()
@@ -197,11 +210,12 @@ fn a_shared_language_uses_an_existing_pack_instead_of_asking_for_a_second_downlo
 #[test]
 #[ignore = "Requires the pinned .gz model files in LOKALBOT_PHONE_ASR_FIXTURES"]
 fn all_downloads_verify_and_open_every_decoder() {
+    let _job = SPEECH_JOB.lock();
     let fixture =
         std::path::PathBuf::from(std::env::var_os("LOKALBOT_PHONE_ASR_FIXTURES").unwrap());
     let dir = tempdir().unwrap();
     let root = dir.path().to_str().unwrap().to_owned();
-    let status = |code: &str| phone_pack_status(root.clone(), code.into()).unwrap();
+    let status = |code: &str| manual(root.clone(), code).pack.unwrap();
     let install = |code: &str, expected: usize| {
         let sources = status(code).sources;
         assert_eq!(sources.len(), expected, "{code}");
@@ -234,7 +248,12 @@ fn all_downloads_verify_and_open_every_decoder() {
             for _ in job {}
         }
     }
-    assert!(status("cnr").languages.iter().all(|lang| lang.downloaded));
+    assert!(
+        manual(root.clone(), "cnr")
+            .languages
+            .iter()
+            .all(|lang| lang.downloaded)
+    );
     remove_phone_pack(root.clone(), "ru".into()).unwrap();
     assert!(status("en").sources.is_empty());
     assert_eq!(status("ru").sources.len(), 1);
@@ -269,13 +288,118 @@ fn joined_scripts_keep_their_spacing_and_break_at_sentence_boundaries() {
 #[test]
 fn initial_download_size_includes_the_detector_and_shared_languages_have_the_same_sources() {
     let dir = tempdir().unwrap();
-    let state =
-        |code: &str| phone_pack_status(dir.path().display().to_string(), code.into()).unwrap();
+    let state = |code: &str| manual(dir.path().display().to_string(), code).pack.unwrap();
     let es = state("es");
     assert_eq!(es.download_mib, 33);
     assert_eq!(es.sources[0].url, state("pt").sources[0].url);
     assert_eq!(es.sources[1].url, state("de").sources[1].url);
     assert_eq!(state("cnr").sources[0].url, state("sr").sources[0].url);
-    assert!(es.languages.iter().all(|lang| !lang.downloaded));
+    assert!(
+        manual(dir.path().display().to_string(), "es")
+            .languages
+            .iter()
+            .all(|lang| !lang.downloaded)
+    );
     assert!(!es.removable);
+}
+
+#[test]
+fn detection_is_optional_and_missing_weights_do_not_pick_the_manual_language() {
+    let _job = SPEECH_JOB.lock();
+    let temp = tempdir().unwrap();
+    let root = temp.path().display().to_string();
+    let setup = manual(root.clone(), "es");
+    assert_eq!(setup.pack.unwrap().sources.len(), 2);
+    assert_eq!(setup.detector.download_mib, 6);
+    let detect =
+        |token| phone_speech_setup(root.clone(), "es".into(), Some("id.aac".into()), token);
+    let setup = detect(CancelToken::new()).unwrap();
+    assert!(setup.pack.is_none());
+    assert_eq!(setup.detector.sources.len(), 2);
+    assert!(setup.detector.sources[0].url.ends_with("/tinylid.bin.gz"));
+    assert!(
+        setup.detector.sources[1]
+            .url
+            .ends_with("/silero_vad.onnx.gz")
+    );
+    assert!(!setup.detector.removable);
+    let token = CancelToken::new();
+    token.cancel();
+    assert!(detect(token).is_err());
+    assert!(pack::select(temp.path(), &setup.detector.code).is_err());
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+}
+
+#[test]
+#[ignore = "Requires the Serbian AAC clip, TinyLID, Silero VAD and the South Slavic pack"]
+fn detects_serbian_after_silence_and_shares_the_voice_detector() {
+    let _job = SPEECH_JOB.lock();
+    let fixture =
+        std::path::PathBuf::from(std::env::var_os("LOKALBOT_PHONE_ASR_FIXTURES").unwrap());
+    let temp = tempdir().unwrap();
+    let root = temp.path().display().to_string();
+    let audio = temp.path().join("sample.aac");
+    let recording = audio.display().to_string();
+    let detect = |preference: &str| {
+        phone_speech_setup(
+            root.clone(),
+            preference.into(),
+            Some(recording.clone()),
+            CancelToken::new(),
+        )
+        .unwrap()
+    };
+    let install = |model: PhonePackStatus| {
+        let paths = model
+            .sources
+            .iter()
+            .map(|s| {
+                fixture
+                    .join(s.url.rsplit('/').next().unwrap())
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        install_phone_pack(root.clone(), model.code, paths, CancelToken::new()).unwrap();
+    };
+    let silence = [
+        0xff, 0xf1, 0x4c, 0x40, 0x01, 0x7f, 0xfc, 0x01, 0x18, 0x20, 0x07,
+    ]
+    .repeat(600);
+    fs::write(&audio, &silence).unwrap();
+    install(detect("en").detector);
+    assert!(detect("en").pack.is_none());
+    let clip = fs::read(fixture.join("sample.aac")).unwrap();
+    fs::write(&audio, [&silence[..], &clip].concat()).unwrap();
+    let setup = detect("en");
+    assert!(setup.detector.sources.is_empty());
+    let pack = setup.pack.unwrap();
+    assert_eq!(pack.code, "sr_latn");
+    assert_eq!(pack.sources.len(), 1);
+    assert!(phone_transcript(recording.clone()).is_none());
+    install(pack);
+    let cyrillic = detect("sr").pack.unwrap();
+    assert_eq!(cyrillic.code, "sr");
+    assert!(cyrillic.sources.is_empty());
+    let text = transcribe_on_device(
+        root.clone(),
+        recording.clone(),
+        cyrillic.code,
+        CancelToken::new(),
+    )
+    .unwrap();
+    assert!(text.contains("близу музике"));
+    remove_phone_pack(root.clone(), "sr".into()).unwrap();
+    assert_eq!(detect("en").pack.unwrap().code, "sr_latn");
+    install(manual(root.clone(), "sr").pack.unwrap());
+    fs::write(temp.path().join(catalog::DETECTOR.model.name), b"bad").unwrap();
+    let broken = detect("en");
+    assert!(broken.pack.is_none());
+    assert_eq!(broken.detector.sources.len(), 1);
+    assert_eq!(broken.detector.download_mib, 4);
+    remove_phone_pack(root.clone(), broken.detector.code).unwrap();
+    assert!(manual(root.clone(), "sr").pack.unwrap().sources.is_empty());
+    remove_phone_pack(root, "sr".into()).unwrap();
+    assert!(!temp.path().join(catalog::VAD.name).exists());
+    assert_eq!(phone_transcript(recording), Some(text));
 }

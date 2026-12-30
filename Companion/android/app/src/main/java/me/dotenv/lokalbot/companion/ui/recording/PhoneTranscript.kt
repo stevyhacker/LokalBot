@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,16 +50,16 @@ import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 import me.dotenv.lokalbot.sync.CancelToken
 import me.dotenv.lokalbot.sync.PhonePackSource
-import me.dotenv.lokalbot.sync.PhonePackStatus
 import me.dotenv.lokalbot.sync.PhoneSpeechLanguage
+import me.dotenv.lokalbot.sync.PhoneSpeechSetup
 import me.dotenv.lokalbot.sync.defaultPhoneLanguage
 import me.dotenv.lokalbot.sync.installPhonePack
-import me.dotenv.lokalbot.sync.phonePackStatus
+import me.dotenv.lokalbot.sync.phoneSpeechSetup
 import me.dotenv.lokalbot.sync.phoneTranscript
 import me.dotenv.lokalbot.sync.removePhonePack
 import me.dotenv.lokalbot.sync.transcribeOnDevice
 
-private enum class SpeechTask { Load, Download, Remove, Transcribe }
+private enum class SpeechTask { Load, Download, DownloadDetector, Remove, RemoveDetector, Transcribe }
 
 @Composable
 internal fun PhoneTranscriptButton(recording: DeviceRecording? = null) {
@@ -74,7 +76,7 @@ internal fun PhoneTranscriptButton(recording: DeviceRecording? = null) {
     }
 }
 
-private data class SpeechState(val pack: PhonePackStatus? = null, val text: String = "")
+private data class SpeechState(val setup: PhoneSpeechSetup? = null, val text: String = "")
 
 @Composable
 private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) {
@@ -87,7 +89,13 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         val locale = context.resources.configuration.locales[0].toLanguageTag()
         mutableStateOf(preferences.getString("language", null) ?: defaultPhoneLanguage(locale))
     }
-    var removing by remember { mutableStateOf(false) }
+    var automatic by remember { mutableStateOf(preferences.getBoolean("automatic", false)) }
+    val detecting = automatic && recording != null
+    fun setDetection(enabled: Boolean) {
+        preferences.edit().putBoolean("automatic", enabled).apply()
+        automatic = enabled
+    }
+    var removing by remember { mutableStateOf<SpeechTask?>(null) }
     var token by remember { mutableStateOf<CancelToken?>(null) }
 
     DisposableEffect(Unit) { onDispose { token?.cancel() } }
@@ -97,24 +105,34 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         token = cancel
         error = null
         val path = File(context.noBackupFilesDir, "recordings/TinyASR").absolutePath
+        val detectorTask = work == SpeechTask.DownloadDetector || work == SpeechTask.RemoveDetector
+        val target = if (detectorTask) state.setup?.detector else state.setup?.pack
+        val code = if (work == SpeechTask.Load || detectorTask) language else target?.code ?: language
+        val detectFile = if (detecting && (work == SpeechTask.Load || work == SpeechTask.DownloadDetector)) {
+            recording.filePath
+        } else {
+            null
+        }
         try {
             val result = withContext(Dispatchers.IO) {
                 val text = when (work) {
-                    SpeechTask.Download -> {
-                        downloadPack(context, path, language, requireNotNull(state.pack).sources, cancel)
+                    SpeechTask.Download, SpeechTask.DownloadDetector -> {
+                        val model = requireNotNull(target)
+                        downloadPack(context, path, model.code, model.sources, cancel)
                         state.text
                     }
-                    SpeechTask.Remove -> {
-                        removePhonePack(path, language)
+                    SpeechTask.Remove, SpeechTask.RemoveDetector -> {
+                        removePhonePack(path, requireNotNull(target).code)
                         state.text
                     }
                     SpeechTask.Transcribe -> transcribeOnDevice(
-                        path, requireNotNull(recording).filePath, language, cancel,
+                        path, requireNotNull(recording).filePath, requireNotNull(target).code, cancel,
                     )
                     SpeechTask.Load -> recording?.filePath?.let { phoneTranscript(it) }.orEmpty()
                 }
-                SpeechState(phonePackStatus(path, language), text)
+                SpeechState(phoneSpeechSetup(path, code, detectFile, cancel), text)
             }
+            if (work == SpeechTask.RemoveDetector) setDetection(false)
             if (work == SpeechTask.Transcribe && result.text.isBlank()) {
                 error = R.string.asr_silence
             } else {
@@ -123,8 +141,12 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            val current = withContext(Dispatchers.IO) { runCatching { phonePackStatus(path, language) }.getOrNull() }
-            state = state.copy(pack = current)
+            state = withContext(Dispatchers.IO) {
+                val current = if (work == SpeechTask.Load) null else runCatching {
+                    phoneSpeechSetup(path, code, detectFile, cancel)
+                }.getOrNull()
+                SpeechState(current, recording?.filePath?.let { phoneTranscript(it) }.orEmpty())
+            }
             error = R.string.asr_failure
         } finally {
             token = null
@@ -133,22 +155,28 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         }
     }
 
-    val pack = state.pack
-    if (removing && pack != null) {
+    val setup = state.setup
+    val pack = setup?.pack
+    removing?.let { action ->
+        val label = stringResource(if (action == SpeechTask.RemoveDetector) R.string.asr_remove_detector else R.string.asr_remove)
         AlertDialog(
-            onDismissRequest = { removing = false },
-            title = { Text(stringResource(R.string.asr_remove)) },
-            text = { Text(pack.contents.joinToString(" · ")) },
+            onDismissRequest = { removing = null },
+            title = { Text(label) },
+            text = if (action == SpeechTask.Remove && pack != null) {
+                { Text(pack.contents.joinToString(" · ")) }
+            } else {
+                null
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    removing = false
-                    task = SpeechTask.Remove
+                    removing = null
+                    task = action
                 }) {
-                    Text(stringResource(R.string.asr_remove), color = MaterialTheme.colorScheme.error)
+                    Text(label, color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { removing = false }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -161,20 +189,53 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
         ) {
             recording?.let { Text(it.title.ifBlank { stringResource(R.string.recording_default_title) }, style = LokalBotType.body) }
             Text(stringResource(R.string.asr_privacy), style = LokalBotType.secondary, color = LokalBotTheme.supportingText)
-            if (pack != null) {
-                LanguageMenu(pack.languages, language, task == null) { code ->
-                    preferences.edit().putString("language", code).apply()
-                    language = code
-                    task = SpeechTask.Load
+            Row(
+                Modifier.fillMaxWidth().toggleable(
+                    value = automatic,
+                    role = Role.Switch,
+                    enabled = task == null,
+                    onValueChange = {
+                        setDetection(it)
+                        task = SpeechTask.Load
+                    },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.asr_auto), modifier = Modifier.weight(1f))
+                Switch(checked = automatic, onCheckedChange = null, enabled = task == null)
+            }
+            if (setup != null && task != SpeechTask.Load) {
+                if (automatic && setup.detector.sources.isNotEmpty()) {
+                    if (task == null) {
+                        Button(onClick = { task = SpeechTask.DownloadDetector }) {
+                            Text(stringResource(R.string.asr_detector_download, setup.detector.downloadMib.toInt()))
+                        }
+                    }
+                } else if (automatic && recording == null) {
+                    Text(stringResource(R.string.asr_downloaded))
                 }
-                if (pack.contents.size > 1) {
-                    Text(pack.contents.joinToString(" · "), style = LokalBotType.caption, color = LokalBotTheme.supportingText)
+                if (pack != null || setup.detector.sources.isEmpty()) {
+                    LanguageMenu(setup.languages, pack?.code, detecting, task == null) { chosen ->
+                        if (recording != null) setDetection(false)
+                        preferences.edit().putString("language", chosen).apply()
+                        language = chosen
+                        task = SpeechTask.Load
+                    }
+                    if (pack == null) {
+                        Text(stringResource(R.string.asr_uncertain), color = LokalBotTheme.supportingText)
+                    } else if (pack.contents.size > 1) {
+                        Text(pack.contents.joinToString(" · "), style = LokalBotType.caption, color = LokalBotTheme.supportingText)
+                    }
                 }
             }
             when (task) {
-                SpeechTask.Load, SpeechTask.Remove -> LinearProgressIndicator()
-                SpeechTask.Download, SpeechTask.Transcribe -> {
-                    Text(stringResource(if (task == SpeechTask.Download) R.string.asr_downloading else R.string.asr_transcribing))
+                SpeechTask.Load, SpeechTask.Remove, SpeechTask.RemoveDetector -> {
+                    if (task == SpeechTask.Load && detecting) Text(stringResource(R.string.asr_detecting))
+                    LinearProgressIndicator()
+                }
+                SpeechTask.Download, SpeechTask.DownloadDetector, SpeechTask.Transcribe -> {
+                    Text(stringResource(if (task == SpeechTask.Transcribe) R.string.asr_transcribing else R.string.asr_downloading))
                     LinearProgressIndicator()
                 }
                 null -> when {
@@ -191,8 +252,13 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
             error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
             if (state.text.isNotEmpty()) TranscriptText(state.text)
             if (task == null && pack?.removable == true) {
-                TextButton(onClick = { removing = true }) {
+                TextButton(onClick = { removing = SpeechTask.Remove }) {
                     Text(stringResource(R.string.asr_remove), color = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (recording == null && task == null && setup?.detector?.removable == true) {
+                TextButton(onClick = { removing = SpeechTask.RemoveDetector }) {
+                    Text(stringResource(R.string.asr_remove_detector), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -205,15 +271,17 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
 @Composable
 private fun LanguageMenu(
     languages: List<PhoneSpeechLanguage>,
-    selection: String,
+    selection: String?,
+    detecting: Boolean,
     enabled: Boolean,
     onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Column {
-        Text(stringResource(R.string.asr_language), style = LokalBotType.caption)
+        val title = if (detecting && selection != null) R.string.asr_detected else R.string.asr_language
+        Text(stringResource(title), style = LokalBotType.caption)
         TextButton(enabled = enabled, onClick = { open = true }) {
-            Text((languages.firstOrNull { it.code == selection }?.name ?: selection) + " ▾")
+            Text((languages.firstOrNull { it.code == selection }?.name ?: stringResource(R.string.asr_choose)) + " ▾")
         }
     }
     if (!open) return

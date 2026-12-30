@@ -12,7 +12,7 @@ encrypted, allowlisted copy that it gets straight from your computer over your
 local network or your Tailscale network. There is no LokalBot server and no
 cloud in between. Before you pair, you can still record meetings directly onto
 your device. Recordings stay in private storage until you pair. Downloading
-the optional speech pack contacts Hugging Face. The plan and its decisions are in
+an optional speech model contacts Hugging Face. The plan and its decisions are in
 [Docs/plans/companion-apps-plan-2026-10-30.md](../Docs/plans/companion-apps-plan-2026-10-30.md).
 
 [Local Shadow](../Docs/decisions/0025-shadow-mode.md#local-shadow) runs on the computer. Pairing an iPhone, iPad or Android device does not grant desktop control. Hands-free sessions stay on the active desktop. The companion protocol carries no Shadow audio, window frames, transcripts, commands, targets, previews or approvals. A paired device cannot start listening or confirm an insertion. Existing meeting sharing remains independent.
@@ -76,13 +76,27 @@ works before you pair the app with a computer.
 
 1. Tap **On-device transcription** under a saved recording. To download a
    pack before you record, start on the welcome screen or in Settings.
-2. Open **Spoken language**. Search for a language by its native or English
-   name. The app starts with your device language when supported and remembers
-   your choice. Select one language per transcription.
-3. Tap **Download TinyASR** if prompted. The first download is 31–40 MiB
-   including the shared voice detector. Allow about 100 MiB free for installation.
+2. Choose **Spoken language** or turn on **Detect language automatically**.
+   For automatic detection, tap **Download detector** once. It takes 6 MiB
+   on a fresh install or 4 MiB with a language pack already installed.
+3. Check the language and tap **Download TinyASR** if prompted. The first
+   pack takes 31–40 MiB including the shared voice detector. If you already
+   have the voice detector, the app skips that part of the download.
+   Allow about 100 MiB free for installation.
 4. Tap **Transcribe** and keep the sheet open until the text appears. You can
    search and select the transcript offline. Closing the sheet cancels the job.
+
+With automatic detection on, opening a recording's transcription screen
+checks up to 15 seconds of speech on your device. The app suggests one
+language for the whole recording. It asks you to choose if there is too
+little speech or the result is uncertain or unsupported. No pack downloads
+until you tap the button.
+
+Tap the suggested language to correct it. Search by native or English name.
+Choosing a language on a recording switches back to manual mode and saves
+your choice. You can turn detection back on at any time. To delete the
+detector, open **On-device transcription** in Settings or on the welcome
+screen and tap **Remove language detector**. Your packs and text stay put.
 
 Some packs cover several languages. For example, downloading Spanish also
 makes English, Italian and Portuguese available offline. Installed choices
@@ -204,6 +218,15 @@ beside it. The test checks the pack and repeats the clip 16 times. It runs offli
 ```sh
 cd LinuxWindows
 LOKALBOT_PHONE_ASR_FIXTURES=/path/to/scratch cargo test --locked -p lokalbot-sync --features phone-asr --lib serbian_aac_repeats -- --ignored
+```
+
+To check automatic detection, add `tinylid.bin.gz` from the same revision.
+These tests check every detector label, silence, Serbian after a quiet
+start, script preference and removing the models without losing text.
+
+```sh
+cd LinuxWindows
+LOKALBOT_PHONE_ASR_FIXTURES=/path/to/scratch cargo test --release --locked -p lokalbot-sync --features phone-asr --lib -- --ignored detector_label detects_serbian_after_silence
 ```
 
 To verify all 37 packs, put the compressed `.tzf.gz` files and

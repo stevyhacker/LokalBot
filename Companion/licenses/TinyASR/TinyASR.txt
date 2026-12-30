@@ -1,4 +1,4 @@
-TinyASR runtime and language packs
+TinyASR runtime, language packs and TinyLID language detector
 https://github.com/dkaraush/tinyasr/tree/ded454fb883c967cbb970a866170ada4b7f85fc9
 https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
 These revisions include the Apache License, Version 2.0 (Apache-2.0.txt).

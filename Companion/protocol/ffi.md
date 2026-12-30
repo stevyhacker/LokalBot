@@ -25,16 +25,26 @@ fn protocol_version() -> u32                     // 1
 
 The `phone-asr` build feature adds local calls without changing the wire
 protocol. `default_phone_language` maps a device locale to a supported choice.
-`phone_pack_status` takes a local directory and a language code. It lists the
-language choices, the selected pack's contents, the rounded download size and
-the HTTPS sources still needed. An empty source list means the selected pack
-and voice detector both passed verification. The app passes the same code and
-temporary files in source order to `install_phone_pack`, then deletes the
-temporary files. `remove_phone_pack` removes only that pack and removes the
-detector with the last pack. `transcribe_on_device` checks the files again,
-reads a finished AAC recording and returns the text.
-An empty result means no speech was detected. `phone_transcript` reads a saved
-preview while the recording exists. Installation and transcription accept a
+`phone_speech_setup` takes a local directory, a preferred language code, an
+optional recording path and a `CancelToken`. The result lists the available
+languages, the status of the TinyLID detector and an optional speech pack.
+Omit the path to select the preferred language directly. Supply a finished
+AAC recording to detect its language on the device. If the detector needs
+files, or speech is insufficient, uncertain or unsupported, the pack is
+absent. Never start a download based on a detection result alone.
+
+Each status gives a code, the languages in the pack, the rounded download
+size and HTTPS sources still needed. An empty source list means the model
+and shared Silero voice detector passed verification. Pass the status code
+and temporary files in source order to `install_phone_pack`, then delete the
+temporary files. Use `remove_phone_pack` with the same code to remove the
+model. The reserved code `auto` identifies TinyLID for installation and
+removal. Silero stays until all speech packs and TinyLID are gone.
+
+`transcribe_on_device` takes a specific language code, checks the files
+again, reads a finished AAC recording and returns the text. An empty result
+means no speech was detected. `phone_transcript` reads a saved preview
+while the recording exists. Installation and transcription also accept a
 `CancelToken`. All paths are app-private.
 
 ## Local meeting export

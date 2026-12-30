@@ -4,7 +4,7 @@ RECORD MEETINGS RIGHT AWAY
 Open the app and start recording an in-person meeting or voice memo immediately, even before pairing with a computer.
 - Continues recording cleanly with the screen locked or while switching apps.
 - Writes directly to a crash-safe AAC stream inside private app storage excluded from iCloud backups.
-- Keeps recordings on this device until you pair. Choose from over 70 languages and download a TinyASR pack to transcribe and search saved recordings offline.
+- Keeps recordings on this device until you pair. Choose from over 70 languages or let the app detect the language. Download a TinyASR pack to transcribe and search saved recordings offline.
 - Pair with LokalBot on Mac, Windows, or Linux whenever you are ready. Held recordings transfer straight to your computer over an end-to-end encrypted connection, get transcribed and summarized locally on your desktop, and leave your phone once your computer confirms receipt.
 
 DIRECT, END-TO-END ENCRYPTED DESKTOP SYNC

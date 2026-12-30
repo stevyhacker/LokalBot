@@ -6,9 +6,10 @@ use std::sync::Arc;
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
-use super::catalog::{LANGUAGES, PACKS, VAD};
+use super::catalog::{DETECTOR, LANGUAGES, PACKS, VAD};
 use super::{CancelToken, Result, SyncError, acquire, check};
 
+const DETECTOR_CODE: &str = "auto";
 const REVISION: &str = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
 
 pub(super) struct Asset<'a> {
@@ -100,6 +101,14 @@ pub(super) fn select(dir: &Path, language: &str) -> Result<&'static Pack> {
         .unwrap_or(preferred))
 }
 
+fn requested(dir: &Path, code: &str) -> Result<&'static Pack> {
+    if code == DETECTOR_CODE {
+        Ok(&DETECTOR)
+    } else {
+        select(dir, code)
+    }
+}
+
 impl Pack {
     fn missing(&self, dir: &Path) -> Vec<&Asset<'static>> {
         [&self.model, &VAD]
@@ -126,8 +135,15 @@ pub struct PhoneSpeechLanguage {
 }
 
 #[derive(uniffi::Record)]
-pub struct PhonePackStatus {
+pub struct PhoneSpeechSetup {
     pub languages: Vec<PhoneSpeechLanguage>,
+    pub detector: PhonePackStatus,
+    pub pack: Option<PhonePackStatus>,
+}
+
+#[derive(uniffi::Record)]
+pub struct PhonePackStatus {
+    pub code: String,
     pub contents: Vec<String>,
     pub sources: Vec<PhonePackSource>,
     pub download_mib: u64,
@@ -171,49 +187,21 @@ pub fn default_phone_language(locale: String) -> String {
     code.to_owned()
 }
 
-#[uniffi::export]
-pub fn phone_pack_status(directory: String, language: String) -> Result<PhonePackStatus> {
-    let dir = Path::new(&directory);
-    let pack = select(dir, &language)?;
-    let missing = pack.missing(dir);
-    let mut downloaded = std::collections::HashSet::new();
-    if !missing.iter().any(|asset| asset.name == VAD.name) {
-        for candidate in PACKS {
-            if candidate.model.present(dir)
-                && !missing
-                    .iter()
-                    .any(|asset| asset.name == candidate.model.name)
-            {
-                downloaded.extend(candidate.codes.iter().copied());
+fn status(dir: &Path, pack: &Pack, code: &str, vad_ready: bool) -> PhonePackStatus {
+    let mut contents = Vec::new();
+    for &(language, name, _) in LANGUAGES {
+        if pack.codes.contains(&decoder(language)) {
+            let label = name.split(" (").next().unwrap_or(name).to_owned();
+            if !contents.contains(&label) {
+                contents.push(label);
             }
         }
     }
-    let mut contents = Vec::new();
-    let mut languages: Vec<_> = LANGUAGES
-        .iter()
-        .map(|&(code, name, english)| {
-            if pack.codes.contains(&decoder(code)) {
-                let label = name.split(" (").next().unwrap_or(name).to_owned();
-                if !contents.contains(&label) {
-                    contents.push(label);
-                }
-            }
-            PhoneSpeechLanguage {
-                code: code.into(),
-                name: name.into(),
-                english: english.into(),
-                downloaded: downloaded.contains(decoder(code)),
-            }
-        })
-        .collect();
-    languages.sort_by_key(|language| !language.downloaded);
-    let bytes = missing
-        .iter()
-        .map(|asset| asset.compressed_bytes)
-        .sum::<u64>();
-    let sources = missing
+    let sources: Vec<_> = [&pack.model, &VAD]
         .into_iter()
-        .map(|model| PhonePackSource {
+        .zip([pack.model.verified(dir), vad_ready])
+        .filter(|(_, ready)| !ready)
+        .map(|(model, _)| PhonePackSource {
             url: format!(
                 "https://huggingface.co/TelegramMessenger/TinyASR/resolve/{REVISION}/models/{}.gz",
                 model.name
@@ -221,13 +209,67 @@ pub fn phone_pack_status(directory: String, language: String) -> Result<PhonePac
             bytes: model.compressed_bytes,
         })
         .collect();
-    Ok(PhonePackStatus {
-        languages,
+    let bytes = sources.iter().map(|source| source.bytes).sum::<u64>();
+    PhonePackStatus {
+        code: code.into(),
         contents,
         sources,
         download_mib: bytes.div_ceil(1_048_576),
         removable: dir.join(pack.model.name).is_file()
-            || (dir.join(VAD.name).is_file() && !has_models(dir)),
+            || (code != DETECTOR_CODE && dir.join(VAD.name).is_file() && !has_models(dir)),
+    }
+}
+
+#[uniffi::export]
+pub fn phone_speech_setup(
+    directory: String,
+    language: String,
+    detect_recording: Option<String>,
+    cancel: Arc<CancelToken>,
+) -> Result<PhoneSpeechSetup> {
+    check(Some(&cancel))?;
+    let dir = Path::new(&directory);
+    let _guard = detect_recording.as_ref().map(|_| acquire()).transpose()?;
+    let vad_ready = VAD.verified(dir);
+    let detector = status(dir, &DETECTOR, DETECTOR_CODE, vad_ready);
+    let code = match detect_recording {
+        None => Some(language),
+        Some(_) if !detector.sources.is_empty() => None,
+        Some(file) => super::detect::language(dir, Path::new(&file), &language, &cancel)?,
+    };
+    let selected = code.as_deref().map(|code| select(dir, code)).transpose()?;
+    let pack = selected
+        .zip(code)
+        .map(|(pack, code)| status(dir, pack, &code, vad_ready));
+    let mut downloaded = std::collections::HashSet::new();
+    if vad_ready {
+        for candidate in PACKS {
+            let ready = match (selected, &pack) {
+                (Some(current), Some(status)) if current.model.name == candidate.model.name => {
+                    status.sources.is_empty()
+                }
+                _ => candidate.model.present(dir),
+            };
+            if ready {
+                downloaded.extend(candidate.codes.iter().copied());
+            }
+        }
+    }
+    let mut languages: Vec<_> = LANGUAGES
+        .iter()
+        .map(|&(code, name, english)| PhoneSpeechLanguage {
+            code: code.into(),
+            name: name.into(),
+            english: english.into(),
+            downloaded: downloaded.contains(decoder(code)),
+        })
+        .collect();
+    languages.sort_by_key(|language| !language.downloaded);
+    check(Some(&cancel))?;
+    Ok(PhoneSpeechSetup {
+        languages,
+        detector,
+        pack,
     })
 }
 
@@ -241,7 +283,7 @@ pub fn install_phone_pack(
     let _guard = acquire()?;
     check(Some(&cancel))?;
     let dir = Path::new(&directory);
-    let pack = select(dir, &language)?;
+    let pack = requested(dir, &language)?;
     let missing = pack.missing(dir);
     if downloads.len() != missing.len() {
         return Err(SyncError::invalid("Incomplete speech pack"));
@@ -254,14 +296,15 @@ pub fn install_phone_pack(
 }
 
 fn has_models(dir: &Path) -> bool {
-    PACKS.iter().any(|pack| dir.join(pack.model.name).is_file())
+    dir.join(DETECTOR.model.name).is_file()
+        || PACKS.iter().any(|pack| dir.join(pack.model.name).is_file())
 }
 
 #[uniffi::export]
 pub fn remove_phone_pack(directory: String, language: String) -> Result<()> {
     let _guard = acquire()?;
     let dir = Path::new(&directory);
-    select(dir, &language)?.model.remove(dir)?;
+    requested(dir, &language)?.model.remove(dir)?;
     if !has_models(dir) {
         VAD.remove(dir)?;
     }

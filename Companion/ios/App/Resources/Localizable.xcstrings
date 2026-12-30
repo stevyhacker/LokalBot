@@ -21956,6 +21956,149 @@
         }
       }
     },
+    "Choose language" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختيار اللغة"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভাষা বেছে নিন"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprache wählen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir idioma"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir la langue"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaɓi harshe"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा चुनें"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih bahasa"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli lingua"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語を選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어 선택"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा निवडा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose language"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher idioma"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать язык"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izaberi jezik"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izaberi jezik"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chagua lugha"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషను ఎంచుకోండి"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان منتخب کریں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn ngôn ngữ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择语言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇語言"
+          }
+        }
+      }
+    },
     "Chosen on your computer in Settings → Phones & tablets. Screenshots, screen text, audio, email and API keys never leave your computer." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24526,6 +24669,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法完成，請再試一次。"
+          }
+        }
+      }
+    },
+    "Couldn’t identify the language." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر تحديد اللغة."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভাষা শনাক্ত করা যায়নি।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Sprache konnte nicht erkannt werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo identificar el idioma."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’identifier la langue."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An kasa gano harshen."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा पहचानी नहीं जा सकी।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bahasa tidak dapat dikenali."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile identificare la lingua."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語を特定できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어를 식별할 수 없습니다."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा ओळखता आली नाही."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E no fit tell which language."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível identificar o idioma."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось определить язык."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jezik nije prepoznat."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jezik nije prepoznat."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haikuwezekana kutambua lugha."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషను గుర్తించలేకపోయింది."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان کی شناخت نہیں ہو سکی۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể xác định ngôn ngữ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别语言。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識語言。"
           }
         }
       }
@@ -27291,6 +27577,435 @@
         }
       }
     },
+    "Detect language automatically" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتشاف اللغة تلقائيًا"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "স্বয়ংক্রিয়ভাবে ভাষা শনাক্ত করুন"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprache automatisch erkennen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detectar idioma automáticamente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Détecter la langue automatiquement"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gano harshe ta atomatik"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा अपने आप पहचानें"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deteksi bahasa otomatis"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rileva automaticamente la lingua"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語を自動検出"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어 자동 감지"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा आपोआप ओळखा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detect language by imself"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detectar idioma automaticamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Определять язык автоматически"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski prepoznaj jezik"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski prepoznaj jezik"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tambua lugha kiotomatiki"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషను ఆటోమేటిక్‌గా గుర్తించు"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان خودکار طور پر پہچانیں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự động nhận diện ngôn ngữ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动检测语言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動偵測語言"
+          }
+        }
+      }
+    },
+    "Detected language" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اللغة المكتشفة"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "শনাক্ত করা ভাষা"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erkannte Sprache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma detectado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langue détectée"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Harshen da aka gano"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पहचानी गई भाषा"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bahasa terdeteksi"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lingua rilevata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検出された言語"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "감지된 언어"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ओळखलेली भाषा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language wey e detect"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma detectado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Определённый язык"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepoznat jezik"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepoznat jezik"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lugha iliyotambuliwa"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "గుర్తించిన భాష"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شناخت شدہ زبان"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ngôn ngữ đã nhận diện"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检测到的语言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "偵測到的語言"
+          }
+        }
+      }
+    },
+    "Detecting language…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ اكتشاف اللغة…"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভাষা শনাক্ত করা হচ্ছে…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprache wird erkannt…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detectando idioma…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Détection de la langue…"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana gano harshe…"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा पहचानी जा रही है…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mendeteksi bahasa…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rilevamento della lingua…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語を検出中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어 감지 중…"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा ओळखत आहे…"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E dey check di language…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detectando idioma…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Определение языка…"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepoznavanje jezika…"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepoznavanje jezika…"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inatambua lugha…"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషను గుర్తిస్తోంది…"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان کی شناخت ہو رہی ہے…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang nhận diện ngôn ngữ…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检测语言…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在偵測語言…"
+          }
+        }
+      }
+    },
     "Discard" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28145,6 +28860,149 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已完成和已延期"
+          }
+        }
+      }
+    },
+    "Download detector (%lld MiB)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنزيل كاشف اللغة (%lld MiB)"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভাষা শনাক্তকারী ডাউনলোড করুন (%lld MiB)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spracherkennung laden (%lld MiB)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargar detector (%lld MiB)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Télécharger le détecteur (%lld MiB)"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sauke mai gano harshe (%lld MiB)"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा पहचानने वाला मॉडल डाउनलोड करें (%lld MiB)"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unduh pendeteksi bahasa (%lld MiB)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scarica il rilevatore (%lld MiB)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語検出モデルをダウンロード (%lld MiB)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어 감지 모델 다운로드 (%lld MiB)"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा ओळखणारे मॉडेल डाउनलोड करा (%lld MiB)"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download language detector (%lld MiB)"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baixar detector (%lld MiB)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скачать определитель языка (%lld MiB)"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzmi model za prepoznavanje jezika (%lld MiB)"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzmi model za prepoznavanje jezika (%lld MiB)"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pakua kitambua lugha (%lld MiB)"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషను గుర్తించే మోడల్‌ను డౌన్‌లోడ్ చేయండి (%lld MiB)"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان کی شناخت کا ماڈل ڈاؤن لوڈ کریں (%lld MiB)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tải bộ nhận diện ngôn ngữ (%lld MiB)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载语言检测模型 (%lld MiB)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載語言偵測模型 (%lld MiB)"
           }
         }
       }
@@ -60809,6 +61667,149 @@
         }
       }
     },
+    "Remove language detector" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إزالة كاشف اللغة"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভাষা শনাক্তকারী সরান"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spracherkennung entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar detector de idioma"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer le détecteur de langue"
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cire mai gano harshe"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा पहचानने वाला मॉडल हटाएँ"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hapus pendeteksi bahasa"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi il rilevatore della lingua"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "言語検出モデルを削除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "언어 감지 모델 삭제"
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "भाषा ओळखणारे मॉडेल काढा"
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove language detector"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover detector de idioma"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить определитель языка"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukloni model za prepoznavanje jezika"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukloni model za prepoznavanje jezika"
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ondoa kitambua lugha"
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "భాషను గుర్తించే మోడల్‌ను తీసివేయండి"
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زبان کی شناخت کا ماڈل ہٹائیں"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa bộ nhận diện ngôn ngữ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除语言检测模型"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除語言偵測模型"
+          }
+        }
+      }
+    },
     "Remove language pack" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -77024,145 +78025,145 @@
         }
       }
     },
-    "TinyASR downloads a language pack from Hugging Face. The transcript stays here until the recording is transferred or deleted." : {
+    "TinyASR downloads models from Hugging Face. The transcript stays here until the recording is transferred or deleted." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ينزّل TinyASR حزمة لغة من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه."
+            "value" : "ينزّل TinyASR النماذج من Hugging Face. يبقى النص هنا حتى نقل التسجيل أو حذفه."
           }
         },
         "bn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR Hugging Face থেকে ভাষা প্যাক ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।"
+            "value" : "TinyASR Hugging Face থেকে মডেল ডাউনলোড করে। রেকর্ডিং স্থানান্তর বা মুছে ফেলা পর্যন্ত প্রতিলিপি এখানেই থাকে।"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR lädt ein Sprachpaket von Hugging Face. Das Transkript bleibt hier, bis die Aufnahme übertragen oder gelöscht wird."
+            "value" : "TinyASR lädt Modelle von Hugging Face. Das Transkript bleibt hier, bis die Aufnahme übertragen oder gelöscht wird."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR descarga un paquete de idiomas de Hugging Face. La transcripción se guarda aquí hasta que se transfiera o elimine la grabación."
+            "value" : "TinyASR descarga modelos de Hugging Face. La transcripción se guarda aquí hasta que se transfiera o elimine la grabación."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR télécharge un pack de langues depuis Hugging Face. La transcription reste ici jusqu’au transfert ou à la suppression de l’enregistrement."
+            "value" : "TinyASR télécharge des modèles depuis Hugging Face. La transcription reste ici jusqu’au transfert ou à la suppression de l’enregistrement."
           }
         },
         "ha" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR na sauke kunshin harshe daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin."
+            "value" : "TinyASR na sauke samfura daga Hugging Face. Rubutun zai zauna a nan har sai an tura ko an goge rikodin."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR, Hugging Face से एक भाषा पैक डाउनलोड करता है। रिकॉर्डिंग भेजने या मिटाने तक लिप्यंतरण यहीं रहता है।"
+            "value" : "TinyASR, Hugging Face से मॉडल डाउनलोड करता है। रिकॉर्डिंग भेजने या मिटाने तक लिप्यंतरण यहीं रहता है।"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR mengunduh paket bahasa dari Hugging Face. Transkrip tetap di sini sampai rekaman ditransfer atau dihapus."
+            "value" : "TinyASR mengunduh model dari Hugging Face. Transkrip tetap di sini sampai rekaman ditransfer atau dihapus."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR scarica un pacchetto lingue da Hugging Face. La trascrizione resta qui finché la registrazione non viene trasferita o eliminata."
+            "value" : "TinyASR scarica i modelli da Hugging Face. La trascrizione resta qui finché la registrazione non viene trasferita o eliminata."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR は Hugging Face から言語パックをダウンロードします。文字起こしは録音を転送または削除するまでこのデバイスに残ります。"
+            "value" : "TinyASR は Hugging Face からモデルをダウンロードします。文字起こしは録音を転送または削除するまでこのデバイスに残ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR은 Hugging Face에서 언어 팩을 다운로드합니다. 녹음을 전송하거나 삭제할 때까지 변환된 텍스트는 이 기기에 보관됩니다."
+            "value" : "TinyASR은 Hugging Face에서 모델을 다운로드합니다. 녹음을 전송하거나 삭제할 때까지 변환된 텍스트는 이 기기에 보관됩니다."
           }
         },
         "mr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR, Hugging Face वरून भाषा पॅक डाउनलोड करते. रेकॉर्डिंग पाठवेपर्यंत किंवा हटवेपर्यंत लिप्यंतरण इथेच राहते."
+            "value" : "TinyASR, Hugging Face वरून मॉडेल डाउनलोड करते. रेकॉर्डिंग पाठवेपर्यंत किंवा हटवेपर्यंत लिप्यंतरण इथेच राहते."
           }
         },
         "pcm" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR dey download language pack from Hugging Face. Di text go stay here until you send or delete di recording."
+            "value" : "TinyASR dey download models from Hugging Face. Di text go stay here until you send or delete di recording."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O TinyASR baixa um pacote de idiomas do Hugging Face. A transcrição fica aqui até a gravação ser transferida ou excluída."
+            "value" : "O TinyASR baixa modelos do Hugging Face. A transcrição fica aqui até a gravação ser transferida ou excluída."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR скачивает языковой пакет с Hugging Face. Расшифровка хранится здесь до передачи или удаления записи."
+            "value" : "TinyASR скачивает модели с Hugging Face. Расшифровка хранится здесь до передачи или удаления записи."
           }
         },
         "sr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR preuzima jezički paket sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
+            "value" : "TinyASR preuzima modele sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR preuzima jezički paket sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
+            "value" : "TinyASR preuzima modele sa sajta Hugging Face. Transkript ostaje ovde dok se snimak ne prenese ili izbriše."
           }
         },
         "sw" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR hupakua kifurushi cha lugha kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe."
+            "value" : "TinyASR hupakua miundo kutoka Hugging Face. Nakala hubaki hapa hadi rekodi ihamishwe au ifutwe."
           }
         },
         "te" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR భాషా ప్యాక్‌ను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది."
+            "value" : "TinyASR మోడళ్లను Hugging Face నుంచి డౌన్‌లోడ్ చేస్తుంది. రికార్డింగ్ బదిలీ అయ్యే వరకు లేదా తొలగించే వరకు లిప్యంతరీకరణ ఇక్కడే ఉంటుంది."
           }
         },
         "ur" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "\u200fTinyASR زبان کا پیک Hugging Face سے ڈاؤن لوڈ کرتا ہے۔ ریکارڈنگ منتقل یا حذف ہونے تک تحریر یہاں رہتی ہے۔"
+            "value" : "\u200fTinyASR ماڈلز Hugging Face سے ڈاؤن لوڈ کرتا ہے۔ ریکارڈنگ منتقل یا حذف ہونے تک تحریر یہاں رہتی ہے۔"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR tải gói ngôn ngữ từ Hugging Face. Bản chép lời được giữ tại đây cho đến khi bản ghi được chuyển đi hoặc xóa."
+            "value" : "TinyASR tải mô hình từ Hugging Face. Bản chép lời được giữ tại đây cho đến khi bản ghi được chuyển đi hoặc xóa."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR 会从 Hugging Face 下载语言包。转录文本保留在本机，直到录音被传输或删除。"
+            "value" : "TinyASR 会从 Hugging Face 下载模型。转录文本保留在本机，直到录音被传输或删除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TinyASR 會從 Hugging Face 下載語言套件。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。"
+            "value" : "TinyASR 會從 Hugging Face 下載模型。轉錄文字會保留在此裝置上，直到錄音傳輸或刪除為止。"
           }
         }
       }
