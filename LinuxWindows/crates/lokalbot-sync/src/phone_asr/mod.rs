@@ -1,5 +1,6 @@
 mod catalog;
 mod detect;
+mod mixed;
 mod pack;
 
 use std::fs::{self, File};
@@ -15,6 +16,7 @@ use symphonia::default::{get_codecs, get_probe};
 
 use crate::cancel::{CancelToken, check};
 use crate::error::{Result, SyncError};
+pub use mixed::{PhoneLanguageScan, scan_phone_languages};
 pub use pack::{
     PhonePackSource, PhonePackStatus, PhoneSpeechLanguage, PhoneSpeechSetup,
     default_phone_language, install_phone_pack, phone_speech_setup, remove_phone_pack,
@@ -33,11 +35,7 @@ fn open_recording(path: &Path) -> Result<File> {
     Ok(File::open(path)?)
 }
 
-fn decode(
-    file: File,
-    cancel: &CancelToken,
-    mut push: impl FnMut(&[f32]) -> std::ops::ControlFlow<()>,
-) -> Result<()> {
+fn decode(file: File, cancel: &CancelToken) -> Result<impl Iterator<Item = Result<Vec<f32>>> + '_> {
     let invalid = || SyncError::invalid("Invalid AAC recording");
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -56,32 +54,37 @@ fn decode(
         .map_err(|_| invalid())?;
     let mut pcm = Vec::<f32>::new();
     let mut rate = None;
-    while let Some(packet) = reader.next_packet().map_err(|_| invalid())? {
+    let mut next = move || -> Result<Option<Vec<f32>>> {
         check(Some(cancel))?;
-        let frame = decoder.decode(&packet).map_err(|_| invalid())?;
-        let hz = frame.spec().rate();
-        if frame.spec().channels().count() != 1
-            || !matches!(hz, 16000 | 44100 | 48000)
-            || rate.replace(hz).is_some_and(|old| old != hz)
-        {
-            return Err(invalid());
-        }
-        let offset = pcm.len();
-        pcm.resize(offset + frame.samples_interleaved(), 0.0);
-        frame.copy_to_slice_interleaved(&mut pcm[offset..]);
-        let second = hz as usize;
-        if pcm.len() >= second {
-            if push(&resample(&pcm[..second], hz, 16000)).is_break() {
-                return check(Some(cancel));
+        while let Some(packet) = reader.next_packet().map_err(|_| invalid())? {
+            check(Some(cancel))?;
+            let frame = decoder.decode(&packet).map_err(|_| invalid())?;
+            let hz = frame.spec().rate();
+            if frame.spec().channels().count() != 1
+                || !matches!(hz, 16000 | 44100 | 48000)
+                || rate.replace(hz).is_some_and(|old| old != hz)
+            {
+                return Err(invalid());
             }
-            pcm.drain(..second);
+            let offset = pcm.len();
+            pcm.resize(offset + frame.samples_interleaved(), 0.0);
+            frame.copy_to_slice_interleaved(&mut pcm[offset..]);
+            let second = hz as usize;
+            if pcm.len() >= second {
+                let block = resample(&pcm[..second], hz, 16000);
+                pcm.drain(..second);
+                return Ok(Some(block));
+            }
         }
-    }
-    let hz = rate.ok_or_else(invalid)?;
-    if !pcm.is_empty() {
-        let _ = push(&resample(&pcm, hz, 16000));
-    }
-    check(Some(cancel))
+        let hz = rate.ok_or_else(invalid)?;
+        if pcm.is_empty() {
+            return Ok(None);
+        }
+        let tail = resample(&pcm, hz, 16000);
+        pcm.clear();
+        Ok(Some(tail))
+    };
+    Ok(std::iter::from_fn(move || next().transpose()))
 }
 
 fn append_word(text: &mut String, paragraph: &mut usize, word: &str, join: bool) {
@@ -100,13 +103,21 @@ fn append_word(text: &mut String, paragraph: &mut usize, word: &str, join: bool)
     text.push_str(word);
 }
 
-fn save(audio: &Path, text: &str, cancel: &CancelToken) -> Result<()> {
+fn check_recording(audio: &Path, original: &fs::Metadata) -> Result<()> {
+    let current = fs::metadata(audio)?;
+    if current.len() != original.len() || current.modified()? != original.modified()? {
+        return Err(SyncError::invalid("Recording changed"));
+    }
+    Ok(())
+}
+
+fn save(audio: &Path, original: &fs::Metadata, text: &str, cancel: &CancelToken) -> Result<()> {
     let pending = audio.with_extension("txt.partial");
     let output = audio.with_extension("txt");
     let result = (|| {
         fs::write(&pending, text)?;
         check(Some(cancel))?;
-        fs::metadata(audio)?;
+        check_recording(audio, original)?;
         fs::rename(&pending, &output)?;
         if let Err(error) = fs::metadata(audio) {
             let _ = fs::remove_file(output);
@@ -137,30 +148,79 @@ pub fn transcribe_on_device(
     let _guard = acquire()?;
     check(Some(&cancel))?;
     let dir = Path::new(&directory);
-    let pack = pack::select(dir, &language)?;
-    let audio = Path::new(&recording);
-    let file = open_recording(audio)?;
-    let mut model = pack.load(dir)?;
-    model.set_threads(2);
-    let mut job = Transcription::new(&model, pack::decoder(&language), 1)
-        .map_err(|_| SyncError::invalid("Could not start transcription"))?;
-    let mut text = String::new();
-    let mut paragraph = 0;
-    let mut drain = |job: &mut Transcription<'_>| {
-        for word in job.by_ref().flatten() {
-            append_word(&mut text, &mut paragraph, &word.text, word.join);
-        }
+    let section = Section {
+        start: 0,
+        pack: pack::select(dir, &language)?,
+        language,
     };
-    decode(file, &cancel, |samples| {
-        job.push(samples);
-        drain(&mut job);
-        std::ops::ControlFlow::Continue(())
-    })?;
-    job.finish();
-    drain(&mut job);
-    let text = text.trim().to_owned();
+    transcribe(dir, Path::new(&recording), &[section], &cancel)
+}
+
+struct Section {
+    start: usize,
+    language: String,
+    pack: &'static pack::Pack,
+}
+
+fn transcribe(
+    dir: &Path,
+    audio: &Path,
+    sections: &[Section],
+    cancel: &CancelToken,
+) -> Result<String> {
+    let file = open_recording(audio)?;
+    let original = file.metadata()?;
+    let mut stream = decode(file, cancel)?;
+    let mut block = Vec::new();
+    let mut offset = 0;
+    let mut text = String::new();
+    let mut index = 0;
+    for group in sections.chunk_by(|a, b| a.pack.model.name == b.pack.model.name) {
+        check(Some(cancel))?;
+        let mut model = group[0].pack.load(dir)?;
+        model.set_threads(2);
+        for section in group {
+            check(Some(cancel))?;
+            index += 1;
+            let end = sections.get(index).map_or(usize::MAX, |next| next.start);
+            let mut job = Transcription::new(&model, pack::decoder(&section.language), 1)
+                .map_err(|_| SyncError::invalid("Could not start transcription"))?;
+            let mut part = String::new();
+            let mut paragraph = 0;
+            let mut drain = |job: &mut Transcription<'_>| {
+                for word in job.by_ref().flatten() {
+                    append_word(&mut part, &mut paragraph, &word.text, word.join);
+                }
+            };
+            while offset < end {
+                if block.is_empty() {
+                    let Some(samples) = stream.next() else {
+                        break;
+                    };
+                    block = samples?;
+                }
+                let take = block.len().min(end - offset);
+                job.push(&block[..take]);
+                drain(&mut job);
+                block.drain(..take);
+                offset += take;
+            }
+            check(Some(cancel))?;
+            job.finish();
+            drain(&mut job);
+            let part = part.trim();
+            if part.is_empty() && sections.len() > 1 {
+                return Err(SyncError::invalid("No text for a detected language"));
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(part);
+        }
+    }
+    check(Some(cancel))?;
     if !text.is_empty() {
-        save(audio, &text, &cancel)?;
+        save(audio, &original, &text, cancel)?;
     }
     Ok(text)
 }

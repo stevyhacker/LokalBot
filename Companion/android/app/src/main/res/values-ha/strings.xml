@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">Ba su kai ga wata kwamfuta ba, don haka ba za a iya dawo da su ba.</string>
     <string name="asr_title">Mayar da magana rubutu a na’urar nan</string>
     <string name="asr_language">Harshen magana</string>
+    <string name="asr_multiple">Harsuna da dama</string>
+    <string name="asr_multiple_hint">Ana duba rikodin gaba ɗaya. Ana iya rubuta gajerun jimloli da harshen kalmomin da ke kewaye da su.</string>
+    <string name="asr_detected_languages">Harsunan da aka gano</string>
+    <string name="asr_next_pack">Fakitin harshe na gaba</string>
     <string name="asr_auto">Gano harshe ta atomatik</string>
     <string name="asr_detector_download">Sauke mai gano harshe (%1$d MiB)</string>
     <string name="asr_detecting">Ana gano harshe…</string>

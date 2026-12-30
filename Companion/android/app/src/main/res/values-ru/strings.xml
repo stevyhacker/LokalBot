@@ -465,6 +465,10 @@
     <string name="welcome_held_recordings_confirm_message">Они не попали ни на один компьютер, поэтому восстановить их нельзя.</string>
     <string name="asr_title">Расшифровка на устройстве</string>
     <string name="asr_language">Язык речи</string>
+    <string name="asr_multiple">Несколько языков</string>
+    <string name="asr_multiple_hint">Анализируется вся запись. Короткие фразы могут быть записаны на языке соседних фраз.</string>
+    <string name="asr_detected_languages">Определённые языки</string>
+    <string name="asr_next_pack">Следующий языковой пакет</string>
     <string name="asr_auto">Определять язык автоматически</string>
     <string name="asr_detector_download">Скачать определитель языка (%1$d MiB)</string>
     <string name="asr_detecting">Определение языка…</string>

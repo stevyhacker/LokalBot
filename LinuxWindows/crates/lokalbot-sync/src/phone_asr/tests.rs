@@ -15,41 +15,27 @@ fn adts_decode_is_bounded_and_keeps_the_last_fraction_of_a_second() {
         0xff, 0xf1, 0x4c, 0x40, 0x01, 0x7f, 0xfc, 0x01, 0x18, 0x20, 0x07,
     ];
     fs::write(&audio, frame.repeat(96)).unwrap();
-    let mut counts = Vec::new();
-    decode(File::open(&audio).unwrap(), &CancelToken::new(), |pcm| {
-        counts.push(pcm.len());
-        assert!(pcm.iter().all(|x| x.abs() < 0.0001));
-        std::ops::ControlFlow::Continue(())
-    })
-    .unwrap();
+    let stop = CancelToken::new();
+    let blocks = decode(File::open(&audio).unwrap(), &stop).unwrap();
+    let counts = blocks
+        .map(|pcm| {
+            let pcm = pcm.unwrap();
+            assert!(pcm.iter().all(|x| x.abs() < 0.0001));
+            pcm.len()
+        })
+        .collect::<Vec<_>>();
     assert_eq!(counts, [16000, 16000, 768]);
 
-    let mut early = Vec::new();
-    decode(File::open(&audio).unwrap(), &CancelToken::new(), |pcm| {
-        early.push(pcm.len());
-        std::ops::ControlFlow::Break(())
-    })
-    .unwrap();
-    assert_eq!(early, [16000]);
-
-    let stop = CancelToken::new();
-    let mut chunks = 0;
-    let result = decode(File::open(&audio).unwrap(), &stop, |_| {
-        chunks += 1;
-        stop.cancel();
-        std::ops::ControlFlow::Continue(())
-    });
-    assert!(result.is_err());
-    assert_eq!(chunks, 1);
+    let mut blocks = decode(File::open(&audio).unwrap(), &stop).unwrap();
+    assert_eq!(blocks.next().unwrap().unwrap().len(), 16000);
+    stop.cancel();
+    assert!(blocks.next().unwrap().is_err());
+    drop(blocks);
     fs::write(&audio, b"not an AAC file").unwrap();
-    assert!(
-        decode(
-            File::open(audio).unwrap(),
-            &CancelToken::new(),
-            |_| panic!()
-        )
-        .is_err()
-    );
+    let token = CancelToken::new();
+    let invalid =
+        decode(File::open(audio).unwrap(), &token).and_then(|mut blocks| blocks.next().transpose());
+    assert!(invalid.is_err());
 }
 
 #[test]
@@ -59,14 +45,17 @@ fn late_or_cancelled_work_cannot_resurrect_a_deleted_recording_or_overwrite_a_tr
     let file = path.to_str().unwrap().to_owned();
     let stop = CancelToken::new();
     fs::write(&path, b"audio").unwrap();
-    save(&path, "old", &stop).unwrap();
+    let original = path.metadata().unwrap();
+    save(&path, &original, "old", &stop).unwrap();
     stop.cancel();
-    assert!(save(&path, "new", &stop).is_err());
+    assert!(save(&path, &original, "new", &stop).is_err());
+    fs::write(&path, b"replacement").unwrap();
+    assert!(save(&path, &original, "stale", &CancelToken::new()).is_err());
     assert_eq!(phone_transcript(file.clone()).as_deref(), Some("old"));
     fs::remove_file(&path).unwrap();
     assert!(phone_transcript(file).is_none());
     fs::remove_file(path.with_extension("txt")).unwrap();
-    assert!(save(&path, "too late", &CancelToken::new()).is_err());
+    assert!(save(&path, &original, "too late", &CancelToken::new()).is_err());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
@@ -402,4 +391,108 @@ fn detects_serbian_after_silence_and_shares_the_voice_detector() {
     remove_phone_pack(root, "sr".into()).unwrap();
     assert!(!temp.path().join(catalog::VAD.name).exists());
     assert_eq!(phone_transcript(recording), Some(text));
+}
+
+#[test]
+fn missing_detector_or_cancelled_scan_preserves_the_existing_preview() {
+    let _guard = SPEECH_JOB.lock();
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("test.aac");
+    fs::write(&path, b"audio").unwrap();
+    fs::write(path.with_extension("txt"), "existing").unwrap();
+    let run = |token| {
+        scan_phone_languages(
+            dir.path().display().to_string(),
+            path.display().to_string(),
+            "en".into(),
+            token,
+        )
+    };
+    assert!(run(CancelToken::new()).is_err());
+    let token = CancelToken::new();
+    token.cancel();
+    assert_eq!(run(token).err(), Some(SyncError::cancelled()));
+    assert_eq!(
+        fs::read_to_string(path.with_extension("txt")).unwrap(),
+        "existing"
+    );
+}
+
+#[test]
+#[ignore = "Requires the mixed-language AAC fixtures and compressed models"]
+fn language_changes_use_shared_packs_and_save_one_ordered_transcript() {
+    let _guard = SPEECH_JOB.lock();
+    let fixture =
+        std::path::PathBuf::from(std::env::var_os("LOKALBOT_PHONE_ASR_FIXTURES").unwrap());
+    let temp = tempdir().unwrap();
+    let root = temp.path().display().to_string();
+    let audio = temp.path().join("meeting.aac");
+    let file = audio.display().to_string();
+    let install = |model: PhonePackStatus| {
+        let downloads = model
+            .sources
+            .iter()
+            .map(|source| {
+                fixture
+                    .join(source.url.rsplit('/').next().unwrap())
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        install_phone_pack(root.clone(), model.code, downloads, CancelToken::new()).unwrap();
+    };
+    let scan = || {
+        scan_phone_languages(root.clone(), file.clone(), "sr".into(), CancelToken::new()).unwrap()
+    };
+    install(manual(root.clone(), "en").detector);
+    let gap = [
+        0xff, 0xf1, 0x4c, 0x40, 0x01, 0x7f, 0xfc, 0x01, 0x18, 0x20, 0x07,
+    ]
+    .repeat(40);
+    fs::write(&audio, gap.repeat(4)).unwrap();
+    let silence = scan();
+    assert!(silence.languages().is_empty());
+    assert!(silence.next_pack(CancelToken::new()).unwrap().is_none());
+    assert!(silence.transcribe(CancelToken::new()).is_err());
+    let mut data = Vec::new();
+    for name in ["en.aac", "es.aac", "sample.aac", "en.aac", "es.aac"] {
+        data.extend(fs::read(fixture.join(name)).unwrap());
+        data.extend_from_slice(&gap);
+    }
+    fs::write(&audio, data).unwrap();
+    fs::write(audio.with_extension("txt"), "keep me").unwrap();
+    let result = scan();
+    assert_eq!(
+        result.languages(),
+        ["English", "Español", "Српски (ћирилица)"]
+    );
+    let first = result.next_pack(CancelToken::new()).unwrap().unwrap();
+    assert_eq!(first.code, "es");
+    install(first);
+    let second = result.next_pack(CancelToken::new()).unwrap().unwrap();
+    assert_eq!(second.code, "sr");
+    assert!(result.transcribe(CancelToken::new()).is_err());
+    install(second);
+    assert!(result.next_pack(CancelToken::new()).unwrap().is_none());
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(result.transcribe(cancel).is_err());
+    assert_eq!(phone_transcript(file.clone()).as_deref(), Some("keep me"));
+    let text = result.transcribe(CancelToken::new()).unwrap();
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 5, "{text}");
+    for (line, word) in lines
+        .iter()
+        .zip(["meeting", "reunión", "близу", "meeting", "reunión"])
+    {
+        assert!(line.to_lowercase().contains(word), "{line}");
+    }
+    assert_eq!(phone_transcript(file.clone()), Some(text.clone()));
+    fs::write(&audio, gap).unwrap();
+    assert!(result.transcribe(CancelToken::new()).is_err());
+    assert_eq!(phone_transcript(file.clone()), Some(text));
+    fs::remove_file(&audio).unwrap();
+    assert!(result.next_pack(CancelToken::new()).is_err());
+    assert!(result.transcribe(CancelToken::new()).is_err());
+    assert!(phone_transcript(file).is_none());
 }

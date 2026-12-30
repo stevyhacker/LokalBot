@@ -1,5 +1,51 @@
 # On-device transcription in Companion
 
+## Several languages in one recording
+
+30 December 2026. I used saved AAC files on an iPhone 17 simulator and an
+Android 16 emulator. With automatic detection on, I turned on **Multiple
+languages** for a recording that switched from English to Spanish to French
+and back to English. Each app listed three languages and asked for two
+downloads. English and Spanish shared a pack. Searching the transcript for
+`cahier` showed just the French passage.
+
+I installed the final build over each test app. Both kept the previous
+transcript and packs. With no added pauses, both wrote five passages in
+order in English, Spanish, French, Spanish and English. On iOS the quick
+check suggested English for a separate recording that switched to Spanish
+after about 26 seconds. The full scan found both.
+
+I then put a synthetic English clip between two copies of the public
+[Serbian clip](#serbian-checks). Both apps suggested Serbian in Latin script
+and English, asked for the missing 36 MiB pack and transcribed all three
+passages. Android ran transcription in airplane mode with Wi-Fi and mobile
+data off. The iPhone simulator had network access.
+
+| Device | Missing pack | Saved transcript |
+| --- | --- | --- |
+| iPhone 17 simulator, iOS 27.2 | ![Serbian and English detected on iOS](iOS-sr-en.png) | ![Serbian, English and Serbian on iOS](iOS-sr-en-result.png) |
+| Android 16 emulator, x86_64 | ![Serbian and English detected on Android](Android-sr-en.png) | ![Three passages in airplane mode on Android](Android-sr-en-result.png) |
+
+### Switching between short clips
+
+On Linux I used the shared mobile code and the pinned models. I checked
+16 mixes, including one with eight languages and one with 14 passages.
+Each transcript contained a keyword from each passage in order. Eight
+single-language controls each produced one language.
+
+I then tried 25 more recordings with six different languages apiece.
+I shuffled the same seven synthetic clips and the public Serbian clip.
+Each group of five recordings had a different amount of added silence.
+All six keywords appeared in order in 22 recordings. The three misses
+occurred with no added silence or about 85 ms between clips. All 15 mixes
+with 213 to 853 ms of added silence passed that check. This small test
+reuses the same speakers and sentences. It cannot establish transcription
+accuracy in a real meeting or a minimum pause that will always work.
+
+The [repeatable test](../../../../Companion/README.md#repeat-the-long-speech-check)
+also checks the Cyrillic preference, silence, cancellation, a missing pack
+and a changed recording.
+
 ## Automatic language detection
 
 30 December 2026. I turned on **Detect language automatically** and tapped

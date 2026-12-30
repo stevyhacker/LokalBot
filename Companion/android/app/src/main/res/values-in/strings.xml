@@ -408,6 +408,10 @@
     <string name="welcome_held_recordings_confirm_message">Rekaman-rekaman ini belum sampai ke komputer mana pun, jadi tidak dapat dipulihkan.</string>
     <string name="asr_title">Transkripsi di perangkat</string>
     <string name="asr_language">Bahasa lisan</string>
+    <string name="asr_multiple">Beberapa bahasa</string>
+    <string name="asr_multiple_hint">Memindai seluruh rekaman. Frasa singkat mungkin ditulis dalam bahasa percakapan di sekitarnya.</string>
+    <string name="asr_detected_languages">Bahasa yang terdeteksi</string>
+    <string name="asr_next_pack">Paket bahasa berikutnya</string>
     <string name="asr_auto">Deteksi bahasa otomatis</string>
     <string name="asr_detector_download">Unduh pendeteksi bahasa (%1$d MiB)</string>
     <string name="asr_detecting">Mendeteksi bahasa…</string>

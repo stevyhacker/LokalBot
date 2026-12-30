@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">ती कोणत्याही संगणकापर्यंत पोहोचलेली नाहीत, त्यामुळे परत मिळवता येणार नाहीत.</string>
     <string name="asr_title">डिव्हाइसवर लिप्यंतरण</string>
     <string name="asr_language">बोललेली भाषा</string>
+    <string name="asr_multiple">एकाहून अधिक भाषा</string>
+    <string name="asr_multiple_hint">संपूर्ण रेकॉर्डिंग तपासले जाते. लहान वाक्ये आजूबाजूच्या संभाषणाच्या भाषेत लिहिली जाऊ शकतात.</string>
+    <string name="asr_detected_languages">ओळखलेल्या भाषा</string>
+    <string name="asr_next_pack">पुढील भाषा पॅक</string>
     <string name="asr_auto">भाषा आपोआप ओळखा</string>
     <string name="asr_detector_download">भाषा ओळखणारे मॉडेल डाउनलोड करा (%1$d MiB)</string>
     <string name="asr_detecting">भाषा ओळखत आहे…</string>

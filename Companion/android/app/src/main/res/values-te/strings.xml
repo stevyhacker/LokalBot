@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">ఇవి ఏ కంప్యూటర్‌కూ చేరలేదు, కాబట్టి తిరిగి పొందలేరు.</string>
     <string name="asr_title">పరికరంలో లిప్యంతరీకరణ</string>
     <string name="asr_language">మాట్లాడిన భాష</string>
+    <string name="asr_multiple">బహుళ భాషలు</string>
+    <string name="asr_multiple_hint">మొత్తం రికార్డింగ్‌ను పరిశీలిస్తుంది. చిన్న పదబంధాలు చుట్టూ ఉన్న సంభాషణ భాషలో రాయవచ్చు.</string>
+    <string name="asr_detected_languages">గుర్తించిన భాషలు</string>
+    <string name="asr_next_pack">తదుపరి భాషా ప్యాక్</string>
     <string name="asr_auto">భాషను ఆటోమేటిక్‌గా గుర్తించు</string>
     <string name="asr_detector_download">భాషను గుర్తించే మోడల్‌ను డౌన్‌లోడ్ చేయండి (%1$d MiB)</string>
     <string name="asr_detecting">భాషను గుర్తిస్తోంది…</string>

@@ -39,7 +39,7 @@ impl Asset<'_> {
             .is_ok_and(|m| m.is_file() && m.len() == self.bytes)
     }
 
-    fn verified(&self, dir: &Path) -> bool {
+    pub(super) fn verified(&self, dir: &Path) -> bool {
         matches(&dir.join(self.name), self.bytes, self.digest)
     }
 
@@ -187,7 +187,7 @@ pub fn default_phone_language(locale: String) -> String {
     code.to_owned()
 }
 
-fn status(dir: &Path, pack: &Pack, code: &str, vad_ready: bool) -> PhonePackStatus {
+pub(super) fn status(dir: &Path, pack: &Pack, code: &str, vad_ready: bool) -> PhonePackStatus {
     let mut contents = Vec::new();
     for &(language, name, _) in LANGUAGES {
         if pack.codes.contains(&decoder(language)) {

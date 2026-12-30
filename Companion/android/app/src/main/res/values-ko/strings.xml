@@ -408,6 +408,10 @@
     <string name="welcome_held_recordings_confirm_message">컴퓨터에 도착하지 않아 복구할 수 없습니다.</string>
     <string name="asr_title">기기에서 음성 텍스트 변환</string>
     <string name="asr_language">사용 언어</string>
+    <string name="asr_multiple">여러 언어</string>
+    <string name="asr_multiple_hint">녹음 전체를 분석합니다. 짧은 구절은 앞뒤와 같은 언어로 기록될 수 있습니다.</string>
+    <string name="asr_detected_languages">감지된 언어</string>
+    <string name="asr_next_pack">다음 언어 팩</string>
     <string name="asr_auto">언어 자동 감지</string>
     <string name="asr_detector_download">언어 감지 모델 다운로드 (%1$d MiB)</string>
     <string name="asr_detecting">언어 감지 중…</string>

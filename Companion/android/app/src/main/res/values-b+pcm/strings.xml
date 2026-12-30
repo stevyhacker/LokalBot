@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">Dem never reach any computer, so dem no go fit come back.</string>
     <string name="asr_title">Turn talk to text for dis device</string>
     <string name="asr_language">Language wey dem speak</string>
+    <string name="asr_multiple">Plenty language</string>
+    <string name="asr_multiple_hint">E go check di whole recording. E fit write short phrases for di language wey dem speak around dem.</string>
+    <string name="asr_detected_languages">Language wey e detect</string>
+    <string name="asr_next_pack">Next language pack</string>
     <string name="asr_auto">Detect language by imself</string>
     <string name="asr_detector_download">Download language detector (%1$d MiB)</string>
     <string name="asr_detecting">E dey check di language…</string>

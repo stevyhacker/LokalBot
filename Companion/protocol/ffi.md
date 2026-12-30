@@ -41,6 +41,15 @@ temporary files. Use `remove_phone_pack` with the same code to remove the
 model. The reserved code `auto` identifies TinyLID for installation and
 removal. Silero stays until all speech packs and TinyLID are gone.
 
+For a recording with language changes, call `scan_phone_languages` with
+the directory, recording path, preferred language and a `CancelToken`.
+The returned `PhoneLanguageScan` stores the sections in memory. Show its
+`languages()` in order of first appearance. If empty, offer manual selection.
+Otherwise ask `next_pack(cancel)` for the next missing pack. After the user
+chooses to install it, repeat that check on the same scan until it returns
+no pack. Call `transcribe(cancel)` on the scan to save one transcript.
+Release the scan on dismissal. A new recording requires a new scan.
+
 `transcribe_on_device` takes a specific language code, checks the files
 again, reads a finished AAC recording and returns the text. An empty result
 means no speech was detected. `phone_transcript` reads a saved preview

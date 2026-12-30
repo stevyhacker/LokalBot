@@ -21,7 +21,13 @@ struct PhoneTranscriptButton: View {
 }
 
 private enum SpeechTask: Equatable, Sendable {
-    case load, download, downloadDetector, remove, removeDetector, transcribe
+    case load, scan, download, downloadDetector, remove, removeDetector, transcribe
+}
+
+private struct LanguageChanges: Sendable {
+    let scan: PhoneLanguageScan
+    let names: [String]
+    let missing: PhonePackStatus?
 }
 
 private struct PhoneTranscript: View {
@@ -29,6 +35,7 @@ private struct PhoneTranscript: View {
     @Environment(\.dismiss) private var dismiss
     @State private var work: SpeechTask? = .load
     @State private var setup: PhoneSpeechSetup?
+    @State private var changes: LanguageChanges?
     @AppStorage("phoneAutomaticLanguage") private var automatic = false
     @State private var removingDetector = false
     @State private var removing = false
@@ -52,6 +59,7 @@ private struct PhoneTranscript: View {
                     Toggle("Detect language automatically", isOn: Binding(
                         get: { automatic },
                         set: { enabled in
+                            changes = nil
                             automatic = enabled
                             work = .load
                         }
@@ -67,7 +75,10 @@ private struct PhoneTranscript: View {
                             Label("Downloaded", systemImage: "checkmark.circle")
                                 .foregroundStyle(.secondary)
                         }
-                        if setup.pack != nil || setup.detector.sources.isEmpty {
+                        if detecting && setup.detector.sources.isEmpty {
+                            languageChanges
+                        }
+                        if changes == nil && work != .scan && (setup.pack != nil || setup.detector.sources.isEmpty) {
                             languagePicker(setup)
                         }
                     }
@@ -95,7 +106,7 @@ private struct PhoneTranscript: View {
                         }
                     }
                 }
-                if let pack = setup?.pack, pack.removable, work == nil {
+                if let pack = setup?.pack, changes == nil, pack.removable, work == nil {
                     Section {
                         Button("Remove language pack", role: .destructive) { removing = true }
                             .confirmationDialog("Remove language pack", isPresented: $removing) {
@@ -126,6 +137,39 @@ private struct PhoneTranscript: View {
                 }
             }
             .task(id: work) { await run() }
+        }
+    }
+
+    @ViewBuilder private var languageChanges: some View {
+        Toggle("Multiple languages", isOn: Binding(
+            get: { changes != nil || work == .scan },
+            set: { enabled in
+                changes = nil
+                work = enabled ? .scan : .load
+            }
+        ))
+        .disabled(work != nil)
+        if changes != nil || work == .scan {
+            Text("Scans the full recording. Short phrases may use the surrounding language.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        if let changes {
+            if changes.names.isEmpty {
+                Text("Couldn’t identify the language.").workspaceTextRole(.warning)
+            } else {
+                languageList("Detected languages", names: changes.names)
+                if let pack = changes.missing {
+                    languageList("Next language pack", names: pack.contents)
+                }
+            }
+        }
+    }
+
+    private func languageList(_ title: LocalizedStringKey, names: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: names.joined(separator: " · "))
         }
     }
 
@@ -168,21 +212,24 @@ private struct PhoneTranscript: View {
             ProgressView("Downloading…")
         case .transcribe:
             ProgressView("Transcribing…")
-        case .load where detecting:
-            ProgressView("Detecting language…")
-        case .load, .remove, .removeDetector:
+        case .scan, .load:
+            if detecting {
+                ProgressView("Detecting language…")
+            } else {
+                ProgressView()
+            }
+        case .remove, .removeDetector:
             ProgressView()
         case nil:
-            if let pack = setup?.pack {
-                if !pack.sources.isEmpty {
-                    let mib = Int(pack.downloadMib)
-                    Button("Download TinyASR (\(mib) MiB)") { work = .download }
-                } else if recording != nil {
-                    Button("Transcribe") { work = .transcribe }
-                } else {
-                    Label("Downloaded", systemImage: "checkmark.circle")
-                        .foregroundStyle(.secondary)
-                }
+            let pack = changes == nil ? setup?.pack : changes?.missing
+            if let pack, !pack.sources.isEmpty {
+                let mib = Int(pack.downloadMib)
+                Button("Download TinyASR (\(mib) MiB)") { work = .download }
+            } else if recording != nil, changes.map({ !$0.names.isEmpty }) ?? (pack != nil) {
+                Button("Transcribe") { work = .transcribe }
+            } else if pack != nil {
+                Label("Downloaded", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -190,10 +237,14 @@ private struct PhoneTranscript: View {
     private func run() async {
         guard let work else { return }
         failure = nil
+        defer { if !Task.isCancelled { self.work = nil } }
         let token = CancelToken()
         let file = recording?.filePath
         let detectorTask = work == .downloadDetector || work == .removeDetector
-        let target = detectorTask ? setup?.detector : setup?.pack
+        let scan = changes?.scan
+        let previous = setup
+        let preferred = language
+        let target = detectorTask ? setup?.detector : (changes == nil ? setup?.pack : changes?.missing)
         let code = work == .load || detectorTask ? language : target?.code ?? language
         let detectFile = detecting && (work == .load || work == .downloadDetector) ? file : nil
         do {
@@ -203,7 +254,15 @@ private struct PhoneTranscript: View {
                     try await SpeechDownload.install(target.sources, in: directory, language: target.code, token: token)
                 }
                 try Task.checkCancellation()
-                return try await Task.detached(priority: .userInitiated) {
+                return try await Task.detached(priority: .userInitiated) { () -> (PhoneSpeechSetup?, String?, LanguageChanges?) in
+                    if let file, work == .scan || scan != nil {
+                        let plan = try scan ?? scanPhoneLanguages(
+                            directory: directory.path, recording: file, language: preferred, cancel: token
+                        )
+                        let text = work == .transcribe ? try plan.transcribe(cancel: token) : phoneTranscript(recording: file)
+                        let changes = LanguageChanges(scan: plan, names: plan.languages(), missing: try plan.nextPack(cancel: token))
+                        return (previous, text, changes)
+                    }
                     let text: String?
                     if work == .transcribe, let file, let target {
                         text = try transcribeOnDevice(directory: directory.path, recording: file, language: target.code, cancel: token)
@@ -216,7 +275,7 @@ private struct PhoneTranscript: View {
                     let current = try phoneSpeechSetup(
                         directory: directory.path, language: code, detectRecording: detectFile, cancel: token
                     )
-                    return (current, text)
+                    return (current, text, nil)
                 }.value
             } onCancel: {
                 token.cancel()
@@ -224,6 +283,7 @@ private struct PhoneTranscript: View {
             guard !Task.isCancelled else { return }
             if work == .removeDetector { automatic = false }
             setup = result.0
+            changes = result.2
             if work == .transcribe && result.1?.isEmpty == true {
                 failure = String(localized: "No speech detected.")
             } else {
@@ -232,6 +292,8 @@ private struct PhoneTranscript: View {
             }
         } catch {
             guard !Task.isCancelled else { return }
+            failure = String(localized: "Couldn’t finish. Try again.")
+            if work == .scan || scan != nil { return }
             let path = try? CompanionStorage.directory().appendingPathComponent("recordings/TinyASR").path
             let recovery = await Task.detached {
                 let current = path.flatMap { path in
@@ -244,9 +306,7 @@ private struct PhoneTranscript: View {
             guard !Task.isCancelled else { return }
             setup = recovery.0
             transcript = recovery.1 ?? ""
-            failure = String(localized: "Couldn’t finish. Try again.")
         }
-        self.work = nil
     }
 }
 

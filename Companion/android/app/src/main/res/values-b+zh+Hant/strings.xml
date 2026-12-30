@@ -408,6 +408,10 @@
     <string name="welcome_held_recordings_confirm_message">它們尚未到達任何電腦，因此無法復原。</string>
     <string name="asr_title">裝置端轉錄</string>
     <string name="asr_language">語音語言</string>
+    <string name="asr_multiple">多種語言</string>
+    <string name="asr_multiple_hint">掃描整段錄音。短語可能會依前後語句的語言轉錄。</string>
+    <string name="asr_detected_languages">偵測到的語言</string>
+    <string name="asr_next_pack">下一個語言套件</string>
     <string name="asr_auto">自動偵測語言</string>
     <string name="asr_detector_download">下載語言偵測模型 (%1$d MiB)</string>
     <string name="asr_detecting">正在偵測語言…</string>

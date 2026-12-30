@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">ये किसी कंप्यूटर तक नहीं पहुँची हैं, इसलिए इन्हें वापस नहीं लाया जा सकता।</string>
     <string name="asr_title">डिवाइस पर लिप्यंतरण</string>
     <string name="asr_language">बोली गई भाषा</string>
+    <string name="asr_multiple">कई भाषाएँ</string>
+    <string name="asr_multiple_hint">पूरी रिकॉर्डिंग की जाँच होती है। छोटे वाक्यांश आसपास की बातचीत की भाषा में लिखे जा सकते हैं।</string>
+    <string name="asr_detected_languages">पहचानी गई भाषाएँ</string>
+    <string name="asr_next_pack">अगला भाषा पैक</string>
     <string name="asr_auto">भाषा अपने आप पहचानें</string>
     <string name="asr_detector_download">भाषा पहचानने वाला मॉडल डाउनलोड करें (%1$d MiB)</string>
     <string name="asr_detecting">भाषा पहचानी जा रही है…</string>

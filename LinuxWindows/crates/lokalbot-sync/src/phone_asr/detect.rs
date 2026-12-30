@@ -1,5 +1,4 @@
 use std::fs;
-use std::ops::ControlFlow;
 use std::path::Path;
 
 use phone_tinyasr::lid::{Mode, Model, SAMPLE_RATE};
@@ -48,6 +47,34 @@ fn collect(model: &Model, window: &[f32], speech: &mut Vec<f32>) {
     }
 }
 
+pub(super) fn load(dir: &Path) -> Result<Model> {
+    let mut model = Model::from_file(dir.join(DETECTOR.model.name)).map_err(SyncError::invalid)?;
+    model
+        .set_vad(&fs::read(dir.join(VAD.name))?)
+        .map_err(SyncError::invalid)?;
+    model.set_threads(2);
+    Ok(model)
+}
+
+pub(super) fn identify(
+    model: &Model,
+    speech: &[f32],
+    preferred: &str,
+    cancel: &CancelToken,
+) -> Result<Option<String>> {
+    if speech.len() < MIN_SPEECH {
+        return Ok(None);
+    }
+    check(Some(cancel))?;
+    let probabilities = model.predict_parallel(speech, Mode::Fast);
+    check(Some(cancel))?;
+    Ok(model
+        .top(&probabilities, 1)
+        .first()
+        .filter(|&&(_, score)| confident(speech.len(), score))
+        .and_then(|&(tag, _)| route(tag, preferred)))
+}
+
 pub(super) fn language(
     dir: &Path,
     recording: &Path,
@@ -56,39 +83,23 @@ pub(super) fn language(
 ) -> Result<Option<String>> {
     check(Some(cancel))?;
     let file = open_recording(recording)?;
-    let mut model = Model::from_file(dir.join(DETECTOR.model.name)).map_err(SyncError::invalid)?;
-    model
-        .set_vad(&fs::read(dir.join(VAD.name))?)
-        .map_err(SyncError::invalid)?;
-    model.set_threads(2);
+    let model = load(dir)?;
     let mut window = Vec::with_capacity(WINDOW);
     let mut speech = Vec::with_capacity(TARGET);
-    decode(file, cancel, |samples| {
-        window.extend_from_slice(samples);
-        if window.len() == WINDOW {
+    for block in decode(file, cancel)? {
+        window.extend(block?);
+        if window.len() >= WINDOW {
             collect(&model, &window, &mut speech);
             window.clear();
+            if speech.len() == TARGET {
+                break;
+            }
         }
-        if speech.len() == TARGET {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    })?;
+    }
     if !window.is_empty() {
         collect(&model, &window, &mut speech);
     }
-    if speech.len() < MIN_SPEECH {
-        return Ok(None);
-    }
-    check(Some(cancel))?;
-    let probabilities = model.predict_parallel(&speech, Mode::Fast);
-    check(Some(cancel))?;
-    Ok(model
-        .top(&probabilities, 1)
-        .first()
-        .filter(|&&(_, score)| confident(speech.len(), score))
-        .and_then(|&(tag, _)| route(tag, preferred)))
+    identify(&model, &speech, preferred, cancel)
 }
 
 #[cfg(test)]

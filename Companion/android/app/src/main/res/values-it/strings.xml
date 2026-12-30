@@ -446,6 +446,10 @@
     <string name="welcome_held_recordings_confirm_message">Non sono arrivate a nessun computer, quindi non possono essere recuperate.</string>
     <string name="asr_title">Trascrizione sul dispositivo</string>
     <string name="asr_language">Lingua parlata</string>
+    <string name="asr_multiple">Più lingue</string>
+    <string name="asr_multiple_hint">Analizza l’intera registrazione. Le frasi brevi possono essere trascritte nella lingua del parlato circostante.</string>
+    <string name="asr_detected_languages">Lingue rilevate</string>
+    <string name="asr_next_pack">Prossimo pacchetto linguistico</string>
     <string name="asr_auto">Rileva automaticamente la lingua</string>
     <string name="asr_detector_download">Scarica il rilevatore (%1$d MiB)</string>
     <string name="asr_detecting">Rilevamento della lingua…</string>

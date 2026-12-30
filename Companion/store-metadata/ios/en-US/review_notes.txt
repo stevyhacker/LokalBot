@@ -20,3 +20,5 @@ Desktop pairing and permissions:
 
 
 To try on-device transcription, save a short recording in English or Spanish. Tap "On-device transcription" below the recording. Select the language manually or turn on "Detect language automatically" and tap "Download detector". Check the suggested language. Tap "Download TinyASR" to get the language pack from Hugging Face. Once the download finishes, tap "Transcribe". Transcription and search work offline without pairing.
+
+For a second test, record several sentences in English, pause and speak several sentences in Spanish. With the detector installed and automatic detection on, turn on "Multiple languages" below the recording. The app lists the languages it detects. Download any missing pack and tap "Transcribe". Both passages should appear in one transcript.

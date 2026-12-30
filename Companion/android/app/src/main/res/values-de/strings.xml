@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">Sie sind noch auf keinem Computer angekommen und können daher nicht wiederhergestellt werden.</string>
     <string name="asr_title">Transkription auf diesem Gerät</string>
     <string name="asr_language">Gesprochene Sprache</string>
+    <string name="asr_multiple">Mehrere Sprachen</string>
+    <string name="asr_multiple_hint">Prüft die ganze Aufnahme. Kurze Passagen können in der Sprache des umgebenden Textes erscheinen.</string>
+    <string name="asr_detected_languages">Erkannte Sprachen</string>
+    <string name="asr_next_pack">Nächstes Sprachpaket</string>
     <string name="asr_auto">Sprache automatisch erkennen</string>
     <string name="asr_detector_download">Spracherkennung laden (%1$d MiB)</string>
     <string name="asr_detecting">Sprache wird erkannt…</string>

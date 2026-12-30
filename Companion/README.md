@@ -79,11 +79,14 @@ works before you pair the app with a computer.
 2. Choose **Spoken language** or turn on **Detect language automatically**.
    For automatic detection, tap **Download detector** once. It takes 6 MiB
    on a fresh install or 4 MiB with a language pack already installed.
-3. Check the language and tap **Download TinyASR** if prompted. The first
-   pack takes 31–40 MiB including the shared voice detector. If you already
-   have the voice detector, the app skips that part of the download.
-   Allow about 100 MiB free for installation.
-4. Tap **Transcribe** and keep the sheet open until the text appears. You can
+3. If the speakers switch languages, turn on **Multiple languages** after
+   installing the detector. This scans the whole recording and lists the
+   languages it recognizes.
+4. Tap **Download TinyASR** for each missing pack. The first pack takes
+   31–40 MiB including the shared voice detector. If you already have
+   the voice detector, the app skips that part of the download. Allow
+   about 100 MiB free to install each pack.
+5. Tap **Transcribe** and keep the sheet open until the text appears. You can
    search and select the transcript offline. Closing the sheet cancels the job.
 
 With automatic detection on, opening a recording's transcription screen
@@ -91,6 +94,13 @@ checks up to 15 seconds of speech on your device. The app suggests one
 language for the whole recording. It asks you to choose if there is too
 little speech or the result is uncertain or unsupported. No pack downloads
 until you tap the button.
+
+**Multiple languages** applies to the current recording while the sheet is
+open. If you start in English, switch to Spanish and return to English,
+you get one searchable transcript with those passages in order. The app
+keeps the original languages. Pauses help it spot a switch. It can miss
+short phrases, especially when someone changes language mid-sentence.
+Turn this option off to go back to the quick check.
 
 Tap the suggested language to correct it. Search by native or English name.
 Choosing a language on a recording switches back to manual mode and saves
@@ -227,6 +237,19 @@ start, script preference and removing the models without losing text.
 ```sh
 cd LinuxWindows
 LOKALBOT_PHONE_ASR_FIXTURES=/path/to/scratch cargo test --release --locked -p lokalbot-sync --features phone-asr --lib -- --ignored detector_label detects_serbian_after_silence
+```
+
+To check language changes, also add `en-es-it-pt.tzf.gz` and two synthetic
+clips in the same mono 48 kHz ADTS format as `sample.aac`. Use a voice
+for each language. The test joins five passages with pauses, checks that
+English and Spanish share one pack and looks for a keyword in each passage.
+
+- For `en.aac`, record “The next meeting is on Friday morning. Please bring a notebook and a pencil so we can write down the questions.”
+- For `es.aac`, record “La próxima reunión será el viernes por la mañana. Por favor, trae un cuaderno y un lápiz para escribir las preguntas.”
+
+```sh
+cd LinuxWindows
+LOKALBOT_PHONE_ASR_FIXTURES=/path/to/scratch cargo test --release --locked -p lokalbot-sync --features phone-asr --lib language_changes_use_shared -- --ignored
 ```
 
 To verify all 37 packs, put the compressed `.tzf.gz` files and

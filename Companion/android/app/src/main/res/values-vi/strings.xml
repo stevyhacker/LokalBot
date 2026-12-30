@@ -408,6 +408,10 @@
     <string name="welcome_held_recordings_confirm_message">Các bản ghi chưa đến máy tính nào nên không thể khôi phục.</string>
     <string name="asr_title">Chép lời trên thiết bị</string>
     <string name="asr_language">Ngôn ngữ nói</string>
+    <string name="asr_multiple">Nhiều ngôn ngữ</string>
+    <string name="asr_multiple_hint">Quét toàn bộ bản ghi âm. Các cụm từ ngắn có thể được chép bằng ngôn ngữ của đoạn nói xung quanh.</string>
+    <string name="asr_detected_languages">Ngôn ngữ đã phát hiện</string>
+    <string name="asr_next_pack">Gói ngôn ngữ tiếp theo</string>
     <string name="asr_auto">Tự động nhận diện ngôn ngữ</string>
     <string name="asr_detector_download">Tải bộ nhận diện ngôn ngữ (%1$d MiB)</string>
     <string name="asr_detecting">Đang nhận diện ngôn ngữ…</string>

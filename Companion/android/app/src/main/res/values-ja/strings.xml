@@ -408,6 +408,10 @@
     <string name="welcome_held_recordings_confirm_message">コンピュータに届いていないため、復元できません。</string>
     <string name="asr_title">デバイス上で文字起こし</string>
     <string name="asr_language">話されている言語</string>
+    <string name="asr_multiple">複数の言語</string>
+    <string name="asr_multiple_hint">録音全体を調べます。短いフレーズは前後の発話と同じ言語で文字起こしされる場合があります。</string>
+    <string name="asr_detected_languages">検出された言語</string>
+    <string name="asr_next_pack">次の言語パック</string>
     <string name="asr_auto">言語を自動検出</string>
     <string name="asr_detector_download">言語検出モデルをダウンロード (%1$d MiB)</string>
     <string name="asr_detecting">言語を検出中…</string>

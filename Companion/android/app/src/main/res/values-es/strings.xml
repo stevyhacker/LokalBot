@@ -446,6 +446,10 @@
     <string name="welcome_held_recordings_confirm_message">No han llegado a ningún ordenador, así que no se pueden recuperar.</string>
     <string name="asr_title">Transcripción en el dispositivo</string>
     <string name="asr_language">Idioma hablado</string>
+    <string name="asr_multiple">Varios idiomas</string>
+    <string name="asr_multiple_hint">Analiza toda la grabación. Las frases cortas pueden transcribirse en el idioma del resto del fragmento.</string>
+    <string name="asr_detected_languages">Idiomas detectados</string>
+    <string name="asr_next_pack">Siguiente paquete de idiomas</string>
     <string name="asr_auto">Detectar idioma automáticamente</string>
     <string name="asr_detector_download">Descargar detector (%1$d MiB)</string>
     <string name="asr_detecting">Detectando idioma…</string>

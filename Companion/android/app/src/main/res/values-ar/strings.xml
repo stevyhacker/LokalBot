@@ -503,6 +503,10 @@
     <string name="welcome_held_recordings_confirm_message">لم تصل إلى أي حاسوب، لذا لا يمكن استعادتها.</string>
     <string name="asr_title">النسخ على الجهاز</string>
     <string name="asr_language">اللغة المنطوقة</string>
+    <string name="asr_multiple">لغات متعددة</string>
+    <string name="asr_multiple_hint">يُفحص التسجيل بالكامل. قد تُنسخ العبارات القصيرة بلغة الكلام المحيط بها.</string>
+    <string name="asr_detected_languages">اللغات المكتشفة</string>
+    <string name="asr_next_pack">حزمة اللغة التالية</string>
     <string name="asr_auto">اكتشاف اللغة تلقائيًا</string>
     <string name="asr_detector_download">تنزيل كاشف اللغة (%1$d MiB)</string>
     <string name="asr_detecting">جارٍ اكتشاف اللغة…</string>

@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">এগুলো কোনো কম্পিউটারে পৌঁছায়নি, তাই ফেরানো যাবে না।</string>
     <string name="asr_title">ডিভাইসেই কথার প্রতিলিপি</string>
     <string name="asr_language">কথার ভাষা</string>
+    <string name="asr_multiple">একাধিক ভাষা</string>
+    <string name="asr_multiple_hint">পুরো রেকর্ডিং পরীক্ষা করে। ছোট বাক্যাংশের জন্য আশেপাশের কথার ভাষা ব্যবহার করা হতে পারে।</string>
+    <string name="asr_detected_languages">শনাক্ত করা ভাষা</string>
+    <string name="asr_next_pack">পরবর্তী ভাষা প্যাক</string>
     <string name="asr_auto">স্বয়ংক্রিয়ভাবে ভাষা শনাক্ত করুন</string>
     <string name="asr_detector_download">ভাষা শনাক্তকারী ডাউনলোড করুন (%1$d MiB)</string>
     <string name="asr_detecting">ভাষা শনাক্ত করা হচ্ছে…</string>

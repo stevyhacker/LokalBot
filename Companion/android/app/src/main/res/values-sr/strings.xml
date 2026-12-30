@@ -446,6 +446,10 @@
     <string name="welcome_held_recordings_confirm_message">Nisu stigli ni na jedan računar, pa ne mogu da se vrate.</string>
     <string name="asr_title">Transkripcija na uređaju</string>
     <string name="asr_language">Jezik govora</string>
+    <string name="asr_multiple">Više jezika</string>
+    <string name="asr_multiple_hint">Proverava se ceo snimak. Kratke fraze mogu biti zapisane na jeziku okolnog govora.</string>
+    <string name="asr_detected_languages">Prepoznati jezici</string>
+    <string name="asr_next_pack">Sledeći jezički paket</string>
     <string name="asr_auto">Automatski prepoznaj jezik</string>
     <string name="asr_detector_download">Preuzmi model za prepoznavanje jezika (%1$d MiB)</string>
     <string name="asr_detecting">Prepoznavanje jezika…</string>

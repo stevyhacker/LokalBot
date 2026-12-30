@@ -427,6 +427,10 @@
     <string name="welcome_held_recordings_confirm_message">Hazijafika kwenye kompyuta yoyote, kwa hivyo haziwezi kurejeshwa.</string>
     <string name="asr_title">Unukuzi kwenye kifaa</string>
     <string name="asr_language">Lugha inayozungumzwa</string>
+    <string name="asr_multiple">Lugha kadhaa</string>
+    <string name="asr_multiple_hint">Huchanganua rekodi nzima. Virai vifupi vinaweza kuandikwa kwa lugha ya mazungumzo yanayovizunguka.</string>
+    <string name="asr_detected_languages">Lugha zilizotambuliwa</string>
+    <string name="asr_next_pack">Kifurushi kinachofuata cha lugha</string>
     <string name="asr_auto">Tambua lugha kiotomatiki</string>
     <string name="asr_detector_download">Pakua kitambua lugha (%1$d MiB)</string>
     <string name="asr_detecting">Inatambua lugha…</string>

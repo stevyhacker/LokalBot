@@ -458,6 +458,10 @@
     <string name="welcome_held_recordings_confirm_message">They haven\'t reached a computer, so they can\'t be recovered.</string>
     <string name="asr_title">On-device transcription</string>
     <string name="asr_language">Spoken language</string>
+    <string name="asr_multiple">Multiple languages</string>
+    <string name="asr_multiple_hint">Scans the full recording. Short phrases may use the surrounding language.</string>
+    <string name="asr_detected_languages">Detected languages</string>
+    <string name="asr_next_pack">Next language pack</string>
     <string name="asr_auto">Detect language automatically</string>
     <string name="asr_detector_download">Download detector (%1$d MiB)</string>
     <string name="asr_detecting">Detecting language…</string>

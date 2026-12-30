@@ -446,6 +446,10 @@
     <string name="welcome_held_recordings_confirm_message">Ils ne sont arrivés sur aucun ordinateur et ne pourront donc pas être récupérés.</string>
     <string name="asr_title">Transcription sur cet appareil</string>
     <string name="asr_language">Langue parlée</string>
+    <string name="asr_multiple">Plusieurs langues</string>
+    <string name="asr_multiple_hint">Analyse tout l’enregistrement. Les phrases courtes peuvent être transcrites dans la langue du passage qui les entoure.</string>
+    <string name="asr_detected_languages">Langues détectées</string>
+    <string name="asr_next_pack">Prochain pack de langues</string>
     <string name="asr_auto">Détecter la langue automatiquement</string>
     <string name="asr_detector_download">Télécharger le détecteur (%1$d MiB)</string>
     <string name="asr_detecting">Détection de la langue…</string>
