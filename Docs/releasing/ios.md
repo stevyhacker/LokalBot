@@ -79,11 +79,30 @@ text, capped at 4,000 characters.
    anything in the developer account, so it must never reach the Windows PC, a
    shared machine or a self-hosted runner. Revoke it in App Store Connect if it
    leaks; a new key needs only the three secrets replaced.
-3. Export compliance is answered in the app. It encrypts sync traffic with
-   Noise (X25519, ChaChaPoly, BLAKE2s), and `ITSAppUsesNonExemptEncryption` is
-   `false` under `info.properties` in `Companion/ios/project.yml`, the answer
-   given for build 1 (0.1.0) in App Store Connect. Builds from v0.13.4 on carry
-   it, so App Store Connect does not ask.
+3. Export compliance is answered in the app. It encrypts pairing and sync
+   traffic with a custom non-OS Noise implementation (`lokalbot-sync` via
+   `snow`: X25519, ChaCha20-Poly1305, and BLAKE2s), and
+   `ITSAppUsesNonExemptEncryption` is set to `false` under `info.properties` in
+   `Companion/ios/project.yml` (and `Companion/ios/App/Info.plist`), matching
+   the answer given for build 1 (0.1.0) in App Store Connect. Builds from
+   v0.13.4 on carry the key so automated uploads do not pause on App Store
+   Connect.
+   - **US EAR § 742.15(b) / BIS TSU open-source notification:** Because the app
+     bundles custom open-source cryptography (`snow`) rather than relying only
+     on Apple OS encryption, its exemption relies on US EAR 15 CFR § 742.15(b)
+     (publicly available encryption source code and object code compiled from
+     it, formerly BIS License Exception TSU). Before distributing or whenever
+     the public repository location changes, send the required one-time email
+     notification with the public GitHub repository URL
+     (`https://github.com/stevyhacker/LokalBot`) to BIS (`crypt@bis.doc.gov`)
+     and the NSA ENC Encryption Request Coordinator (`enc@nsa.gov`), and keep
+     the sent notice archived as the release audit record.
+   - **France encryption import declaration:** Apple requires a French
+     encryption declaration (ANSSI) before distributing an app that uses
+     non-exempt or custom encryption on the France storefront. Keep France
+     excluded in App Store Connect availability until a French declaration is
+     filed and uploaded, or maintain the filed declaration in App Store Connect
+     if distributing in France.
    - **A build uploaded without the key** (a tag before v0.13.4) can only be
      answered in App Store Connect. In `review` and `manual` mode the job stops
      after processing with "has no export compliance answer": answer it for
