@@ -966,6 +966,53 @@ fn windows_ctrl_action(ctrl_type: u32) -> Option<bool> {
     }
 }
 
+#[cfg(any(windows, test))]
+const WM_QUERYENDSESSION: u32 = 0x0011;
+#[cfg(any(windows, test))]
+const WM_ENDSESSION: u32 = 0x0016;
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WindowsSessionAction {
+    result: isize,
+    terminate: bool,
+    flush: bool,
+}
+
+#[cfg(any(windows, test))]
+fn windows_session_action(msg: u32, wparam: usize) -> Option<WindowsSessionAction> {
+    match msg {
+        WM_QUERYENDSESSION => Some(WindowsSessionAction {
+            result: 1,
+            terminate: false,
+            flush: false,
+        }),
+        WM_ENDSESSION => Some(WindowsSessionAction {
+            result: 0,
+            terminate: wparam != 0,
+            flush: wparam != 0,
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn dispatch_windows_session_message(
+    msg: u32,
+    wparam: usize,
+    on_terminate: impl FnOnce(),
+    on_flush: impl FnOnce(),
+) -> Option<isize> {
+    let action = windows_session_action(msg, wparam)?;
+    if action.terminate {
+        on_terminate();
+    }
+    if action.flush {
+        on_flush();
+    }
+    Some(action.result)
+}
+
 #[cfg(windows)]
 mod windows_shutdown {
     use std::ffi::c_void;
@@ -974,10 +1021,8 @@ mod windows_shutdown {
 
     use parking_lot::Mutex;
 
-    use super::{DesktopEvent, windows_ctrl_action};
+    use super::{DesktopEvent, dispatch_windows_session_message, windows_ctrl_action};
 
-    const WM_QUERYENDSESSION: u32 = 0x0011;
-    const WM_ENDSESSION: u32 = 0x0016;
     const WS_OVERLAPPED: u32 = 0x0000_0000;
     const WINDOWS_SHUTDOWN_WAIT: Duration = Duration::from_secs(4);
 
@@ -1076,20 +1121,14 @@ mod windows_shutdown {
         wparam: usize,
         lparam: isize,
     ) -> isize {
-        match msg {
-            WM_QUERYENDSESSION => {
-                notify_terminate();
-                1
-            }
-            WM_ENDSESSION => {
-                if wparam != 0 {
-                    notify_terminate();
-                    crate::quit::flush_on_system_shutdown(WINDOWS_SHUTDOWN_WAIT);
-                }
-                0
-            }
-            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        if let Some(result) =
+            dispatch_windows_session_message(msg, wparam, notify_terminate, || {
+                crate::quit::flush_on_system_shutdown(WINDOWS_SHUTDOWN_WAIT);
+            })
+        {
+            return result;
         }
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
 
     fn run_message_window() {
@@ -1302,5 +1341,83 @@ mod tests {
         assert_eq!(windows_ctrl_action(5), Some(true));
         assert_eq!(windows_ctrl_action(6), Some(true));
         assert_eq!(windows_ctrl_action(99), None);
+    }
+
+    #[test]
+    fn windows_session_messages_only_terminate_and_flush_on_confirmed_endsession() {
+        assert_eq!(
+            windows_session_action(WM_QUERYENDSESSION, 0),
+            Some(WindowsSessionAction {
+                result: 1,
+                terminate: false,
+                flush: false,
+            })
+        );
+        assert_eq!(
+            windows_session_action(WM_ENDSESSION, 0),
+            Some(WindowsSessionAction {
+                result: 0,
+                terminate: false,
+                flush: false,
+            })
+        );
+        assert_eq!(
+            windows_session_action(WM_ENDSESSION, 1),
+            Some(WindowsSessionAction {
+                result: 0,
+                terminate: true,
+                flush: true,
+            })
+        );
+        assert_eq!(windows_session_action(0x0001, 1), None);
+
+        #[cfg(any(target_os = "linux", windows))]
+        let (tx, rx) = smol::channel::unbounded::<DesktopEvent>();
+        let steps = std::cell::RefCell::new(Vec::new());
+
+        let query_result = dispatch_windows_session_message(
+            WM_QUERYENDSESSION,
+            0,
+            || {
+                steps.borrow_mut().push("terminate");
+                #[cfg(any(target_os = "linux", windows))]
+                let _ = tx.try_send(DesktopEvent::Terminate);
+            },
+            || steps.borrow_mut().push("flush"),
+        );
+        assert_eq!(query_result, Some(1));
+        assert!(steps.borrow().is_empty());
+        #[cfg(any(target_os = "linux", windows))]
+        assert!(rx.try_recv().is_err());
+
+        let canceled_result = dispatch_windows_session_message(
+            WM_ENDSESSION,
+            0,
+            || {
+                steps.borrow_mut().push("terminate");
+                #[cfg(any(target_os = "linux", windows))]
+                let _ = tx.try_send(DesktopEvent::Terminate);
+            },
+            || steps.borrow_mut().push("flush"),
+        );
+        assert_eq!(canceled_result, Some(0));
+        assert!(steps.borrow().is_empty());
+        #[cfg(any(target_os = "linux", windows))]
+        assert!(rx.try_recv().is_err());
+
+        let confirmed_result = dispatch_windows_session_message(
+            WM_ENDSESSION,
+            1,
+            || {
+                steps.borrow_mut().push("terminate");
+                #[cfg(any(target_os = "linux", windows))]
+                let _ = tx.try_send(DesktopEvent::Terminate);
+            },
+            || steps.borrow_mut().push("flush"),
+        );
+        assert_eq!(confirmed_result, Some(0));
+        assert_eq!(*steps.borrow(), vec!["terminate", "flush"]);
+        #[cfg(any(target_os = "linux", windows))]
+        assert!(matches!(rx.try_recv(), Ok(DesktopEvent::Terminate)));
     }
 }

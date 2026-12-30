@@ -147,6 +147,58 @@ final class FollowThroughToolsTests: XCTestCase {
         XCTAssertEqual(items["body"], "Hi Ana,\n1+1")
     }
 
+    func testMailtoPreservesRFCLocalPartPunctuationAndRejectsInjection() throws {
+        let url = try XCTUnwrap(FollowThroughTools.mailtoURL(
+            to: [
+                "case#123@example.com",
+                "help?1&2/3+4@example.com",
+                "evil@example.com?bcc=attacker@evil.com",
+                "evil@example.com?subject=hijack",
+                "evil@example.com#frag",
+                "evil@example.com\r\nbcc:attacker@evil.com",
+                "bad;param@example.com",
+                "a,b@example.com",
+                "bad\u{2028}@example.com",
+                "Marko",
+            ],
+            cc: [
+                "case#123@example.com",
+                "team/ops?a=1&b=2@example.com",
+                "evil@example.com?bcc=attacker@evil.com",
+                "evil@example.com\nbcc:attacker@evil.com",
+            ],
+            subject: "Case #123 & Q?",
+            body: "Check 1+1"))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.scheme, "mailto")
+        XCTAssertNil(components.fragment)
+        XCTAssertEqual(components.percentEncodedPath, "case%23123@example.com,help%3F1%262%2F3%2B4@example.com")
+        XCTAssertEqual(components.path, "case#123@example.com,help?1&2/3+4@example.com")
+        XCTAssertTrue(
+            components.percentEncodedQuery?.hasPrefix("cc=case%23123@example.com,team%2Fops%3Fa%3D1%26b%3D2@example.com&") == true,
+            components.percentEncodedQuery ?? "")
+        let items = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(items["cc"], "case#123@example.com,team/ops?a=1&b=2@example.com")
+        XCTAssertEqual(items["subject"], "Case #123 & Q?")
+        XCTAssertEqual(items["body"], "Check 1+1")
+        XCTAssertNil(items["bcc"])
+
+        let ics = FollowThroughTools.icsDocument(
+            title: "Case #123 review",
+            start: Date(timeIntervalSince1970: 1_793_718_000),
+            minutes: 30,
+            attendees: [
+                "case#123@example.com",
+                "evil@example.com?bcc=attacker@evil.com",
+                "evil@example.com\r\nSTATUS:CANCELLED",
+            ],
+            notes: "Review",
+            now: Date(timeIntervalSince1970: 0),
+            uid: "u2")
+        let attendeeLines = ics.dropLast(2).components(separatedBy: "\r\n").filter { $0.hasPrefix("ATTENDEE") }
+        XCTAssertEqual(attendeeLines, ["ATTENDEE;RSVP=TRUE:mailto:case%23123@example.com"])
+    }
+
     func testInvitationListsAddressesAndNamesTheRest() {
         let ics = FollowThroughTools.icsDocument(
             title: "Pricing review", start: Date(timeIntervalSince1970: 1_793_718_000), minutes: 30,

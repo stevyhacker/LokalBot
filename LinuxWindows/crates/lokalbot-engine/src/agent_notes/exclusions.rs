@@ -25,10 +25,16 @@ impl Exclusions {
     }
 
     pub fn excludes_working_directory(&self, working_directory: Option<&str>) -> bool {
-        let Some(directory) = working_directory else {
+        if self.folders.is_empty() {
             return false;
+        }
+        let Some(directory) = working_directory else {
+            return true;
         };
-        let path = text::standardized_path(directory, self.home.as_deref());
+        let path = text::standardized_path(directory.trim(), self.home.as_deref());
+        if path.is_empty() {
+            return true;
+        }
         self.folders
             .iter()
             .any(|folder| text::is_inside(&path, folder))
@@ -103,7 +109,12 @@ mod tests {
         assert!(!exclusions.mentions_excluded_folder("/Users/me/GitHub/app.bak"));
         assert!(exclusions.excludes_working_directory(Some("/Users/me/GitHub/app/x")));
         assert!(!exclusions.excludes_working_directory(Some("/Users/me/GitHub/application")));
-        assert!(!exclusions.excludes_working_directory(None));
+        assert!(exclusions.excludes_working_directory(None));
+        assert!(exclusions.excludes_working_directory(Some("  ")));
+        assert!(!excluding(&[]).excludes_working_directory(None));
+        assert!(
+            excluding(&["~/GitHub/secret"]).excludes_working_directory(Some("~/GitHub/secret/sub"))
+        );
         assert!(excluding(&["/", "  "]).is_empty());
     }
 

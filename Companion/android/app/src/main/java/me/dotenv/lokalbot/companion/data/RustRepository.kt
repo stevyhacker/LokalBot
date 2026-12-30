@@ -6,12 +6,17 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -367,21 +372,20 @@ class RustRepository(
     private suspend fun migrateLocalLocked(): Int {
         val store = unpairedStore ?: return 0
         if (macKey == null || isSample) return 0
-        var migrated = 0
-        for (item in store.waitingForMigration()) {
-            val source = File(item.filePath)
-            if (!source.isFile || source.length() <= 0L) {
-                store.discardRecording(item.id)
-                continue
-            }
-            val queued = core {
+        return migrateLocalRecordings(store) { item, source, onCommitted ->
+            val job = currentCoroutineContext()[Job]
+            core {
+                job?.ensureActive()
                 runCatchingNonCancellation {
                     val created = client.beginRecordingAt(item.title.ifBlank { null }, item.startedAt)
                     try {
+                        job?.ensureActive()
                         val destination = File(created.filePath)
                         destination.parentFile?.mkdirs()
+                        job?.ensureActive()
                         source.copyTo(destination, overwrite = true)
                         client.finishRecording(created.id, item.durationSeconds ?: 0.0)
+                        onCommitted()
                     } catch (error: Throwable) {
                         runCatchingNonCancellation { client.discardRecording(created.id) }
                         throw error
@@ -389,11 +393,7 @@ class RustRepository(
                 }.onFailure { Log.w(TAG, "local recording migration failed: ${it::class.simpleName}: ${it.message}") }
                     .isSuccess
             }
-            if (!queued) break
-            store.discardRecording(item.id)
-            migrated += 1
         }
-        return migrated
     }
 
     override suspend fun uploadRecordings(): UploadOutcome {
@@ -564,6 +564,37 @@ class RustRepository(
                 onAnswered(request, decoded)
             }
             return revoked
+        }
+
+        internal suspend fun migrateLocalRecordings(
+            store: UnpairedRecordingsStore,
+            importOne: suspend (DeviceRecording, File, onCommitted: () -> Unit) -> Boolean,
+        ): Int {
+            currentCoroutineContext().ensureActive()
+            var migrated = 0
+            for (item in store.waitingForMigration()) {
+                currentCoroutineContext().ensureActive()
+                val source = File(item.filePath)
+                if (!source.isFile || source.length() <= 0L) {
+                    store.discardRecording(item.id)
+                    continue
+                }
+                currentCoroutineContext().ensureActive()
+                val committed = AtomicBoolean(false)
+                val queued = try {
+                    importOne(item, source) { committed.set(true) }
+                } finally {
+                    if (committed.get()) {
+                        withContext(NonCancellable) {
+                            store.discardRecording(item.id)
+                        }
+                    }
+                }
+                if (!queued) break
+                migrated += 1
+                currentCoroutineContext().ensureActive()
+            }
+            return migrated
         }
 
         internal fun <T> decodeAll(rows: List<String>, serializer: KSerializer<T>): List<T> =

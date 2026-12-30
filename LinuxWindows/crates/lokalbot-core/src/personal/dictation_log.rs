@@ -70,7 +70,8 @@ impl DictationLog<'_> {
         if clean.is_empty() {
             return Ok(());
         }
-        let mut entries = self.load_current()?;
+        let _guard = self.library.dictation_log_lock().lock();
+        let (mut entries, _, key) = self.load_current_locked()?;
         entries.push(Entry {
             id: Uuid::new_v4(),
             text: clean,
@@ -78,11 +79,13 @@ impl DictationLog<'_> {
             dictated_at: self.now,
         });
         let start = entries.len().saturating_sub(MAXIMUM_ENTRIES);
-        self.save(&entries[start..])
+        self.save_locked(&entries[start..], key)
     }
 
     pub fn entries_on(&self, day: NaiveDate) -> Vec<Entry> {
-        self.load_current()
+        let _guard = self.library.dictation_log_lock().lock();
+        self.load_current_locked()
+            .map(|(entries, _, _)| entries)
             .unwrap_or_default()
             .into_iter()
             .filter(|entry| local_day(entry.dictated_at) == day)
@@ -90,37 +93,49 @@ impl DictationLog<'_> {
     }
 
     pub fn remove_through(&self, day: NaiveDate) -> Result<()> {
+        let _guard = self.library.dictation_log_lock().lock();
         if !self.path().exists() {
             return Ok(());
         }
         let (_, end) = local_day_bounds(day);
-        let kept: Vec<Entry> = self
-            .load_current()?
+        let (current, _, key) = self.load_current_locked()?;
+        let kept: Vec<Entry> = current
             .into_iter()
             .filter(|entry| entry.dictated_at >= end)
             .collect();
-        self.save(&kept)
+        self.save_locked(&kept, key)
     }
 
     pub fn prune(&self) -> Result<()> {
+        let _guard = self.library.dictation_log_lock().lock();
         if !self.path().exists() {
             return Ok(());
         }
-        let current = self.load_current()?;
-        self.save(&current)
+        let (current, changed, key) = self.load_current_locked()?;
+        if !changed && !current.is_empty() {
+            return Ok(());
+        }
+        self.save_locked(&current, key)
     }
 
     pub fn delete_all(&self) -> Result<()> {
+        let _guard = self.library.dictation_log_lock().lock();
+        self.delete_all_locked()
+    }
+
+    fn delete_all_locked(&self) -> Result<()> {
         match fs::remove_file(self.path()) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
             _ => Ok(()),
         }
     }
 
-    fn load_current(&self) -> Result<Vec<Entry>> {
+    fn load_current_locked(&self) -> Result<(Vec<Entry>, bool, Option<sealed::SealingKey>)> {
         let bytes = match fs::read(self.path()) {
             Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Vec::new(), false, None));
+            }
             Err(err) => return Err(err.into()),
         };
         let key = self.library.chat_key(false)?;
@@ -128,20 +143,25 @@ impl DictationLog<'_> {
             .ok_or_else(|| anyhow!("could not decrypt dictation learning log"))?;
         let contents: Contents = serde_json::from_slice(&clear)?;
         let oldest = self.now - Duration::days(MAXIMUM_AGE_DAYS);
+        let before = contents.entries.len();
         let mut entries: Vec<Entry> = contents
             .entries
             .into_iter()
             .filter(|entry| entry.dictated_at >= oldest)
             .collect();
         entries.sort_by_key(|entry| entry.dictated_at);
-        Ok(entries)
+        let changed = entries.len() != before;
+        Ok((entries, changed, Some(key)))
     }
 
-    fn save(&self, entries: &[Entry]) -> Result<()> {
+    fn save_locked(&self, entries: &[Entry], key: Option<sealed::SealingKey>) -> Result<()> {
         if entries.is_empty() {
-            return self.delete_all();
+            return self.delete_all_locked();
         }
-        let key = self.library.chat_key(true)?;
+        let key = match key {
+            Some(key) => key,
+            None => self.library.chat_key(true)?,
+        };
         let bytes = serde_json::to_vec(&Contents {
             version: 1,
             entries: entries.to_vec(),
@@ -225,5 +245,165 @@ mod tests {
         let restored = library.dictation_log().at(at).entries_on(day);
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].text, "Keep this entry");
+    }
+
+    #[test]
+    fn append_racing_with_prune_never_loses_concurrent_append() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::channel;
+
+        let key = [7u8; sealed::KEY_BYTES];
+        let (_dir, library) = test_library(key);
+        let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+        let old = now - Duration::days(MAXIMUM_AGE_DAYS) - Duration::minutes(5);
+        let fresh = now - Duration::minutes(10);
+        library
+            .dictation_log()
+            .at(old)
+            .append("Expired line", "Editor")
+            .unwrap();
+        library
+            .dictation_log()
+            .at(fresh)
+            .append("Fresh line", "Editor")
+            .unwrap();
+        assert_eq!(
+            library
+                .dictation_log()
+                .at(fresh)
+                .load_current_locked()
+                .unwrap()
+                .0
+                .len(),
+            2
+        );
+
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let entered_tx = parking_lot::Mutex::new(Some(entered_tx));
+        let release_rx = parking_lot::Mutex::new(release_rx);
+        let armed = Arc::new(AtomicBool::new(true));
+        let armed_for_key = armed.clone();
+        library.set_chat_key_source(Arc::new(move |_| {
+            if armed_for_key.swap(false, Ordering::SeqCst) {
+                if let Some(tx) = entered_tx.lock().take() {
+                    let _ = tx.send(());
+                }
+                let _ = release_rx.lock().recv();
+            }
+            Ok(key)
+        }));
+
+        let prune_library = library.clone();
+        let prune_thread =
+            std::thread::spawn(move || prune_library.dictation_log().at(now).prune());
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+
+        let (append_done_tx, append_done_rx) = channel();
+        let append_library = library.clone();
+        let append_thread = std::thread::spawn(move || {
+            let result = append_library
+                .dictation_log()
+                .at(now)
+                .append("Concurrent line", "Editor");
+            let _ = append_done_tx.send(());
+            result
+        });
+        assert!(
+            append_done_rx
+                .recv_timeout(std::time::Duration::from_millis(80))
+                .is_err()
+        );
+
+        release_tx.send(()).unwrap();
+        prune_thread.join().unwrap().unwrap();
+        append_thread.join().unwrap().unwrap();
+
+        let kept: Vec<String> = library
+            .dictation_log()
+            .at(now)
+            .load_current_locked()
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect();
+        assert_eq!(kept, vec!["Fresh line", "Concurrent line"]);
+    }
+
+    #[test]
+    fn delete_racing_with_prune_never_resurrects_deleted_entries() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::channel;
+
+        let key = [7u8; sealed::KEY_BYTES];
+        let (dir, library) = test_library(key);
+        let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+        let old = now - Duration::days(MAXIMUM_AGE_DAYS) - Duration::minutes(5);
+        let fresh = now - Duration::minutes(10);
+        library
+            .dictation_log()
+            .at(old)
+            .append("Expired line", "Editor")
+            .unwrap();
+        library
+            .dictation_log()
+            .at(fresh)
+            .append("Fresh line", "Editor")
+            .unwrap();
+
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let entered_tx = parking_lot::Mutex::new(Some(entered_tx));
+        let release_rx = parking_lot::Mutex::new(release_rx);
+        let armed = Arc::new(AtomicBool::new(true));
+        let armed_for_key = armed.clone();
+        library.set_chat_key_source(Arc::new(move |_| {
+            if armed_for_key.swap(false, Ordering::SeqCst) {
+                if let Some(tx) = entered_tx.lock().take() {
+                    let _ = tx.send(());
+                }
+                let _ = release_rx.lock().recv();
+            }
+            Ok(key)
+        }));
+
+        let prune_library = library.clone();
+        let prune_thread =
+            std::thread::spawn(move || prune_library.dictation_log().at(now).prune());
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+
+        let (delete_done_tx, delete_done_rx) = channel();
+        let delete_library = library.clone();
+        let delete_thread = std::thread::spawn(move || {
+            let result = delete_library.dictation_log().at(now).delete_all();
+            let _ = delete_done_tx.send(());
+            result
+        });
+        assert!(
+            delete_done_rx
+                .recv_timeout(std::time::Duration::from_millis(80))
+                .is_err()
+        );
+
+        release_tx.send(()).unwrap();
+        prune_thread.join().unwrap().unwrap();
+        delete_thread.join().unwrap().unwrap();
+
+        let path = dir.path().join("memory").join(FILE_NAME);
+        assert!(!path.exists());
+        assert!(
+            library
+                .dictation_log()
+                .at(now)
+                .load_current_locked()
+                .unwrap()
+                .0
+                .is_empty()
+        );
     }
 }

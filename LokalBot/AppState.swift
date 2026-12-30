@@ -1636,7 +1636,7 @@ final class AppState: ObservableObject {
             let controller = PersonalModelController(
                 store: PersonalModelStore(root: storage.rootURL),
                 claimEvidenceCheck: { [weak self] in self?.dreamStore.claimEvidenceCheck() },
-                sourceStillQuotes: { [weak self] claim in self?.learnedClaimSourceStillQuotes(claim) ?? false },
+                verifySource: { [weak self] claim in self?.verifyLearnedClaimSource(claim) ?? .unavailable },
                 currentRevision: { [weak self] in try? self?.dreamStore.evidenceRevision() })
             controller.onChange = { [weak self] claims in
                 self?.personalContextAccess.refresh(claims)
@@ -1689,7 +1689,13 @@ final class AppState: ObservableObject {
     private var embeddingIndexTasks: [Meeting.ID: (token: UUID, task: Task<Void, Never>)] = [:]
     private var indexCleanupTasks: [Meeting.ID: (token: UUID, task: Task<Void, Never>)] = [:]
     private var excludedMeetingIDs: Set<Meeting.ID> = []
-    @Published private(set) var libraryReady = false
+    @Published private(set) var libraryReady = false {
+        didSet {
+            if libraryReady, !oldValue {
+                cachedPersonalModel?.retractIfLoaded()
+            }
+        }
+    }
     private var pendingRecordingStart: (
         context: MeetingDetectionContext?,
         source: String,
@@ -2264,6 +2270,10 @@ final class AppState: ObservableObject {
 
     func installFileSearchForTesting(_ service: FileSearchService) {
         cachedFileSearch = service
+    }
+
+    func setMeetingsForTesting(_ meetings: [Meeting]) {
+        self.meetings = meetings
     }
 
     func setLibraryReadyForTesting(_ ready: Bool) {
@@ -3714,27 +3724,65 @@ final class AppState: ObservableObject {
         return (lines, !dictated.isEmpty)
     }
 
-    private func learnedClaimSourceStillQuotes(_ claim: PersonalClaim) -> Bool {
+    func verifyLearnedClaimSource(_ claim: PersonalClaim) -> PersonalModelController.EvidenceVerification {
         switch claim.origin {
         case .learned(let meetingID, _):
-            guard let meeting = meetings.first(where: { $0.id == meetingID }) else { return false }
+            guard libraryReady else { return .unavailable }
+            guard let meeting = meetings.first(where: { $0.id == meetingID }) else { return .missing }
             let url = storage.rootURL.appendingPathComponent(meeting.relativePath, isDirectory: true)
                 .appendingPathComponent("transcript.json")
-            guard let data = try? Data(contentsOf: url),
-                  let transcript = try? JSONDecoder().decode(Transcript.self, from: data) else { return false }
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch {
+                return Self.isMissingFileError(error) ? .missing : .unavailable
+            }
+            guard let transcript = try? JSONDecoder().decode(Transcript.self, from: data) else {
+                return .unavailable
+            }
             return PersonalLearning.quoteStillSaid(claim.quote, in: PersonalLearning.ownTurns(in: transcript.segments))
+                ? .supported : .missing
         case .typed(.codingAgent, let dayKey):
-            guard settings.codingAgentEvidenceEnabled, let day = DreamDay.date(fromKey: dayKey) else { return false }
-            let requests = activityStore.codingAgentBursts(on: day).filter { !$0.isScheduledRun }.flatMap(\.prompts)
-            return PersonalLearning.quoteStillSaid(claim.quote, in: requests)
+            guard settings.codingAgentEvidenceEnabled, let day = DreamDay.date(fromKey: dayKey) else {
+                return .missing
+            }
+            let bursts: [CodingAgentBurst]
+            do {
+                bursts = try activityStore.codingAgentBurstsChecked(on: day)
+            } catch {
+                lokalbotLog("coding-agent evidence verification failed: \(error.localizedDescription)")
+                return .unavailable
+            }
+            let requests = bursts.filter { !$0.isScheduledRun }.flatMap(\.prompts)
+            return PersonalLearning.quoteStillSaid(claim.quote, in: requests) ? .supported : .missing
         case .workMemory:
-            guard let memory = (try? dreamStore.loadMemory()) ?? nil else { return false }
+            let memory: DreamMemory?
+            do {
+                memory = try dreamStore.loadMemory()
+            } catch {
+                lokalbotLog("work memory verification failed: \(error.localizedDescription)")
+                return .unavailable
+            }
+            guard let memory else {
+                return dreamStore.claimEvidenceCheck() == nil ? .unavailable : .missing
+            }
             let key = PersonalModel.duplicateKey(claim.text)
             let texts = memory.workGoals.map(\.text) + memory.activeProjects.map { "I work on \($0.name)." }
-            return texts.contains { PersonalModel.duplicateKey($0) == key }
+            return texts.contains { PersonalModel.duplicateKey($0) == key } ? .supported : .missing
         default:
-            return false
+            return .missing
         }
+    }
+
+    private static func isMissingFileError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain {
+            return nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError
+        }
+        if nsError.domain == NSPOSIXErrorDomain {
+            return nsError.code == Int(ENOENT)
+        }
+        return false
     }
 
     private func rollUpReviews(target: DreamScheduler.Target) async {

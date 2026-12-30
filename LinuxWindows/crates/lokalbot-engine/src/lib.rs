@@ -77,6 +77,8 @@ pub(crate) struct Shared {
     pub dictation_working: AtomicBool,
     pub shadow_activity: shadow::Activity,
     pub dictation_state: Arc<Mutex<dictation::State>>,
+    pub recent_dictations: Arc<dictation::Recent>,
+    pub autocomplete_prune: Mutex<Option<autocomplete::LearningPruner>>,
     pub speech: Arc<speech::SpeechCache>,
     pub generation_metrics: resources::GenerationMetrics,
     pub runtime: lokalbot_ai::runtime::RuntimeManager,
@@ -107,6 +109,7 @@ impl Shared {
         runtime: lokalbot_ai::runtime::RuntimeManager,
         emit: Box<dyn Fn(EngineEvent) + Send + Sync>,
     ) -> Arc<Self> {
+        let recent_dictations = Arc::new(dictation::Recent::new(library.paths().root()));
         Arc::new(Shared {
             library,
             settings: Arc::new(RwLock::new(settings)),
@@ -119,6 +122,8 @@ impl Shared {
             dictation_working: AtomicBool::new(false),
             shadow_activity: shadow::Activity::default(),
             dictation_state: Default::default(),
+            recent_dictations,
+            autocomplete_prune: Mutex::new(None),
             speech: Arc::new(speech::SpeechCache::default()),
             generation_metrics: Default::default(),
             runtime,
@@ -486,6 +491,7 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
     *shared.speaker_evict.lock() = Some(speaker.evict_hook());
     let model_checks = model_checks::ModelChecks::new(shared.clone(), models.clone());
     let mut autocomplete = autocomplete::Autocomplete::start(shared.clone(), models.clone());
+    *shared.autocomplete_prune.lock() = Some(autocomplete.pruner());
     models.publish_status();
     indexing::start(shared.clone(), models.clone());
     *shared.moments.lock() = Some(Arc::new(files::moments::MomentTranscriber::new(&shared)));
@@ -792,6 +798,7 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
     file_search.shutdown();
     speaker.evict();
     live.stop();
+    *shared.autocomplete_prune.lock() = None;
     autocomplete.stop();
     recording.prepare_for_quit();
     detector.stop();

@@ -139,6 +139,7 @@ final class FileSearchService: ObservableObject {
     nonisolated static let leftUnread = "pending"
     nonisolated static let newFilesLimit = 50
     static let vectorIdleSeconds: TimeInterval = 600
+    private static let maxStartupCancellationRetries = 3
 
     @Published private(set) var state: State = .off
     @Published private(set) var totals = Totals()
@@ -435,25 +436,45 @@ final class FileSearchService: ObservableObject {
         }
         let pacer = FileIndexPacer(pacing: pacing)
 
-        let session: EmbedderSession
-        do {
-            if FileSearchModels.missingDownloadBytes(storageRoot: worker.folder.deletingLastPathComponent()) > 0 {
-                state = .downloading(nil)
-            }
-            session = try await startEmbedder { [weak self] fraction in
-                Task { @MainActor in
-                    guard self?.passTask?.id == passID, self?.lifecycleGeneration == generation else { return }
-                    if case .downloading = self?.state { self?.state = .downloading(fraction) }
+        var startedSession: EmbedderSession?
+        for attempt in 0..<Self.maxStartupCancellationRetries {
+            do {
+                if FileSearchModels.missingDownloadBytes(storageRoot: worker.folder.deletingLastPathComponent()) > 0 {
+                    state = .downloading(nil)
                 }
+                startedSession = try await startEmbedder { [weak self] fraction in
+                    Task { @MainActor in
+                        guard self?.passTask?.id == passID, self?.lifecycleGeneration == generation else { return }
+                        if case .downloading = self?.state { self?.state = .downloading(fraction) }
+                    }
+                }
+                break
+            } catch is CancellationError {
+                guard isCurrentPass(passID, generation: generation) else { return }
+                guard !stop.isSet else {
+                    state = pauseReason.map(State.paused) ?? .ready
+                    return
+                }
+                if attempt + 1 < Self.maxStartupCancellationRetries {
+                    await Task.yield()
+                    guard isCurrentPass(passID, generation: generation) else { return }
+                    guard !stop.isSet else {
+                        state = pauseReason.map(State.paused) ?? .ready
+                        return
+                    }
+                    continue
+                }
+                lokalbotLog("file search: the media embedder startup was cancelled")
+                state = .failed("The image and text model couldn’t start.")
+                return
+            } catch {
+                guard isCurrentPass(passID, generation: generation) else { return }
+                lokalbotLog("file search: the media embedder did not start: \(error)")
+                state = .failed("The image and text model couldn’t start: \(error.localizedDescription)")
+                return
             }
-        } catch is CancellationError {
-            return
-        } catch {
-            guard isCurrentPass(passID, generation: generation) else { return }
-            lokalbotLog("file search: the media embedder did not start: \(error)")
-            state = .failed("The image and text model couldn’t start: \(error.localizedDescription)")
-            return
         }
+        guard let session = startedSession else { return }
         guard isCurrentPass(passID, generation: generation) else {
             await session.end()
             return

@@ -102,6 +102,7 @@ public struct BackgroundRefreshCoordinator: Sendable {
                 await synced(report, status.pendingOps != 0, startingRevision)
                 try Task.checkCancellation()
                 if await canUpload() {
+                    try Task.checkCancellation()
                     let recordings = (try? await store.recordings()) ?? []
                     if recordings.contains(where: { $0.state == .waiting }) {
                         try Task.checkCancellation()
@@ -113,12 +114,14 @@ public struct BackgroundRefreshCoordinator: Sendable {
                             throw CancellationError()
                         } catch {
                         }
+                        try Task.checkCancellation()
                         await recordingsChanged()
                     }
                 }
                 try Task.checkCancellation()
                 let queued = (try? await store.queuedQuestions()) ?? []
                 if !queued.isEmpty {
+                    try Task.checkCancellation()
                     let answeredIDs = Set(((try? await store.askHistory(limit: 500)) ?? []).map(\.request.requestId))
                     var attemptedIDs: Set<String> = []
                     for request in queued where !answeredIDs.contains(request.requestId)

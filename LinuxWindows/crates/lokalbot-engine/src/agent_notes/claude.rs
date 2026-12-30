@@ -79,12 +79,20 @@ impl ClaudeNotesReader {
                     Ok(contents) => {
                         scan.files_read += 1;
                         let file_name = name_of(&file);
+                        let index_title = titles.get(&file_name).map(String::as_str);
+                        if exclusions.mentions_excluded_folder(&contents)
+                            || index_title
+                                .is_some_and(|title| exclusions.mentions_excluded_folder(title))
+                        {
+                            scan.excluded_notes += 1;
+                            continue;
+                        }
                         let relative = format!("{slug}/memory/{file_name}");
                         scan.notes.extend(note(
                             &contents,
                             &file,
                             &relative,
-                            titles.get(&file_name).map(String::as_str),
+                            index_title,
                             working_directory.clone(),
                         ));
                     }
@@ -279,5 +287,52 @@ mod tests {
             Some(r#"/a "b"/c"#)
         );
         assert_eq!(json_string("/unterminated"), None);
+    }
+
+    #[test]
+    fn scan_excludes_body_summary_title_mentions_and_missing_working_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".claude").join("projects");
+        let open_project = root.join(claude_project_slug("/Users/me/GitHub/app"));
+        let open_memory = open_project.join("memory");
+        std::fs::create_dir_all(&open_memory).unwrap();
+        std::fs::write(
+            open_project.join("S1.jsonl"),
+            r#"{"type":"user","cwd":"/Users/me/GitHub/app"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            open_memory.join("MEMORY.md"),
+            "- [Notes from /Users/me/GitHub/secret](title-mention.md)\n- [Clean title](kept.md)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            open_memory.join("body-mention.md"),
+            "Copied config from /Users/me/GitHub/secret/config.yml.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            open_memory.join("summary-mention.md"),
+            "---\nname: summary-mention\ndescription: \"See /Users/me/GitHub/secret/runbook.md\"\n---\n\nGeneral guidance.\n",
+        )
+        .unwrap();
+        std::fs::write(open_memory.join("title-mention.md"), "Neutral body.\n").unwrap();
+        std::fs::write(open_memory.join("kept.md"), "Safe note.\n").unwrap();
+
+        let unscoped_project = root.join(claude_project_slug("/Users/me/GitHub/unscoped"));
+        let unscoped_memory = unscoped_project.join("memory");
+        std::fs::create_dir_all(&unscoped_memory).unwrap();
+        std::fs::write(unscoped_memory.join("no-cwd.md"), "Without session file.\n").unwrap();
+
+        let reader = ClaudeNotesReader { root };
+        let exclusions = Exclusions::new(&["/Users/me/GitHub/secret".into()], Some("/Users/me"));
+        let filtered = reader.scan(&exclusions);
+        assert_eq!(filtered.notes.len(), 1);
+        assert_eq!(filtered.notes[0].title, "Clean title");
+        assert_eq!(filtered.excluded_notes, 4);
+
+        let open = reader.scan(&Exclusions::default());
+        assert_eq!(open.notes.len(), 5);
+        assert_eq!(open.excluded_notes, 0);
     }
 }

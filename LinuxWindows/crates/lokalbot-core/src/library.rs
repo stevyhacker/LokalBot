@@ -94,6 +94,7 @@ struct Inner {
     chat_keys: parking_lot::RwLock<Option<crate::sealed::KeySource>>,
     unsaved_chats: Mutex<HashMap<Uuid, Conversation>>,
     personal: Mutex<crate::personal::controller::State>,
+    dictation_log: Mutex<()>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -154,6 +155,10 @@ impl Library {
         &self.inner.personal
     }
 
+    pub(crate) fn dictation_log_lock(&self) -> &Mutex<()> {
+        &self.inner.dictation_log
+    }
+
     pub fn open(paths: LibraryPaths) -> Result<Self> {
         crate::access::ensure_private_root(paths.root())
             .with_context(|| format!("creating {}", paths.root().display()))?;
@@ -178,6 +183,7 @@ impl Library {
                 chat_keys: Default::default(),
                 unsaved_chats: Default::default(),
                 personal: Default::default(),
+                dictation_log: Mutex::new(()),
             }),
         })
     }
@@ -201,6 +207,7 @@ impl Library {
                 chat_keys: Default::default(),
                 unsaved_chats: Default::default(),
                 personal: Default::default(),
+                dictation_log: Mutex::new(()),
             }),
         })
     }

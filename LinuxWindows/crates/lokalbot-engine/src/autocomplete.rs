@@ -75,6 +75,20 @@ pub(crate) trait Host: Send + Sync + 'static {
     fn forget_learning(&self, done: Box<dyn FnOnce(bool) + Send>) {
         done(true);
     }
+    fn prune_learning_file(
+        &self,
+        _now: chrono::DateTime<chrono::Utc>,
+        done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+    ) {
+        done(Ok(false));
+    }
+    fn save_pruned_learning(
+        &self,
+        _snapshot: learning::Snapshot,
+        done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+    ) {
+        done(Ok(false));
+    }
     fn load_measures(&self) -> (CotypingStats, UsageHistory) {
         Default::default()
     }
@@ -95,16 +109,43 @@ enum Write {
     RemoveStats,
     RemoveUsage,
     Learning(learning::Snapshot),
+    PruneLearningFile {
+        now: chrono::DateTime<chrono::Utc>,
+        done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+    },
+    PruneLearningSnapshot {
+        snapshot: learning::Snapshot,
+        done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+    },
     ForgetLearning(Box<dyn FnOnce(bool) + Send>),
     Flush(Sender<()>),
 }
 
 fn start_writer(shared: Arc<Shared>) -> Option<Sender<Write>> {
+    let root = shared.library.paths().root().to_path_buf();
+    start_writer_with(
+        root,
+        move || {
+            shared.emit(EngineEvent::Autocomplete(AutocompleteUpdate::Learning(
+                AutocompleteLearning {
+                    problem: Some(learning_blocked_message()),
+                    ..AutocompleteLearning::default()
+                },
+            )));
+        },
+        crate::secrets::cotyping_learning_key,
+    )
+}
+
+fn start_writer_with(
+    root: std::path::PathBuf,
+    on_learning_error: impl Fn() + Send + 'static,
+    learning_key: impl Fn(bool) -> anyhow::Result<[u8; 32]> + Send + 'static,
+) -> Option<Sender<Write>> {
     let (writes, receiver) = unbounded::<Write>();
     std::thread::Builder::new()
         .name("lokalbot-autocomplete-store".into())
         .spawn(move || {
-            let root = shared.library.paths().root().to_path_buf();
             let mut learning_failed = false;
             while let Ok(write) = receiver.recv() {
                 let result = match write {
@@ -120,18 +161,25 @@ fn start_writer(shared: Arc<Shared>) -> Option<Sender<Write>> {
                         if learning_failed {
                             continue;
                         }
-                        let saved = save_learning_file(&root, &snapshot);
+                        let saved =
+                            save_learning_file_with(&root, &snapshot, || learning_key(true));
                         if let Err(err) = &saved {
                             learning_failed = true;
                             log::warn!("autocomplete: could not save learned examples: {err:#}");
-                            shared.emit(EngineEvent::Autocomplete(AutocompleteUpdate::Learning(
-                                AutocompleteLearning {
-                                    problem: Some(learning_blocked_message()),
-                                    ..AutocompleteLearning::default()
-                                },
-                            )));
+                            on_learning_error();
                         }
                         saved
+                    }
+                    Write::PruneLearningFile { now, done } => {
+                        done(prune_learning_file(&root, now, || learning_key(false)));
+                        continue;
+                    }
+                    Write::PruneLearningSnapshot { snapshot, done } => {
+                        done(
+                            save_learning_file_with(&root, &snapshot, || learning_key(false))
+                                .map(|()| true),
+                        );
+                        continue;
                     }
                     Write::ForgetLearning(done) => {
                         let path = root.join(learning::FILE_NAME);
@@ -160,11 +208,45 @@ fn start_writer(shared: Arc<Shared>) -> Option<Sender<Write>> {
     Some(writes)
 }
 
-fn save_learning_file(root: &std::path::Path, snapshot: &learning::Snapshot) -> anyhow::Result<()> {
-    let key = crate::secrets::cotyping_learning_key(true)?;
+fn save_learning_file_with(
+    root: &std::path::Path,
+    snapshot: &learning::Snapshot,
+    key_source: impl FnOnce() -> anyhow::Result<[u8; 32]>,
+) -> anyhow::Result<()> {
+    let path = root.join(learning::FILE_NAME);
+    if snapshot.examples.is_empty() && snapshot.personalization.is_empty() {
+        match std::fs::remove_file(&path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
+            _ => return Ok(()),
+        }
+    }
+    let key = key_source()?;
     let sealed = lokalbot_core::screen::seal_image(&key, &serde_json::to_vec(snapshot)?)?;
-    lokalbot_core::library::write_atomic(&root.join(learning::FILE_NAME), &sealed)?;
+    lokalbot_core::library::write_atomic(&path, &sealed)?;
     Ok(())
+}
+
+pub(crate) fn prune_learning_file(
+    root: &std::path::Path,
+    now: chrono::DateTime<chrono::Utc>,
+    key_source: impl FnOnce() -> anyhow::Result<[u8; 32]>,
+) -> anyhow::Result<bool> {
+    let path = root.join(learning::FILE_NAME);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let sealed = std::fs::read(&path)?;
+    let key = key_source()?;
+    let plain = lokalbot_core::screen::open_image(&key, &sealed)?;
+    let snapshot: learning::Snapshot = serde_json::from_slice(&plain)?;
+    let mut store = LearningStore::new();
+    store.merge_loaded(snapshot.clone(), now);
+    let updated = store.snapshot();
+    if updated == snapshot {
+        return Ok(false);
+    }
+    save_learning_file_with(root, &updated, || Ok(key))?;
+    Ok(true)
 }
 
 fn learning_blocked_message() -> String {
@@ -340,6 +422,40 @@ impl Host for EngineHost {
                 }
             }
             None => done(false),
+        }
+    }
+
+    fn prune_learning_file(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+        done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+    ) {
+        match &self.writes {
+            Some(writes) => {
+                if let Err(err) = writes.send(Write::PruneLearningFile { now, done })
+                    && let Write::PruneLearningFile { done, .. } = err.0
+                {
+                    done(Ok(false));
+                }
+            }
+            None => done(Ok(false)),
+        }
+    }
+
+    fn save_pruned_learning(
+        &self,
+        snapshot: learning::Snapshot,
+        done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+    ) {
+        match &self.writes {
+            Some(writes) => {
+                if let Err(err) = writes.send(Write::PruneLearningSnapshot { snapshot, done })
+                    && let Write::PruneLearningSnapshot { done, .. } = err.0
+                {
+                    done(Ok(false));
+                }
+            }
+            None => done(Ok(false)),
         }
     }
 
@@ -674,7 +790,37 @@ enum Message {
         open: LearningOpen,
     },
     LearningForgotten(bool),
+    PruneLearning {
+        now: chrono::DateTime<chrono::Utc>,
+        reply: Sender<anyhow::Result<bool>>,
+    },
+    LearningPruneSettled {
+        generation: u64,
+        ok: bool,
+    },
     Stop,
+}
+
+#[derive(Clone)]
+pub(crate) struct LearningPruner {
+    sender: Sender<Message>,
+}
+
+impl LearningPruner {
+    pub(crate) fn prune(&self, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<bool> {
+        let (reply, done) = crossbeam_channel::bounded(1);
+        if self
+            .sender
+            .send(Message::PruneLearning { now, reply })
+            .is_err()
+        {
+            return Ok(false);
+        }
+        match done.recv() {
+            Ok(result) => result,
+            Err(_) => Ok(false),
+        }
+    }
 }
 
 pub struct Autocomplete {
@@ -683,6 +829,11 @@ pub struct Autocomplete {
 }
 
 impl Autocomplete {
+    pub(crate) fn pruner(&self) -> LearningPruner {
+        LearningPruner {
+            sender: self.sender.clone(),
+        }
+    }
     pub(crate) fn start(shared: Arc<Shared>, models: Models) -> Self {
         let writes = start_writer(shared.clone());
         Self::with_host(Arc::new(EngineHost {
@@ -826,6 +977,8 @@ struct Worker {
     learning_state: LearningState,
     learning_generation: u64,
     last_learning_prune: Option<chrono::DateTime<chrono::Utc>>,
+    learning_prune_dirty: bool,
+    pending_learning_prunes: Vec<(chrono::DateTime<chrono::Utc>, Sender<anyhow::Result<bool>>)>,
     forgetting: bool,
     forgotten: Option<bool>,
     batch: AcceptedBatch,
@@ -891,6 +1044,8 @@ impl Worker {
             learning_state: LearningState::Closed,
             learning_generation: 0,
             last_learning_prune: None,
+            learning_prune_dirty: false,
+            pending_learning_prunes: Vec::new(),
             forgetting: false,
             forgotten: None,
             batch: AcceptedBatch::default(),
@@ -957,6 +1112,10 @@ impl Worker {
                         self.on_learning_opened(generation, open)
                     }
                     Message::LearningForgotten(ok) => self.on_learning_forgotten(ok),
+                    Message::PruneLearning { now, reply } => self.on_prune_learning(now, reply),
+                    Message::LearningPruneSettled { generation, ok } => {
+                        self.on_learning_prune_settled(generation, ok)
+                    }
                     Message::Stop => {
                         self.shut_down();
                         return;
@@ -969,6 +1128,9 @@ impl Worker {
     }
 
     fn shut_down(&mut self) {
+        for (_, reply) in self.pending_learning_prunes.drain(..) {
+            let _ = reply.send(Ok(false));
+        }
         self.cancel_all();
         self.persist();
         self.host.flush();
@@ -1073,6 +1235,13 @@ impl Worker {
         self.learning.clear();
         self.learning_generation += 1;
         self.last_learning_prune = None;
+        self.learning_prune_dirty = false;
+        if self.learning_state == LearningState::Opening {
+            self.learning_state = LearningState::Closed;
+        }
+        for (_, reply) in self.pending_learning_prunes.drain(..) {
+            let _ = reply.send(Ok(false));
+        }
         self.forgetting = true;
         self.forgotten = None;
         self.emit_learning();
@@ -1089,6 +1258,60 @@ impl Worker {
             self.learning_state = LearningState::Ready;
         }
         self.emit_learning();
+    }
+
+    fn on_learning_prune_settled(&mut self, generation: u64, ok: bool) {
+        if generation == self.learning_generation && ok {
+            self.learning_prune_dirty = false;
+        }
+    }
+
+    fn on_prune_learning(
+        &mut self,
+        now: chrono::DateTime<chrono::Utc>,
+        reply: Sender<anyhow::Result<bool>>,
+    ) {
+        if self.forgetting {
+            let _ = reply.send(Ok(false));
+            return;
+        }
+        match self.learning_state {
+            LearningState::Opening => {
+                self.pending_learning_prunes.push((now, reply));
+            }
+            LearningState::Ready => {
+                let pruned = self.learning.prune(now);
+                self.last_learning_prune = Some(now);
+                if pruned || self.learning_prune_dirty {
+                    self.learning_prune_dirty = true;
+                    let snapshot = self.learning.snapshot();
+                    let sender = self.sender.clone();
+                    let generation = self.learning_generation;
+                    self.host.save_pruned_learning(
+                        snapshot,
+                        Box::new(move |result| {
+                            let _ = sender.send(Message::LearningPruneSettled {
+                                generation,
+                                ok: result.is_ok(),
+                            });
+                            let _ = reply.send(result);
+                        }),
+                    );
+                } else {
+                    let _ = reply.send(Ok(false));
+                }
+            }
+            LearningState::Closed | LearningState::Blocked(_) => {
+                self.learning.prune(now);
+                self.last_learning_prune = Some(now);
+                self.host.prune_learning_file(
+                    now,
+                    Box::new(move |result| {
+                        let _ = reply.send(result);
+                    }),
+                );
+            }
+        }
     }
 
     fn on_learning_opened(&mut self, generation: u64, open: LearningOpen) {
@@ -1112,6 +1335,9 @@ impl Worker {
             }
         }
         self.emit_learning();
+        for (now, reply) in std::mem::take(&mut self.pending_learning_prunes) {
+            self.on_prune_learning(now, reply);
+        }
     }
 
     fn save_learning(&self) {
@@ -1421,8 +1647,12 @@ impl Worker {
             self.learning.clear();
             self.learning_generation += 1;
             self.last_learning_prune = None;
+            self.learning_prune_dirty = false;
             if !matches!(self.learning_state, LearningState::Blocked(_)) {
                 self.learning_state = LearningState::Closed;
+            }
+            for (now, reply) in std::mem::take(&mut self.pending_learning_prunes) {
+                self.on_prune_learning(now, reply);
             }
             self.clipboard.clear();
             self.host.forget_clipboard();
@@ -4140,5 +4370,542 @@ mod tests {
             .approved_remote_autocomplete_origins
             .retain(|o| o != "https://unused.example.com");
         assert_eq!(before_other, PrivacySettings::of(&other_approved));
+    }
+
+    struct WriterBackedHost {
+        settings: Settings,
+        root: std::path::PathBuf,
+        key: [u8; 32],
+        writes: Sender<Write>,
+        forgotten_tx: Sender<bool>,
+    }
+
+    impl Host for WriterBackedHost {
+        fn settings(&self) -> Settings {
+            self.settings.clone()
+        }
+        fn emit(&self, update: AutocompleteUpdate) {
+            if let AutocompleteUpdate::Learning(AutocompleteLearning {
+                forgetting: false,
+                forgotten: Some(ok),
+                ..
+            }) = update
+            {
+                let _ = self.forgotten_tx.send(ok);
+            }
+        }
+        fn recording(&self) -> bool {
+            false
+        }
+        fn ready(&self, _: &Settings) -> bool {
+            false
+        }
+        fn server_running(&self) -> bool {
+            false
+        }
+        fn run(&self, _: &JobKind, _: &Settings, _: &AtomicBool) -> Outcome {
+            Outcome::NotReady
+        }
+        fn stop_server(&self) {}
+        fn memory(&self, _: &Query, _: Policy) -> Lookup {
+            Lookup::default()
+        }
+        fn open_learning(&self) -> LearningOpen {
+            let path = self.root.join(learning::FILE_NAME);
+            let Ok(sealed) = std::fs::read(&path) else {
+                return LearningOpen::Loaded(learning::Snapshot::default());
+            };
+            open_sealed_learning(&sealed, Some(self.key))
+        }
+        fn save_learning(&self, snapshot: learning::Snapshot) {
+            let _ = self.writes.send(Write::Learning(snapshot));
+        }
+        fn forget_learning(&self, done: Box<dyn FnOnce(bool) + Send>) {
+            let _ = self.writes.send(Write::ForgetLearning(done));
+        }
+        fn prune_learning_file(
+            &self,
+            now: chrono::DateTime<chrono::Utc>,
+            done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+        ) {
+            let _ = self.writes.send(Write::PruneLearningFile { now, done });
+        }
+        fn save_pruned_learning(
+            &self,
+            snapshot: learning::Snapshot,
+            done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+        ) {
+            let _ = self
+                .writes
+                .send(Write::PruneLearningSnapshot { snapshot, done });
+        }
+        fn flush(&self) {
+            let (done, finished) = crossbeam_channel::bounded(1);
+            let _ = self.writes.send(Write::Flush(done));
+            let _ = finished.recv_timeout(Duration::from_secs(2));
+        }
+    }
+
+    #[test]
+    fn forget_racing_with_retention_prune_never_resurrects_forgotten_learning() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [5u8; 32];
+        let now = chrono::Utc::now();
+        let example = |age_days: i64, text: &str| learning::Example {
+            id: uuid::Uuid::new_v4(),
+            created_at: now - chrono::Duration::days(age_days),
+            app_name: "Firefox".into(),
+            bundle_id: Some("firefox".into()),
+            surface_class: "browser".into(),
+            context_hint: None,
+            prefix_tail: "hello world ".into(),
+            accepted_text: text.into(),
+            scope_key: Some("scope-1".into()),
+        };
+        let snapshot = learning::Snapshot {
+            examples: vec![
+                example(learning::RETENTION_DAYS + 2, "expired text"),
+                example(2, "fresh text"),
+            ],
+            personalization: Default::default(),
+        };
+        let path = dir.path().join(learning::FILE_NAME);
+        save_learning_file_with(dir.path(), &snapshot, || Ok(key)).unwrap();
+        assert!(path.exists());
+
+        let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        let armed = Arc::new(AtomicBool::new(true));
+        let armed_for_key = armed.clone();
+        let writes = start_writer_with(
+            dir.path().to_path_buf(),
+            || {},
+            move |create| {
+                assert!(!create, "retention prune must not create a keyring entry");
+                if armed_for_key.swap(false, Ordering::SeqCst) {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv();
+                }
+                Ok(key)
+            },
+        )
+        .unwrap();
+        let (forgotten_tx, forgotten_rx) = crossbeam_channel::unbounded();
+        let host = Arc::new(WriterBackedHost {
+            settings: Settings {
+                cotyping_enabled: true,
+                cotyping_use_local_learning: true,
+                ..Settings::default()
+            },
+            root: dir.path().to_path_buf(),
+            key,
+            writes,
+            forgotten_tx,
+        });
+        let mut autocomplete = Autocomplete::with_host(host);
+        let pruner = autocomplete.pruner();
+
+        let prune_thread = std::thread::spawn(move || pruner.prune(now));
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        autocomplete.handle(AutocompleteCommand::ForgetLearned);
+        assert!(
+            forgotten_rx
+                .recv_timeout(Duration::from_millis(80))
+                .is_err()
+        );
+
+        release_tx.send(()).unwrap();
+        assert!(prune_thread.join().unwrap().unwrap());
+        assert_eq!(forgotten_rx.recv_timeout(Duration::from_secs(2)), Ok(true));
+        assert!(!path.exists());
+
+        let pruner = autocomplete.pruner();
+        assert!(!pruner.prune(now).unwrap());
+        assert!(!path.exists());
+        autocomplete.stop();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn retention_prune_in_ready_state_updates_memory_and_serializes_with_forget() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [6u8; 32];
+        let now = chrono::Utc::now();
+        let field = google_doc("Churn in the enterprise segment grew, so we should prioritize");
+        let scope_key = place(&field, &field.before, &Settings::default())
+            .scope_key()
+            .unwrap();
+        let example = |age_days: i64, text: &str| learning::Example {
+            id: uuid::Uuid::new_v4(),
+            created_at: now - chrono::Duration::days(age_days),
+            app_name: "Firefox".into(),
+            bundle_id: Some("firefox".into()),
+            surface_class: "browser".into(),
+            context_hint: None,
+            prefix_tail: "Churn in the enterprise segment grew, so we should".into(),
+            accepted_text: text.into(),
+            scope_key: Some(scope_key.clone()),
+        };
+        let snapshot = learning::Snapshot {
+            examples: vec![
+                example(learning::RETENTION_DAYS - 1, "soon expiring"),
+                example(1, "still fresh"),
+            ],
+            personalization: Default::default(),
+        };
+        let path = dir.path().join(learning::FILE_NAME);
+        save_learning_file_with(dir.path(), &snapshot, || Ok(key)).unwrap();
+
+        let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        let armed = Arc::new(AtomicBool::new(false));
+        let armed_for_key = armed.clone();
+        let writes = start_writer_with(
+            dir.path().to_path_buf(),
+            || {},
+            move |create| {
+                if !create && armed_for_key.swap(false, Ordering::SeqCst) {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv();
+                }
+                Ok(key)
+            },
+        )
+        .unwrap();
+        let (forgotten_tx, forgotten_rx) = crossbeam_channel::unbounded();
+        let host = Arc::new(WriterBackedHost {
+            settings: Settings {
+                cotyping_enabled: true,
+                cotyping_use_local_learning: true,
+                cotyping_debounce_ms: 5,
+                ..Settings::default()
+            },
+            root: dir.path().to_path_buf(),
+            key,
+            writes,
+            forgotten_tx,
+        });
+        let (sender, receiver) = unbounded();
+        let mut worker = Worker::new(host.clone(), sender.clone());
+        let open = host.open_learning();
+        worker.on_learning_opened(0, open);
+        assert_eq!(worker.learning_state, LearningState::Ready);
+        assert_eq!(worker.learning.len(), 2);
+
+        let later = now + chrono::Duration::days(2);
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        armed.store(true, Ordering::SeqCst);
+        worker.on_prune_learning(later, reply_tx);
+        assert_eq!(worker.learning.len(), 1);
+        assert_eq!(
+            worker.learning.snapshot().examples[0].accepted_text,
+            "still fresh"
+        );
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        worker.forget_learned();
+        assert!(worker.learning.is_empty());
+        assert!(
+            forgotten_rx
+                .recv_timeout(Duration::from_millis(80))
+                .is_err()
+        );
+
+        release_tx.send(()).unwrap();
+        assert!(
+            reply_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+        );
+        let mut forgotten_seen = false;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !forgotten_seen && Instant::now() < deadline {
+            if let Ok(msg) = receiver.recv_timeout(Duration::from_millis(50)) {
+                match msg {
+                    Message::LearningForgotten(ok) => {
+                        worker.on_learning_forgotten(ok);
+                        forgotten_seen = ok;
+                    }
+                    Message::LearningPruneSettled { generation, ok } => {
+                        worker.on_learning_prune_settled(generation, ok);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(forgotten_seen);
+        assert!(!path.exists());
+        assert!(worker.learning.is_empty());
+        worker.shut_down();
+        assert!(!path.exists());
+    }
+
+    struct OpeningLearningHost {
+        settings: Mutex<Settings>,
+        root: std::path::PathBuf,
+        key: [u8; 32],
+        writes: Sender<Write>,
+        open_entered: Sender<()>,
+        open_release: Receiver<()>,
+        forget_ok: AtomicBool,
+    }
+
+    impl Host for OpeningLearningHost {
+        fn settings(&self) -> Settings {
+            self.settings.lock().clone()
+        }
+        fn emit(&self, _: AutocompleteUpdate) {}
+        fn recording(&self) -> bool {
+            false
+        }
+        fn ready(&self, _: &Settings) -> bool {
+            true
+        }
+        fn server_running(&self) -> bool {
+            true
+        }
+        fn run(&self, _: &JobKind, _: &Settings, _: &AtomicBool) -> Outcome {
+            Outcome::Prefilled
+        }
+        fn stop_server(&self) {}
+        fn memory(&self, _: &Query, _: Policy) -> Lookup {
+            Lookup::default()
+        }
+        fn open_learning(&self) -> LearningOpen {
+            let path = self.root.join(learning::FILE_NAME);
+            let open = match std::fs::read(&path) {
+                Ok(sealed) => open_sealed_learning(&sealed, Some(self.key)),
+                Err(_) => LearningOpen::Loaded(learning::Snapshot::default()),
+            };
+            let _ = self.open_entered.send(());
+            let _ = self.open_release.recv();
+            open
+        }
+        fn save_learning(&self, snapshot: learning::Snapshot) {
+            let _ = self.writes.send(Write::Learning(snapshot));
+        }
+        fn forget_learning(&self, done: Box<dyn FnOnce(bool) + Send>) {
+            done(self.forget_ok.load(Ordering::Relaxed));
+        }
+        fn prune_learning_file(
+            &self,
+            now: chrono::DateTime<chrono::Utc>,
+            done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+        ) {
+            let _ = self.writes.send(Write::PruneLearningFile { now, done });
+        }
+        fn save_pruned_learning(
+            &self,
+            snapshot: learning::Snapshot,
+            done: Box<dyn FnOnce(anyhow::Result<bool>) + Send>,
+        ) {
+            let _ = self
+                .writes
+                .send(Write::PruneLearningSnapshot { snapshot, done });
+        }
+        fn flush(&self) {
+            let (done, finished) = crossbeam_channel::bounded(1);
+            let _ = self.writes.send(Write::Flush(done));
+            let _ = finished.recv_timeout(Duration::from_secs(2));
+        }
+    }
+
+    #[test]
+    fn disabling_autocomplete_while_learning_is_opening_resolves_pending_prune_and_prunes_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [7u8; 32];
+        let now = chrono::Utc::now();
+        let example = |age_days: i64, text: &str| learning::Example {
+            id: uuid::Uuid::new_v4(),
+            created_at: now - chrono::Duration::days(age_days),
+            app_name: "Firefox".into(),
+            bundle_id: Some("firefox".into()),
+            surface_class: "browser".into(),
+            context_hint: None,
+            prefix_tail: "hello world ".into(),
+            accepted_text: text.into(),
+            scope_key: Some("scope-1".into()),
+        };
+        let snapshot = learning::Snapshot {
+            examples: vec![
+                example(learning::RETENTION_DAYS + 2, "expired text"),
+                example(2, "fresh text"),
+            ],
+            personalization: Default::default(),
+        };
+        let path = dir.path().join(learning::FILE_NAME);
+        save_learning_file_with(dir.path(), &snapshot, || Ok(key)).unwrap();
+
+        let writes = start_writer_with(dir.path().to_path_buf(), || {}, move |_| Ok(key)).unwrap();
+        let (open_entered_tx, open_entered_rx) = crossbeam_channel::bounded(1);
+        let (open_release_tx, open_release_rx) = crossbeam_channel::bounded(1);
+        let host = Arc::new(OpeningLearningHost {
+            settings: Mutex::new(Settings {
+                cotyping_enabled: true,
+                cotyping_use_local_learning: true,
+                cotyping_debounce_ms: 5,
+                ..Settings::default()
+            }),
+            root: dir.path().to_path_buf(),
+            key,
+            writes,
+            open_entered: open_entered_tx,
+            open_release: open_release_rx,
+            forget_ok: AtomicBool::new(true),
+        });
+        let mut autocomplete = Autocomplete::with_host(host.clone());
+        let pruner = autocomplete.pruner();
+
+        autocomplete.handle(AutocompleteCommand::Context(google_doc(
+            "Churn in the enterprise segment grew, so we should prioritize",
+        )));
+        open_entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+
+        let (prune_done_tx, prune_done_rx) = crossbeam_channel::bounded(1);
+        let pruner_for_thread = pruner.clone();
+        let prune_thread = std::thread::spawn(move || {
+            let _ = prune_done_tx.send(pruner_for_thread.prune(now));
+        });
+        assert!(
+            prune_done_rx
+                .recv_timeout(Duration::from_millis(80))
+                .is_err()
+        );
+
+        let disabled = {
+            let mut settings = host.settings.lock();
+            settings.cotyping_enabled = false;
+            settings.clone()
+        };
+        autocomplete.settings_changed(&disabled);
+
+        assert!(
+            prune_done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+        );
+        prune_thread.join().unwrap();
+
+        open_release_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!pruner.prune(now).unwrap());
+        autocomplete.stop();
+
+        let plain =
+            lokalbot_core::screen::open_image(&key, &std::fs::read(&path).unwrap()).unwrap();
+        let remaining: learning::Snapshot = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(remaining.examples.len(), 1);
+        assert_eq!(remaining.examples[0].accepted_text, "fresh text");
+    }
+
+    #[test]
+    fn worker_opening_transitions_for_disable_forget_failure_and_shutdown_never_strand_prunes() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [8u8; 32];
+        let now = chrono::Utc::now();
+        let example = |age_days: i64, text: &str| learning::Example {
+            id: uuid::Uuid::new_v4(),
+            created_at: now - chrono::Duration::days(age_days),
+            app_name: "Firefox".into(),
+            bundle_id: Some("firefox".into()),
+            surface_class: "browser".into(),
+            context_hint: None,
+            prefix_tail: "hello world ".into(),
+            accepted_text: text.into(),
+            scope_key: Some("scope-1".into()),
+        };
+        let snapshot = learning::Snapshot {
+            examples: vec![
+                example(learning::RETENTION_DAYS + 2, "expired text"),
+                example(2, "fresh text"),
+            ],
+            personalization: Default::default(),
+        };
+        let path = dir.path().join(learning::FILE_NAME);
+        save_learning_file_with(dir.path(), &snapshot, || Ok(key)).unwrap();
+
+        let writes = start_writer_with(dir.path().to_path_buf(), || {}, move |_| Ok(key)).unwrap();
+        let (open_entered_tx, _) = crossbeam_channel::bounded(1);
+        let (_, open_release_rx) = crossbeam_channel::bounded(1);
+        let host = Arc::new(OpeningLearningHost {
+            settings: Mutex::new(Settings {
+                cotyping_enabled: true,
+                cotyping_use_local_learning: true,
+                ..Settings::default()
+            }),
+            root: dir.path().to_path_buf(),
+            key,
+            writes,
+            open_entered: open_entered_tx,
+            open_release: open_release_rx,
+            forget_ok: AtomicBool::new(false),
+        });
+        let (sender, _) = unbounded();
+        let mut worker = Worker::new(host.clone(), sender);
+
+        worker.learning_state = LearningState::Opening;
+        worker.learning_prune_dirty = true;
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        worker.on_prune_learning(now, reply_tx);
+        assert!(reply_rx.try_recv().is_err());
+
+        host.settings.lock().cotyping_enabled = false;
+        worker.on_settings_changed(true);
+        assert!(
+            reply_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+        );
+        assert!(!worker.learning_prune_dirty);
+        assert_eq!(worker.learning_state, LearningState::Closed);
+
+        worker.on_learning_opened(0, LearningOpen::Loaded(snapshot.clone()));
+        assert_eq!(worker.learning_state, LearningState::Closed);
+        assert!(worker.learning.is_empty());
+        assert!(worker.pending_learning_prunes.is_empty());
+
+        let plain =
+            lokalbot_core::screen::open_image(&key, &std::fs::read(&path).unwrap()).unwrap();
+        let remaining: learning::Snapshot = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(remaining.examples.len(), 1);
+        assert_eq!(remaining.examples[0].accepted_text, "fresh text");
+
+        worker.learning_state = LearningState::Opening;
+        let (forget_prune_tx, forget_prune_rx) = crossbeam_channel::bounded(1);
+        worker.on_prune_learning(now, forget_prune_tx);
+        worker.forget_learned();
+        assert!(
+            !forget_prune_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+        );
+        worker.on_learning_forgotten(false);
+        assert_eq!(worker.learning_state, LearningState::Closed);
+        let (after_forget_tx, after_forget_rx) = crossbeam_channel::bounded(1);
+        worker.on_prune_learning(now, after_forget_tx);
+        assert!(
+            !after_forget_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+        );
+
+        worker.learning_state = LearningState::Opening;
+        let (shutdown_tx, shutdown_rx) = crossbeam_channel::bounded(1);
+        worker.on_prune_learning(now, shutdown_tx);
+        worker.shut_down();
+        assert!(
+            !shutdown_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+        );
     }
 }

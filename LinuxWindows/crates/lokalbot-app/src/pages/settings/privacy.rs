@@ -33,24 +33,29 @@ pub(super) enum AccessWriteKind {
 type AccessWriteStep = Box<dyn FnOnce(u64, &mut AsyncApp) -> gpui_kit::Task<()> + 'static>;
 
 #[derive(Default)]
-struct AccessWriteQueue {
-    generations: HashMap<AccessWriteKind, u64>,
-    pending: VecDeque<(AccessWriteKind, u64, AccessWriteStep)>,
+struct AccessWriteLane {
+    generation: u64,
+    pending: VecDeque<(u64, AccessWriteStep)>,
     running: bool,
+}
+
+#[derive(Default)]
+struct AccessWriteQueue {
+    lanes: HashMap<AccessWriteKind, AccessWriteLane>,
 }
 
 impl Global for AccessWriteQueue {}
 
 pub(super) fn is_latest_access_write(kind: AccessWriteKind, generation: u64, cx: &App) -> bool {
     cx.try_global::<AccessWriteQueue>()
-        .and_then(|queue| queue.generations.get(&kind).copied())
+        .and_then(|queue| queue.lanes.get(&kind).map(|lane| lane.generation))
         == Some(generation)
 }
 
-pub(super) fn enqueue_access_write<T: Send + 'static>(
+fn enqueue_access_write_task<T: 'static>(
     kind: AccessWriteKind,
     cx: &mut App,
-    write: impl FnOnce() -> T + Send + 'static,
+    run: impl FnOnce(&mut AsyncApp) -> gpui_kit::Task<T> + 'static,
     on_done: impl FnOnce(T, bool, &mut App) + 'static,
 ) {
     if cx.try_global::<AccessWriteQueue>().is_none() {
@@ -58,13 +63,11 @@ pub(super) fn enqueue_access_write<T: Send + 'static>(
     }
     let start_runner = {
         let queue = cx.global_mut::<AccessWriteQueue>();
-        let generation = {
-            let entry = queue.generations.entry(kind).or_insert(0);
-            *entry += 1;
-            *entry
-        };
+        let lane = queue.lanes.entry(kind).or_default();
+        lane.generation += 1;
+        let generation = lane.generation;
         let step: AccessWriteStep = Box::new(move |generation, cx| {
-            let work = cx.background_spawn(async move { write() });
+            let work = run(cx);
             cx.spawn(async move |cx| {
                 let result = work.await;
                 cx.update(|cx| {
@@ -73,11 +76,11 @@ pub(super) fn enqueue_access_write<T: Send + 'static>(
                 });
             })
         });
-        queue.pending.push_back((kind, generation, step));
-        if queue.running {
+        lane.pending.push_back((generation, step));
+        if lane.running {
             false
         } else {
-            queue.running = true;
+            lane.running = true;
             true
         }
     };
@@ -86,15 +89,16 @@ pub(super) fn enqueue_access_write<T: Send + 'static>(
             loop {
                 let next = cx.update(|cx| {
                     let queue = cx.global_mut::<AccessWriteQueue>();
-                    match queue.pending.pop_front() {
+                    let lane = queue.lanes.get_mut(&kind)?;
+                    match lane.pending.pop_front() {
                         Some(item) => Some(item),
                         None => {
-                            queue.running = false;
+                            lane.running = false;
                             None
                         }
                     }
                 });
-                let Some((_, generation, step)) = next else {
+                let Some((generation, step)) = next else {
                     break;
                 };
                 step(generation, cx).await;
@@ -102,6 +106,20 @@ pub(super) fn enqueue_access_write<T: Send + 'static>(
         })
         .detach();
     }
+}
+
+pub(super) fn enqueue_access_write<T: Send + 'static>(
+    kind: AccessWriteKind,
+    cx: &mut App,
+    write: impl FnOnce() -> T + Send + 'static,
+    on_done: impl FnOnce(T, bool, &mut App) + 'static,
+) {
+    enqueue_access_write_task(
+        kind,
+        cx,
+        move |cx| cx.background_spawn(async move { write() }),
+        on_done,
+    );
 }
 
 const SCOPES: [ScreenScope; 3] = [
@@ -232,8 +250,12 @@ impl SettingsPage {
         enqueue_access_write(
             AccessWriteKind::Meetings,
             cx,
-            move || lokalbot_core::access::set_meetings_access(&paths, enabled),
-            move |result, is_latest, cx| {
+            move || {
+                let result = lokalbot_core::access::set_meetings_access(&paths, enabled);
+                let actual = lokalbot_core::access::meetings_access_enabled(&paths);
+                (result, actual)
+            },
+            move |(result, actual), is_latest, cx| {
                 if let Err(err) = result {
                     data.update(cx, |data, cx| {
                         data.show_error(
@@ -246,7 +268,10 @@ impl SettingsPage {
                     });
                 }
                 if is_latest {
-                    let _ = page.update(cx, |this, cx| this.reload_access(cx));
+                    let _ = page.update(cx, |this, cx| {
+                        this.meetings_access = Some(actual);
+                        cx.notify();
+                    });
                 }
             },
         );
@@ -357,8 +382,12 @@ impl SettingsPage {
         enqueue_access_write(
             AccessWriteKind::Screen,
             cx,
-            move || lokalbot_core::access::set_screen_access(&paths, scope),
-            move |result, is_latest, cx| {
+            move || {
+                let result = lokalbot_core::access::set_screen_access(&paths, scope);
+                let actual = lokalbot_core::access::screen_access_scope(&paths);
+                (result, actual)
+            },
+            move |(result, actual), is_latest, cx| {
                 if let Err(err) = result {
                     data.update(cx, |data, cx| {
                         data.show_error(
@@ -371,7 +400,10 @@ impl SettingsPage {
                     });
                 }
                 if is_latest {
-                    let _ = page.update(cx, |this, cx| this.reload_access(cx));
+                    let _ = page.update(cx, |this, cx| {
+                        this.screen_access = Some(actual);
+                        cx.notify();
+                    });
                 }
             },
         );
@@ -1237,5 +1269,92 @@ mod access_serialization_tests {
             *events.lock(),
             vec![(true, false), (false, false), (true, false), (false, true)]
         );
+    }
+
+    #[gpui_kit::test]
+    fn blocked_personal_context_write_does_not_delay_meetings_revocation(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = lokalbot_core::LibraryPaths::new(dir.path());
+        let library = lokalbot_core::Library::open(paths.clone()).unwrap();
+        library
+            .create_meeting("Design Review", "Zoom", chrono::Utc::now())
+            .unwrap();
+        lokalbot_core::access::set_meetings_access(&paths, true).unwrap();
+
+        let provider = lokalbot_cli::mcp::Provider {
+            session: lokalbot_cli::session::Session::open(paths.clone()).unwrap(),
+            now: None,
+        };
+        let before = provider.call("list_meetings", &serde_json::json!({}));
+        assert!(!before.is_error);
+
+        let (personal_started_tx, personal_started_rx) = smol::channel::bounded::<()>(1);
+        let (release_personal_tx, release_personal_rx) = smol::channel::bounded::<()>(1);
+        let personal_events = Arc::new(Mutex::new(Vec::<(u32, bool)>::new()));
+        let meetings_done = Arc::new(AtomicBool::new(false));
+
+        cx.update(|cx| {
+            let events_first = personal_events.clone();
+            enqueue_access_write_task(
+                AccessWriteKind::PersonalContext,
+                cx,
+                move |cx| {
+                    cx.background_spawn(async move {
+                        let _ = personal_started_tx.send(()).await;
+                        let _ = release_personal_rx.recv().await;
+                        1u32
+                    })
+                },
+                move |step, is_latest, _| {
+                    events_first.lock().push((step, is_latest));
+                },
+            );
+
+            let events_second = personal_events.clone();
+            enqueue_access_write(
+                AccessWriteKind::PersonalContext,
+                cx,
+                move || 2u32,
+                move |step, is_latest, _| {
+                    events_second.lock().push((step, is_latest));
+                },
+            );
+
+            let revoke_paths = paths.clone();
+            let revoke_done = meetings_done.clone();
+            enqueue_access_write(
+                AccessWriteKind::Meetings,
+                cx,
+                move || lokalbot_core::access::set_meetings_access(&revoke_paths, false).unwrap(),
+                move |(), is_latest, _| {
+                    assert!(is_latest);
+                    revoke_done.store(true, Ordering::SeqCst);
+                },
+            );
+        });
+        cx.run_until_parked();
+
+        assert!(personal_started_rx.try_recv().is_ok());
+        assert!(personal_events.lock().is_empty());
+        assert!(meetings_done.load(Ordering::SeqCst));
+        assert!(!lokalbot_core::access::meetings_access_enabled(&paths));
+        assert!(
+            !paths
+                .control_dir()
+                .join(lokalbot_core::access::MEETINGS_MARKER)
+                .exists()
+        );
+        assert!(!lokalbot_core::access::meetings_access_authorized(&paths));
+        let after = provider.call("list_meetings", &serde_json::json!({}));
+        assert!(after.is_error);
+        assert!(after.text.starts_with("[access_disabled]"));
+
+        release_personal_tx.try_send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(*personal_events.lock(), vec![(1, false), (2, true)]);
     }
 }

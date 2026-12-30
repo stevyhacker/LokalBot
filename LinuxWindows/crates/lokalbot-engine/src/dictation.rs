@@ -319,11 +319,7 @@ pub(crate) struct Job {
 impl Dictation {
     pub fn new(shared: Arc<Shared>, models: Models, commands: Sender<Command>) -> Self {
         let shared_state = shared.dictation_state.clone();
-        let recent = Arc::new(Recent {
-            path: dictation_history::path(shared.library.paths().root()),
-            history: Mutex::new(DictationHistory::default()),
-            files: Mutex::new(()),
-        });
+        let recent = shared.recent_dictations.clone();
         {
             let recent = recent.clone();
             let shared = shared.clone();
@@ -1549,31 +1545,91 @@ impl StartedIn {
     }
 }
 
-struct Recent {
+#[derive(Default)]
+struct RecentState {
+    history: DictationHistory,
+    disk_loaded: bool,
+    disk_dirty: bool,
+}
+
+pub(crate) struct Recent {
     path: PathBuf,
-    history: Mutex<DictationHistory>,
+    state: Mutex<RecentState>,
     files: Mutex<()>,
 }
 
 impl Recent {
+    pub(crate) fn new(root: &std::path::Path) -> Self {
+        Self {
+            path: dictation_history::path(root),
+            state: Mutex::new(RecentState::default()),
+            files: Mutex::new(()),
+        }
+    }
+
     fn load(&self, shared: &Shared) {
-        if !self.path.exists() {
+        let _files = self.files.lock();
+        if self.state.lock().disk_loaded {
             return;
         }
-        let saved = match secrets::recent_dictations_key(false) {
-            Ok(key) => dictation_history::load(&self.path, &key, Utc::now()),
+        if !self.path.exists() {
+            self.state.lock().disk_loaded = true;
+            return;
+        }
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.state.lock().disk_loaded = true;
+                return;
+            }
             Err(err) => {
                 log::warn!("recent dictations not read: {err:#}");
                 return;
             }
         };
-        let snapshot = {
-            let mut history = self.history.lock();
-            let mut entries = saved.entries().to_vec();
-            entries.extend(history.entries().iter().cloned());
-            *history = DictationHistory::new(entries, Utc::now());
-            history.entries().to_vec()
+        let key = match secrets::recent_dictations_key(false) {
+            Ok(key) => key,
+            Err(err) => {
+                log::warn!("recent dictations not read: {err:#}");
+                return;
+            }
         };
+        let Some(saved) = dictation_history::open(&key, &bytes) else {
+            log::warn!("recent dictations could not be decrypted");
+            return;
+        };
+        let now = Utc::now();
+        let (snapshot, rewrite) = {
+            let mut state = self.state.lock();
+            if state.disk_loaded {
+                return;
+            }
+            let mut entries = saved.clone();
+            for entry in state.history.entries() {
+                if !entries.iter().any(|existing| existing.id == entry.id) {
+                    entries.push(entry.clone());
+                }
+            }
+            state.history = DictationHistory::new(entries, now);
+            state.disk_loaded = true;
+            let snapshot = state.history.entries().to_vec();
+            let rewrite = snapshot.as_slice() != saved.as_slice();
+            state.disk_dirty = rewrite;
+            (snapshot, rewrite)
+        };
+        if rewrite {
+            match dictation_history::save(&self.path, &key, &snapshot) {
+                Ok(()) => {
+                    let mut state = self.state.lock();
+                    if state.history.entries() == snapshot.as_slice() {
+                        state.disk_dirty = false;
+                    }
+                }
+                Err(err) => {
+                    log::warn!("could not drop expired recent dictations: {err:#}");
+                }
+            }
+        }
         shared.emit(EngineEvent::RecentDictations(snapshot));
     }
 
@@ -1582,18 +1638,28 @@ impl Recent {
             return;
         }
         let snapshot = {
-            let mut history = self.history.lock();
-            if !history.record(text, outcome, started_in.app_name.clone(), Utc::now()) {
+            let mut state = self.state.lock();
+            if !state
+                .history
+                .record(text, outcome, started_in.app_name.clone(), Utc::now())
+            {
                 return;
             }
-            history.entries().to_vec()
+            state.disk_dirty = true;
+            state.history.entries().to_vec()
         };
         shared.emit(EngineEvent::RecentDictations(snapshot));
         self.write();
     }
 
     fn copy(&self, id: Option<Uuid>, shared: &Shared) {
-        let Some(text) = self.history.lock().find(id).map(|entry| entry.text.clone()) else {
+        let Some(text) = self
+            .state
+            .lock()
+            .history
+            .find(id)
+            .map(|entry| entry.text.clone())
+        else {
             return;
         };
         match lokalbot_platform::copy_to_clipboard(&text) {
@@ -1603,24 +1669,189 @@ impl Recent {
     }
 
     fn clear(self: &Arc<Self>, shared: &Shared) {
-        self.history.lock().clear();
+        {
+            let mut state = self.state.lock();
+            state.history.clear();
+            state.disk_loaded = true;
+            state.disk_dirty = true;
+        }
         shared.emit(EngineEvent::RecentDictations(Vec::new()));
         let recent = self.clone();
         std::thread::spawn(move || recent.write());
     }
 
     fn write(&self) {
+        self.write_with(|| secrets::recent_dictations_key(true));
+    }
+
+    fn write_with(&self, key_source: impl FnOnce() -> Result<[u8; dictation_history::KEY_BYTES]>) {
         let _files = self.files.lock();
-        let entries = self.history.lock().entries().to_vec();
+        let entries = self.state.lock().history.entries().to_vec();
         let result = if entries.is_empty() {
             dictation_history::delete(&self.path)
         } else {
-            secrets::recent_dictations_key(true)
-                .and_then(|key| dictation_history::save(&self.path, &key, &entries))
+            key_source().and_then(|key| dictation_history::save(&self.path, &key, &entries))
         };
-        if let Err(err) = result {
-            log::warn!("recent dictations kept in memory only: {err:#}");
+        match result {
+            Ok(()) => {
+                let mut state = self.state.lock();
+                if state.history.entries() == entries.as_slice() {
+                    state.disk_dirty = false;
+                }
+            }
+            Err(err) => {
+                self.state.lock().disk_dirty = true;
+                log::warn!("recent dictations kept in memory only: {err:#}");
+            }
         }
+    }
+
+    pub(crate) fn prune(
+        &self,
+        shared: &Shared,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Option<Vec<dictation_history::Entry>>> {
+        let updated = self.prune_with(now, || secrets::recent_dictations_key(false))?;
+        if let Some(entries) = &updated {
+            shared.emit(EngineEvent::RecentDictations(entries.clone()));
+        }
+        Ok(updated)
+    }
+
+    pub(crate) fn prune_with(
+        &self,
+        now: chrono::DateTime<Utc>,
+        key_source: impl FnOnce() -> Result<[u8; dictation_history::KEY_BYTES]>,
+    ) -> Result<Option<Vec<dictation_history::Entry>>> {
+        let _files = self.files.lock();
+        let mut key_source = Some(key_source);
+        let mut cached_key: Option<[u8; dictation_history::KEY_BYTES]> = None;
+        let mut get_key = || -> Result<[u8; dictation_history::KEY_BYTES]> {
+            if let Some(key) = cached_key {
+                return Ok(key);
+            }
+            let source = key_source
+                .take()
+                .ok_or_else(|| anyhow!("recent dictations key unavailable"))?;
+            let key = source()?;
+            cached_key = Some(key);
+            Ok(key)
+        };
+
+        let (disk_loaded, needs_write, in_memory_remaining_non_empty) = {
+            let state = self.state.lock();
+            let before = state.history.entries();
+            let pruned = DictationHistory::new(before.to_vec(), now);
+            (
+                state.disk_loaded,
+                state.disk_dirty || pruned.entries() != before,
+                !pruned.entries().is_empty(),
+            )
+        };
+
+        let loaded_from_disk = if !disk_loaded && self.path.exists() {
+            let bytes = std::fs::read(&self.path)?;
+            let key = get_key()?;
+            let Some(saved) = dictation_history::open(&key, &bytes) else {
+                anyhow::bail!("could not decrypt recent dictations");
+            };
+            Some(saved)
+        } else {
+            if needs_write && in_memory_remaining_non_empty {
+                let _ = get_key()?;
+            }
+            None
+        };
+
+        let (to_write, changed) = {
+            let mut state = self.state.lock();
+            if let Some(saved) = loaded_from_disk {
+                if state.disk_loaded {
+                    let before = state.history.entries();
+                    let pruned = DictationHistory::new(before.to_vec(), now);
+                    let changed = pruned.entries() != before;
+                    if changed {
+                        state.history = pruned;
+                    }
+                    state.disk_dirty = true;
+                    (Some(state.history.entries().to_vec()), changed)
+                } else {
+                    let mut combined = saved.clone();
+                    for entry in state.history.entries() {
+                        if !combined.iter().any(|existing| existing.id == entry.id) {
+                            combined.push(entry.clone());
+                        }
+                    }
+                    let pruned = DictationHistory::new(combined, now);
+                    let disk_changed = pruned.entries() != saved.as_slice();
+                    let mem_changed = pruned.entries() != state.history.entries();
+                    state.history = pruned;
+                    state.disk_loaded = true;
+                    state.disk_dirty = disk_changed;
+                    let entries = state.history.entries().to_vec();
+                    (disk_changed.then_some(entries), disk_changed || mem_changed)
+                }
+            } else {
+                state.disk_loaded = true;
+                let before = state.history.entries();
+                let pruned = DictationHistory::new(before.to_vec(), now);
+                let mem_changed = pruned.entries() != before;
+                if mem_changed {
+                    state.history = pruned;
+                }
+                let should_write = mem_changed || state.disk_dirty;
+                if should_write {
+                    state.disk_dirty = true;
+                }
+                let entries = state.history.entries().to_vec();
+                (should_write.then_some(entries), should_write)
+            }
+        };
+
+        if let Some(entries) = to_write {
+            if entries.is_empty() {
+                dictation_history::delete(&self.path)?;
+            } else {
+                let key = get_key()?;
+                dictation_history::save(&self.path, &key, &entries)?;
+            }
+            let mut state = self.state.lock();
+            if state.history.entries() == entries.as_slice() {
+                state.disk_dirty = false;
+            }
+        }
+
+        if changed {
+            Ok(Some(self.state.lock().history.entries().to_vec()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keep_with(
+        &self,
+        shared: &Shared,
+        text: &str,
+        outcome: Outcome,
+        now: chrono::DateTime<Utc>,
+        key_source: impl FnOnce() -> Result<[u8; dictation_history::KEY_BYTES]>,
+    ) {
+        let snapshot = {
+            let mut state = self.state.lock();
+            if !state.history.record(text, outcome, None, now) {
+                return;
+            }
+            state.disk_dirty = true;
+            state.history.entries().to_vec()
+        };
+        shared.emit(EngineEvent::RecentDictations(snapshot));
+        self.write_with(key_source);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> Vec<dictation_history::Entry> {
+        self.state.lock().history.entries().to_vec()
     }
 }
 
@@ -2427,7 +2658,7 @@ mod tests {
             sessions: sessions.clone(),
             recent: Arc::new(Recent {
                 path: dir.path().join("recent.bin"),
-                history: Mutex::new(DictationHistory::default()),
+                state: Mutex::new(RecentState::default()),
                 files: Mutex::new(()),
             }),
             notice: Arc::new(Mutex::new(None)),
@@ -2444,6 +2675,134 @@ mod tests {
                 .lock()
                 .iter()
                 .any(|e| matches!(e, EngineEvent::Dictation(DictationUpdate::Cancelled)))
+        );
+    }
+
+    #[test]
+    fn recent_prune_retries_disk_commit_after_failed_save_and_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [4u8; dictation_history::KEY_BYTES];
+        let t0 = Utc::now();
+        let old = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "old".into(),
+            date: t0 - chrono::Duration::days(2),
+            outcome: Outcome::Copied,
+            app_name: None,
+        };
+        let fresh = dictation_history::Entry {
+            id: Uuid::new_v4(),
+            text: "fresh".into(),
+            date: t0,
+            outcome: Outcome::Inserted,
+            app_name: None,
+        };
+        let path = dictation_history::path(dir.path());
+        let backup = dir.path().join("recent-backup.enc");
+        dictation_history::save(&path, &key, &[old, fresh]).unwrap();
+
+        let recent = Recent::new(dir.path());
+        assert_eq!(recent.prune_with(t0, || Ok(key)).unwrap().unwrap().len(), 2);
+        assert!(recent.state.lock().disk_loaded);
+        assert!(!recent.state.lock().disk_dirty);
+        assert_eq!(recent.entries().len(), 2);
+
+        let t1 = t0 + chrono::Duration::days(dictation_history::MAXIMUM_AGE_DAYS - 1);
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("blocker"), b"busy").unwrap();
+
+        assert!(recent.prune_with(t1, || Ok(key)).is_err());
+        assert_eq!(recent.entries().len(), 1);
+        assert_eq!(recent.entries()[0].text, "fresh");
+        assert!(recent.state.lock().disk_dirty);
+
+        std::fs::remove_dir_all(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+        let stale_on_disk = dictation_history::open(&key, &std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stale_on_disk.len(), 2);
+
+        let retried = recent.prune_with(t1, || Ok(key)).unwrap().unwrap();
+        assert_eq!(retried.len(), 1);
+        assert_eq!(retried[0].text, "fresh");
+        assert!(!recent.state.lock().disk_dirty);
+
+        let committed = dictation_history::open(&key, &std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].text, "fresh");
+
+        assert!(
+            recent
+                .prune_with(t1, || Err(anyhow!("keyring should not be queried")))
+                .unwrap()
+                .is_none()
+        );
+
+        let t2 = t0 + chrono::Duration::days(dictation_history::MAXIMUM_AGE_DAYS + 1);
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("blocker"), b"busy").unwrap();
+
+        assert!(
+            recent
+                .prune_with(t2, || Err(anyhow!("keyring should not be queried")))
+                .is_err()
+        );
+        assert!(recent.entries().is_empty());
+        assert!(recent.state.lock().disk_dirty);
+
+        std::fs::remove_dir_all(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+        assert!(path.exists());
+
+        let emptied = recent
+            .prune_with(t2, || Err(anyhow!("keyring should not be queried")))
+            .unwrap()
+            .unwrap();
+        assert!(emptied.is_empty());
+        assert!(!path.exists());
+        assert!(!recent.state.lock().disk_dirty);
+    }
+
+    #[test]
+    fn recent_prune_retries_disk_commit_after_failed_write_with_locked_keyring() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let shared = Shared::for_tests(library, Settings::default(), |_| {});
+        let key = [5u8; dictation_history::KEY_BYTES];
+        let now = Utc::now();
+        let path = dictation_history::path(dir.path());
+
+        let recent = Recent::new(dir.path());
+        recent.keep_with(&shared, "fresh", Outcome::Inserted, now, || {
+            Err(anyhow!("keyring locked"))
+        });
+        assert!(!path.exists());
+        assert!(recent.state.lock().disk_dirty);
+        assert_eq!(recent.entries().len(), 1);
+
+        assert!(
+            recent
+                .prune_with(now, || Err(anyhow!("keyring locked")))
+                .is_err()
+        );
+        assert!(recent.state.lock().disk_dirty);
+
+        let committed = recent.prune_with(now, || Ok(key)).unwrap().unwrap();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].text, "fresh");
+        assert!(!recent.state.lock().disk_dirty);
+
+        let on_disk = dictation_history::open(&key, &std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk.len(), 1);
+        assert_eq!(on_disk[0].text, "fresh");
+
+        assert!(
+            recent
+                .prune_with(now, || Err(anyhow!("keyring should not be queried")))
+                .unwrap()
+                .is_none()
         );
     }
 }

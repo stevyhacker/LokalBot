@@ -31,6 +31,49 @@ enum InstallAttempt {
     Failed(String),
 }
 
+enum PreparedInstall {
+    Proceed(Option<Arc<lokalbot_engine::Engine>>),
+    DeferredForRecording,
+}
+
+async fn finish_staged_update<F>(
+    this: &gpui_kit::WeakEntity<Updates>,
+    release: &Release,
+    cleanup: impl FnOnce(&gpui_kit::AsyncApp) -> F,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Option<Option<Arc<lokalbot_engine::Engine>>>
+where
+    F: std::future::Future<Output = ()>,
+{
+    let prepared = this
+        .update(cx, |this, cx| {
+            let engine = cx
+                .try_global::<crate::bridge::EngineHandle>()
+                .map(|e| e.0.clone());
+            if recording_blocks_install(&this.data.read(cx).recording, engine.as_deref()) {
+                return PreparedInstall::DeferredForRecording;
+            }
+            this.status = Status::Installing(release.clone());
+            cx.notify();
+            PreparedInstall::Proceed(engine)
+        })
+        .ok();
+    match prepared {
+        Some(PreparedInstall::Proceed(engine)) => Some(engine),
+        Some(PreparedInstall::DeferredForRecording) => {
+            cleanup(cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.defer_install_for_recording(release.clone(), cx);
+            });
+            None
+        }
+        None => {
+            cleanup(cx).await;
+            None
+        }
+    }
+}
+
 pub struct UpdatesHandle(pub Entity<Updates>);
 
 impl Global for UpdatesHandle {}
@@ -404,25 +447,15 @@ impl Updates {
                     return;
                 }
             };
-            let blocked = this
-                .update(cx, |this, cx| {
-                    let engine = cx
-                        .try_global::<crate::bridge::EngineHandle>()
-                        .map(|e| e.0.clone());
-                    if recording_blocks_install(&this.data.read(cx).recording, engine.as_deref()) {
-                        this.defer_install_for_recording(release.clone(), cx);
-                        return Some(None);
-                    }
-                    this.status = Status::Installing(release.clone());
-                    cx.notify();
-                    Some(Some(engine))
-                })
-                .ok()
-                .flatten();
-            let Some(Some(install_engine)) = blocked else {
-                let cleanup_updater = updater.clone();
-                cx.background_spawn(async move { cleanup_updater.clear_work_dir() })
-                    .detach();
+            let cleanup_updater = updater.clone();
+            let Some(install_engine) = finish_staged_update(
+                &this,
+                &release,
+                move |cx| cx.background_spawn(async move { cleanup_updater.clear_work_dir() }),
+                cx,
+            )
+            .await
+            else {
                 return;
             };
             let install_version = release.version;
@@ -834,5 +867,139 @@ mod tests {
             },
             None
         ));
+    }
+
+    #[gpui_kit::test]
+    fn recording_deferral_waits_for_cleanup_before_restoring_available(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        let meeting = lokalbot_core::Meeting::new("Standup", "Zoom", chrono::Utc::now(), "m");
+        test.data.update(cx, |data, _| {
+            data.recording = RecordingState::Recording {
+                meeting,
+                started: Instant::now(),
+                has_system_audio: false,
+            };
+        });
+        let release = release(true);
+        let staged_release = release.clone();
+        let data = test.data.clone();
+        let updates = cx.update(|cx| {
+            cx.new(|_: &mut Context<Updates>| Updates {
+                data,
+                updater: None,
+                installation: None,
+                package: None,
+                status: Status::Downloading {
+                    release: staged_release,
+                    progress: 1.0,
+                },
+                next_check: Instant::now(),
+                announced: None,
+                install_when_found: false,
+            })
+        });
+
+        let work_dir = tempfile::tempdir().unwrap();
+        let staged_dir = work_dir.path().join("staged");
+        std::fs::create_dir_all(&staged_dir).unwrap();
+        std::fs::write(staged_dir.join("payload.bin"), b"staged").unwrap();
+
+        let (cleanup_started_tx, cleanup_started_rx) = smol::channel::bounded::<()>(1);
+        let (release_cleanup_tx, release_cleanup_rx) = smol::channel::bounded::<()>(1);
+        let weak = updates.downgrade();
+        let run_release = release.clone();
+        let cleanup_path = staged_dir.clone();
+        cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                let outcome = finish_staged_update(
+                    &weak,
+                    &run_release,
+                    move |cx| {
+                        cx.background_spawn(async move {
+                            let _ = cleanup_started_tx.send(()).await;
+                            let _ = release_cleanup_rx.recv().await;
+                            let _ = std::fs::remove_dir_all(&cleanup_path);
+                        })
+                    },
+                    cx,
+                )
+                .await;
+                assert!(outcome.is_none());
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+
+        assert!(cleanup_started_rx.try_recv().is_ok());
+        assert!(staged_dir.exists());
+        updates.read_with(cx, |updates, _| {
+            assert!(updates.status.busy());
+            assert!(matches!(updates.status, Status::Downloading { .. }));
+        });
+
+        release_cleanup_tx.try_send(()).unwrap();
+        cx.run_until_parked();
+
+        assert!(!staged_dir.exists());
+        updates.read_with(cx, |updates, _| {
+            assert_eq!(updates.status, Status::Available(release.clone()));
+            assert!(!updates.status.busy());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn dropped_updates_entity_still_cleans_up_staged_work_dir(cx: &mut gpui_kit::TestAppContext) {
+        let test = crate::test_support::TestLibrary::with_a_meeting(cx);
+        let release = release(true);
+        let staged_release = release.clone();
+        let data = test.data.clone();
+        let updates = cx.update(|cx| {
+            cx.new(|_: &mut Context<Updates>| Updates {
+                data,
+                updater: None,
+                installation: None,
+                package: None,
+                status: Status::Downloading {
+                    release: staged_release,
+                    progress: 1.0,
+                },
+                next_check: Instant::now(),
+                announced: None,
+                install_when_found: false,
+            })
+        });
+        let weak = updates.downgrade();
+        drop(updates);
+        cx.update(|_| {});
+
+        let work_dir = tempfile::tempdir().unwrap();
+        let staged_dir = work_dir.path().join("staged");
+        std::fs::create_dir_all(&staged_dir).unwrap();
+        std::fs::write(staged_dir.join("payload.bin"), b"staged").unwrap();
+
+        let cleanup_path = staged_dir.clone();
+        let run_release = release.clone();
+        cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                let outcome = finish_staged_update(
+                    &weak,
+                    &run_release,
+                    move |cx| {
+                        cx.background_spawn(async move {
+                            let _ = std::fs::remove_dir_all(&cleanup_path);
+                        })
+                    },
+                    cx,
+                )
+                .await;
+                assert!(outcome.is_none());
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+
+        assert!(!staged_dir.exists());
     }
 }

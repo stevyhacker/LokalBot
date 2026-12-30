@@ -313,13 +313,16 @@ fn codex_summary_sections_and_session_summaries() {
 
     assert_eq!(
         titles,
-        BTreeSet::from([
-            "User preferences",
-            "/Users/me/GitHub/app",
-            "Verified the notarized release"
-        ])
+        BTreeSet::from(["/Users/me/GitHub/app", "Verified the notarized release"])
     );
-    assert_eq!(scan.excluded_notes, 2);
+    assert_eq!(scan.excluded_notes, 3);
+    let unrestricted = scan_home(home.path(), &[]);
+    assert!(
+        unrestricted
+            .notes
+            .iter()
+            .any(|note| note.title == "User preferences")
+    );
     let session = scan
         .notes
         .iter()
@@ -583,4 +586,56 @@ fn a_real_scan_is_saved_and_searchable() {
         ingestor.status(&library).counts,
         [(ClaudeCode, 1), (Codex, 1)]
     );
+}
+
+#[test]
+fn exclusions_fail_closed_across_claude_and_codex_and_check_body_mentions() {
+    let home = tempfile::tempdir().unwrap();
+    write_claude_project(
+        home.path(),
+        "/Users/me/GitHub/app",
+        true,
+        &[
+            (
+                "mentions-secret.md",
+                "Checked /Users/me/GitHub/secret/env.txt during setup.",
+            ),
+            ("safe.md", "Routine release note."),
+        ],
+    );
+    write_claude_project(
+        home.path(),
+        "/Users/me/GitHub/unscoped",
+        false,
+        &[("missing-cwd.md", "No session file present.")],
+    );
+    write_codex(
+        home.path(),
+        "MEMORY.md",
+        "# Task Group: Safe heading\n\nscope: Inspect deployment logs.\napplies_to: cwd=/Users/me/GitHub/app; reuse_rule=always\n\nReferenced notes from /Users/me/GitHub/secret/config.yml during triage.\n\n# Task Group: Unscoped task\n\nscope: Missing working directory.\n\nSome notes without a cwd header.\n",
+    );
+    write_codex(
+        home.path(),
+        "memory_summary.md",
+        "## What's in Memory\n\n### /Users/me/GitHub/app\n\nCopied findings from /Users/me/GitHub/secret/runbook.md.\n",
+    );
+    write_codex(
+        home.path(),
+        "rollout_summaries/2026-11-10T10-00-00-no-cwd.md",
+        "thread_id: 01a1c509\n\n# Missing cwd summary\n\nOutcome: success.\n",
+    );
+    write_codex(
+        home.path(),
+        "rollout_summaries/2026-11-10T11-00-00-body-mention.md",
+        "thread_id: 01a1c510\ncwd: /Users/me/GitHub/app\n\n# Safe rollout heading\n\nChecked /Users/me/GitHub/secret/keys.txt before shipping.\n",
+    );
+
+    let filtered = scan_home(home.path(), &["/Users/me/GitHub/secret"]);
+    assert_eq!(filtered.notes.len(), 1);
+    assert_eq!(filtered.notes[0].text, "Routine release note.");
+    assert_eq!(filtered.excluded_notes, 7);
+
+    let open = scan_home(home.path(), &[]);
+    assert_eq!(open.notes.len(), 8);
+    assert_eq!(open.excluded_notes, 0);
 }

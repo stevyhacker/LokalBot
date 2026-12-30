@@ -1349,21 +1349,30 @@ final class ActivityStore {
         UInt64(value, radix: 16)
     }
 
+    func codingAgentBurstsChecked(in interval: DateInterval) throws -> [CodingAgentBurst] {
+        let database = try requiredDatabase()
+        guard try database.hasRowChecked("""
+            SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'coding_agent_bursts'
+            """) else { return [] }
+        let decoder = JSONDecoder()
+        return try database.queryChecked("""
+            SELECT payload FROM coding_agent_bursts
+            WHERE start >= ?1 AND start < ?2 ORDER BY start, id
+            """, bind: [interval.start.timeIntervalSince1970,
+                         interval.end.timeIntervalSince1970]) { statement -> CodingAgentBurst? in
+            guard let text = sqlite3_column_text(statement, 0) else { return nil }
+            let payload = Data(String(cString: text).utf8)
+            return try? decoder.decode(CodingAgentBurst.self, from: payload)
+        }
+    }
+
+    func codingAgentBurstsChecked(on day: Date) throws -> [CodingAgentBurst] {
+        try codingAgentBurstsChecked(in: Self.dayInterval(containing: day))
+    }
+
     func codingAgentBursts(in interval: DateInterval) -> [CodingAgentBurst] {
         do {
-            let database = try requiredDatabase()
-            guard try database.hasRowChecked("""
-                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'coding_agent_bursts'
-                """) else { return [] }
-            let decoder = JSONDecoder()
-            return try database.queryChecked("""
-                SELECT payload FROM coding_agent_bursts
-                WHERE start >= ?1 AND start < ?2 ORDER BY start, id
-                """, bind: [interval.start.timeIntervalSince1970,
-                             interval.end.timeIntervalSince1970]) { statement -> CodingAgentBurst? in
-                let payload = Data(String(cString: sqlite3_column_text(statement, 0)).utf8)
-                return try? decoder.decode(CodingAgentBurst.self, from: payload)
-            }
+            return try codingAgentBurstsChecked(in: interval)
         } catch {
             lokalbotLog("coding-agent evidence query failed: \(error.localizedDescription)")
             return []

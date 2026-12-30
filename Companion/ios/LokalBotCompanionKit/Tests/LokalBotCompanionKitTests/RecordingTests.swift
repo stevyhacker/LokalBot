@@ -355,6 +355,189 @@ struct UnpairedRecordingsVaultTests {
         }
         #expect(await vault.recordings().isEmpty)
     }
+
+    private final class AtomicCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+
+        func increment() {
+            lock.withLock { value += 1 }
+        }
+
+        var count: Int {
+            lock.withLock { value }
+        }
+    }
+
+    private actor MigrationRecorder {
+        private(set) var importedIDs: [String] = []
+
+        func recordImport(_ id: String) {
+            importedIDs.append(id)
+        }
+    }
+
+    private func seedWaitingRecording(
+        in vault: UnpairedRecordingsVault,
+        title: String,
+        clock: Clock,
+        advanceSeconds: TimeInterval = 60
+    ) async throws -> RecordingItem {
+        clock.now = clock.now.addingTimeInterval(advanceSeconds)
+        let draft = try await vault.begin(title: title)
+        try Data([0xFF, 0xF1, 0x50, 0x80]).write(to: URL(fileURLWithPath: draft.filePath))
+        return try await vault.finish(id: draft.id, durationSeconds: 15)
+    }
+
+    @Test func migrationStopsBetweenItemsWhenCancelled() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unpaired-vault-cancel-batch-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let clock = Clock(Date(timeIntervalSince1970: 1_760_000_000))
+        let vault = UnpairedRecordingsVault(directory: directory, now: { clock.now })
+        let first = try await seedWaitingRecording(in: vault, title: "First", clock: clock)
+        let second = try await seedWaitingRecording(in: vault, title: "Second", clock: clock)
+        let third = try await seedWaitingRecording(in: vault, title: "Third", clock: clock)
+
+        let migrator = UnpairedRecordingsMigrator(vault: vault)
+        let recorder = MigrationRecorder()
+        let errors = AtomicCounter()
+        let firstStarted = AsyncStream<Void>.makeStream()
+        let releaseFirst = AsyncStream<Void>.makeStream()
+
+        let task = Task {
+            await migrator.migrate(
+                canMigrate: { true },
+                importItem: { item in
+                    await recorder.recordImport(item.id)
+                    if item.id == first.id {
+                        firstStarted.continuation.yield()
+                        var iterator = releaseFirst.stream.makeAsyncIterator()
+                        _ = await iterator.next()
+                    }
+                },
+                onError: { _ in
+                    errors.increment()
+                }
+            )
+        }
+
+        var startedIterator = firstStarted.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+        task.cancel()
+        releaseFirst.continuation.yield()
+        await task.value
+
+        #expect(await recorder.importedIDs == [first.id])
+        #expect(errors.count == 0)
+        #expect(await vault.waitingForMigration().map(\.id) == [second.id, third.id])
+
+        await migrator.migrate(
+            canMigrate: { true },
+            importItem: { item in
+                await recorder.recordImport(item.id)
+            }
+        )
+        #expect(await recorder.importedIDs == [first.id, second.id, third.id])
+        #expect(await vault.waitingForMigration().isEmpty)
+    }
+
+    @Test func cancelledMigrationWaiterExitsWithoutBlockingOnGateHolder() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unpaired-vault-cancel-waiter-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let clock = Clock(Date(timeIntervalSince1970: 1_760_000_000))
+        let vault = UnpairedRecordingsVault(directory: directory, now: { clock.now })
+        let first = try await seedWaitingRecording(in: vault, title: "Held", clock: clock)
+        let migrator = UnpairedRecordingsMigrator(vault: vault)
+
+        let holderStarted = AsyncStream<Void>.makeStream()
+        let releaseHolder = AsyncStream<Void>.makeStream()
+        let holderRecorder = MigrationRecorder()
+        let holder = Task {
+            await migrator.migrate(
+                canMigrate: { true },
+                importItem: { item in
+                    await holderRecorder.recordImport(item.id)
+                    holderStarted.continuation.yield()
+                    var iterator = releaseHolder.stream.makeAsyncIterator()
+                    _ = await iterator.next()
+                }
+            )
+        }
+
+        var holderIterator = holderStarted.stream.makeAsyncIterator()
+        _ = await holderIterator.next()
+
+        let waiterRecorder = MigrationRecorder()
+        let waiterCanMigrateCalls = AtomicCounter()
+        let waiter = Task {
+            await migrator.migrate(
+                canMigrate: {
+                    waiterCanMigrateCalls.increment()
+                    return true
+                },
+                importItem: { item in
+                    await waiterRecorder.recordImport(item.id)
+                }
+            )
+        }
+
+        try await Task.sleep(for: .milliseconds(30))
+        waiter.cancel()
+        await waiter.value
+
+        #expect(await waiterRecorder.importedIDs.isEmpty)
+        #expect(waiterCanMigrateCalls.count == 0)
+
+        releaseHolder.continuation.yield()
+        await holder.value
+        #expect(await holderRecorder.importedIDs == [first.id])
+        #expect(await vault.waitingForMigration().isEmpty)
+
+        let followUp = try await seedWaitingRecording(in: vault, title: "Follow up", clock: clock)
+        let followUpRecorder = MigrationRecorder()
+        await migrator.migrate(
+            canMigrate: { true },
+            importItem: { item in
+                await followUpRecorder.recordImport(item.id)
+            }
+        )
+        #expect(await followUpRecorder.importedIDs == [followUp.id])
+        #expect(await vault.waitingForMigration().isEmpty)
+    }
+
+    @Test func cancellationErrorInsideImportLeavesRecordingInVaultWithoutError() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unpaired-vault-cancel-import-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let clock = Clock(Date(timeIntervalSince1970: 1_760_000_000))
+        let vault = UnpairedRecordingsVault(directory: directory, now: { clock.now })
+        let first = try await seedWaitingRecording(in: vault, title: "First", clock: clock)
+        let second = try await seedWaitingRecording(in: vault, title: "Second", clock: clock)
+
+        let migrator = UnpairedRecordingsMigrator(vault: vault)
+        let recorder = MigrationRecorder()
+        let errors = AtomicCounter()
+
+        await migrator.migrate(
+            canMigrate: { true },
+            importItem: { item in
+                await recorder.recordImport(item.id)
+                throw CancellationError()
+            },
+            onError: { _ in
+                errors.increment()
+            }
+        )
+
+        #expect(await recorder.importedIDs == [first.id])
+        #expect(errors.count == 0)
+        #expect(await vault.waitingForMigration().map(\.id) == [first.id, second.id])
+    }
 }
 
 @Suite("Recording rows")

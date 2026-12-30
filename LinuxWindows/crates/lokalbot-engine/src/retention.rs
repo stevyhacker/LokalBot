@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,57 +9,19 @@ use crate::{EngineEvent, RetentionStatus, Shared};
 const FIRST_PASS_DELAY: Duration = Duration::from_secs(30);
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
-fn prune_recent_dictations(
-    root: &Path,
-    now: DateTime<Utc>,
-    key_source: impl FnOnce() -> Result<[u8; lokalbot_core::dictation_history::KEY_BYTES]>,
-) -> Result<Option<Vec<lokalbot_core::dictation_history::Entry>>> {
-    let path = lokalbot_core::dictation_history::path(root);
-    if !path.exists() {
-        return Ok(None);
-    }
-    let bytes = std::fs::read(&path)?;
-    let key = key_source()?;
-    let Some(saved) = lokalbot_core::dictation_history::open(&key, &bytes) else {
-        anyhow::bail!("could not decrypt recent dictations");
-    };
-    let before = saved.len();
-    let history = lokalbot_core::dictation_history::DictationHistory::new(saved, now);
-    if history.entries().len() != before {
-        lokalbot_core::dictation_history::save(&path, &key, history.entries())?;
-        return Ok(Some(history.entries().to_vec()));
-    }
-    Ok(None)
-}
-
-fn prune_cotyping_learning(
-    root: &Path,
-    now: DateTime<Utc>,
-    key_source: impl FnOnce() -> Result<[u8; 32]>,
-) -> Result<bool> {
-    let path = root.join(lokalbot_ai::autocomplete::learning::FILE_NAME);
-    if !path.exists() {
-        return Ok(false);
-    }
-    let sealed = std::fs::read(&path)?;
-    let key = key_source()?;
-    let plain = lokalbot_core::screen::open_image(&key, &sealed)?;
-    let snapshot: lokalbot_ai::autocomplete::learning::Snapshot = serde_json::from_slice(&plain)?;
-    let mut store = lokalbot_ai::autocomplete::learning::LearningStore::new();
-    store.merge_loaded(snapshot.clone(), now);
-    let updated = store.snapshot();
-    if updated == snapshot {
-        return Ok(false);
-    }
-    if updated.examples.is_empty() && updated.personalization.is_empty() {
-        match std::fs::remove_file(&path) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
-            _ => return Ok(true),
+fn prune_cotyping_learning(shared: &Shared, now: DateTime<Utc>) -> Result<bool> {
+    let pruner = shared.autocomplete_prune.lock().clone();
+    match pruner {
+        Some(pruner) => pruner.prune(now),
+        None => {
+            if shared.is_shutting_down() {
+                return Ok(false);
+            }
+            crate::autocomplete::prune_learning_file(shared.library.paths().root(), now, || {
+                crate::secrets::cotyping_learning_key(false)
+            })
         }
     }
-    let sealed = lokalbot_core::screen::seal_image(&key, &serde_json::to_vec(&updated)?)?;
-    lokalbot_core::library::write_atomic(&path, &sealed)?;
-    Ok(true)
 }
 
 fn expire_speaker_evidence_with(
@@ -122,15 +83,10 @@ fn run_pass(shared: &Shared) {
     if let Err(err) = shared.library.dictation_log().prune() {
         log::warn!("retention dictation learning log prune skipped: {err:#}");
     }
-    let root = shared.library.paths().root();
-    match prune_recent_dictations(root, now, || crate::secrets::recent_dictations_key(false)) {
-        Ok(Some(entries)) => shared.emit(EngineEvent::RecentDictations(entries)),
-        Ok(None) => {}
-        Err(err) => log::warn!("retention recent dictations prune skipped: {err:#}"),
+    if let Err(err) = shared.recent_dictations.prune(shared, now) {
+        log::warn!("retention recent dictations prune skipped: {err:#}");
     }
-    if let Err(err) =
-        prune_cotyping_learning(root, now, || crate::secrets::cotyping_learning_key(false))
-    {
+    if let Err(err) = prune_cotyping_learning(shared, now) {
         log::warn!("retention cotyping learning prune skipped: {err:#}");
     }
     expire_speaker_evidence(shared, settings.retention_days, now);
@@ -206,24 +162,110 @@ mod tests {
         let path = dictation_history::path(dir.path());
         dictation_history::save(&path, &key, &[old.clone(), fresh.clone()]).unwrap();
 
+        let recent = crate::dictation::Recent::new(dir.path());
         assert!(
-            prune_recent_dictations(dir.path(), now, || Err(anyhow::anyhow!("keyring locked")))
+            recent
+                .prune_with(now, || Err(anyhow::anyhow!("keyring locked")))
                 .is_err()
         );
         assert!(path.exists());
 
-        let kept = prune_recent_dictations(dir.path(), now, || Ok(key))
-            .unwrap()
-            .unwrap();
+        let kept = recent.prune_with(now, || Ok(key)).unwrap().unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].text, "fresh");
+        assert_eq!(recent.entries().len(), 1);
+        assert_eq!(recent.entries()[0].text, "fresh");
 
         let later = now + ChronoDuration::days(MAXIMUM_AGE_DAYS + 1);
-        let emptied = prune_recent_dictations(dir.path(), later, || Ok(key))
-            .unwrap()
-            .unwrap();
+        let emptied = recent.prune_with(later, || Ok(key)).unwrap().unwrap();
         assert!(emptied.is_empty());
+        assert!(recent.entries().is_empty());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn recent_dictations_save_racing_with_prune_never_loses_concurrent_save() {
+        use std::sync::mpsc::channel;
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(LibraryPaths::new(dir.path())).unwrap();
+        let events = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let shared = Shared::for_tests(library, Settings::default(), move |event| {
+            if let EngineEvent::RecentDictations(entries) = event {
+                sink.lock().push(entries);
+            }
+        });
+        let key = [9u8; dictation_history::KEY_BYTES];
+        let now = Utc::now();
+        let old = Entry {
+            id: Uuid::new_v4(),
+            text: "old".into(),
+            date: now - ChronoDuration::days(MAXIMUM_AGE_DAYS + 1),
+            outcome: Outcome::Copied,
+            app_name: None,
+        };
+        let fresh = Entry {
+            id: Uuid::new_v4(),
+            text: "fresh".into(),
+            date: now - ChronoDuration::hours(2),
+            outcome: Outcome::Inserted,
+            app_name: None,
+        };
+        let path = dictation_history::path(dir.path());
+        dictation_history::save(&path, &key, &[old, fresh]).unwrap();
+
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let prune_shared = shared.clone();
+        let prune_thread = std::thread::spawn(move || {
+            let updated = prune_shared
+                .recent_dictations
+                .prune_with(now, || {
+                    entered_tx.send(()).unwrap();
+                    let _ = release_rx.recv();
+                    Ok(key)
+                })
+                .unwrap();
+            if let Some(entries) = updated {
+                prune_shared.emit(EngineEvent::RecentDictations(entries));
+            }
+        });
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let (save_done_tx, save_done_rx) = channel();
+        let save_shared = shared.clone();
+        let save_thread = std::thread::spawn(move || {
+            save_shared.recent_dictations.keep_with(
+                &save_shared,
+                "concurrent dictation",
+                Outcome::Inserted,
+                now,
+                || Ok(key),
+            );
+            let _ = save_done_tx.send(());
+        });
+        assert!(
+            save_done_rx
+                .recv_timeout(Duration::from_millis(80))
+                .is_err()
+        );
+
+        release_tx.send(()).unwrap();
+        prune_thread.join().unwrap();
+        save_thread.join().unwrap();
+
+        let on_disk = dictation_history::load(&path, &key, now);
+        let disk_texts: Vec<&str> = on_disk.entries().iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(disk_texts, vec!["concurrent dictation", "fresh"]);
+
+        let in_memory = shared.recent_dictations.entries();
+        let memory_texts: Vec<&str> = in_memory.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(memory_texts, vec!["concurrent dictation", "fresh"]);
+
+        let last_emitted = events.lock().last().cloned().unwrap();
+        let emitted_texts: Vec<&str> = last_emitted.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(emitted_texts, vec!["concurrent dictation", "fresh"]);
     }
 
     #[test]
@@ -256,12 +298,14 @@ mod tests {
         lokalbot_core::library::write_atomic(&path, &sealed).unwrap();
 
         assert!(
-            prune_cotyping_learning(dir.path(), now, || Err(anyhow::anyhow!("keyring locked")))
-                .is_err()
+            crate::autocomplete::prune_learning_file(dir.path(), now, || Err(anyhow::anyhow!(
+                "keyring locked"
+            )))
+            .is_err()
         );
         assert!(path.exists());
 
-        assert!(prune_cotyping_learning(dir.path(), now, || Ok(key)).unwrap());
+        assert!(crate::autocomplete::prune_learning_file(dir.path(), now, || Ok(key)).unwrap());
         let plain =
             lokalbot_core::screen::open_image(&key, &std::fs::read(&path).unwrap()).unwrap();
         let remaining: Snapshot = serde_json::from_slice(&plain).unwrap();
@@ -269,7 +313,7 @@ mod tests {
         assert_eq!(remaining.examples[0].accepted_text, "fresh text");
 
         let later = now + ChronoDuration::days(RETENTION_DAYS + 5);
-        assert!(prune_cotyping_learning(dir.path(), later, || Ok(key)).unwrap());
+        assert!(crate::autocomplete::prune_learning_file(dir.path(), later, || Ok(key)).unwrap());
         assert!(!path.exists());
     }
 

@@ -199,12 +199,20 @@ enum FollowThroughTools {
     static func mailtoURL(to: [String], cc: [String], subject: String, body: String) -> URL? {
         var components = URLComponents()
         components.scheme = "mailto"
-        components.path = to.compactMap(sanitizeEmailAddress).joined(separator: ",")
-        var items = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
+        components.percentEncodedPath = to.compactMap(sanitizeEmailAddress)
+            .map(percentEncodeMailtoRecipient)
+            .joined(separator: ",")
+        components.queryItems = [
+            URLQueryItem(name: "subject", value: subject),
+            URLQueryItem(name: "body", value: body),
+        ]
+        var encodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
         let ccAddresses = cc.compactMap(sanitizeEmailAddress)
-        if !ccAddresses.isEmpty { items.insert(URLQueryItem(name: "cc", value: ccAddresses.joined(separator: ",")), at: 0) }
-        components.queryItems = items
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        if !ccAddresses.isEmpty {
+            let encodedCC = ccAddresses.map(percentEncodeMailtoRecipient).joined(separator: ",")
+            encodedQuery = encodedQuery.isEmpty ? "cc=\(encodedCC)" : "cc=\(encodedCC)&\(encodedQuery)"
+        }
+        components.percentEncodedQuery = encodedQuery
         return components.url
     }
 
@@ -233,7 +241,7 @@ enum FollowThroughTools {
             "DTEND:\(formatter.string(from: start.addingTimeInterval(TimeInterval(minutes * 60))))",
             "SUMMARY:\(escapeICSText(title))", "DESCRIPTION:\(escapeICSText(description))",
         ]
-        lines += addresses.map { "ATTENDEE;RSVP=TRUE:mailto:\($0)" }
+        lines += addresses.map { "ATTENDEE;RSVP=TRUE:mailto:\(percentEncodeMailtoRecipient($0))" }
         lines += ["END:VEVENT", "END:VCALENDAR"]
         return lines.joined(separator: "\r\n") + "\r\n"
     }
@@ -260,15 +268,30 @@ enum FollowThroughTools {
             .replacingOccurrences(of: "\n", with: "\\n")
     }
 
+    private static let mailtoRecipientAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~@")
+
+    private static func percentEncodeMailtoRecipient(_ address: String) -> String {
+        address.addingPercentEncoding(withAllowedCharacters: mailtoRecipientAllowed) ?? address
+    }
+
     private static func sanitizeEmailAddress(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
-        let forbidden = CharacterSet.whitespacesAndNewlines
+        let localPart = parts[0]
+        let domain = parts[1]
+        let commonForbidden = CharacterSet.whitespacesAndNewlines
             .union(.controlCharacters)
-            .union(CharacterSet(charactersIn: ":;,\"\\<>/?#\u{0085}\u{2028}\u{2029}"))
-        guard trimmed.unicodeScalars.allSatisfy({ !forbidden.contains($0) }) else { return nil }
+            .union(CharacterSet(charactersIn: ":;,\"\\<>\u{0085}\u{2028}\u{2029}"))
+        let domainForbidden = commonForbidden
+            .union(CharacterSet(charactersIn: "/?#&=%+!$'()*`^{|}~"))
+        guard localPart.unicodeScalars.allSatisfy({ !commonForbidden.contains($0) }),
+              domain.unicodeScalars.allSatisfy({ !domainForbidden.contains($0) }),
+              !domain.hasPrefix("."),
+              !domain.hasSuffix("."),
+              !domain.contains("..") else { return nil }
         return trimmed
     }
 

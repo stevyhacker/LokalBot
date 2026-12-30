@@ -79,4 +79,57 @@ final class AsyncSingleFlightTests: XCTestCase {
         let count = await counter.value
         XCTAssertEqual(count, 1)
     }
+
+    func testNewWaiterJoiningDuringCancelledCleanupRunsReplacementOperation() async throws {
+        actor Gate {
+            private var open = false
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+
+            func wait() async {
+                guard !open else { return }
+                await withCheckedContinuation { continuation in
+                    if open { continuation.resume() } else { waiters.append(continuation) }
+                }
+            }
+
+            func release() {
+                open = true
+                let pending = waiters
+                waiters.removeAll()
+                for waiter in pending { waiter.resume() }
+            }
+        }
+
+        let flight = AsyncSingleFlight()
+        let cleanupEntered = expectation(description: "cleanup entered")
+        let gate = Gate()
+        let counter = Counter()
+
+        let first = Task {
+            try await flight.run {
+                do {
+                    try await Task.sleep(for: .seconds(30))
+                } catch {
+                    cleanupEntered.fulfill()
+                    await gate.wait()
+                    throw error
+                }
+            }
+        }
+        while await flight.waiterCount == 0 { await Task.yield() }
+        first.cancel()
+        do { try await first.value; XCTFail("cancelled waiter reported success") } catch is CancellationError {}
+        await fulfillment(of: [cleanupEntered], timeout: 2)
+
+        let second = Task {
+            try await flight.run {
+                await counter.increment()
+            }
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        await gate.release()
+        try await second.value
+        let count = await counter.value
+        XCTAssertEqual(count, 1)
+    }
 }

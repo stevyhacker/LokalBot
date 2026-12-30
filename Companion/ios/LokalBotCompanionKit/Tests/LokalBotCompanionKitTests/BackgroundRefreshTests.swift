@@ -561,4 +561,129 @@ struct BackgroundRefreshTests {
         #expect(recordingsChanged.count == 1)
         #expect(await store.askCalls.map(\.requestId) == ["q-1"])
     }
+
+    @Test func externalExpirationDuringUnpairedMigrationStopsBatchAndExpiresCleanly() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bg-refresh-migrate-cancel-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        actor ImportedTracker {
+            private(set) var ids: [String] = []
+            func append(_ id: String) { ids.append(id) }
+        }
+
+        final class Clock: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: Date
+            init(_ start: Date) { value = start }
+            func next() -> Date {
+                lock.withLock {
+                    value = value.addingTimeInterval(60)
+                    return value
+                }
+            }
+        }
+
+        let clock = Clock(SampleLibrary.referenceDate)
+        let vault = UnpairedRecordingsVault(directory: directory, now: { clock.next() })
+        for index in 0..<3 {
+            let draft = try await vault.begin(title: "Pre-pair \(index)")
+            try Data([0xFF, 0xF1, 0x50, UInt8(index)]).write(to: URL(fileURLWithPath: draft.filePath))
+            _ = try await vault.finish(id: draft.id, durationSeconds: 10)
+        }
+        let ordered = await vault.waitingForMigration()
+        #expect(ordered.count == 3)
+        let first = try #require(ordered.first)
+        let remainingExpected = Array(ordered.dropFirst().map(\.id))
+
+        let migrator = UnpairedRecordingsMigrator(vault: vault)
+        let tracker = ImportedTracker()
+        let firstStarted = AsyncStream<Void>.makeStream()
+        let releaseFirst = AsyncStream<Void>.makeStream()
+        let networkUploadStarted = Flag()
+
+        let store = RefreshStubStore(paired: true)
+        await store.edit { $0.recordings = ordered }
+        await store.onUpload { _ in
+            try Task.checkCancellation()
+            await migrator.migrate(
+                canMigrate: { true },
+                importItem: { item in
+                    await tracker.append(item.id)
+                    if item.id == first.id {
+                        firstStarted.continuation.yield()
+                        var iterator = releaseFirst.stream.makeAsyncIterator()
+                        _ = await iterator.next()
+                    }
+                }
+            )
+            try Task.checkCancellation()
+            networkUploadStarted.set(true)
+            return UploadReport(uploaded: 1, waiting: 0, failed: 0)
+        }
+
+        let recordingsChanged = Counter()
+        let interrupted = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onRecordingsChanged: { recordingsChanged.increment() },
+            onInterrupted: { interrupted.increment() },
+            budget: .seconds(10)
+        )
+
+        let task = Task { await coordinator.run() }
+        var startedIterator = firstStarted.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+        task.cancel()
+        releaseFirst.continuation.yield()
+        let outcome = await task.value
+
+        #expect(outcome == .expired)
+        #expect(await tracker.ids == [first.id])
+        #expect(await vault.waitingForMigration().map(\.id) == remainingExpected)
+        #expect(!networkUploadStarted.current)
+        #expect(recordingsChanged.count == 0)
+        #expect(interrupted.count == 1)
+    }
+
+    @Test func cancellationAfterUploadReturnsSkipsRecordingsChangedAndExpires() async {
+        let uploadStarted = AsyncStream<Void>.makeStream()
+        let releaseUpload = AsyncStream<Void>.makeStream()
+        let store = RefreshStubStore(paired: true)
+        await store.edit {
+            $0.recordings = [RecordingItem(id: "rec-1", title: "Call", state: .waiting, startedAt: SampleLibrary.referenceDate)]
+            $0.queued = [AskRequest(requestId: "q-1", conversationId: "c1", question: "Still running?")]
+        }
+        await store.onUpload { _ in
+            uploadStarted.continuation.yield()
+            var iterator = releaseUpload.stream.makeAsyncIterator()
+            _ = await iterator.next()
+            return UploadReport(uploaded: 0, waiting: 1, failed: 0)
+        }
+
+        let recordingsChanged = Counter()
+        let interrupted = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onRecordingsChanged: { recordingsChanged.increment() },
+            onInterrupted: { interrupted.increment() },
+            budget: .seconds(10)
+        )
+
+        let task = Task { await coordinator.run() }
+        var startedIterator = uploadStarted.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+        task.cancel()
+        releaseUpload.continuation.yield()
+        let outcome = await task.value
+
+        #expect(outcome == .expired)
+        #expect(recordingsChanged.count == 0)
+        #expect(await store.askCalls.isEmpty)
+        #expect(interrupted.count == 1)
+    }
 }
