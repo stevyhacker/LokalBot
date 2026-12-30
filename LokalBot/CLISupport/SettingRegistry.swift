@@ -160,6 +160,17 @@ struct SettingSpec: Equatable {
 }
 
 enum SettingRegistry {
+    struct SkippedImportSetting: Equatable {
+        let key: String
+        let reason: String
+    }
+
+    struct PreparedImport: Equatable {
+        let changes: [String: JSONValue]
+        let skipped: [SkippedImportSetting]
+        let unknownKeys: [String]
+    }
+
     static let startConfirmationSecondsRange = 3...30
 
     static let internalKeys: Set<String> = [
@@ -171,8 +182,103 @@ enum SettingRegistry {
         "dismissedDefaultModelUpgradeKey",
     ]
 
+    static let linuxWindowsOnlyKeys: Set<String> = [
+        "calendarEvolutionEnabled",
+        "calendarMyEmailAddresses",
+        "checkForUpdates",
+        "llamaBackend",
+        "microphoneDevice",
+        "recordSystemAudio",
+    ]
+
+    static let crossPlatformShortcutKeys: Set<String> = [
+        "cotypingForceActivateShortcut",
+        "dictationShortcut",
+        "quickRecallShortcut",
+        "selectionActionsShortcut",
+    ]
+
     static func spec(for key: String) -> SettingSpec? {
         byKey[key]
+    }
+
+    static func prepareImport(_ object: [String: JSONValue]) -> PreparedImport {
+        var changes: [String: JSONValue] = [:]
+        var skipped: [SkippedImportSetting] = []
+        var unknownKeys: [String] = []
+        for key in object.keys.sorted() {
+            guard let value = object[key] else { continue }
+            if linuxWindowsOnlyKeys.contains(key) {
+                skipped.append(SkippedImportSetting(key: key, reason: "only applies on Linux and Windows"))
+                continue
+            }
+            guard spec(for: key) != nil else {
+                unknownKeys.append(key)
+                continue
+            }
+            if crossPlatformShortcutKeys.contains(key),
+               case .string(let shortcut) = value,
+               isLinuxWindowsShortcut(shortcut) {
+                skipped.append(SkippedImportSetting(
+                    key: key,
+                    reason: "Linux/Windows shortcut format is not used on macOS"))
+                continue
+            }
+            changes[key] = value
+        }
+        return PreparedImport(changes: changes, skipped: skipped, unknownKeys: unknownKeys)
+    }
+
+    static func isLinuxWindowsShortcut(_ text: String) -> Bool {
+        let tokens = text
+            .split { $0 == "+" || $0.isWhitespace }
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return false }
+        var hasKey = false
+        for token in tokens {
+            if isLinuxWindowsShortcutModifier(token) { continue }
+            if token.allSatisfy({ "⌃⌥⇧⌘".contains($0) }) { continue }
+            guard isLinuxWindowsShortcutKey(token), !hasKey else { return false }
+            hasKey = true
+        }
+        return true
+    }
+
+    private static let linuxWindowsShortcutModifiers: Set<String> = [
+        "ctrl", "control", "ctl", "⌃",
+        "alt", "option", "opt", "altgr", "⌥",
+        "shift", "⇧",
+        "super", "win", "windows", "meta", "logo", "cmd", "command", "⌘",
+    ]
+
+    private static let linuxWindowsShortcutNamedKeys: Set<String> = [
+        "space", "spacebar", "enter", "return", "tab", "backspace", "delete", "del",
+        "insert", "ins", "esc", "escape",
+        "up", "arrowup", "↑", "down", "arrowdown", "↓",
+        "left", "arrowleft", "←", "right", "arrowright", "→",
+        "home", "end", "pageup", "pgup", "pagedown", "pgdn",
+        "minus", "equal", "equals", "bracketleft", "leftbracket",
+        "bracketright", "rightbracket", "backslash", "semicolon",
+        "quote", "apostrophe", "comma", "period", "dot", "slash",
+        "backquote", "grave", "backtick",
+    ]
+
+    private static let linuxWindowsShortcutPunctuation: Set<Character> = Set("-=[]\\;',./`")
+
+    private static func isLinuxWindowsShortcutModifier(_ token: String) -> Bool {
+        linuxWindowsShortcutModifiers.contains(token.lowercased())
+    }
+
+    private static func isLinuxWindowsShortcutKey(_ token: String) -> Bool {
+        let lower = token.lowercased()
+        if linuxWindowsShortcutNamedKeys.contains(lower) { return true }
+        if lower.hasPrefix("f"), let number = Int(lower.dropFirst()), (1...24).contains(number) {
+            return true
+        }
+        guard token.count == 1, let character = token.first else { return false }
+        return (character.isASCII && (character.isLetter || character.isNumber))
+            || linuxWindowsShortcutPunctuation.contains(character)
     }
 
     static func search(_ query: String) -> [SettingSpec] {

@@ -81,8 +81,6 @@ enum QueuedAnswerNotification {
         let banner = QueuedAnswerBanner(question: question, answer: result.answer, appLockOn: appLockOn)
         let content = UNMutableNotificationContent()
         content.title = banner.title
-        content.subtitle = banner.subtitle
-        content.body = banner.body
         content.sound = .default
         content.threadIdentifier = result.requestId
         let request = UNNotificationRequest(identifier: result.requestId, content: content, trigger: nil)

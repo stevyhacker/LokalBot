@@ -60,7 +60,7 @@ struct LibraryModelTests {
         #expect(MeetingsPage(rows: [], limit: 2) == MeetingsPage(meetings: [], hasMore: false))
     }
 
-    @Test func aQueuedAnswersBannerLeavesTheAnswerOutWhileAppLockIsOn() {
+    @Test func aQueuedAnswersBannerLeavesQuestionAndAnswerOutOfNotifications() {
         let answer = "You agreed to cut onboarding to three steps [1]. " + String(repeating: "More. ", count: 60)
         let locked = QueuedAnswerBanner(question: "What did we decide?", answer: answer, appLockOn: true)
         #expect(locked.title == "Your computer answered")
@@ -68,9 +68,9 @@ struct LibraryModelTests {
         #expect(locked.body.isEmpty)
 
         let open = QueuedAnswerBanner(question: "What did we decide?", answer: answer, appLockOn: false)
-        #expect(open.subtitle == "What did we decide?")
-        #expect(open.body.hasPrefix("You agreed to cut onboarding to three steps."))
-        #expect(open.body.count == 180)
+        #expect(open.title == "Your computer answered")
+        #expect(open.subtitle.isEmpty)
+        #expect(open.body.isEmpty)
     }
 
     @Test func whatTheStoreAddsToAnActionDecodes() throws {

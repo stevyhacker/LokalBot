@@ -45,6 +45,7 @@ struct StubLibrary: Sendable {
     var pageGate: AsyncStream<Void>?
     var fixture: FixtureStore?
     var history: [AskExchange]?
+    var queued: [AskRequest] = []
     var lookupFails = false
     var beforeLookup: (@Sendable () async -> Void)?
 }
@@ -53,9 +54,15 @@ actor RefreshStubStore: CompanionStore {
     var paired: Bool
     var library = StubLibrary()
     var scriptedSync: (@Sendable (RefreshStubStore) async throws -> SyncReport)?
+    var scriptedUpload: (@Sendable ([String]) async throws -> UploadReport)?
+    var scriptedAsk: (@Sendable (AskRequest, [String]) async throws -> AskResult)?
     let statusError: CompanionStoreError?
     let syncHandler: @Sendable ([String]) async throws -> SyncReport
     private(set) var syncCalls = 0
+    private(set) var uploadCalls = 0
+    private(set) var uploadAddresses: [[String]] = []
+    private(set) var askCalls: [AskRequest] = []
+    private(set) var askAddresses: [[String]] = []
     private(set) var historyLimits: [Int] = []
     private(set) var lookups: [[String]] = []
 
@@ -74,6 +81,8 @@ actor RefreshStubStore: CompanionStore {
     func edit(_ change: @Sendable (inout StubLibrary) -> Void) { change(&library) }
     func setPaired(_ paired: Bool) { self.paired = paired }
     func onSync(_ sync: @escaping @Sendable (RefreshStubStore) async throws -> SyncReport) { scriptedSync = sync }
+    func onUpload(_ upload: @escaping @Sendable ([String]) async throws -> UploadReport) { scriptedUpload = upload }
+    func onAsk(_ ask: @escaping @Sendable (AskRequest, [String]) async throws -> AskResult) { scriptedAsk = ask }
 
     private func readable() throws { if library.readsFail { throw CompanionStoreError.failed("Busy") } }
 
@@ -130,13 +139,21 @@ actor RefreshStubStore: CompanionStore {
     func renameMeeting(meetingID: String, title: String) async throws {}
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws { library.pendingOps += 1 }
     func ask(_ request: AskRequest, extraAddresses: [String], onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult {
+        askCalls.append(request)
+        askAddresses.append(extraAddresses)
+        if let scriptedAsk {
+            let result = try await scriptedAsk(request, extraAddresses)
+            library.queued.removeAll { $0.requestId == request.requestId }
+            library.history = (library.history ?? []) + [AskExchange(request: request, result: result)]
+            return result
+        }
         guard library.history != nil else { throw CompanionStoreError.notPaired }
         let result = AskResult(requestId: request.id, answer: "Answer", engineLabel: "Test", answeredAt: Date())
         library.history?.insert(AskExchange(request: request, result: result), at: 0)
         return result
     }
-    func queueQuestion(_ request: AskRequest) async throws {}
-    func queuedQuestions() async throws -> [AskRequest] { [] }
+    func queueQuestion(_ request: AskRequest) async throws { library.queued.append(request) }
+    func queuedQuestions() async throws -> [AskRequest] { library.queued }
     func askHistory(limit: Int) async throws -> [AskExchange] {
         historyLimits.append(limit)
         try readable()
@@ -159,7 +176,10 @@ actor RefreshStubStore: CompanionStore {
     func retryRecording(id: String) async throws {}
     func recordings() async throws -> [RecordingItem] { library.recordings }
     func uploadRecordings(extraAddresses: [String], onProgress: @escaping @Sendable (String, Int64, Int64) -> Void) async throws -> UploadReport {
-        UploadReport(uploaded: 0, waiting: 0, failed: 0)
+        uploadCalls += 1
+        uploadAddresses.append(extraAddresses)
+        if let scriptedUpload { return try await scriptedUpload(extraAddresses) }
+        return UploadReport(uploaded: 0, waiting: 0, failed: 0)
     }
     func pair(payload: String) async throws -> PairedMac { throw CompanionStoreError.pairingUnavailable }
     func pairedMac() async throws -> PairedMac? {
@@ -351,5 +371,194 @@ struct BackgroundRefreshTests {
         #expect(!session.isSyncing)
         #expect(session.presentation == .neverSynced)
         #expect(await store.syncCalls == 1)
+    }
+
+    @Test func backgroundUploadsWaitingRecordingsAndDrainsQueuedQuestions() async {
+        let store = RefreshStubStore(paired: true)
+        let waiting = RecordingItem(id: "rec-1", title: "Standup", state: .waiting, startedAt: SampleLibrary.referenceDate)
+        let alreadyAnswered = AskRequest(requestId: "q-done", conversationId: "c1", question: "Already answered?")
+        let inFlight = AskRequest(requestId: "q-active", conversationId: "c1", question: "Currently asking?")
+        let pending = AskRequest(requestId: "q-pending", conversationId: "c1", question: "What did we agree?")
+        await store.edit {
+            $0.recordings = [waiting]
+            $0.queued = [alreadyAnswered, inFlight, pending]
+            $0.history = [AskExchange(
+                request: alreadyAnswered,
+                result: AskResult(requestId: alreadyAnswered.requestId, answer: "Done", engineLabel: "Test", answeredAt: SampleLibrary.referenceDate)
+            )]
+        }
+        await store.onUpload { _ in UploadReport(uploaded: 1, waiting: 0, failed: 0) }
+        await store.onAsk { request, _ in
+            AskResult(requestId: request.requestId, answer: "Ship on Friday", engineLabel: "Test", answeredAt: SampleLibrary.referenceDate)
+        }
+        let recordingsChanged = Counter()
+        let answered = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            discoverAddresses: { _ in ["192.168.1.20:17890"] },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onRecordingsChanged: { recordingsChanged.increment() },
+            onQueuedAnswer: { request, result in
+                if request.requestId == "q-pending" && result.answer == "Ship on Friday" {
+                    answered.increment()
+                }
+            },
+            inFlightQuestionIDs: { ["q-active"] },
+            budget: .seconds(5)
+        )
+
+        #expect(await coordinator.run() == .completed)
+        #expect(await store.uploadCalls == 1)
+        #expect(await store.uploadAddresses == [["192.168.1.20:17890"]])
+        #expect(recordingsChanged.count == 1)
+        #expect(await store.askCalls.map(\.requestId) == ["q-pending"])
+        #expect(await store.askAddresses == [["192.168.1.20:17890"]])
+        #expect(answered.count == 1)
+    }
+
+    @Test func backgroundSkipsUploadWhenNoRecordingIsWaitingOrUploadBusy() async {
+        let store = RefreshStubStore(paired: true)
+        await store.edit {
+            $0.recordings = [RecordingItem(id: "rec-1", title: "Done", state: .uploaded, startedAt: SampleLibrary.referenceDate)]
+        }
+        let recordingsChanged = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onRecordingsChanged: { recordingsChanged.increment() },
+            budget: .seconds(5)
+        )
+        #expect(await coordinator.run() == .completed)
+        #expect(await store.uploadCalls == 0)
+        #expect(recordingsChanged.count == 0)
+
+        await store.edit {
+            $0.recordings = [RecordingItem(id: "rec-2", title: "Waiting", state: .waiting, startedAt: SampleLibrary.referenceDate)]
+        }
+        let busyCoordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: {},
+            canUploadRecordings: { false },
+            onRecordingsChanged: { recordingsChanged.increment() },
+            budget: .seconds(5)
+        )
+        #expect(await busyCoordinator.run() == .completed)
+        #expect(await store.uploadCalls == 0)
+        #expect(recordingsChanged.count == 0)
+    }
+
+    @Test func budgetExpirationDuringUploadOrQueuedAskCancelsCleanly() async {
+        let uploadStore = RefreshStubStore(paired: true)
+        await uploadStore.edit {
+            $0.recordings = [RecordingItem(id: "rec-1", title: "Long", state: .waiting, startedAt: SampleLibrary.referenceDate)]
+        }
+        let uploadCancelled = Flag()
+        await uploadStore.onUpload { _ in
+            try await withTaskCancellationHandler {
+                try await Task.sleep(for: .seconds(10))
+                return UploadReport(uploaded: 0, waiting: 1, failed: 0)
+            } onCancel: {
+                uploadCancelled.set(true)
+            }
+        }
+        let interrupted = Counter()
+        let uploadCoordinator = BackgroundRefreshCoordinator(
+            storeProvider: { uploadStore },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onInterrupted: { interrupted.increment() },
+            budget: .milliseconds(80)
+        )
+        #expect(await uploadCoordinator.run() == .expired)
+        #expect(uploadCancelled.current)
+        #expect(interrupted.count == 1)
+
+        let askStore = RefreshStubStore(paired: true)
+        await askStore.edit {
+            $0.queued = [AskRequest(requestId: "q-slow", conversationId: "c1", question: "Slow?")]
+        }
+        let askCancelled = Flag()
+        await askStore.onAsk { request, _ in
+            try await withTaskCancellationHandler {
+                try await Task.sleep(for: .seconds(10))
+                return AskResult(requestId: request.requestId, answer: "", engineLabel: "Test", answeredAt: SampleLibrary.referenceDate)
+            } onCancel: {
+                askCancelled.set(true)
+            }
+        }
+        let askCoordinator = BackgroundRefreshCoordinator(
+            storeProvider: { askStore },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onInterrupted: { interrupted.increment() },
+            budget: .milliseconds(80)
+        )
+        #expect(await askCoordinator.run() == .expired)
+        #expect(askCancelled.current)
+        #expect(interrupted.count == 2)
+    }
+
+    @Test func revocationDuringUploadOrQueuedAskCancelsFutureRefreshes() async {
+        let uploadStore = RefreshStubStore(paired: true)
+        await uploadStore.edit {
+            $0.recordings = [RecordingItem(id: "rec-1", title: "Call", state: .waiting, startedAt: SampleLibrary.referenceDate)]
+        }
+        await uploadStore.onUpload { _ in throw CompanionStoreError.revoked }
+        let cancelled = Counter()
+        let revoked = Counter()
+        let uploadCoordinator = BackgroundRefreshCoordinator(
+            storeProvider: { uploadStore },
+            scheduleNext: {},
+            cancelScheduled: { cancelled.increment() },
+            onRevoked: { revoked.increment() },
+            budget: .seconds(5)
+        )
+        #expect(await uploadCoordinator.run() == .failed)
+        #expect(cancelled.count == 1)
+        #expect(revoked.count == 1)
+
+        let askStore = RefreshStubStore(paired: true)
+        await askStore.edit {
+            $0.queued = [AskRequest(requestId: "q-1", conversationId: "c1", question: "Still paired?")]
+        }
+        await askStore.onAsk { _, _ in throw CompanionStoreError.revoked }
+        let askCoordinator = BackgroundRefreshCoordinator(
+            storeProvider: { askStore },
+            scheduleNext: {},
+            cancelScheduled: { cancelled.increment() },
+            onRevoked: { revoked.increment() },
+            budget: .seconds(5)
+        )
+        #expect(await askCoordinator.run() == .failed)
+        #expect(cancelled.count == 2)
+        #expect(revoked.count == 2)
+    }
+
+    @Test func transientUploadOrAskErrorsStillCompleteAfterSync() async {
+        let store = RefreshStubStore(paired: true)
+        await store.edit {
+            $0.recordings = [RecordingItem(id: "rec-1", title: "Call", state: .waiting, startedAt: SampleLibrary.referenceDate)]
+            $0.queued = [
+                AskRequest(requestId: "q-1", conversationId: "c1", question: "First?"),
+                AskRequest(requestId: "q-2", conversationId: "c1", question: "Second?"),
+            ]
+        }
+        await store.onUpload { _ in throw CompanionStoreError.unreachable }
+        await store.onAsk { _, _ in throw CompanionStoreError.unreachable }
+        let recordingsChanged = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onRecordingsChanged: { recordingsChanged.increment() },
+            budget: .seconds(5)
+        )
+        #expect(await coordinator.run() == .completed)
+        #expect(await store.uploadCalls == 1)
+        #expect(recordingsChanged.count == 1)
+        #expect(await store.askCalls.map(\.requestId) == ["q-1"])
     }
 }

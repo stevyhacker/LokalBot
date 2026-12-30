@@ -185,4 +185,87 @@ final class SettingRegistryTests: XCTestCase {
             SettingRegistry.spec(for: "cotypingChromiumEnhancedAccessibility")?.tier,
             .consent)
     }
+
+    func testLinuxWindowsOnlyKeysDoNotOverlapLocalRegistry() {
+        let localKeys = Set(SettingRegistry.all.map(\.key))
+        XCTAssertTrue(SettingRegistry.linuxWindowsOnlyKeys.isDisjoint(with: localKeys))
+        for key in SettingRegistry.crossPlatformShortcutKeys {
+            XCTAssertEqual(SettingRegistry.spec(for: key)?.kind, .structured, key)
+        }
+    }
+
+    func testPrepareImportAcceptsLinuxWindowsExportAndSkipsForeignKeysAndShortcuts() throws {
+        let linuxExport: [String: JSONValue] = [
+            "appTheme": "dark",
+            "noteTemplate": "lecture",
+            "autoRecordMode": "manual",
+            "quickRecallShortcut": "Ctrl+Shift+Space",
+            "selectionActionsShortcut": "Ctrl+Alt+Space",
+            "cotypingForceActivateShortcut": "Ctrl+Shift+Tab",
+            "dictationShortcut": "Alt+Space",
+            "recordSystemAudio": false,
+            "microphoneDevice": "USB Mic",
+            "calendarEvolutionEnabled": true,
+            "calendarMyEmailAddresses": "me@example.com",
+            "checkForUpdates": false,
+            "llamaBackend": "vulkan",
+        ]
+        let prepared = SettingRegistry.prepareImport(linuxExport)
+        XCTAssertEqual(prepared.unknownKeys, [])
+        XCTAssertEqual(Set(prepared.changes.keys), ["appTheme", "noteTemplate", "autoRecordMode"])
+        XCTAssertEqual(prepared.skipped.map(\.key), [
+            "calendarEvolutionEnabled",
+            "calendarMyEmailAddresses",
+            "checkForUpdates",
+            "cotypingForceActivateShortcut",
+            "dictationShortcut",
+            "llamaBackend",
+            "microphoneDevice",
+            "quickRecallShortcut",
+            "recordSystemAudio",
+            "selectionActionsShortcut",
+        ])
+
+        let defaults = AppSettings()
+        let plan = try SettingsChangePlan.make(
+            request: SettingsChangeRequest(changes: prepared.changes),
+            current: AppControlHandler.encoded(defaults),
+            defaults: AppControlHandler.encoded(defaults))
+        let applied = try SettingsChangeApplier.apply(plan.applicable, to: defaults)
+        XCTAssertEqual(applied.appTheme, .dark)
+        XCTAssertEqual(applied.noteTemplate, .lecture)
+        XCTAssertEqual(applied.autoRecordMode, .manual)
+    }
+
+    func testPrepareImportHandlesForeignOnlyExportAndStillRejectsTyposAndMalformedShortcuts() throws {
+        let foreignOnly = SettingRegistry.prepareImport([
+            "llamaBackend": "cuda",
+            "dictationShortcut": "Ctrl+Alt",
+        ])
+        XCTAssertTrue(foreignOnly.changes.isEmpty)
+        XCTAssertEqual(foreignOnly.unknownKeys, [])
+        XCTAssertEqual(foreignOnly.skipped.map(\.key), ["dictationShortcut", "llamaBackend"])
+
+        let typo = SettingRegistry.prepareImport([
+            "appThem": "dark",
+            "llamaBackend": "cpu",
+        ])
+        XCTAssertEqual(typo.unknownKeys, ["appThem"])
+
+        let macShortcut: JSONValue = ["keyCode": 49, "modifiers": ["option"]]
+        let nativeShortcut = SettingRegistry.prepareImport(["dictationShortcut": macShortcut])
+        XCTAssertEqual(nativeShortcut.changes["dictationShortcut"], macShortcut)
+        XCTAssertTrue(nativeShortcut.skipped.isEmpty)
+
+        let invalidShortcut = SettingRegistry.prepareImport(["dictationShortcut": "not a real shortcut"])
+        XCTAssertTrue(invalidShortcut.skipped.isEmpty)
+        XCTAssertEqual(invalidShortcut.changes["dictationShortcut"], "not a real shortcut")
+        let defaults = AppControlHandler.encoded(AppSettings())
+        XCTAssertThrowsError(try SettingsChangePlan.make(
+            request: SettingsChangeRequest(changes: invalidShortcut.changes),
+            current: defaults,
+            defaults: defaults)) { error in
+            XCTAssertEqual((error as? AppControlError)?.code, "invalid_value")
+        }
+    }
 }

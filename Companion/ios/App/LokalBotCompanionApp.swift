@@ -143,6 +143,18 @@ final class AppEnvironment {
             onSynced: { report, hadPendingOps, startingRevision in
                 await session.refresh(after: report, hadPendingOps: hadPendingOps, startingRevision: startingRevision)
             },
+            canUploadRecordings: {
+                await MainActor.run { !session.isUploading }
+            },
+            onRecordingsChanged: {
+                await session.recordingsDidChange()
+            },
+            onQueuedAnswer: { request, result in
+                await session.didAnswerQueuedQuestion(request, result: result)
+            },
+            inFlightQuestionIDs: {
+                await MainActor.run { session.activeQuestionIDs }
+            },
             currentRevision: { await session.revision },
             onInterrupted: {
                 await session.reloadAfterNextSync()
