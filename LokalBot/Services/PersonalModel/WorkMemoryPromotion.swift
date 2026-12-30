@@ -23,9 +23,11 @@ enum WorkMemoryPromotion {
             guard let provenance, !provenance.includesUnattributedContext,
                   days(from: first, to: dayKey, calendar: calendar) >= minimumDays,
                   days(from: lastActiveDay, to: dayKey, calendar: calendar) <= recentDays else { return }
+            var claimProvenance = provenance
+            claimProvenance.dependsOnWorkMemory = true
             candidates.append(PersonalModel.LearningCandidate(
                 kind: kind, text: text, quote: nil, origin: .workMemory(dayKey: first),
-                evidence: provenance, needsReview: true))
+                evidence: claimProvenance, needsReview: true))
         }
 
         for goal in memory.workGoals {

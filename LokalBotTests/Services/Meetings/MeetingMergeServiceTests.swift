@@ -389,4 +389,41 @@ final class MeetingMergeServiceTests: XCTestCase {
             }
         }
     }
+
+    func testMergeRefusesMixingSampleAndRealAndPreservesSampleProvenance() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MeetingMergeSample-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let start = Date(timeIntervalSince1970: 1_752_200_000)
+        try MeetingFixture.write([
+            .init(title: "Sample one", startedAt: start, transcriptLines: ["Sample line one."]),
+            .init(title: "Sample two", startedAt: start.addingTimeInterval(600), transcriptLines: ["Sample line two."]),
+            .init(title: "Real call", startedAt: start.addingTimeInterval(1_200), transcriptLines: ["Real line."]),
+        ], under: root)
+        let storage = StorageManager(rootURL: root)
+        var all = storage.loadMeetings().sorted { $0.startedAt < $1.startedAt }
+        all[0].sampleID = "orders-api/en"
+        all[1].sampleID = "orders-api/en"
+        try storage.saveMeta(all[0])
+        try storage.saveMeta(all[1])
+        all = storage.loadMeetings().sorted { $0.startedAt < $1.startedAt }
+
+        do {
+            _ = try await MeetingMergeService.merge(
+                meetings: [all[0], all[2]], title: "Mixed sample and real", storage: storage)
+            XCTFail("Merging sample and real meetings must be refused")
+        } catch let error as MeetingMergeService.MergeError {
+            guard case .cannotMixSampleAndReal = error else {
+                return XCTFail("Unexpected merge error: \(error)")
+            }
+        }
+
+        let mergedSamples = try await MeetingMergeService.merge(
+            meetings: [all[0], all[1]], title: "Merged samples", storage: storage)
+        XCTAssertEqual(mergedSamples.meeting.sampleID, "orders-api/en")
+        XCTAssertTrue(mergedSamples.meeting.isSample)
+        XCTAssertFalse(mergedSamples.meeting.isOwnWork)
+        XCTAssertEqual(try persistedMeeting(mergedSamples.meeting, storage: storage).sampleID, "orders-api/en")
+    }
 }

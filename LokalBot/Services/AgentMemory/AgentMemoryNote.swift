@@ -50,8 +50,10 @@ struct AgentMemoryExclusions: Equatable, Sendable {
     }
 
     func excludes(workingDirectory: String?) -> Bool {
-        guard let workingDirectory else { return false }
-        let path = (workingDirectory as NSString).standardizingPath
+        guard !folders.isEmpty else { return false }
+        guard let workingDirectory else { return true }
+        let expanded = (workingDirectory as NSString).expandingTildeInPath
+        let path = (expanded as NSString).standardizingPath
         return folders.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 

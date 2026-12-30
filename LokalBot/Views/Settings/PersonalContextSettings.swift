@@ -38,7 +38,7 @@ struct PersonalContextSettings: View {
             agentsSection
             detailsSection
         }
-        .onAppear { personalModel.loadIfNeeded() }
+        .onAppear { personalModel.retractInvalidated() }
     }
 
     @ViewBuilder private var reviewSection: some View {

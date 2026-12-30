@@ -103,6 +103,43 @@ final class MeetingSelectionExtractServiceTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(reloadedSource?.recordedDuration), 6.0, accuracy: 0.01)
     }
 
+    func testExtractFromSampleMeetingPreservesSampleProvenance() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("extract-sample-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let storage = StorageManager(rootURL: root)
+        let startedAt = Date(timeIntervalSince1970: 1_760_000_000)
+        let relative = try storage.reserveMeetingFolder(title: "Sample Call", startedAt: startedAt)
+        var source = Meeting(
+            id: UUID(),
+            title: "Sample Call",
+            appName: "Sample",
+            startedAt: startedAt,
+            endedAt: startedAt.addingTimeInterval(4),
+            relativePath: relative,
+            hasSystemTrack: false)
+        source.recordedDuration = 4
+        source.sampleID = "orders-api/en"
+        try storage.saveMeta(source)
+        try writeTone(to: source.folderURL(in: storage).appendingPathComponent("mic.m4a"), frequency: 440, duration: 4)
+
+        let extracted = try await MeetingSelectionExtractService.extract(
+            from: source,
+            range: .init(start: 0.5, end: 2.5),
+            storage: storage)
+
+        XCTAssertEqual(extracted.sampleID, "orders-api/en")
+        XCTAssertTrue(extracted.isSample)
+        XCTAssertFalse(extracted.isOwnWork)
+
+        let persisted = try XCTUnwrap(storage.loadMeetings().first { $0.id == extracted.id })
+        XCTAssertEqual(persisted.sampleID, "orders-api/en")
+        XCTAssertTrue(persisted.isSample)
+        XCTAssertFalse(persisted.isOwnWork)
+    }
+
     private func writeTone(
         to url: URL,
         frequency: Double,

@@ -48,7 +48,12 @@ final class ProjectStatusGeneratorTests: XCTestCase {
 
         XCTAssertEqual(evidence.meetings.map(\.label), ["M1", "M2"])
         XCTAssertEqual(evidence.meetings.first?.title, "Product Standup")
-        XCTAssertEqual(evidence.meetingIDs, [newest.id, older.id])
+        XCTAssertEqual(Set(evidence.meetingIDs), Set([
+            newest.id, older.id, mine.latestReference.meetingID, theirs.latestReference.meetingID,
+        ]))
+        XCTAssertEqual(Array(evidence.meetingIDs.prefix(2)), [newest.id, older.id])
+        XCTAssertEqual(evidence.sourceDayKeys, ["2026-05-27"])
+        XCTAssertTrue(evidence.usesDreamMemory)
         let context = ProjectStatusGenerator.promptContext(evidence)
         XCTAssertTrue(context.hasPrefix("Project: Larkspur (also called Heron vault)"))
         XCTAssertTrue(context.contains("M1 · Product Standup"))
@@ -214,5 +219,51 @@ final class ProjectStatusGeneratorTests: XCTestCase {
         XCTAssertEqual(summary.sourceDayKeys, ["2026-05-26", "2026-05-27"])
         XCTAssertEqual(summary.points.map(\.resolvedSourceKind), [.digest, .agent, .timeline, .moment])
         XCTAssertEqual(summary.points.map(\.dayKey), ["2026-05-27", "2026-05-27", "2026-05-26", "2026-05-26"])
+    }
+
+    func testEvidenceTracksMeetingsBeyondCapMultiMeetingThreadsAndReviewDayKeys() {
+        let meetings = (0..<12).map { index in
+            meetingRef("Sync \(index + 1)", daysAgo: Double(index + 1), lines: ["Larkspur update \(index + 1)."])
+        }
+        let meeting12 = Meeting(
+            id: meetings[11].id, title: "Sync 12", appName: "Meet",
+            startedAt: meetings[11].startedAt, endedAt: meetings[11].startedAt.addingTimeInterval(1_800),
+            relativePath: "meetings/\(meetings[11].id.uuidString)")
+        let olderActionOutcomes = MeetingOutcomes(actionItems: [.init(text: "Audit legacy Larkspur webhooks", owner: "Me")])
+        let olderProjection = MeetingOutcomeProjection(
+            meeting: meeting12, outcomes: olderActionOutcomes, state: MeetingOutcomeState(),
+            followUp: FollowUpDraft.seeded(for: meeting12, outcomes: olderActionOutcomes))
+        let eleventhPlusThread = ActionThreadClusterer.cluster(olderProjection.actionReferences)[0]
+
+        let earlyMeetingID = UUID()
+        let earlyMeeting = Meeting(
+            id: earlyMeetingID, title: "Early Kickoff", appName: "Meet",
+            startedAt: now.addingTimeInterval(-30 * 86_400),
+            endedAt: now.addingTimeInterval(-30 * 86_400 + 1_800),
+            relativePath: "meetings/\(earlyMeetingID.uuidString)")
+        let latestMeeting = Meeting(
+            id: meetings[0].id, title: "Sync 1", appName: "Meet",
+            startedAt: meetings[0].startedAt, endedAt: meetings[0].startedAt.addingTimeInterval(1_800),
+            relativePath: "meetings/\(meetings[0].id.uuidString)")
+        let sharedOutcomes = MeetingOutcomes(actionItems: [.init(text: "Finalize Larkspur SLA terms", owner: "Me")])
+        let earlyProjection = MeetingOutcomeProjection(
+            meeting: earlyMeeting, outcomes: sharedOutcomes, state: MeetingOutcomeState(),
+            followUp: FollowUpDraft.seeded(for: earlyMeeting, outcomes: sharedOutcomes))
+        let latestProjection = MeetingOutcomeProjection(
+            meeting: latestMeeting, outcomes: sharedOutcomes, state: MeetingOutcomeState(),
+            followUp: FollowUpDraft.seeded(for: latestMeeting, outcomes: sharedOutcomes))
+        let multiMeetingThread = ActionThreadClusterer.cluster(
+            latestProjection.actionReferences + earlyProjection.actionReferences)[0]
+        XCTAssertTrue(multiMeetingThread.hasMultipleMeetings)
+
+        let note = ProjectProfile.ReviewNote(name: "Larkspur", status: "Active in review.", lastActiveDay: "2026-05-24")
+        let evidence = ProjectStatusGenerator.evidence(for: project(
+            meetings: meetings, myActions: [eleventhPlusThread, multiMeetingThread], reviewNotes: [note]))
+
+        XCTAssertEqual(evidence.meetings.count, ProjectStatusGenerator.maximumMeetings)
+        XCTAssertTrue(evidence.meetingIDs.contains(meetings[11].id))
+        XCTAssertTrue(evidence.meetingIDs.contains(earlyMeetingID))
+        XCTAssertEqual(evidence.sourceDayKeys, ["2026-05-24"])
+        XCTAssertTrue(evidence.usesDreamMemory)
     }
 }

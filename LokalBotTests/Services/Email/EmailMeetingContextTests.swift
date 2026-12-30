@@ -112,4 +112,33 @@ final class EmailMeetingContextTests: XCTestCase {
         XCTAssertTrue(EmailMeetingContext.gmailURL(account: GmailFixtures.me, threadID: "../x").absoluteString
             .hasSuffix("#all/invalid"))
     }
+
+    func testDisplayNameNeverFallsBackToFullEmailAddressInPrompts() throws {
+        XCTAssertEqual(
+            EmailMeetingContext.displayName(EmailAddress(name: nil, address: "ana.petrovic@secret-domain.example")),
+            "ana petrovic")
+        XCTAssertEqual(
+            EmailMeetingContext.displayName(EmailAddress(name: "ana@secret-domain.example", address: "ana@secret-domain.example")),
+            "ana")
+        XCTAssertEqual(
+            EmailMeetingContext.displayName(EmailAddress(name: "   ", address: "@secret-domain.example")),
+            "An attendee")
+
+        let meeting = event([("Ana", "ana.petrovic@secret-domain.example")])
+        let threads = EmailMeetingContext.threads(for: meeting, sources: [
+            source("a", subject: "Follow-up", [
+                message("1", from: "ana.petrovic@secret-domain.example", name: nil, daysAgo: 1,
+                        body: "Can we review the Q3 forecast tomorrow?"),
+            ]),
+        ], now: now)
+        let thread = try XCTUnwrap(threads.first)
+        XCTAssertFalse(thread.lastSender.contains("@"))
+        XCTAssertFalse(thread.lastSender.contains("secret-domain.example"))
+        XCTAssertFalse(thread.promptText.contains("@"))
+        XCTAssertFalse(thread.promptText.contains("secret-domain.example"))
+
+        let section = try XCTUnwrap(EmailMeetingContext.promptSection(threads))
+        XCTAssertFalse(section.contains("@"))
+        XCTAssertFalse(section.contains("secret-domain.example"))
+    }
 }

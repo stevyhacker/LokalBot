@@ -47,7 +47,7 @@ final class EmailController: ObservableObject {
     @Published var lastError: String?
     @Published private(set) var mailRevision = 0
 
-    var attendeeAddresses: @MainActor () -> Set<String> = { [] }
+    var attendeeDates: @MainActor () -> [String: Date] = { [:] }
     var nextMeetingStart: @MainActor () -> Date? = { nil }
     var canSync: @MainActor () -> Bool = { true }
 
@@ -287,7 +287,7 @@ final class EmailController: ObservableObject {
         var attempted = account
         attempted.sync.lastAttemptAt = now()
         upsert(attempted)
-        let attendees = attendeeAddresses()
+        let attendees = attendeeDates()
         let syncer = GmailSyncer(client: authorizer.client(for: account), store: store, now: now())
         syncingAccountID = account.id
         lokalbotLog("email sync start reason=\(reason.rawValue)")

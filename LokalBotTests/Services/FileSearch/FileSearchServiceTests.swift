@@ -454,6 +454,109 @@ final class FileSearchServiceTests: XCTestCase {
         XCTAssertEqual(hits.map(\.name), [screenshot])
     }
 
+    func testClearingAllFoldersWhileEnabledDeletesTheIndex() async throws {
+        try write("notes.txt", String(repeating: "Invoice INV-8841 for October consulting work. ", count: 8))
+        let service = makeService()
+        let indexPath = root.appendingPathComponent(FileSearchService.indexFolderName).path
+
+        service.apply(.init(enabled: true, folders: [chosen.path]))
+        await service.waitUntilIdle()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: indexPath))
+        XCTAssertEqual(service.totals.searchable, 1)
+
+        service.apply(.init(enabled: true, folders: []))
+        await service.waitUntilIdle()
+
+        XCTAssertEqual(service.state, .noFolders)
+        XCTAssertEqual(service.totals, FileSearchService.Totals())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: indexPath))
+    }
+
+    func testStopCancelsInFlightStartupAndOffOnRaceKeepsLiveIndex() async throws {
+        try write("notes.txt", String(repeating: "Roadmap milestone for Q4 delivery readiness. ", count: 8))
+        let firstStarted = expectation(description: "first embedder startup started")
+        let firstCancelled = expectation(description: "first embedder startup cancelled")
+        let attempts = StartAttemptCounter()
+        let service = FileSearchService(
+            indexFolder: root.appendingPathComponent(FileSearchService.indexFolderName, isDirectory: true),
+            startEmbedder: { _ in
+                let attempt = attempts.next()
+                if attempt == 1 {
+                    firstStarted.fulfill()
+                    do {
+                        try await Task.sleep(for: .seconds(30))
+                    } catch {
+                        if Task.isCancelled { firstCancelled.fulfill() }
+                        throw error
+                    }
+                }
+                return .init(source: FakeFileEmbedder.workerInfo.vectorSource,
+                             makeEmbedder: { FakeFileEmbedder() }, end: {})
+            })
+
+        service.apply(.init(enabled: true, folders: [chosen.path]))
+        await fulfillment(of: [firstStarted], timeout: 5)
+
+        service.apply(.init(enabled: false, folders: [chosen.path]))
+        service.apply(.init(enabled: true, folders: [chosen.path]))
+        await fulfillment(of: [firstCancelled], timeout: 5)
+        await service.waitUntilIdle()
+
+        let indexPath = root.appendingPathComponent(FileSearchService.indexFolderName).path
+        XCTAssertEqual(service.state, .ready)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: indexPath))
+        XCTAssertEqual(service.totals.searchable, 1)
+        let hits = await service.search("milestone", queryVector: nil)
+        XCTAssertEqual(hits.map(\.name), ["notes.txt"])
+    }
+
+    func testStopThenImmediateRequestPassCompletesWithoutClobberingNewPass() async throws {
+        try write("notes.txt", String(repeating: "Release verification checklist for Q4. ", count: 8))
+        let firstStarted = expectation(description: "first pass started")
+        let firstCancelled = expectation(description: "first pass cancelled")
+        let attempts = StartAttemptCounter()
+        let service = FileSearchService(
+            indexFolder: root.appendingPathComponent(FileSearchService.indexFolderName, isDirectory: true),
+            startEmbedder: { _ in
+                let attempt = attempts.next()
+                if attempt == 1 {
+                    firstStarted.fulfill()
+                    do {
+                        try await Task.sleep(for: .seconds(30))
+                    } catch {
+                        if Task.isCancelled { firstCancelled.fulfill() }
+                        throw error
+                    }
+                }
+                return .init(source: FakeFileEmbedder.workerInfo.vectorSource,
+                             makeEmbedder: { FakeFileEmbedder() }, end: {})
+            })
+
+        service.apply(.init(enabled: true, folders: [chosen.path]))
+        await fulfillment(of: [firstStarted], timeout: 5)
+
+        service.stop()
+        service.requestPass()
+        await fulfillment(of: [firstCancelled], timeout: 5)
+        await service.waitUntilIdle()
+
+        XCTAssertEqual(service.state, .ready)
+        XCTAssertEqual(service.totals.searchable, 1)
+    }
+
+    func testApplyingDisabledDeletesOrphanedIndexOnDisk() async throws {
+        let indexFolder = root.appendingPathComponent(FileSearchService.indexFolderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: indexFolder, withIntermediateDirectories: true)
+        try Data("orphan".utf8).write(to: indexFolder.appendingPathComponent("stale.db"))
+        let service = makeService()
+
+        service.apply(.init(enabled: false, folders: []))
+        await service.waitUntilIdle()
+
+        XCTAssertEqual(service.state, .off)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: indexFolder.path))
+    }
+
     private func makeService() -> FileSearchService {
         FileSearchService(
             indexFolder: root.appendingPathComponent(FileSearchService.indexFolderName, isDirectory: true),
@@ -543,6 +646,18 @@ private final class BatteryFlag: @unchecked Sendable {
     var value: Bool {
         get { lock.withLock { on } }
         set { lock.withLock { on = newValue } }
+    }
+}
+
+private final class StartAttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
     }
 }
 

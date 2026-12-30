@@ -169,8 +169,10 @@ final class AgentMemoryReaderTests: XCTestCase {
         let scan = scanner(excluded: ["/Users/me/GitHub/secret"]).scan()
         let titles = Set(scan.notes.map(\.title))
 
-        XCTAssertEqual(titles, ["User preferences", "/Users/me/GitHub/app", "Verified the notarized release"])
-        XCTAssertEqual(scan.excludedNotes, 2)
+        XCTAssertEqual(titles, ["/Users/me/GitHub/app", "Verified the notarized release"])
+        XCTAssertEqual(scan.excludedNotes, 3)
+        let unrestricted = scanner().scan()
+        XCTAssertTrue(unrestricted.notes.contains { $0.title == "User preferences" })
         let session = try XCTUnwrap(scan.notes.first { $0.title == "Verified the notarized release" })
         XCTAssertEqual(session.workingDirectory, "/Users/me/GitHub/app")
         XCTAssertEqual(session.modifiedAt, ISO8601DateFormatter().date(from: "2026-11-10T10:38:19Z"))
@@ -206,7 +208,57 @@ final class AgentMemoryReaderTests: XCTestCase {
         XCTAssertFalse(exclusions.mentionsExcludedFolder("/Users/me/GitHub/app.bak"))
         XCTAssertTrue(exclusions.excludes(workingDirectory: "/Users/me/GitHub/app/x"))
         XCTAssertFalse(exclusions.excludes(workingDirectory: "/Users/me/GitHub/application"))
+        XCTAssertTrue(exclusions.excludes(workingDirectory: nil))
+        XCTAssertFalse(AgentMemoryExclusions(folders: []).excludes(workingDirectory: nil))
+        XCTAssertTrue(AgentMemoryExclusions(folders: ["~/GitHub/secret"]).excludes(workingDirectory: "~/GitHub/secret/sub"))
         XCTAssertTrue(AgentMemoryExclusions(folders: ["/", "  "]).folders.isEmpty)
+    }
+
+    func testExclusionsFailClosedWithoutWorkingDirectoryAndCheckBodyMentions() throws {
+        try writeCodex("MEMORY.md", """
+            # Task Group: Safe heading
+
+            scope: Inspect deployment logs.
+            applies_to: cwd=/Users/me/GitHub/app; reuse_rule=always
+
+            Referenced notes from /Users/me/GitHub/secret/config.yml during triage.
+
+            # Task Group: Unscoped task
+
+            scope: Missing working directory.
+
+            Some notes without a cwd header.
+            """)
+        try writeCodex("memory_summary.md", """
+            ## What's in Memory
+
+            ### /Users/me/GitHub/app
+
+            Copied findings from /Users/me/GitHub/secret/runbook.md.
+            """)
+        try writeCodex("rollout_summaries/2026-11-10T10-00-00-no-cwd.md", """
+            thread_id: 01a1c509
+
+            # Missing cwd summary
+
+            Outcome: success.
+            """)
+        try writeCodex("rollout_summaries/2026-11-10T11-00-00-body-mention.md", """
+            thread_id: 01a1c510
+            cwd: /Users/me/GitHub/app
+
+            # Safe rollout heading
+
+            Checked /Users/me/GitHub/secret/keys.txt before shipping.
+            """)
+
+        let excludedScan = scanner(excluded: ["/Users/me/GitHub/secret"]).scan()
+        XCTAssertTrue(excludedScan.notes.isEmpty)
+        XCTAssertEqual(excludedScan.excludedNotes, 5)
+
+        let openScan = scanner().scan()
+        XCTAssertEqual(openScan.notes.count, 5)
+        XCTAssertEqual(openScan.excludedNotes, 0)
     }
 
     private func scanner(excluded: [String] = []) -> AgentMemoryScanner {

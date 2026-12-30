@@ -105,6 +105,7 @@ enum MeetingSelectionExtractService {
             created.calendarParticipantIdentities = sourceMeeting.calendarParticipantIdentities
             created.extractedFromMeetingID = sourceMeeting.id
             created.importedFileNames = sourceMeeting.importedFileNames
+            created.sampleID = sourceMeeting.sampleID
             created.recordedDuration = sliceDuration
             created.calendarEventID = nil
             created.calendarTitle = nil

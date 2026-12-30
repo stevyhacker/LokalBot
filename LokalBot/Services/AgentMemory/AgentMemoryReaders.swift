@@ -79,6 +79,10 @@ struct ClaudeCodeMemoryReader: AgentMemoryReader {
                 case .failure(.unreadable): scan.unreadableFiles.append(file.path)
                 case .success(let contents):
                     scan.filesRead += 1
+                    if exclusions.mentionsExcludedFolder(contents) {
+                        scan.excludedNotes += 1
+                        continue
+                    }
                     let relative = "\(slug)/memory/\(file.lastPathComponent)"
                     if let note = Self.note(
                         contents: contents, file: file, relativePath: relative,
@@ -237,6 +241,7 @@ struct CodexMemoryReader: AgentMemoryReader {
         var excluded = 0
         var seen: [String: Int] = [:]
         for section in AgentMemoryText.sections(of: contents, levels: [1]) where section.level == 1 {
+            guard !section.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             var scope: String?
             var workingDirectory: String?
             for line in section.body.split(separator: "\n").prefix(12) {
@@ -246,7 +251,8 @@ struct CodexMemoryReader: AgentMemoryReader {
                 }
             }
             guard !exclusions.excludes(workingDirectory: workingDirectory),
-                  !exclusions.mentionsExcludedFolder(section.heading) else {
+                  !exclusions.mentionsExcludedFolder(section.heading),
+                  !exclusions.mentionsExcludedFolder(section.body) else {
                 excluded += 1
                 continue
             }
@@ -279,10 +285,12 @@ struct CodexMemoryReader: AgentMemoryReader {
         var seen: [String: Int] = [:]
         for section in AgentMemoryText.sections(of: contents, levels: [2, 3]) where section.level > 0 {
             if section.level == 2 { parent = section.heading }
+            guard !section.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             let workingDirectory = section.heading.hasPrefix("/")
                 ? section.heading.components(separatedBy: " / ").first : nil
             guard !exclusions.excludes(workingDirectory: workingDirectory),
-                  !exclusions.mentionsExcludedFolder(section.heading) else {
+                  !exclusions.mentionsExcludedFolder(section.heading),
+                  !exclusions.mentionsExcludedFolder(section.body) else {
                 excluded += 1
                 continue
             }
@@ -324,8 +332,9 @@ struct CodexMemoryReader: AgentMemoryReader {
             if let value = AgentMemoryText.value(of: "updated_at", in: line) { updated = CodingAgentTimestamp.date(value) }
             bodyStart = index + 1
         }
-        guard !exclusions.excludes(workingDirectory: workingDirectory) else { return ([], 1) }
         let body = lines[bodyStart...].joined(separator: "\n")
+        guard !exclusions.excludes(workingDirectory: workingDirectory),
+              !exclusions.mentionsExcludedFolder(body) else { return ([], 1) }
         let text = AgentMemoryText.body(body)
         guard !text.isEmpty else { return ([], 0) }
         let heading = AgentMemoryText.sections(of: body, levels: [1]).first { $0.level == 1 }?.heading

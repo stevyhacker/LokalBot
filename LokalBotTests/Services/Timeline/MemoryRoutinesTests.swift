@@ -264,4 +264,66 @@ final class MemoryRoutinesTests: XCTestCase {
         XCTAssertEqual(scheduler.recentRuns.first?.meetingID, meetingID)
         XCTAssertEqual(scheduler.recentRuns.first?.status, "succeeded")
     }
+
+    func testRoutinesExcludeSampleMeetingsAcrossAllOutputs() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MemoryRoutineSampleExclusion-\(UUID().uuidString)", isDirectory: true)
+        let storageRoot = base.appendingPathComponent("library", isDirectory: true)
+        let destination = base.appendingPathComponent("drafts", isDirectory: true)
+        try FileManager.default.createDirectory(at: storageRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let reference = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 8, day: 15, hour: 12)))
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: reference))
+        let realID = UUID()
+        let sampleID = UUID()
+        try MeetingFixture.write([
+            .init(id: realID, title: "Real roadmap sync", startedAt: yesterday, summary: "Real launch notes."),
+            .init(id: sampleID, title: "Sample orders API review", startedAt: yesterday, summary: "Synthetic sample notes."),
+        ], under: storageRoot)
+
+        let storage = StorageManager(rootURL: storageRoot)
+        let all = storage.loadMeetings()
+        let realMeeting = try XCTUnwrap(all.first { $0.id == realID })
+        var sampleMeeting = try XCTUnwrap(all.first { $0.id == sampleID })
+        sampleMeeting.sampleID = "orders-api/en"
+        try storage.saveMeta(sampleMeeting)
+
+        try MeetingOutcomes(
+            actionItems: [.init(text: "Ship real checklist", owner: "Me")],
+            decisions: ["Keep real deployment window"]
+        ).write(to: realMeeting.folderURL(in: storage))
+        try MeetingOutcomes(
+            actionItems: [.init(text: "Sample synthetic action", owner: "Me")],
+            decisions: ["Sample synthetic decision"]
+        ).write(to: sampleMeeting.folderURL(in: storage))
+
+        for kind: AppSettings.MemoryRoutineKind in [.dailyStandup, .weeklyWorkLog, .unfinishedActions] {
+            let output = try MemoryRoutineRunner.run(
+                kind: kind,
+                referenceDate: reference,
+                storageRoot: storageRoot,
+                destinationRoot: destination,
+                meetingID: nil,
+                calendar: calendar)
+            let body = try String(contentsOf: output, encoding: .utf8)
+            XCTAssertTrue(body.contains("Ship real checklist"), kind.rawValue)
+            XCTAssertFalse(body.contains("Sample orders API review"), kind.rawValue)
+            XCTAssertFalse(body.contains("Sample synthetic action"), kind.rawValue)
+            XCTAssertFalse(body.contains("Sample synthetic decision"), kind.rawValue)
+        }
+
+        XCTAssertThrowsError(try MemoryRoutineRunner.prepare(
+            kind: .postMeetingFollowUp,
+            referenceDate: reference,
+            storageRoot: storageRoot,
+            meetingID: sampleID,
+            calendar: calendar)) { error in
+                guard case MemoryRoutineError.missingMeeting = error else {
+                    return XCTFail("Expected missingMeeting for sample, got \(error)")
+                }
+            }
+    }
 }

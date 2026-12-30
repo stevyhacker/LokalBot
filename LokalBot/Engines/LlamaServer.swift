@@ -446,12 +446,16 @@ actor LlamaServer {
     ) async throws {
         let needsToolCalling = requiresToolCalling || Self.requiresToolCallingContext
         while true {
+            let fastPathGeneration = lifecycleGeneration
             if let process, process.isRunning,
                loadedModelPath == url.path,
                loadedProjectorPath == projectorURL?.path,
                !(needsToolCalling && usesUnifiedRuntime),
                await healthy(),
-               await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
+               await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL),
+               lifecycleGeneration == fastPathGeneration,
+               self.process === process,
+               process.isRunning {
                 await registerResidency(modelAt: url, projectorAt: projectorURL)
                 return
             }
@@ -477,12 +481,16 @@ actor LlamaServer {
         projectorAt projectorURL: URL?,
         requiresToolCalling: Bool
     ) async throws {
+        let fastPathGeneration = lifecycleGeneration
         if let process, process.isRunning,
            loadedModelPath == url.path,
            loadedProjectorPath == projectorURL?.path,
            !(requiresToolCalling && usesUnifiedRuntime),
            await healthy(),
-           await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
+           await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL),
+           lifecycleGeneration == fastPathGeneration,
+           self.process === process,
+           process.isRunning {
             return
         }
         try Task.checkCancellation()

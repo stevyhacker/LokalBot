@@ -328,7 +328,7 @@ final class AppState: ObservableObject {
                     applyDayDigestSetting()
                 }
                 if Self.codingAgentEvidenceChanged(from: oldValue, to: settings) {
-                    applyCodingAgentEvidenceSetting()
+                    applyCodingAgentEvidenceSetting(previous: oldValue)
                 }
                 if AgentMemoryIngestor.Configuration(settings: oldValue)
                     != AgentMemoryIngestor.Configuration(settings: settings) {
@@ -1117,7 +1117,7 @@ final class AppState: ObservableObject {
     var email: EmailController {
         cached(&cachedEmail) {
             let controller = EmailController(root: storage.rootURL)
-            controller.attendeeAddresses = { [weak self] in self?.emailAttendeeAddresses() ?? [] }
+            controller.attendeeDates = { [weak self] in self?.emailAttendeeDates() ?? [:] }
             controller.nextMeetingStart = { [weak self] in self?.nextMeetingWithAttendeesStart() }
             controller.canSync = { [weak self] in self?.libraryReady == true }
             return controller
@@ -1630,17 +1630,20 @@ final class AppState: ObservableObject {
 
     private(set) lazy var dictationLearningLog = DictationLearningLog(root: storage.rootURL)
 
-    private(set) lazy var personalModel: PersonalModelController = {
-        let controller = PersonalModelController(
-            store: PersonalModelStore(root: storage.rootURL),
-            evidenceCheck: { [weak self] in self?.dreamStore.evidenceCheck() },
-            sourceStillQuotes: { [weak self] claim in self?.learnedClaimSourceStillQuotes(claim) ?? false },
-            currentRevision: { [weak self] in try? self?.dreamStore.evidenceRevision() })
-        controller.onChange = { [weak self] claims in
-            self?.personalContextAccess.refresh(claims)
+    private var cachedPersonalModel: PersonalModelController?
+    var personalModel: PersonalModelController {
+        cached(&cachedPersonalModel) {
+            let controller = PersonalModelController(
+                store: PersonalModelStore(root: storage.rootURL),
+                claimEvidenceCheck: { [weak self] in self?.dreamStore.claimEvidenceCheck() },
+                sourceStillQuotes: { [weak self] claim in self?.learnedClaimSourceStillQuotes(claim) ?? false },
+                currentRevision: { [weak self] in try? self?.dreamStore.evidenceRevision() })
+            controller.onChange = { [weak self] claims in
+                self?.personalContextAccess.refresh(claims)
+            }
+            return controller
         }
-        return controller
-    }()
+    }
 
     let agentInstaller = AgentRuntimeInstaller()
     private var cachedAgentSessions: AgentSessionTabs?
@@ -2250,6 +2253,22 @@ final class AppState: ObservableObject {
     func installLiveTranscriberForTesting(_ transcriber: LiveMeetingTranscriber) {
         cachedLiveTranscriber = transcriber
     }
+
+    func installChatForTesting(_ chat: ChatViewModel) {
+        cachedChat = chat
+    }
+
+    func installPersonalModelForTesting(_ controller: PersonalModelController) {
+        cachedPersonalModel = controller
+    }
+
+    func installFileSearchForTesting(_ service: FileSearchService) {
+        cachedFileSearch = service
+    }
+
+    func setLibraryReadyForTesting(_ ready: Bool) {
+        libraryReady = ready
+    }
 #endif
 
     var instantiatedTerminationServiceNamesForTesting: Set<String> {
@@ -2284,6 +2303,7 @@ final class AppState: ObservableObject {
         if cachedCodingAgentEvidence != nil { names.insert("codingAgentEvidence") }
         if cachedDayDigest != nil { names.insert("dayDigest") }
         if cachedMeetingRadar != nil { names.insert("meetingRadar") }
+        if cachedLiveTranscriber != nil { names.insert("liveTranscriber") }
         return names
     }
 
@@ -2298,6 +2318,9 @@ final class AppState: ObservableObject {
             meetingRadarFinishTask?.cancel()
             meetingRadarFinishTask = nil
             cachedMeetingRadar?.stop()
+            cachedLiveTranscriber?.stop()
+            followThroughSession?.cancel()
+            followThroughSession = nil
             cachedChat?.stop()
             await flushCotypingPersistence()
             while let deletion = meetingDeletion {
@@ -2975,7 +2998,7 @@ final class AppState: ObservableObject {
         invalidateDreams(affectedDays: days, affectedMeetingIDs: meetingIDs,
                          comparisonWindowDays: activityOnly ? 1 : DreamCompiler.comparisonWindowDays,
                          activityOnly: activityOnly)
-        if !meetingIDs.isEmpty { personalModel.retractIfLoaded() }
+        personalModel.retractIfLoaded()
         if change == .removal {
             discardConnections()
         } else if navSection == .projects || navSection == .people {
@@ -3083,6 +3106,7 @@ final class AppState: ObservableObject {
         let affectedKeys = DreamEvidenceInvalidation.dayKeys(
             affectedDays: affectedDays, through: Date(), calendar: calendar,
             comparisonWindowDays: comparisonWindowDays)
+        let previousDreamProjects = dreamMemory?.activeProjects
         var invalidatedKeys = affectedKeys
         do {
             invalidatedKeys = try dreamStore.invalidateEvidence(
@@ -3094,6 +3118,9 @@ final class AppState: ObservableObject {
             lastError = "Could not retract changed evidence from Dream memory: " + error.localizedDescription
         }
         refreshDreamMemory()
+        if previousDreamProjects != dreamMemory?.activeProjects {
+            projectStore.withdrawSummariesUsingDreamMemory()
+        }
         let latest = dreamStore.latestReport()
         if latestDreamReport != latest { latestDreamReport = latest }
         dreaming.reconsiderReports(invalidating: invalidatedKeys, cancellingInFlight: false)
@@ -3221,8 +3248,33 @@ final class AppState: ObservableObject {
         }
     }
 
-    func applyCodingAgentEvidenceSetting() {
+    func applyCodingAgentEvidenceSetting(previous: AppSettings? = nil) {
+        if let previous, settings.codingAgentEvidenceEnabled {
+            let disabled = previous.enabledCodingAgents.subtracting(settings.enabledCodingAgents)
+            if !disabled.isEmpty {
+                do {
+                    try deleteCodingAgentEvidence(for: disabled)
+                } catch {
+                    lastError = "Could not remove saved sessions for the disabled coding agent: \(error.localizedDescription)"
+                }
+            }
+        }
         codingAgentEvidence.start()
+    }
+
+    func deleteCodingAgentEvidence(for disabledAgents: Set<CodingAgentKind>) throws {
+        guard !disabledAgents.isEmpty else { return }
+        let starts = try activityStore.codingAgentBurstStarts()
+        guard let minStart = starts.values.min(), let maxStart = starts.values.max() else { return }
+        let removed = activityStore.codingAgentBursts(
+            in: DateInterval(start: minStart, end: maxStart.addingTimeInterval(1)))
+            .filter { disabledAgents.contains($0.agent) }
+        guard !removed.isEmpty else { return }
+        let days = Array(Set(removed.map { Calendar.current.startOfDay(for: $0.start) })).sorted()
+        try withPrimaryEvidenceChange(on: days, .removal) {
+            try activityStore.deleteCodingAgentBursts(ids: removed.map(\.id))
+        }
+        NotificationCenter.default.post(name: .codingAgentEvidenceChanged, object: nil)
     }
 
     func applyCodingAgentNotesSetting() {
@@ -3447,19 +3499,30 @@ final class AppState: ObservableObject {
         navSection = .timeline
     }
 
-    private func emailAttendeeAddresses() -> Set<String> {
-        let now = Date()
+    func emailAttendeeDates(now: Date = Date()) -> [String: Date] {
         let windowStart = EmailScope.windowStart(now: now)
-        var addresses: Set<String> = []
-        if settings.calendarDetectionEnabled {
-            addresses = calendar.attendeeAddresses(from: windowStart, to: now.addingTimeInterval(14 * 86_400))
-        }
-        for meeting in meetings where meeting.startedAt >= windowStart {
+        let calendarDates = settings.calendarDetectionEnabled
+            ? calendar.attendeeDates(from: windowStart, to: now.addingTimeInterval(14 * 86_400), now: now)
+            : [:]
+        return Self.mergeEmailAttendeeDates(calendarDates: calendarDates, meetings: meetings, now: now)
+    }
+
+    static func mergeEmailAttendeeDates(
+        calendarDates: [String: Date],
+        meetings: [Meeting],
+        now: Date
+    ) -> [String: Date] {
+        let windowStart = EmailScope.windowStart(now: now)
+        var dates = calendarDates
+        for meeting in meetings where !meeting.isSample && meeting.startedAt >= windowStart {
             for identity in meeting.resolvedCalendarParticipantIdentities {
-                if let address = identity.emailAddress { addresses.insert(address) }
+                if let address = identity.emailAddress {
+                    EventKitCalendarEventProvider.recordAttendee(
+                        address, meetingDate: meeting.startedAt, now: now, into: &dates)
+                }
             }
         }
-        return addresses
+        return dates
     }
 
     private func nextMeetingWithAttendeesStart() -> Date? {
@@ -3487,7 +3550,13 @@ final class AppState: ObservableObject {
     func applyFileSearchSetting() {
         guard HeadlessCommand.requested == nil, !Self.isUITesting, libraryReady else { return }
         filesAccess.refresh()
-        guard settings.fileSearchEnabled || fileSearch.configuration.enabled else { return }
+        let indexURL = storage.rootURL.appendingPathComponent(
+            FileSearchService.indexFolderName, isDirectory: true)
+        let hasOrphanedIndex = !settings.fileSearchEnabled
+            && FileManager.default.fileExists(atPath: indexURL.path)
+        guard settings.fileSearchEnabled
+            || cachedFileSearch?.configuration.enabled == true
+            || hasOrphanedIndex else { return }
         fileSearch.apply(.init(enabled: settings.fileSearchEnabled, folders: settings.fileSearchFolders,
                                includesMedia: settings.fileSearchIncludesMedia,
                                readsOnBattery: settings.fileSearchReadsOnBattery))
@@ -3594,18 +3663,14 @@ final class AppState: ObservableObject {
         }
         let engineSettings = settings
         if target.isAutomatic && !engineSettings.allowsAutomaticMainInference { return }
-        let bursts = engineSettings.codingAgentEvidenceEnabled ? activityStore.codingAgentBursts(on: target.day) : []
-        let dictated = engineSettings.learnsFromDictation
-            ? dictationLearningLog.entries(on: target.day, calendar: target.calendar) : []
-        let typed = PersonalLearning.typedLines(
-            bursts: bursts, conversations: chat.conversations, dictations: dictated,
-            day: target.day, calendar: target.calendar)
+        let (typed, hasDictated) = await personalLearningTypedLines(for: target, settings: engineSettings)
+        guard !Task.isCancelled else { return }
         do {
             let lines = try PersonalLearning.utterances(
                 day: target.day, storageRoot: storage.rootURL, typed: typed, calendar: target.calendar)
             let fingerprint = PersonalLearning.fingerprint(lines)
             let counts = PersonalLearning.lineCounts(lines)
-            if lines.isEmpty || (dictated.isEmpty
+            if lines.isEmpty || (!hasDictated
                 && personalModel.hasLearned(dayKey: target.dayKey, fingerprint: fingerprint)) {
                 lokalbotLog("personal learning: day=\(target.dayKey) \(counts) unchanged or empty, not read again")
                 return
@@ -3620,7 +3685,7 @@ final class AppState: ObservableObject {
                 : nil
             let candidates = try await PersonalLearning.run(
                 lines: lines, known: known, revision: revision, engine: engine, embed: embed)
-            if !dictated.isEmpty {
+            if hasDictated {
                 try? dictationLearningLog.removeEntries(through: target.day, calendar: target.calendar)
             }
             let outcome = personalModel.learn(candidates, dayKey: target.dayKey, fingerprint: fingerprint)
@@ -3631,6 +3696,22 @@ final class AppState: ObservableObject {
         } catch {
             lokalbotLog("personal learning skipped: \(error.localizedDescription)")
         }
+    }
+
+    func personalLearningTypedLines(
+        for target: DreamScheduler.Target,
+        settings engineSettings: AppSettings? = nil
+    ) async -> (lines: [PersonalLearning.TypedLine], hasDictated: Bool) {
+        let resolvedSettings = engineSettings ?? settings
+        await chat.waitForHistory()
+        guard !Task.isCancelled else { return ([], false) }
+        let bursts = resolvedSettings.codingAgentEvidenceEnabled ? activityStore.codingAgentBursts(on: target.day) : []
+        let dictated = resolvedSettings.learnsFromDictation
+            ? dictationLearningLog.entries(on: target.day, calendar: target.calendar) : []
+        let lines = PersonalLearning.typedLines(
+            bursts: bursts, conversations: chat.conversations, dictations: dictated,
+            day: target.day, calendar: target.calendar)
+        return (lines, !dictated.isEmpty)
     }
 
     private func learnedClaimSourceStillQuotes(_ claim: PersonalClaim) -> Bool {
@@ -3752,6 +3833,12 @@ final class AppState: ObservableObject {
         } catch {
             lastError = "Could not clear dream memory: \(error.localizedDescription)"
         }
+        do {
+            try projectStore.withdrawSummariesUsingDreamMemoryOrThrow()
+        } catch {
+            lastError = "Could not clear dream memory: \(error.localizedDescription)"
+        }
+        personalModel.retractInvalidated()
         latestDreamReport = nil
         refreshDreamMemory()
         discardConnections()

@@ -99,7 +99,22 @@ enum EmailMeetingContext {
 
     static func displayName(_ address: EmailAddress?) -> String {
         guard let address else { return "Unknown sender" }
-        return address.name.map { PromptContextSanitizer.sanitize($0, maxCharacters: 80) } ?? address.address
+        if let name = address.name {
+            let sanitized = PromptContextSanitizer.sanitize(name, maxCharacters: 80)
+            if !sanitized.isEmpty, !sanitized.contains("@") {
+                return sanitized
+            }
+        }
+        if let at = address.address.firstIndex(of: "@") {
+            let local = String(address.address[..<at])
+            let cleaned = PromptContextSanitizer.sanitize(
+                local.replacingOccurrences(of: "[._+-]+", with: " ", options: .regularExpression),
+                maxCharacters: 80)
+            if !cleaned.isEmpty, !cleaned.contains("@") {
+                return cleaned
+            }
+        }
+        return "An attendee"
     }
 
     static func gmailURL(account: String, threadID: String) -> URL {
