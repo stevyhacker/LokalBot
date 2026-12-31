@@ -532,4 +532,25 @@
     <string name="dictation_use">استخدام النص</string>
     <string name="dictation_start">بدء الإملاء</string>
     <string name="dictation_listening">جارٍ الاستماع…</string>
+    <string name="model_cleanup">تنقيح على الجهاز</string>
+    <string name="model_title">نموذج التلخيص</string>
+    <string name="model_summarize">تلخيص على الجهاز</string>
+    <string name="model_summary">ملخص محلي</string>
+    <string name="model_generate">إنشاء مسودة</string>
+    <string name="model_writing">جارٍ إعداد المسودة</string>
+    <string name="model_removing">جارٍ حذف النموذج</string>
+    <string name="model_download">تنزيل النموذج (1.29 غيغابايت)</string>
+    <string name="model_draft">مسودة</string>
+    <string name="model_source">عرض المقطع الأصلي</string>
+    <string name="model_hide_source">إخفاء المقطع الأصلي</string>
+    <string name="model_apply">تطبيق التعديل</string>
+    <string name="model_remove">حذف النموذج</string>
+    <string name="model_confirm">هل تريد حذف نموذج التلخيص وتنقيح النص؟</string>
+    <string name="model_privacy">يمكن لـ Hugging Face وخوادم التنزيل رؤية عنوان IP الخاص بك. يبقى النص على هذا الجهاز.</string>
+    <string name="model_cleanup_hint">حتى 768 رمزًا. قارن التعديل بالنص الأصلي.</string>
+    <string name="model_summary_hint">لكل قسم مسودة بالإنجليزية. تحقق من الأسماء والتواريخ. تُحذف المسودة عند إغلاق هذه الشاشة.</string>
+    <string name="model_damaged">تعذّر التحقق من النموذج. احذف أي نسخة مثبّتة ونزّله مجددًا.</string>
+    <string name="model_failure">تحقق من مساحة التخزين والذاكرة المتاحتين ثم أعد المحاولة.</string>
+    <string name="model_unavailable">تعذّر تحميل النموذج على هذا الجهاز.</string>
+    <string name="model_elapsed">تم الإنشاء على الجهاز خلال %1$s ث</string>
 </resources>

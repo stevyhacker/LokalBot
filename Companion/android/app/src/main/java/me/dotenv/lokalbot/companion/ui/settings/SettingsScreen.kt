@@ -270,7 +270,10 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
         val text by produceState(initialValue = "") {
             value = withContext(Dispatchers.IO) {
                 runCatchingNonCancellation {
-                    val files = listOf("licenses/Inter-LICENSE.txt", "TinyASR/TinyASR.txt", "TinyASR/Apache-2.0.txt", "TinyASR/Silero.txt")
+                    val files = listOf(
+                        "licenses/Inter-LICENSE.txt", "PhoneSummary/Qwen.txt", "PhoneSummary/llama.cpp.txt",
+                        "TinyASR/TinyASR.txt", "TinyASR/Apache-2.0.txt", "TinyASR/Silero.txt",
+                    )
                     files.joinToString("\n\n") { name -> context.assets.open(name).bufferedReader().use { it.readText() } }
                 }.getOrDefault("")
             }

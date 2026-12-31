@@ -456,4 +456,25 @@
     <string name="dictation_use">टेक्स्ट इस्तेमाल करें</string>
     <string name="dictation_start">बोलकर लिखना शुरू करें</string>
     <string name="dictation_listening">सुन रहे हैं…</string>
+    <string name="model_cleanup">डिवाइस पर पाठ सुधारें</string>
+    <string name="model_title">सारांश मॉडल</string>
+    <string name="model_summarize">डिवाइस पर सारांश बनाएँ</string>
+    <string name="model_summary">स्थानीय सारांश</string>
+    <string name="model_generate">ड्राफ़्ट बनाएँ</string>
+    <string name="model_writing">ड्राफ़्ट लिखा जा रहा है</string>
+    <string name="model_removing">मॉडल हटाया जा रहा है</string>
+    <string name="model_download">मॉडल डाउनलोड करें (1.29 GB)</string>
+    <string name="model_draft">ड्राफ़्ट</string>
+    <string name="model_source">मूल अंश दिखाएँ</string>
+    <string name="model_hide_source">मूल अंश छिपाएँ</string>
+    <string name="model_apply">बदलाव लागू करें</string>
+    <string name="model_remove">मॉडल हटाएँ</string>
+    <string name="model_confirm">सारांश और पाठ सुधार का मॉडल हटाएँ?</string>
+    <string name="model_privacy">Hugging Face और उसके डाउनलोड सर्वर आपका IP पता देख सकते हैं। आपका पाठ इसी डिवाइस पर रहता है।</string>
+    <string name="model_cleanup_hint">अधिकतम 768 टोकन। बदलाव की तुलना मूल पाठ से करें।</string>
+    <string name="model_summary_hint">हर खंड का ड्राफ़्ट अंग्रेज़ी में बनता है। नाम और तारीखें जाँचें। यह स्क्रीन बंद करने पर ड्राफ़्ट मिट जाता है।</string>
+    <string name="model_damaged">मॉडल की पुष्टि नहीं हो सकी। कोई कॉपी इंस्टॉल है तो उसे हटाकर फिर डाउनलोड करें।</string>
+    <string name="model_failure">खाली जगह और उपलब्ध मेमोरी जाँचें, फिर दोबारा कोशिश करें।</string>
+    <string name="model_unavailable">यह डिवाइस मॉडल लोड नहीं कर सका।</string>
+    <string name="model_elapsed">डिवाइस पर %1$s सेकंड में बना</string>
 </resources>

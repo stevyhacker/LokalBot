@@ -103,11 +103,11 @@ private struct DictationScreen: View {
                             )
                         }
                         ShareLink(item: capture.text) { Text("Share") }
-#if DEBUG && canImport(LokalBotPhoneSummary)
+#if !DEBUG || canImport(LokalBotPhoneSummary)
                         NavigationLink {
                             PhoneSummary(transcript: capture.text) { capture.text = $0 }
                         } label: {
-                            Text(verbatim: "Clean up on device")
+                            Text("Clean up on device")
                         }
 #endif
                     }

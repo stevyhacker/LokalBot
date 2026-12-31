@@ -437,4 +437,25 @@
     <string name="dictation_use">Gunakan teks</string>
     <string name="dictation_start">Mulai dikte</string>
     <string name="dictation_listening">Mendengarkan…</string>
+    <string name="model_cleanup">Rapikan di perangkat</string>
+    <string name="model_title">Model ringkasan</string>
+    <string name="model_summarize">Ringkas di perangkat</string>
+    <string name="model_summary">Ringkasan lokal</string>
+    <string name="model_generate">Buat draf</string>
+    <string name="model_writing">Menulis draf</string>
+    <string name="model_removing">Menghapus model</string>
+    <string name="model_download">Unduh model (1,29 GB)</string>
+    <string name="model_draft">Draf</string>
+    <string name="model_source">Lihat teks sumber</string>
+    <string name="model_hide_source">Sembunyikan teks sumber</string>
+    <string name="model_apply">Gunakan suntingan</string>
+    <string name="model_remove">Hapus model</string>
+    <string name="model_confirm">Hapus model untuk meringkas dan merapikan teks?</string>
+    <string name="model_privacy">Hugging Face dan server unduhannya dapat melihat alamat IP Anda. Teks tetap di perangkat ini.</string>
+    <string name="model_cleanup_hint">Maksimal 768 token. Bandingkan suntingan dengan teks asli.</string>
+    <string name="model_summary_hint">Tiap bagian mendapat draf dalam bahasa Inggris. Periksa nama dan tanggal. Draf terhapus saat layar ini ditutup.</string>
+    <string name="model_damaged">Verifikasi model gagal. Hapus salinan yang terpasang jika ada, lalu unduh lagi.</string>
+    <string name="model_failure">Periksa ruang penyimpanan dan memori yang tersedia, lalu coba lagi.</string>
+    <string name="model_unavailable">Perangkat ini tidak dapat memuat model.</string>
+    <string name="model_elapsed">Dibuat di perangkat dalam %1$s dtk</string>
 </resources>

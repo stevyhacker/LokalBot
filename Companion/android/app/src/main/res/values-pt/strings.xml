@@ -475,4 +475,25 @@
     <string name="dictation_use">Usar texto</string>
     <string name="dictation_start">Iniciar ditado</string>
     <string name="dictation_listening">Ouvindo…</string>
+    <string name="model_cleanup">Corrigir no dispositivo</string>
+    <string name="model_title">Modelo de resumo</string>
+    <string name="model_summarize">Resumir no dispositivo</string>
+    <string name="model_summary">Resumo local</string>
+    <string name="model_generate">Gerar rascunho</string>
+    <string name="model_writing">Escrevendo rascunho</string>
+    <string name="model_removing">Removendo modelo</string>
+    <string name="model_download">Baixar modelo (1,29 GB)</string>
+    <string name="model_draft">Rascunho</string>
+    <string name="model_source">Ver trecho original</string>
+    <string name="model_hide_source">Ocultar trecho original</string>
+    <string name="model_apply">Usar correção</string>
+    <string name="model_remove">Remover modelo</string>
+    <string name="model_confirm">Remover o modelo de resumos e correções?</string>
+    <string name="model_privacy">O Hugging Face e os servidores de download veem seu endereço IP. O texto fica neste dispositivo.</string>
+    <string name="model_cleanup_hint">Até 768 tokens. Compare a correção com o original.</string>
+    <string name="model_summary_hint">Cada seção recebe um rascunho em inglês. Confira os nomes e as datas. Fechar esta tela apaga o rascunho.</string>
+    <string name="model_damaged">Falha na verificação do modelo. Remova qualquer cópia instalada e baixe o modelo de novo.</string>
+    <string name="model_failure">Verifique o espaço livre e a memória disponível e tente de novo.</string>
+    <string name="model_unavailable">O dispositivo não conseguiu carregar o modelo.</string>
+    <string name="model_elapsed">Gerado no dispositivo em %1$s s</string>
 </resources>

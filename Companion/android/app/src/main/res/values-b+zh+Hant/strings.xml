@@ -437,4 +437,25 @@
     <string name="dictation_use">使用文字</string>
     <string name="dictation_start">開始聽寫</string>
     <string name="dictation_listening">正在聆聽…</string>
+    <string name="model_cleanup">在裝置上潤飾</string>
+    <string name="model_title">摘要模型</string>
+    <string name="model_summarize">在裝置上產生摘要</string>
+    <string name="model_summary">本機摘要</string>
+    <string name="model_generate">產生草稿</string>
+    <string name="model_writing">正在撰寫草稿</string>
+    <string name="model_removing">正在移除模型</string>
+    <string name="model_download">下載模型（1.29 GB）</string>
+    <string name="model_draft">草稿</string>
+    <string name="model_source">顯示原文</string>
+    <string name="model_hide_source">隱藏原文</string>
+    <string name="model_apply">套用修改</string>
+    <string name="model_remove">移除模型</string>
+    <string name="model_confirm">移除用來產生摘要和潤飾的模型？</string>
+    <string name="model_privacy">Hugging Face 和下載伺服器可以看到你的 IP 位址。文字會留在此裝置上。</string>
+    <string name="model_cleanup_hint">最多 768 個詞元。請對照原文檢查修改。</string>
+    <string name="model_summary_hint">每段都會產生一份英文草稿。請核對姓名和日期。關閉此畫面會清除草稿。</string>
+    <string name="model_damaged">模型驗證失敗。請移除已安裝的副本並重新下載。</string>
+    <string name="model_failure">請檢查可用的儲存空間和記憶體，然後再試一次。</string>
+    <string name="model_unavailable">此裝置無法載入模型。</string>
+    <string name="model_elapsed">已在裝置上產生，耗時 %1$s 秒</string>
 </resources>

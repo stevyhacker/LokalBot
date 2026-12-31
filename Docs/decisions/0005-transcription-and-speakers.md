@@ -585,7 +585,7 @@ Where: `LokalBot/Models/Meetings/MeetingDetailPresentation.swift`, `LokalBot/Mod
 
 The waveform button starts an editor with a private copy of the current field.
 Only **Use text** writes back to Ask or Meetings. Ask still needs an explicit
-send. A standalone draft disappears on dismissal. The debug build can ask the
+send. A standalone draft disappears on dismissal. The user can ask the
 local 2B model for an edit. An edit needs separate acceptance and never falls
 back to summarizing a long passage.
 
@@ -621,9 +621,11 @@ The transcript is a local preview. Save it next to the audio, carry it along whe
 
 The shared implementation lives in `LinuxWindows/crates/lokalbot-sync/src/phone_asr/`. The two screens are `PhoneTranscript.swift` and `PhoneTranscript.kt`.
 
-### Debug experiment for summaries after transcription
+### Local summaries and dictation cleanup share one model
 
-The Companion prototype uses the [same 2B weights](../../Companion/summary/README.md) on both platforms. The user requests a download separately from speech packs. The apps keep the GGUF in private storage excluded from backups and check its size and SHA-256 before installation and each load. No transcript accompanies the request. The Rust transcription call returns and drops its recognizer before the recording exposes the summary action.
+The Companion apps use the [same 2B weights](../../Companion/summary/README.md) on both platforms. The user requests a download separately from speech packs. The apps keep the GGUF in private storage excluded from backups and check its size and SHA-256 before installation and each load. No transcript accompanies the request. The Rust transcription call returns and drops its recognizer before the recording exposes the summary action.
+
+Release builds require a CPU runtime. Swift imports the static module for the target SDK. Gradle generates the two JNI libraries separately from emulator builds so a developer's AVX settings cannot leak into a release. The JNA names must survive R8 because the app looks them up at runtime. CI checks the packages before signing. The model remains an optional download so users who only want transcription never need to store it.
 
 The shared CPU runtime loads one model for one request and frees it when the request ends. Pass transcript text to the tokenizer with special tokens disabled. Use greedy decoding with thinking off. Keep the instructions brief. A longer prompt led the 2B model to copy its instructions into the notes for a repeated multilingual reminder.
 

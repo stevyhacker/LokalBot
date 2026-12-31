@@ -89,14 +89,14 @@ private struct PhoneTranscript: View {
                 } footer: {
                     Text("TinyASR downloads models from Hugging Face. The transcript stays here until the recording is transferred or deleted.")
                 }
-#if DEBUG && canImport(LokalBotPhoneSummary)
+#if !DEBUG || canImport(LokalBotPhoneSummary)
                 if work == nil, recording == nil || !transcript.isEmpty {
                     Section {
                         NavigationLink {
                             PhoneSummary(transcript: transcript)
                         } label: {
                             Label {
-                                Text(verbatim: recording == nil ? "Summary model" : "Summarize on device")
+                                if recording == nil { Text("Summary model") } else { Text("Summarize on device") }
                             } icon: {
                                 Image(systemName: "text.alignleft")
                             }

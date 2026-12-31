@@ -197,6 +197,9 @@ jobs:
         working-directory: Companion/android
         run: ./gradlew :app:bundleRelease
 
+      - name: Verify the cleanup and summary runtime before signing
+        run: python3 Companion/summary/verify_release.py Companion/android/app/build/outputs/bundle/release/app-release.aab
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android-play-bundle

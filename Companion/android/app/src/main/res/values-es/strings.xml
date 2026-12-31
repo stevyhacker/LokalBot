@@ -475,4 +475,25 @@
     <string name="dictation_use">Usar texto</string>
     <string name="dictation_start">Iniciar dictado</string>
     <string name="dictation_listening">Escuchando…</string>
+    <string name="model_cleanup">Corregir en el dispositivo</string>
+    <string name="model_title">Modelo de resumen</string>
+    <string name="model_summarize">Resumir en el dispositivo</string>
+    <string name="model_summary">Resumen local</string>
+    <string name="model_generate">Generar borrador</string>
+    <string name="model_writing">Redactando borrador</string>
+    <string name="model_removing">Eliminando modelo</string>
+    <string name="model_download">Descargar modelo (1,29 GB)</string>
+    <string name="model_draft">Borrador</string>
+    <string name="model_source">Ver texto original</string>
+    <string name="model_hide_source">Ocultar texto original</string>
+    <string name="model_apply">Usar corrección</string>
+    <string name="model_remove">Eliminar modelo</string>
+    <string name="model_confirm">¿Eliminar el modelo de resúmenes y correcciones?</string>
+    <string name="model_privacy">Hugging Face y los servidores de descarga ven tu dirección IP. El texto permanece en este dispositivo.</string>
+    <string name="model_cleanup_hint">Hasta 768 tokens. Compara la corrección con el original.</string>
+    <string name="model_summary_hint">Se crea un borrador en inglés por sección. Revisa los nombres y las fechas. Al cerrar esta pantalla se borra el borrador.</string>
+    <string name="model_damaged">No se pudo verificar el modelo. Elimina la copia instalada si la hay y vuelve a descargarlo.</string>
+    <string name="model_failure">Comprueba el espacio y la memoria disponibles e inténtalo de nuevo.</string>
+    <string name="model_unavailable">El dispositivo no pudo cargar el modelo.</string>
+    <string name="model_elapsed">Generado en el dispositivo en %1$s s</string>
 </resources>

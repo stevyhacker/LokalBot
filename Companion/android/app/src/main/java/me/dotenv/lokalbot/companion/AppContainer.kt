@@ -34,6 +34,7 @@ import me.dotenv.lokalbot.companion.pairing.PairingLinkResult
 import me.dotenv.lokalbot.companion.pairing.PairingPayload
 import me.dotenv.lokalbot.companion.recording.MediaRecorderCapture
 import me.dotenv.lokalbot.companion.recording.MeetingRecorder
+import me.dotenv.lokalbot.companion.recording.SummaryModelFiles
 import me.dotenv.lokalbot.companion.security.DeviceKeyVault
 import me.dotenv.lokalbot.companion.sync.AnswerNotifier
 import me.dotenv.lokalbot.companion.sync.MacDiscovery
@@ -58,6 +59,7 @@ class AppContainer(private val app: Application) {
     val databaseFile = File(app.noBackupFilesDir, "companion.sqlite")
 
     private val recordingsDir = File(app.noBackupFilesDir, "recordings")
+    private val summaryFiles = SummaryModelFiles(app.noBackupFilesDir)
     val unpairedRecordings = UnpairedRecordingsStore(File(app.noBackupFilesDir, "unpaired-recordings"))
     private val notifier by lazy { AnswerNotifier(app) }
 
@@ -126,6 +128,7 @@ class AppContainer(private val app: Application) {
         scope.launch {
             withContext(Dispatchers.IO) {
                 ShareFiles.entries.forEach { it.active(app) }
+                summaryFiles.clearInterruptedDownloads()
                 unpairedRecordings.recoverRecordings()
             }
             val mode = preferences.mode.first()
@@ -149,6 +152,7 @@ class AppContainer(private val app: Application) {
         listOf("", "-wal", "-shm").sumOf { File(databaseFile.path + it).length() } +
             (recordingsDir.listFiles()?.sumOf { it.length() } ?: 0) +
             (File(recordingsDir, "TinyASR").listFiles()?.sumOf { it.length() } ?: 0) +
+            summaryFiles.storageBytes() +
             unpairedRecordings.storageBytes()
 
     suspend fun openSample() {

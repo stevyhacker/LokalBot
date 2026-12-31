@@ -475,4 +475,25 @@
     <string name="dictation_use">Utiliser le texte</string>
     <string name="dictation_start">Commencer la dictée</string>
     <string name="dictation_listening">Écoute en cours…</string>
+    <string name="model_cleanup">Corriger sur l’appareil</string>
+    <string name="model_title">Modèle de résumé</string>
+    <string name="model_summarize">Résumer sur l’appareil</string>
+    <string name="model_summary">Résumé local</string>
+    <string name="model_generate">Générer un brouillon</string>
+    <string name="model_writing">Rédaction du brouillon</string>
+    <string name="model_removing">Suppression du modèle</string>
+    <string name="model_download">Télécharger le modèle (1,29 Go)</string>
+    <string name="model_draft">Brouillon</string>
+    <string name="model_source">Voir le passage original</string>
+    <string name="model_hide_source">Masquer le passage original</string>
+    <string name="model_apply">Appliquer la correction</string>
+    <string name="model_remove">Supprimer le modèle</string>
+    <string name="model_confirm">Supprimer le modèle de résumé et de correction ?</string>
+    <string name="model_privacy">Hugging Face et ses serveurs de téléchargement voient votre adresse IP. Votre texte reste sur cet appareil.</string>
+    <string name="model_cleanup_hint">Jusqu’à 768 jetons. Comparez la correction à l’original.</string>
+    <string name="model_summary_hint">Un brouillon en anglais est créé par section. Vérifiez les noms et les dates. Fermer cet écran efface le brouillon.</string>
+    <string name="model_damaged">Échec de la vérification du modèle. Supprimez toute copie installée et téléchargez-le à nouveau.</string>
+    <string name="model_failure">Vérifiez l’espace libre et la mémoire disponible, puis réessayez.</string>
+    <string name="model_unavailable">Cet appareil n’a pas pu charger le modèle.</string>
+    <string name="model_elapsed">Généré sur l’appareil en %1$s s</string>
 </resources>

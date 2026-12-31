@@ -494,4 +494,25 @@
     <string name="dictation_use">Использовать текст</string>
     <string name="dictation_start">Начать диктовку</string>
     <string name="dictation_listening">Слушаю…</string>
+    <string name="model_cleanup">Исправить на устройстве</string>
+    <string name="model_title">Модель для сводок</string>
+    <string name="model_summarize">Создать сводку на устройстве</string>
+    <string name="model_summary">Локальная сводка</string>
+    <string name="model_generate">Создать черновик</string>
+    <string name="model_writing">Создание черновика</string>
+    <string name="model_removing">Удаление модели</string>
+    <string name="model_download">Скачать модель (1,29 ГБ)</string>
+    <string name="model_draft">Черновик</string>
+    <string name="model_source">Показать исходный отрывок</string>
+    <string name="model_hide_source">Скрыть исходный отрывок</string>
+    <string name="model_apply">Применить правку</string>
+    <string name="model_remove">Удалить модель</string>
+    <string name="model_confirm">Удалить модель для сводок и правки текста?</string>
+    <string name="model_privacy">Hugging Face и серверы загрузки видят ваш IP-адрес. Текст остаётся на этом устройстве.</string>
+    <string name="model_cleanup_hint">До 768 токенов. Сравните правку с оригиналом.</string>
+    <string name="model_summary_hint">Для каждого раздела создаётся черновик на английском. Проверьте имена и даты. При закрытии экрана черновик удаляется.</string>
+    <string name="model_damaged">Модель не прошла проверку. Удалите установленную копию, если она есть, и скачайте модель заново.</string>
+    <string name="model_failure">Проверьте свободное место и оперативную память, затем повторите попытку.</string>
+    <string name="model_unavailable">Не удалось загрузить модель на этом устройстве.</string>
+    <string name="model_elapsed">Создано на устройстве за %1$s с</string>
 </resources>

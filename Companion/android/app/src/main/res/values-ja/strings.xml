@@ -437,4 +437,25 @@
     <string name="dictation_use">テキストを使う</string>
     <string name="dictation_start">音声入力を開始</string>
     <string name="dictation_listening">聞き取り中…</string>
+    <string name="model_cleanup">端末上で文章を整える</string>
+    <string name="model_title">要約モデル</string>
+    <string name="model_summarize">端末上で要約</string>
+    <string name="model_summary">ローカル要約</string>
+    <string name="model_generate">下書きを作成</string>
+    <string name="model_writing">下書きを作成中</string>
+    <string name="model_removing">モデルを削除中</string>
+    <string name="model_download">モデルをダウンロード（1.29 GB）</string>
+    <string name="model_draft">下書き</string>
+    <string name="model_source">原文を表示</string>
+    <string name="model_hide_source">原文を隠す</string>
+    <string name="model_apply">修正を適用</string>
+    <string name="model_remove">モデルを削除</string>
+    <string name="model_confirm">要約と文章の修正に使うモデルを削除しますか？</string>
+    <string name="model_privacy">Hugging Face とダウンロードサーバーに IP アドレスが伝わります。テキストはこの端末に残ります。</string>
+    <string name="model_cleanup_hint">最大 768 トークンです。修正内容を原文と照らし合わせてください。</string>
+    <string name="model_summary_hint">セクションごとに英語の下書きが作成されます。名前と日付を確認してください。この画面を閉じると下書きが消えます。</string>
+    <string name="model_damaged">モデルの検証に失敗しました。インストール済みのモデルがあれば削除し、再度ダウンロードしてください。</string>
+    <string name="model_failure">ストレージとメモリの空き容量を確認してから、もう一度お試しください。</string>
+    <string name="model_unavailable">この端末ではモデルを読み込めませんでした。</string>
+    <string name="model_elapsed">端末上で %1$s 秒で作成</string>
 </resources>

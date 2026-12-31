@@ -2,6 +2,11 @@
 
 Part of the [release runbook](../../RELEASING.md).
 
+Gradle builds the [local cleanup and summary runtime](../../Companion/summary/README.md)
+for both ABIs with CMake and the NDK. CI checks the native libraries, R8
+bindings and licence files in the APK and Play bundle. The model downloads
+separately on request. Check both features on a physical device before distribution.
+
 The tag that releases macOS also attaches the Android app, as
 `LokalBot-<version>-android.apk`, for people to install directly. It holds
 arm64-v8a and x86_64, and installs on Android 10 or later.

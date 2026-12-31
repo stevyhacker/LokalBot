@@ -286,6 +286,11 @@ The [TinyASR language packs and TinyLID detector](https://huggingface.co/Telegra
 (Apache-2.0) and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT)
 download only on request. Both apps include their [notices](Companion/licenses/TinyASR/).
 
+The apps include [llama.cpp b13604](https://github.com/ggml-org/llama.cpp/tree/b13604)
+(MIT) for on-device summaries and dictation cleanup. Both use a separate,
+optional download of [Qwen3.5 2B LokalBot v4](https://huggingface.co/stevyhacker/Qwen3.5-2B-LokalBot-GGUF/tree/4efd3b4d7fa1ac2cfea6b5e5bcbfec7d5ae87959)
+(Apache-2.0). Both apps include the [runtime and model notices](Companion/licenses/PhoneSummary/).
+
 The iPhone and iPad app otherwise uses only Apple's SDKs. The Android app
 also includes:
 

@@ -52,6 +52,19 @@ struct SettingsScreen: View {
                 if let privacyURL = URL(string: "https://www.lokalbot.com/privacy") {
                     Link("Privacy policy", destination: privacyURL)
                 }
+                NavigationLink("Open-source licences") {
+                    List {
+                        ForEach(["PhoneSummary/Qwen", "PhoneSummary/llama.cpp", "TinyASR/TinyASR",
+                                 "TinyASR/Silero", "TinyASR/Apache-2.0"], id: \.self) { file in
+                            if let url = Bundle.main.url(forResource: file, withExtension: "txt"),
+                               let notice = try? String(contentsOf: url, encoding: .utf8) {
+                                Text(verbatim: notice).font(.footnote).textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .navigationTitle("Open-source licences")
+                    .navigationBarTitleDisplayMode(.inline)
+                }
             } footer: {
                 Text("LokalBot runs no server. Your library travels only between your own devices, end-to-end encrypted.")
             }

@@ -84,14 +84,18 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Install XcodeGen
+      - name: Install XcodeGen and CMake
         id: xcodegen
         background: true
         run: |
           if ! command -v xcodegen >/dev/null; then
             brew install xcodegen
           fi
+          if ! command -v cmake >/dev/null; then
+            brew install cmake
+          fi
           xcodegen --version
+          cmake --version
 
       - name: Kit unit tests
         id: kit
@@ -105,8 +109,11 @@ jobs:
         with:
           cache-package: "true"
 
-      - name: Wait for XcodeGen and the kit tests
+      - name: Wait for build tools and the kit tests
         wait: [xcodegen, kit]
+
+      - name: Build the on-device cleanup and summary runtime
+        run: Companion/summary/build.sh iphonesimulator iphoneos
 
       # LokalBotCompanion.xcodeproj is generated from Companion/ios/project.yml.
       - name: Generate project
@@ -131,12 +138,12 @@ jobs:
       - name: Wait for the stand-in computer
         wait: host
 
-      - name: Build for devices
+      - name: Build Release for devices
         id: device
         background: true
         run: |
           xcodebuild -project Companion/ios/LokalBotCompanion.xcodeproj -scheme LokalBotCompanion \
-            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/companion-device" \
+            -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/companion-device" \
             build CODE_SIGNING_ALLOWED=NO
 
       - name: End-to-end test in the iOS Simulator
@@ -149,6 +156,9 @@ jobs:
 
       - name: Wait for the device build
         wait: device
+
+      - name: Verify the cleanup and summary runtime in the device build
+        run: python3 Companion/summary/verify_release.py "$RUNNER_TEMP/companion-device/Build/Products/Release-iphoneos/LokalBot.app"
 
       - name: Upload what the end-to-end test saw
         if: failure()
