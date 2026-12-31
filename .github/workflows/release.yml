@@ -337,6 +337,9 @@ jobs:
               build/export/LokalBot.app/Contents/Helpers/lokalbot-inferd
           fi
           /usr/bin/codesign --force --sign "$identity_hash" --keychain "$keychain" \
+            --timestamp --options runtime --preserve-metadata=entitlements \
+            --identifier me.dotenv.LokalBot.cli build/export/LokalBot.app/Contents/Helpers/lokalbot-cli
+          /usr/bin/codesign --force --sign "$identity_hash" --keychain "$keychain" \
             --timestamp --options runtime --entitlements LokalBot/LokalBot.entitlements \
             build/export/LokalBot.app
           cleanup_signing_authority
@@ -349,6 +352,9 @@ jobs:
           python3 Scripts/ci/release-candidate.py verify-app
           codesign --display --verbose=2 build/export/LokalBot.app 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
           codesign --verify --deep --strict --verbose=2 build/export/LokalBot.app
+          cli=build/export/LokalBot.app/Contents/Helpers/lokalbot-cli
+          codesign --verify --strict -R='identifier "me.dotenv.LokalBot.cli"' "$cli"
+          codesign --display --verbose=2 "$cli" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
           missing_timestamp=0
           while IFS= read -r -d '' item; do
             file -b "$item" | grep 'Mach-O' >/dev/null || continue
