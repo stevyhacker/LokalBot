@@ -581,6 +581,22 @@ Where: `LokalBot/Models/Meetings/MeetingDetailPresentation.swift`, `LokalBot/Mod
 - Text leaves a transcript only on strong timed or waveform evidence, or through the shared definitions for prompt echoes, stock phrases, loops and silence; anything uncertain is marked or withheld, never deleted.
 - Voice evidence and profiles are private, sealed per install and tied to one voice model, and never reach the transcript, search, exports, the CLI or prompts; a human decision always outranks an automatic one, and voice-memory failures never fail transcription.
 
+### Companion dictation keeps speech in memory
+
+The waveform button starts an editor with a private copy of the current field.
+Only **Use text** writes back to Ask or Meetings. Ask still needs an explicit
+send. A standalone draft disappears on dismissal. The debug build can ask the
+local 2B model for an edit. An edit needs separate acceptance and never falls
+back to summarizing a long passage.
+
+Live dictation bypasses the meeting recorder. Otherwise the sync queue could
+treat a private draft as a meeting. The foreground microphone feeds one
+TinyASR session through a bounded queue. If input overruns the decoder, the
+app abandons that take instead of silently skipping words. Existing edits
+survive the error. The user selects a single language before speaking so the
+decoder can start without a saved clip or a second pass. It shares the
+verified packs and speech lock with recorded transcription.
+
 ### Companion transcribes saved recordings on demand
 
 The mobile build uses the Apache-2.0 [TinyASR runtime](https://github.com/dkaraush/tinyasr/tree/ded454fb883c967cbb970a866170ada4b7f85fc9) and [model revision](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239). The `phone-asr` feature in `lokalbot-sync` keeps those pins independent of desktop speech recognition. The Apple sync package needs identical UniFFI symbols in its macOS, iOS and simulator slices.

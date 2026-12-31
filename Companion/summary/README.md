@@ -12,6 +12,19 @@ This optional debug build runs [Qwen3.5 2B LokalBot v4](https://huggingface.co/s
 
 Long recordings get separate drafts in order. A decision in a later section can override one in an earlier section. The model can omit details or infer the wrong person. The source shows the entire input to each draft. Individual bullets have no verified citations.
 
+## Review a dictation edit
+
+In a debug build with this runtime, stop dictating and tap **Clean up on
+device**. Choose **Generate draft** after the model is installed. This asks
+the same model to fix punctuation and grammar and remove fillers in the
+original language. Compare the suggestion with **View source passage**.
+**Use edit** replaces the text in the dictation editor. Going back keeps
+the original. Neither action submits a question.
+
+Cleanup takes up to 768 input tokens. A longer input or unfinished output
+fails without applying any changes. The model can still change facts or
+omit words. Check names, numbers and dates before using the result.
+
 ## Build from the repository root
 
 Use the [Companion prerequisites](../README.md#building), CMake and a C++17 compiler. The build script verifies the same llama.cpp b13604 archive as the Mac app and writes only to the ignored Vendor directory. It builds a CPU runtime. The model is never bundled.

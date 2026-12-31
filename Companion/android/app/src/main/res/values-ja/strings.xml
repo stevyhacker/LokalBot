@@ -431,4 +431,10 @@
     <string name="asr_failure">完了できませんでした。もう一度お試しください。</string>
     <string name="asr_downloading">ダウンロード中…</string>
     <string name="asr_transcribing">文字起こし中…</string>
+    <string name="dictate">音声入力</string>
+    <string name="dictation_terms">名前や用語をコンマで区切って入力</string>
+    <string name="dictation_privacy">TinyASR は Hugging Face からダウンロードされます。音声入力はこのデバイス上で処理され、音声は保存されません。</string>
+    <string name="dictation_use">テキストを使う</string>
+    <string name="dictation_start">音声入力を開始</string>
+    <string name="dictation_listening">聞き取り中…</string>
 </resources>

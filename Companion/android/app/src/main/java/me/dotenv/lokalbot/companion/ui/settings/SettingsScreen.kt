@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.dotenv.lokalbot.companion.R
+import me.dotenv.lokalbot.companion.ui.recording.DictationButton
 import me.dotenv.lokalbot.companion.ui.recording.PhoneTranscriptButton
 import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.data.MacRoute
@@ -190,6 +191,7 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
                     }
 
                     WorkspaceSection(stringResource(R.string.settings_this_device)) {
+                        DictationButton()
                         PhoneTranscriptButton()
                         RowDivider()
                         SettingLine(stringResource(R.string.settings_storage), Formatter.formatShortFileSize(context, storageBytes))

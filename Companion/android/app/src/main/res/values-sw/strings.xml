@@ -450,4 +450,10 @@
     <string name="asr_failure">Haikuweza kukamilika. Jaribu tena.</string>
     <string name="asr_downloading">Inapakua…</string>
     <string name="asr_transcribing">Inanukuu…</string>
+    <string name="dictate">Andika kwa sauti</string>
+    <string name="dictation_terms">Majina na istilahi, tenganisha kwa koma</string>
+    <string name="dictation_privacy">TinyASR hupakuliwa kutoka Hugging Face. Sauti hubadilishwa kuwa maandishi kwenye kifaa hiki bila kuhifadhiwa.</string>
+    <string name="dictation_use">Tumia maandishi</string>
+    <string name="dictation_start">Anza kuandika kwa sauti</string>
+    <string name="dictation_listening">Inasikiliza…</string>
 </resources>

@@ -431,4 +431,10 @@
     <string name="asr_failure">无法完成，请重试。</string>
     <string name="asr_downloading">正在下载…</string>
     <string name="asr_transcribing">正在转录…</string>
+    <string name="dictate">听写</string>
+    <string name="dictation_terms">姓名和术语，用逗号分隔</string>
+    <string name="dictation_privacy">TinyASR 从 Hugging Face 下载。听写在本设备上进行，不保存音频。</string>
+    <string name="dictation_use">使用文本</string>
+    <string name="dictation_start">开始听写</string>
+    <string name="dictation_listening">正在聆听…</string>
 </resources>

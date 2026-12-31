@@ -450,4 +450,10 @@
     <string name="asr_failure">పూర్తి కాలేదు. మళ్లీ ప్రయత్నించండి.</string>
     <string name="asr_downloading">డౌన్‌లోడ్ అవుతోంది…</string>
     <string name="asr_transcribing">లిప్యంతరీకరణ జరుగుతోంది…</string>
+    <string name="dictate">మాట్లాడి రాయండి</string>
+    <string name="dictation_terms">పేర్లు, పదాలను కామాలతో వేరు చేయండి</string>
+    <string name="dictation_privacy">TinyASRని Hugging Face నుంచి డౌన్‌లోడ్ చేస్తారు. ఆడియోను సేవ్ చేయకుండా ఈ పరికరంలోనే మాటలను టెక్స్ట్‌గా మారుస్తుంది.</string>
+    <string name="dictation_use">టెక్స్ట్ వాడండి</string>
+    <string name="dictation_start">మాట్లాడి రాయడం ప్రారంభించండి</string>
+    <string name="dictation_listening">వింటోంది…</string>
 </resources>

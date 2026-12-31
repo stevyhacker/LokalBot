@@ -450,4 +450,10 @@
     <string name="asr_failure">শেষ করা যায়নি। আবার চেষ্টা করুন।</string>
     <string name="asr_downloading">ডাউনলোড হচ্ছে…</string>
     <string name="asr_transcribing">প্রতিলিপি তৈরি হচ্ছে…</string>
+    <string name="dictate">মুখে বলে লিখুন</string>
+    <string name="dictation_terms">নাম ও শব্দ কমা দিয়ে আলাদা করুন</string>
+    <string name="dictation_privacy">TinyASR ডাউনলোড হয় Hugging Face থেকে। এই ডিভাইসেই কথা থেকে লেখা হয়, অডিও সংরক্ষণ করা হয় না।</string>
+    <string name="dictation_use">লেখা ব্যবহার করুন</string>
+    <string name="dictation_start">মুখে বলে লেখা শুরু করুন</string>
+    <string name="dictation_listening">শুনছে…</string>
 </resources>

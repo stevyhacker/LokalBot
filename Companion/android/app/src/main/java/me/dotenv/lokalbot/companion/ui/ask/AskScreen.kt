@@ -133,6 +133,7 @@ import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.text.Citations
 import me.dotenv.lokalbot.companion.ui.text.SearchSnippet
+import me.dotenv.lokalbot.companion.ui.recording.DictationButton
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTokens
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
@@ -596,6 +597,7 @@ private fun Composer(
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
             )
+            DictationButton(icon = true, initial = draft, insert = onDraft)
             if (busy) {
                 FilledIconButton(onClick = onStop, colors = IconButtonDefaults.filledIconButtonColors(containerColor = palette.accentFill, contentColor = Color.White)) {
                     Icon(Icons.Outlined.Stop, stringResource(R.string.ask_stop))

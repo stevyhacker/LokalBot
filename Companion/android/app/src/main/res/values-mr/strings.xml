@@ -450,4 +450,10 @@
     <string name="asr_failure">पूर्ण झाले नाही. पुन्हा प्रयत्न करा.</string>
     <string name="asr_downloading">डाउनलोड होत आहे…</string>
     <string name="asr_transcribing">लिप्यंतरण होत आहे…</string>
+    <string name="dictate">बोलून लिहा</string>
+    <string name="dictation_terms">नावे आणि संज्ञा स्वल्पविरामाने वेगळी करा</string>
+    <string name="dictation_privacy">TinyASR हे Hugging Face वरून डाउनलोड केले जाते. आवाज जतन न करता याच डिव्हाइसवर बोलणे मजकुरात बदलले जाते.</string>
+    <string name="dictation_use">मजकूर वापरा</string>
+    <string name="dictation_start">बोलून लिहायला सुरुवात करा</string>
+    <string name="dictation_listening">ऐकत आहे…</string>
 </resources>

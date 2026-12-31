@@ -431,4 +431,10 @@
     <string name="asr_failure">Không thể hoàn tất. Hãy thử lại.</string>
     <string name="asr_downloading">Đang tải…</string>
     <string name="asr_transcribing">Đang chép lời…</string>
+    <string name="dictate">Đọc chính tả</string>
+    <string name="dictation_terms">Tên và thuật ngữ cách nhau bằng dấu phẩy</string>
+    <string name="dictation_privacy">TinyASR được tải từ Hugging Face. Tính năng đọc chính tả chạy trên thiết bị này mà không lưu âm thanh.</string>
+    <string name="dictation_use">Dùng văn bản</string>
+    <string name="dictation_start">Bắt đầu đọc chính tả</string>
+    <string name="dictation_listening">Đang nghe…</string>
 </resources>

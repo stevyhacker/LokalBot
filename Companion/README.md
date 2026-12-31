@@ -69,6 +69,30 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    or dead battery loses only the last moments; a cut-short recording is
    recovered automatically at the next launch.
 
+## Dictate without saving a recording
+
+Open **Dictate** on the welcome screen, in Settings or from the waveform
+button in Today. No pairing is needed. Pick one spoken language. If you
+already downloaded its TinyASR pack for recordings, you can use it offline.
+Otherwise tap **Download TinyASR**. You can enter names or technical terms
+separated by commas to help the recognizer.
+
+Tap **Start dictation**, speak and tap **Stop**. The last few words may
+change as you speak. Edit the result, dictate more, copy it or share it.
+Closing the sheet discards the draft and vocabulary hints. No audio file
+or meeting is created. Switching apps interrupts the current take.
+
+The waveform in **Ask** or **Meetings** starts with a copy of your question
+or search. Tap **Use text** to put the edited draft back. Search updates
+immediately. Ask waits for you to send it. Dismiss the sheet to leave the
+original field unchanged.
+
+Dictation is available inside the app. Automatic detection and language
+changes are available for saved recordings.
+
+[Dictation checks and Android screenshots](../Docs/reports/validation/companion-dictation/README.md)
+include a repeatable test for both microphone formats.
+
 ## Transcribe a recording without a computer
 
 You can transcribe saved recordings in more than 70 languages. This also

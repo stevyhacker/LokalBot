@@ -488,4 +488,10 @@
     <string name="asr_failure">Не удалось завершить. Повторите попытку.</string>
     <string name="asr_downloading">Загрузка…</string>
     <string name="asr_transcribing">Расшифровка…</string>
+    <string name="dictate">Диктовать</string>
+    <string name="dictation_terms">Имена и термины через запятую</string>
+    <string name="dictation_privacy">TinyASR загружается с Hugging Face. Диктовка обрабатывается на этом устройстве без сохранения аудио.</string>
+    <string name="dictation_use">Использовать текст</string>
+    <string name="dictation_start">Начать диктовку</string>
+    <string name="dictation_listening">Слушаю…</string>
 </resources>

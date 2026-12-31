@@ -431,4 +431,10 @@
     <string name="asr_failure">Tidak dapat diselesaikan. Coba lagi.</string>
     <string name="asr_downloading">Mengunduh…</string>
     <string name="asr_transcribing">Mentranskripsikan…</string>
+    <string name="dictate">Dikte</string>
+    <string name="dictation_terms">Nama dan istilah, pisahkan dengan koma</string>
+    <string name="dictation_privacy">TinyASR diunduh dari Hugging Face. Dikte diproses di perangkat ini tanpa menyimpan audio.</string>
+    <string name="dictation_use">Gunakan teks</string>
+    <string name="dictation_start">Mulai dikte</string>
+    <string name="dictation_listening">Mendengarkan…</string>
 </resources>

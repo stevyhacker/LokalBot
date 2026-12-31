@@ -67,8 +67,8 @@ targets:
           LokalBot uses the camera to scan the pairing code your computer shows.
           Nothing is recorded or saved.
         NSMicrophoneUsageDescription: >-
-          LokalBot records meetings when you ask it to, and sends them only to
-          your own computer, which transcribes them.
+          LokalBot uses the microphone for on-device dictation and for meeting
+          recordings you can send to your computer.
         NSFaceIDUsageDescription: >-
           LokalBot can ask for Face ID before showing your meetings and
           actions, if you turn on App Lock.

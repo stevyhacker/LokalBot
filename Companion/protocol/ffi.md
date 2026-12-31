@@ -61,6 +61,23 @@ means no speech was detected. `phone_transcript` reads a saved preview
 while the recording exists. Installation and transcription also accept a
 `CancelToken`. All paths are app-private.
 
+### Live dictation
+
+Create a `PhoneDictation(directory, language, vocabulary)` off the UI
+thread after the selected pack is installed. One session holds the speech
+lock until it finishes or cancels. Vocabulary is optional. Separate phrases
+with commas or line breaks. The decoder takes up to 64 nonempty phrases
+of at most 128 UTF-8 bytes each.
+
+Feed mono little-endian buffers with `push_pcm16` at 16 kHz or
+`push_float32` at the supplied sample rate. A false return means capture
+must stop. The worker has a bounded queue and rejects a session that falls
+behind. Replace the live text with each `preview()` because the decoder can
+revise recent words. Stop the microphone before calling `finish()` off the
+UI thread. It drains accepted buffers and returns the entire final text,
+which can be empty for silence. Use `cancel()` to abandon an interrupted
+session. No call in this flow accepts a recording path or creates a sidecar.
+
 ## Local meeting export
 
 `render_meeting_share(meeting: MeetingShare, format: ShareFormat, include_attribution: bool) -> MeetingShareContent`

@@ -54,10 +54,13 @@ private enum SummaryModel {
         guard digest == String(cString: lb_summary_digest()) else { throw Failure.damaged }
     }
 
-    static func summarize(_ transcript: String) throws -> [DraftPassage] {
+    static func generate(_ transcript: String, cleanup: Bool) throws -> [DraftPassage] {
         let url = try file()
         try verify(url)
-        guard let draft = lb_summary_run(url.path, transcript, { Task.isCancelled ? 1 : 0 }) else {
+        let draft = cleanup
+            ? lb_cleanup_run(url.path, transcript, { Task.isCancelled ? 1 : 0 })
+            : lb_summary_run(url.path, transcript, { Task.isCancelled ? 1 : 0 })
+        guard let draft else {
             throw Failure.generation
         }
         defer { lb_draft_free(draft) }
@@ -72,6 +75,8 @@ private enum SummaryModel {
 
 struct PhoneSummary: View {
     let transcript: String
+    var applyCleanup: ((String) -> Void)?
+    @Environment(\.dismiss) private var dismiss
     @State private var installed = SummaryModel.installed()
     @State private var job: Job?
     @State private var draft: [DraftPassage] = []
@@ -108,9 +113,14 @@ struct PhoneSummary: View {
                 }
                 if let error { Text(verbatim: error).foregroundStyle(.red) }
             } footer: {
-                Text(verbatim: "English notes run offline. Each section is summarized separately. Check names and dates against the transcript. Closing this screen clears the draft.")
+                Text(verbatim: applyCleanup != nil
+                     ? "For short dictations up to 768 tokens. Compare the edit with your original before using it."
+                     : "English notes run offline. Each section is summarized separately. Check names and dates against the transcript. Closing this screen clears the draft.")
             }
             if !draft.isEmpty {
+                if let applyCleanup, let edit = draft.first?.text, !edit.isEmpty {
+                    Button { applyCleanup(edit); dismiss() } label: { Text(verbatim: "Use edit") }
+                }
                 ForEach(draft.indices, id: \.self) { index in
                     Section {
                         Text(verbatim: draft[index].text).textSelection(.enabled)
@@ -135,7 +145,7 @@ struct PhoneSummary: View {
                 }
             }
         }
-        .navigationTitle(Text(verbatim: "Local summary"))
+        .navigationTitle(Text(verbatim: applyCleanup == nil ? "Local summary" : "Clean up on device"))
         .task(id: job) { await perform() }
     }
 
@@ -148,11 +158,12 @@ struct PhoneSummary: View {
     private func perform() async {
         guard let job else { return }
         let text = transcript
+        let cleanup = applyCleanup != nil
         let worker = Task.detached(priority: .userInitiated) { () throws -> [DraftPassage] in
             try Task.checkCancellation()
             switch job {
             case .download: try await SummaryModel.download()
-            case .summarize: return try SummaryModel.summarize(text)
+            case .summarize: return try SummaryModel.generate(text, cleanup: cleanup)
             case .remove: try FileManager.default.removeItem(at: SummaryModel.file())
             }
             return []

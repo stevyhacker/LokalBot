@@ -20,6 +20,7 @@ struct TodayScreen: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .refreshable { await session.pullToRefresh() }
         .toolbar {
+            ToolbarItem(placement: .primaryAction) { DictationButton().labelStyle(.iconOnly) }
             RecordToolbarItem()
             ToolbarItem(placement: .primaryAction) {
                 Button {

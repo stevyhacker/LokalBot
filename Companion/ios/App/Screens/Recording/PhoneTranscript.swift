@@ -325,7 +325,7 @@ private struct PhoneTranscript: View {
     }
 }
 
-private struct SpeechLanguages: View {
+struct SpeechLanguages: View {
     let languages: [PhoneSpeechLanguage]
     let selection: String?
     let choose: (String) -> Void
@@ -372,7 +372,7 @@ private struct SpeechLanguages: View {
     }
 }
 
-private enum SpeechDownload {
+enum SpeechDownload {
     static func install(_ sources: [PhonePackSource], in directory: URL, language: String, token: CancelToken) async throws {
         let session = URLSession(configuration: .ephemeral)
         var downloads: [URL] = []

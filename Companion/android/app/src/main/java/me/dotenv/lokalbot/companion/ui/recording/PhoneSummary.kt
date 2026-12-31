@@ -55,6 +55,7 @@ private interface SummaryLibrary : Library {
     fun lb_summary_size(): Long
     fun lb_summary_url(): String
     fun lb_summary_digest(): String
+    fun lb_cleanup_run(path: String, transcript: String, cancelled: Cancelled): Pointer?
     fun lb_summary_run(path: String, transcript: String, cancelled: Cancelled): Pointer?
     fun lb_draft_count(draft: Pointer): Int
     fun lb_draft_source(draft: Pointer, index: Int): String
@@ -122,10 +123,14 @@ private suspend fun download(model: File, progress: (Int) -> Unit) {
     }
 }
 
-private suspend fun summarize(model: File, transcript: String): List<DraftPassage> {
+private suspend fun generate(model: File, transcript: String, cleanup: Boolean): List<DraftPassage> {
     verify(model)
     val context = currentCoroutineContext()
-    val result = checkNotNull(library.lb_summary_run(model.absolutePath, transcript) { if (context.isActive) 0 else 1 })
+    val cancel = Cancelled { if (context.isActive) 0 else 1 }
+    val result = checkNotNull(
+        if (cleanup) library.lb_cleanup_run(model.absolutePath, transcript, cancel)
+        else library.lb_summary_run(model.absolutePath, transcript, cancel),
+    )
     try {
         return List(library.lb_draft_count(result)) { index ->
             DraftPassage(library.lb_draft_text(result, index).trim(), library.lb_draft_source(result, index))
@@ -138,22 +143,22 @@ private suspend fun summarize(model: File, transcript: String): List<DraftPassag
 private enum class SummaryWork { Download, Generate, Remove }
 
 @Composable
-internal fun PhoneSummaryButton(transcript: String) {
+internal fun PhoneSummaryButton(transcript: String, applyCleanup: ((String) -> Unit)? = null) {
     var visible by remember(transcript) { mutableStateOf(false) }
     TextButton(onClick = { visible = true }) {
-        Text(if (transcript.isBlank()) "Summary model" else "Summarize on device")
+        Text(if (applyCleanup != null) "Clean up on device" else if (transcript.isBlank()) "Summary model" else "Summarize on device")
     }
     if (visible) {
         Dialog(onDismissRequest = { visible = false }) {
             Surface(shape = MaterialTheme.shapes.extraLarge) {
-                PhoneSummary(transcript) { visible = false }
+                PhoneSummary(transcript, applyCleanup) { visible = false }
             }
         }
     }
 }
 
 @Composable
-private fun PhoneSummary(transcript: String, close: () -> Unit) {
+private fun PhoneSummary(transcript: String, applyCleanup: ((String) -> Unit)?, close: () -> Unit) {
     val context = LocalContext.current
     val model = remember { File(context.noBackupFilesDir, "Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf") }
     var installed by remember { mutableStateOf(model.isFile) }
@@ -172,7 +177,7 @@ private fun PhoneSummary(transcript: String, close: () -> Unit) {
             val parts = withContext(Dispatchers.IO) {
                 when (action) {
                     SummaryWork.Download -> download(model) { progress = it }
-                    SummaryWork.Generate -> return@withContext summarize(model, transcript)
+                    SummaryWork.Generate -> return@withContext generate(model, transcript, applyCleanup != null)
                     SummaryWork.Remove -> check(model.delete())
                 }
                 emptyList()
@@ -195,7 +200,7 @@ private fun PhoneSummary(transcript: String, close: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Local summary", style = MaterialTheme.typography.titleLarge)
+        Text(if (applyCleanup == null) "Local summary" else "Clean up on device", style = MaterialTheme.typography.titleLarge)
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -219,7 +224,8 @@ private fun PhoneSummary(transcript: String, close: () -> Unit) {
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(
-                "English notes run offline. Each section is summarized separately. Check names and dates against the transcript. Closing this screen clears the draft.",
+                if (applyCleanup != null) "For short dictations up to 768 tokens. Compare the edit with your original before using it."
+                else "English notes run offline. Each section is summarized separately. Check names and dates against the transcript. Closing this screen clears the draft.",
                 style = MaterialTheme.typography.bodySmall,
             )
             draft.forEachIndexed { index, part ->
@@ -233,6 +239,9 @@ private fun PhoneSummary(transcript: String, close: () -> Unit) {
                     }
                     if (expanded) SelectionContainer { Text(part.source) }
                 }
+            }
+            if (applyCleanup != null && draft.size == 1 && draft.first().text.isNotBlank()) {
+                Button(onClick = { applyCleanup(draft.first().text); close() }) { Text("Use edit") }
             }
             if (draft.isNotEmpty()) {
                 Text(String.format(Locale.US, "Generated on device in %.1f s", elapsed / 1000.0), style = MaterialTheme.typography.bodySmall)

@@ -16,6 +16,7 @@ def api(name, result, *arguments):
 
 
 run = api("summary_run", c.c_void_p, c.c_char_p, c.c_char_p, Cancel)
+cleanup = api("cleanup_run", c.c_void_p, c.c_char_p, c.c_char_p, Cancel)
 count = api("draft_count", c.c_int32, c.c_void_p)
 source = api("draft_source", c.c_char_p, c.c_void_p, c.c_int32)
 summary = api("draft_text", c.c_char_p, c.c_void_p, c.c_int32)
@@ -54,6 +55,21 @@ def check(text, multiple=False):
     finally:
         free(result)
 
+
+sentence = b"um please send the report to Maria on Friday at 3 pm"
+assert not cleanup(path, sentence, Cancel(lambda: 1))
+assert not cleanup(path, b"Friday " * 1000, keep_going)
+edited = cleanup(path, sentence, keep_going)
+assert edited
+try:
+    assert count(edited) == 1
+    assert source(edited, 0) == sentence
+    cleaned = summary(edited, 0).decode().strip()
+    print("Dictation:", cleaned, flush=True)
+    assert all(word in cleaned.lower() for word in ("maria", "friday", "3")), cleaned
+    assert not cleaned.lower().startswith("um "), cleaned
+finally:
+    free(edited)
 
 meeting = (
     "Let's freeze the plan for the mobile release. We had penciled in Monday for both platforms. "

@@ -450,4 +450,10 @@
     <string name="asr_failure">Vorgang fehlgeschlagen. Versuche es erneut.</string>
     <string name="asr_downloading">Wird geladen…</string>
     <string name="asr_transcribing">Wird transkribiert…</string>
+    <string name="dictate">Diktieren</string>
+    <string name="dictation_terms">Namen und Begriffe, durch Kommas getrennt</string>
+    <string name="dictation_privacy">TinyASR wird von Hugging Face geladen. Das Diktat wird auf diesem Gerät verarbeitet. Audio wird nicht gespeichert.</string>
+    <string name="dictation_use">Text verwenden</string>
+    <string name="dictation_start">Diktat starten</string>
+    <string name="dictation_listening">Ich höre zu…</string>
 </resources>

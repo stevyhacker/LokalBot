@@ -481,4 +481,10 @@
     <string name="asr_failure">Couldn’t finish. Try again.</string>
     <string name="asr_downloading">Downloading…</string>
     <string name="asr_transcribing">Transcribing…</string>
+    <string name="dictate">Dictate</string>
+    <string name="dictation_terms">Names and terms, separated by commas</string>
+    <string name="dictation_privacy">TinyASR downloads from Hugging Face. Dictation runs on this device without saving audio.</string>
+    <string name="dictation_use">Use text</string>
+    <string name="dictation_start">Start dictation</string>
+    <string name="dictation_listening">Listening…</string>
 </resources>

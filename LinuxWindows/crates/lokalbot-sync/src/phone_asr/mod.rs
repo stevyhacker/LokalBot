@@ -1,5 +1,6 @@
 mod catalog;
 mod detect;
+mod dictation;
 mod mixed;
 mod pack;
 
@@ -17,6 +18,7 @@ use symphonia::default::{get_codecs, get_probe};
 
 use crate::cancel::{CancelToken, check};
 use crate::error::{Result, SyncError};
+pub use dictation::PhoneDictation;
 pub use mixed::{PhoneLanguageScan, scan_phone_languages};
 pub use pack::{
     PhonePackSource, PhonePackStatus, PhoneSpeechLanguage, PhoneSpeechSetup,

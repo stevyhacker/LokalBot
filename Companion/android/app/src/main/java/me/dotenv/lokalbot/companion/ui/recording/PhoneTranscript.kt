@@ -326,7 +326,7 @@ private fun LanguageList(title: Int, names: List<String>) {
 }
 
 @Composable
-private fun LanguageMenu(
+internal fun LanguageMenu(
     languages: List<PhoneSpeechLanguage>,
     selection: String?,
     detecting: Boolean,
@@ -423,7 +423,7 @@ private fun TranscriptText(text: String) {
     }
 }
 
-private fun downloadPack(
+internal fun downloadPack(
     context: Context,
     directory: String,
     language: String,

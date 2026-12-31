@@ -469,4 +469,10 @@
     <string name="asr_failure">No se pudo completar. Inténtalo de nuevo.</string>
     <string name="asr_downloading">Descargando…</string>
     <string name="asr_transcribing">Transcribiendo…</string>
+    <string name="dictate">Dictar</string>
+    <string name="dictation_terms">Nombres y términos separados por comas</string>
+    <string name="dictation_privacy">TinyASR se descarga de Hugging Face. El dictado se procesa en este dispositivo sin guardar el audio.</string>
+    <string name="dictation_use">Usar texto</string>
+    <string name="dictation_start">Iniciar dictado</string>
+    <string name="dictation_listening">Escuchando…</string>
 </resources>

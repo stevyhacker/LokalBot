@@ -250,6 +250,9 @@ struct AskComposer: View {
                     .submitLabel(.send)
                     .onSubmit(send)
                     .accessibilityLabel("Question")
+                DictationButton(initial: model.draft) { model.draft = $0 }
+                    .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
                 Button {
                     if model.isAnswering { model.stop() } else { send() }
                 } label: {

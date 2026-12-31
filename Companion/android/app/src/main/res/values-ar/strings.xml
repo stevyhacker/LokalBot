@@ -526,4 +526,10 @@
     <string name="asr_failure">تعذر الإكمال. حاول مرة أخرى.</string>
     <string name="asr_downloading">جارٍ التنزيل…</string>
     <string name="asr_transcribing">جارٍ النسخ…</string>
+    <string name="dictate">إملاء</string>
+    <string name="dictation_terms">أسماء ومصطلحات مفصولة بفواصل</string>
+    <string name="dictation_privacy">يتم تنزيل TinyASR من Hugging Face. يعمل الإملاء على هذا الجهاز دون حفظ الصوت.</string>
+    <string name="dictation_use">استخدام النص</string>
+    <string name="dictation_start">بدء الإملاء</string>
+    <string name="dictation_listening">جارٍ الاستماع…</string>
 </resources>

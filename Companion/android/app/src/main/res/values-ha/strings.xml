@@ -450,4 +450,10 @@
     <string name="asr_failure">An kasa kammalawa. Sake gwadawa.</string>
     <string name="asr_downloading">Ana saukewa…</string>
     <string name="asr_transcribing">Ana rubuta magana…</string>
+    <string name="dictate">Faɗa a rubuta</string>
+    <string name="dictation_terms">Sunaye da kalmomi, a raba da waƙafi</string>
+    <string name="dictation_privacy">Ana sauke TinyASR daga Hugging Face. Ana sauya magana zuwa rubutu a wannan na’urar ba tare da adana sauti ba.</string>
+    <string name="dictation_use">Yi amfani da rubutun</string>
+    <string name="dictation_start">Fara faɗa a rubuta</string>
+    <string name="dictation_listening">Ana sauraro…</string>
 </resources>

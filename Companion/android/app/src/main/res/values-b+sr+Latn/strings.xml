@@ -469,4 +469,10 @@
     <string name="asr_failure">Nije moguće završiti. Pokušaj ponovo.</string>
     <string name="asr_downloading">Preuzimanje…</string>
     <string name="asr_transcribing">Transkripcija…</string>
+    <string name="dictate">Diktiraj</string>
+    <string name="dictation_terms">Imena i pojmovi odvojeni zarezima</string>
+    <string name="dictation_privacy">TinyASR se preuzima sa Hugging Face-a. Diktat se obrađuje na ovom uređaju bez čuvanja zvuka.</string>
+    <string name="dictation_use">Koristi tekst</string>
+    <string name="dictation_start">Počni diktiranje</string>
+    <string name="dictation_listening">Slušam…</string>
 </resources>

@@ -450,4 +450,10 @@
     <string name="asr_failure">E no finish. Try again.</string>
     <string name="asr_downloading">E dey download…</string>
     <string name="asr_transcribing">E dey turn talk to text…</string>
+    <string name="dictate">Talk make e type</string>
+    <string name="dictation_terms">Use comma separate names and terms</string>
+    <string name="dictation_privacy">TinyASR go download from Hugging Face. Na for dis device e dey turn talk to text. E no dey save di audio.</string>
+    <string name="dictation_use">Use di text</string>
+    <string name="dictation_start">Start to talk</string>
+    <string name="dictation_listening">E dey listen…</string>
 </resources>

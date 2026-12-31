@@ -19,7 +19,10 @@ struct SettingsScreen: View {
                 macSection
             }
             receivesSection
-            Section { PhoneTranscriptButton() }
+            Section {
+                DictationButton()
+                PhoneTranscriptButton()
+            }
             Section {
                 Toggle(isOn: Binding(get: { appLock.isEnabled }, set: { enabled in Task { await appLock.setEnabled(enabled) } })) {
                     Label("Require \(appLock.biometryName)", systemImage: "lock")

@@ -86,7 +86,16 @@ struct MeetingsList: View {
         .listSectionSpacing(.compact)
         .navigationTitle("Meetings")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .toolbar { RecordToolbarItem() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                DictationButton(initial: model.query) { text in
+                    model.query = text
+                    searchFocused = true
+                }
+                .labelStyle(.iconOnly)
+            }
+            RecordToolbarItem()
+        }
         .searchable(text: $model.query, isPresented: $searchFocused, prompt: "Meetings, transcripts, digests")
         .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }

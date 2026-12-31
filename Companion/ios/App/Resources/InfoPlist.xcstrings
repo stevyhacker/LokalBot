@@ -454,145 +454,145 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يسجّل LokalBot الاجتماعات عندما تطلب ذلك، ويرسلها إلى حاسوبك فقط، حيث تُفرَّغ نصيًا."
+            "value" : "يستخدم LokalBot الميكروفون للإملاء على الجهاز ولتسجيل اجتماعات يمكنك إرسالها إلى حاسوبك."
           }
         },
         "bn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "আপনি বললে LokalBot মিটিং রেকর্ড করে এবং শুধু আপনার নিজের কম্পিউটারে পাঠায়, যা সেগুলোর প্রতিলিপি তৈরি করে।"
+            "value" : "LokalBot এই ডিভাইসে মুখে বলে লিখতে এবং আপনার কম্পিউটারে পাঠানোর জন্য মিটিং রেকর্ড করতে মাইক্রোফোন ব্যবহার করে।"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot nimmt Besprechungen auf, wenn du es möchtest, und schickt sie nur an deinen eigenen Computer, der sie transkribiert."
+            "value" : "LokalBot verwendet das Mikrofon für Diktate auf diesem Gerät und für Besprechungsaufnahmen, die du an deinen Computer senden kannst."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot records meetings when you ask it to, and sends them only to your own computer, which transcribes them."
+            "value" : "LokalBot uses the microphone for on-device dictation and for meeting recordings you can send to your computer."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot graba reuniones cuando se lo pides y las envía solo a tu propio ordenador, que las transcribe."
+            "value" : "LokalBot usa el micrófono para dictar en este dispositivo y grabar reuniones que puedes enviar a tu ordenador."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot enregistre des réunions quand vous le lui demandez et les envoie uniquement à votre propre ordinateur, qui les transcrit."
+            "value" : "LokalBot utilise le microphone pour la dictée sur cet appareil et pour les enregistrements de réunions que vous pouvez envoyer à votre ordinateur."
           }
         },
         "ha" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot yana rikodin taruka idan ka nema, kuma yana aika su zuwa kwamfutarka kawai, wadda take mayar da su rubutu."
+            "value" : "LokalBot yana amfani da makirufo don sauya magana zuwa rubutu a na’urar da kuma yin rikodin tarurrukan da za ka iya aika wa kwamfutarka."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot आपके कहने पर मीटिंग रिकॉर्ड करता है और उन्हें केवल आपके अपने कंप्यूटर पर भेजता है, जो उनका लिप्यंतरण करता है।"
+            "value" : "LokalBot इसी डिवाइस पर बोलकर लिखने और आपके कंप्यूटर पर भेजी जा सकने वाली मीटिंग रिकॉर्ड करने के लिए माइक्रोफ़ोन का इस्तेमाल करता है।"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot merekam rapat saat Anda memintanya, dan mengirimnya hanya ke komputer Anda sendiri, yang mentranskripsinya."
+            "value" : "LokalBot menggunakan mikrofon untuk dikte di perangkat ini dan untuk merekam rapat yang dapat Anda kirim ke komputer."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot registra le riunioni quando glielo chiedi e le invia solo al tuo computer, che le trascrive."
+            "value" : "LokalBot usa il microfono per la dettatura sul dispositivo e per le registrazioni delle riunioni che puoi inviare al computer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot は、あなたが指示したときに会議を録音し、文字起こしを行うあなた自身のコンピュータにだけ送ります。"
+            "value" : "LokalBot は、このデバイスでの音声入力と、コンピュータに送信できる会議の録音にマイクを使います。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot은 요청할 때 회의를 녹음하고, 전사를 수행하는 내 컴퓨터로만 보냅니다."
+            "value" : "LokalBot은 이 기기에서 받아쓰기를 하거나 컴퓨터로 보낼 수 있는 회의 녹음을 할 때 마이크를 사용합니다."
           }
         },
         "mr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "तुम्ही सांगितल्यावर LokalBot बैठका रेकॉर्ड करते आणि त्या फक्त तुमच्या स्वतःच्या संगणकावर पाठवते, जो त्यांचे प्रतिलेखन करतो."
+            "value" : "LokalBot या डिव्हाइसवर बोलून लिहिण्यासाठी आणि तुमच्या संगणकावर पाठवता येणाऱ्या मीटिंग रेकॉर्ड करण्यासाठी मायक्रोफोन वापरते."
           }
         },
         "pcm" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot dey record meetings when you ask am to, and e dey send dem only to your own computer, wey go transcribe dem."
+            "value" : "LokalBot dey use mic to turn talk to text for dis device and to record meetings wey you fit send go your computer."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O LokalBot grava reuniões quando você pede e as envia apenas para o seu próprio computador, que faz a transcrição."
+            "value" : "O LokalBot usa o microfone para o ditado neste dispositivo e para gravar reuniões que você pode enviar ao computador."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot записывает встречи по вашей просьбе и отправляет их только на ваш компьютер, где они расшифровываются."
+            "value" : "LokalBot использует микрофон для диктовки на этом устройстве и для записи встреч, которые можно отправить на компьютер."
           }
         },
         "sr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot snima sastanke kada to zatražite i šalje ih samo na vaš računar, koji ih transkribuje."
+            "value" : "LokalBot koristi mikrofon za diktiranje na uređaju i za snimanje sastanaka koje možeš poslati na računar."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot snima sastanke kada to zatražite i šalje ih samo na vaš računar, koji ih transkribuje."
+            "value" : "LokalBot koristi mikrofon za diktiranje na uređaju i za snimanje sastanaka koje možeš poslati na računar."
           }
         },
         "sw" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot hurekodi mikutano unapoiomba, na huituma kwenye kompyuta yako mwenyewe pekee, ambayo huandaa nakala ya sauti."
+            "value" : "LokalBot hutumia maikrofoni kubadilisha sauti kuwa maandishi kwenye kifaa hiki na kurekodi mikutano unayoweza kutuma kwenye kompyuta yako."
           }
         },
         "te" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "మీరు కోరినప్పుడు LokalBot సమావేశాలను రికార్డ్ చేసి, ట్రాన్స్‌క్రిప్ట్ తయారుచేసే మీ సొంత కంప్యూటర్‌కు మాత్రమే పంపుతుంది."
+            "value" : "ఈ పరికరంలో మాటలను టెక్స్ట్‌గా మార్చడానికి, మీ కంప్యూటర్‌కు పంపగల సమావేశాలను రికార్డ్ చేయడానికి LokalBot మైక్రోఫోన్‌ను ఉపయోగిస్తుంది."
           }
         },
         "ur" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "\u200fLokalBot آپ کے کہنے پر اجلاس ریکارڈ کرتا ہے اور انہیں صرف آپ کے اپنے کمپیوٹر پر بھیجتا ہے، جو انہیں متن میں بدلتا ہے۔"
+            "value" : "\u200fLokalBot اسی ڈیوائس پر بول کر لکھنے اور آپ کے کمپیوٹر کو بھیجی جا سکنے والی میٹنگز ریکارڈ کرنے کے لیے مائیکروفون استعمال کرتا ہے۔"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot ghi âm cuộc họp khi bạn yêu cầu và chỉ gửi đến máy tính của chính bạn để chép lời."
+            "value" : "LokalBot dùng micrô để nhập văn bản bằng giọng nói trên thiết bị và ghi âm cuộc họp mà bạn có thể gửi đến máy tính."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot 会在你要求时录制会议，并仅发送到你自己的电脑进行转写。"
+            "value" : "LokalBot 使用麦克风在设备上听写和录制会议。你可以将会议录音发送到自己的电脑。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "LokalBot 會在你要求時錄製會議，並僅傳送到你自己的電腦製作逐字稿。"
+            "value" : "LokalBot 使用麥克風在裝置上聽寫和錄製會議。你可以將會議錄音傳送到自己的電腦。"
           }
         }
       }
