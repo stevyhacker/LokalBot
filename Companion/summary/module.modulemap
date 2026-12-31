@@ -1,0 +1,7 @@
+module LokalBotPhoneSummary {
+    header "summary.h"
+    link "lb_summary"
+    link "c++"
+    link framework "Accelerate"
+    export *
+}

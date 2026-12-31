@@ -1,6 +1,7 @@
 package me.dotenv.lokalbot.companion.ui.recording
 
 import android.content.Context
+import me.dotenv.lokalbot.companion.BuildConfig
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -278,6 +279,9 @@ private fun PhoneTranscript(recording: DeviceRecording?, onDismiss: () -> Unit) 
                 }
             }
             error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+            if (BuildConfig.PHONE_SUMMARY && task == null && (recording == null || state.text.isNotEmpty())) {
+                PhoneSummaryButton(state.text)
+            }
             if (state.text.isNotEmpty()) TranscriptText(state.text)
             if (task == null && changes == null && pack?.removable == true) {
                 TextButton(onClick = { removing = SpeechTask.Remove }) {
