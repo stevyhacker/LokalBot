@@ -20,12 +20,12 @@ VERIFIED catches up.
 
 VERIFIED = "2026-10-26"
 
-LOKALBOT_UPDATED = "2026-11-26"
+LOKALBOT_UPDATED = "2026-12-31"
 
 CHECK = '<i class="ph ph-check" aria-hidden="true"></i>'
 CROSS = '<i class="ph ph-x" aria-hidden="true"></i>'
 
-LB_ASR = "On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac"
+LB_ASR = "On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac"
 LB_DICTATION = f"{CHECK}Hold ⌥ Space (Alt+Space on Windows and Linux) in any app"
 LB_TIMELINE = f"{CHECK}App and window activity by default; screen text and encrypted screenshots are opt-in and deleted after 14 days"
 LB_COTYPING = f"{CHECK}Cotyping (Gemma 4 E2B LokalBot v4), in almost any app (on Linux: X11, or Wayland on Sway, Hyprland, GNOME, and KDE Plasma)"

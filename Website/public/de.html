@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>LokalBot (Deutsch): Lokale Open-Source AI-Meeting-Notizen</title>
-  <meta name="description" content="Kostenlose Open-Source-App (GPLv3) für DSGVO-freundliche Meeting-Notizen ohne Bot, lokale Transkription (Qwen3-ASR v3), Obsidian-Export und lokales MCP." />
+  <meta name="description" content="Kostenlose Open-Source-App (GPLv3) für DSGVO-freundliche Meeting-Notizen ohne Bot, lokale Transkription (Qwen3-ASR v5), Obsidian-Export und lokales MCP." />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#f4f7f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0b1119" media="(prefers-color-scheme: dark)" />
@@ -19,6 +19,7 @@
   <link rel="alternate" hreflang="es" href="https://www.lokalbot.com/es" />
   <link rel="alternate" hreflang="ko" href="https://www.lokalbot.com/ko" />
   <link rel="alternate" hreflang="pt" href="https://www.lokalbot.com/pt" />
+  <link rel="alternate" hreflang="tr" href="https://www.lokalbot.com/tr" />
   <link rel="alternate" hreflang="x-default" href="https://www.lokalbot.com/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="LokalBot" />
@@ -40,7 +41,7 @@
 
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/icons.css" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.lokalbot.com/#website","url":"https://www.lokalbot.com/","name":"LokalBot","publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"Organization","@id":"https://www.lokalbot.com/#organization","name":"LokalBot","url":"https://www.lokalbot.com/","logo":{"@type":"ImageObject","url":"https://www.lokalbot.com/assets/lokalbot-icon-512.png"},"sameAs":["https://github.com/stevyhacker/LokalBot","https://huggingface.co/stevyhacker"]},{"@type":"Person","@id":"https://www.lokalbot.com/#author","name":"Stevan Bogosavljević","url":"https://bogosavljevic.me/","sameAs":["https://github.com/stevyhacker","https://huggingface.co/stevyhacker"]},{"@type":"SoftwareApplication","@id":"https://www.lokalbot.com/#software","name":"LokalBot","url":"https://www.lokalbot.com/","operatingSystem":"macOS 15+, Windows 10/11 (alpha), Linux x86_64 (alpha), iOS 18+, Android 10+","applicationCategory":"ProductivityApplication","softwareVersion":"0.14.0","license":"https://github.com/stevyhacker/LokalBot/blob/master/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://www.lokalbot.com/#author"}},{"@type":"WebPage","@id":"https://www.lokalbot.com/de#page","url":"https://www.lokalbot.com/de","name":"LokalBot (Deutsch): Lokale Open-Source AI-Meeting-Notizen","description":"Kostenlose Open-Source-App (GPLv3) für DSGVO-freundliche Meeting-Notizen ohne Bot, lokale Transkription (Qwen3-ASR v3), Obsidian-Export und lokales MCP.","inLanguage":"de","datePublished":"2026-11-20","dateModified":"2026-11-26","isPartOf":{"@id":"https://www.lokalbot.com/#website"},"about":{"@id":"https://www.lokalbot.com/#software"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Startseite","item":"https://www.lokalbot.com/"},{"@type":"ListItem","position":2,"name":"Deutsch","item":"https://www.lokalbot.com/de"}]},{"@type":"FAQPage","@id":"https://www.lokalbot.com/de#faq","mainEntity":[{"@type":"Question","name":"Ist LokalBot DSGVO-freundlich einsetzbar?","acceptedAnswer":{"@type":"Answer","text":"Technisch verlässt kein Audio, kein Transkript und keine Zusammenfassung deinen Rechner, solange du bei den lokalen Standardmodellen bleibst. Es gibt keinen LokalBot-Server, keinen Account und keine Cloud-Subprozessoren. Rechtlich bleibt entscheidend, dass alle Teilnehmenden vor einer Aufzeichnung informiert werden und einwilligen."}},{"@type":"Question","name":"Welche Netzwerkverbindungen baut die App auf?","acceptedAnswer":{"@type":"Answer","text":"Im Standardbetrieb nur den einmaligen Download der offenen Apache-2.0-Modelle (z. B. von Hugging Face) und optional Update-Prüfungen. Nach dem Modell-Download funktioniert LokalBot komplett offline im Flugmodus."}},{"@type":"Question","name":"Wie weit sind die Windows- und Linux-Versionen?","acceptedAnswer":{"@type":"Answer","text":"Windows (x64) und Linux (x86_64, .deb/.rpm/Arch/.tar.gz) sind als native Rust+GPUI-Alpha verfügbar und lesen dasselbe lokale SQLite-Format wie die Mac-App. Der Windows-Installer ist derzeit noch nicht code-signiert, und einige Funktionen (wie Nemotron-Sprechertrennung) sind noch Mac-exklusiv."}},{"@type":"Question","name":"Kann ich bestehende Notizen aus Granola, Otter oder Wispr Flow mitnehmen?","acceptedAnswer":{"@type":"Answer","text":"Ja. LokalBot importiert Exporte direkt in deine lokale Bibliothek (inklusive Read-only-Import aus Wispr Flows flow.sqlite), oder du wandelst sie offline im Browser mit dem kostenlosen Meeting Migrator (/migrate) in Obsidian-Markdown um."}}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.lokalbot.com/#website","url":"https://www.lokalbot.com/","name":"LokalBot","description":"Your personal context engine.","inLanguage":"en","publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"Organization","@id":"https://www.lokalbot.com/#organization","name":"LokalBot","url":"https://www.lokalbot.com/","logo":{"@type":"ImageObject","url":"https://www.lokalbot.com/assets/lokalbot-icon-512.png"},"slogan":"Your personal context engine.","sameAs":["https://github.com/stevyhacker/lokalbot","https://huggingface.co/stevyhacker"]},{"@type":"Person","@id":"https://www.lokalbot.com/#author","name":"Stevan Bogosavljević","url":"https://stevan.bogosavljevic.me/","sameAs":["https://github.com/stevyhacker","https://huggingface.co/stevyhacker"]},{"@type":"SoftwareApplication","@id":"https://www.lokalbot.com/#software","name":"LokalBot","url":"https://www.lokalbot.com/","operatingSystem":["macOS 15.0 or later on Apple Silicon","Windows 10 or 11, x64 (alpha)","Linux x86_64 (alpha)","iOS 18.0 or later","Android 10 or later"],"applicationCategory":"ProductivityApplication","applicationSubCategory":"Meeting notes and work memory","softwareVersion":"0.18.0","license":"https://www.gnu.org/licenses/gpl-3.0.en.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://www.lokalbot.com/#author"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"WebPage","@id":"https://www.lokalbot.com/de#page","url":"https://www.lokalbot.com/de","name":"LokalBot (Deutsch): Lokale Open-Source AI-Meeting-Notizen","description":"Kostenlose Open-Source-App (GPLv3) für DSGVO-freundliche Meeting-Notizen ohne Bot, lokale Transkription (Qwen3-ASR v5), Obsidian-Export und lokales MCP.","inLanguage":"de","datePublished":"2026-11-20","dateModified":"2026-12-31","isPartOf":{"@id":"https://www.lokalbot.com/#website"},"about":{"@id":"https://www.lokalbot.com/#software"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Startseite","item":"https://www.lokalbot.com/"},{"@type":"ListItem","position":2,"name":"Deutsch","item":"https://www.lokalbot.com/de"}]},{"@type":"FAQPage","@id":"https://www.lokalbot.com/de#faq","mainEntity":[{"@type":"Question","name":"Ist LokalBot DSGVO-freundlich einsetzbar?","acceptedAnswer":{"@type":"Answer","text":"Technisch verlässt kein Audio, kein Transkript und keine Zusammenfassung deinen Rechner, solange du bei den lokalen Standardmodellen bleibst. Es gibt keinen LokalBot-Server, keinen Account und keine Cloud-Subprozessoren. Rechtlich bleibt entscheidend, dass alle Teilnehmenden vor einer Aufzeichnung informiert werden und einwilligen."}},{"@type":"Question","name":"Welche Netzwerkverbindungen baut die App auf?","acceptedAnswer":{"@type":"Answer","text":"Im Standardbetrieb nur den einmaligen Download der offenen Apache-2.0-Modelle (z. B. von Hugging Face) und optional Update-Prüfungen. Nach dem Modell-Download funktioniert LokalBot komplett offline im Flugmodus."}},{"@type":"Question","name":"Wie weit sind die Windows- und Linux-Versionen?","acceptedAnswer":{"@type":"Answer","text":"Windows (x64) und Linux (x86_64, .deb/.rpm/Arch/.tar.gz) sind als native Rust+GPUI-Alpha verfügbar und lesen dasselbe lokale SQLite-Format wie die Mac-App. Der Windows-Installer ist derzeit noch nicht code-signiert, und einige Funktionen (wie Nemotron-Sprechertrennung) sind noch Mac-exklusiv."}},{"@type":"Question","name":"Kann ich bestehende Notizen aus Granola, Otter oder Wispr Flow mitnehmen?","acceptedAnswer":{"@type":"Answer","text":"Ja. LokalBot importiert Exporte direkt in deine lokale Bibliothek (inklusive Read-only-Import aus Wispr Flows flow.sqlite), oder du wandelst sie offline im Browser mit dem kostenlosen Meeting Migrator (/migrate) in Obsidian-Markdown um."}}]}]}</script>
   <script src="/app.js" defer></script>
   <style>
     .loc-page {
@@ -197,18 +198,19 @@
       <a class="loc-lang" href="/es" hreflang="es">Español</a>
       <a class="loc-lang" href="/ko" hreflang="ko">한국어</a>
       <a class="loc-lang" href="/pt" hreflang="pt">Português</a>
+      <a class="loc-lang" href="/tr" hreflang="tr">Türkçe</a>
     </nav>
 
     <header class="loc-hero">
-      <p class="eyebrow">100 % LOKAL · GPLv3 · v0.14.0 FEINTUNING</p>
+      <p class="eyebrow">100 % LOKAL · GPLv3 · v0.18.0 FEINTUNING</p>
       <h1>Lokale KI-Meeting-Notizen ohne Bot und ohne Cloud.</h1>
-      <p class="loc-hero__lead">LokalBot ist die kostenlose Open-Source-Alternative zu Granola, Jamie, Otter.ai und Wispr Flow für macOS (Apple Silicon) sowie Windows und Linux (Alpha). Seit v0.14.0 laufen vier feinabgestimmte Apache-2.0-Modelle standardmäßig lokal auf deinem Rechner: ohne Meeting-Bot, ohne Account und ohne Cloud-Auftragsverarbeiter.</p>
+      <p class="loc-hero__lead">LokalBot ist die kostenlose Open-Source-Alternative zu Granola, Jamie, Otter.ai und Wispr Flow für macOS (Apple Silicon) sowie Windows und Linux (Alpha). In v0.18.0 laufen vier feinabgestimmte Apache-2.0-Modelle standardmäßig lokal auf deinem Rechner: ohne Meeting-Bot, ohne Account und ohne Cloud-Auftragsverarbeiter.</p>
       <div class="loc-hero__actions">
         <a class="btn btn--primary btn--lg" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac"><i class="ph ph-download-simple" aria-hidden="true"></i>Kostenlos herunterladen</a>
         <a class="btn btn--ghost btn--lg" href="/benchmarks">Benchmarks ansehen</a>
         <a class="btn btn--ghost btn--lg" href="/migrate">Granola / Otter exportieren</a>
       </div>
-      <p class="loc-hero__meta">Aktualisiert 26. Nov. 2026 · v0.14.0 · GPLv3 · macOS 15+ (Swift) · Windows &amp; Linux Alpha (Rust + GPUI) · iOS &amp; Android E2E-LAN-Sync</p>
+      <p class="loc-hero__meta">Aktualisiert 31. Dez. 2026 · v0.18.0 · GPLv3 · macOS 15+ (Swift) · Windows &amp; Linux Alpha (Rust + GPUI) · iOS &amp; Android E2E-LAN-Sync</p>
     </header>
 
     <section class="loc-grid" aria-label="Funktionen von LokalBot">
@@ -219,8 +221,8 @@
       </article>
       <article class="loc-tile">
         <p class="loc-tile__kicker">Deutsch nativ</p>
-        <h2>Feinabgestimmte lokale Spracherkennung (v3)</h2>
-        <p>Standardmäßig läuft Qwen3-ASR 1.7B (LokalBot v3, Apache-2.0) lokal auf dem Gerät (3,9 % DE-FLEURS-WER über llama.cpp, 0 Stille-Halluzinationen, 12,81 % Code-Switching-WER). Die App-Oberfläche ist vollständig auf Deutsch übersetzt.</p>
+        <h2>Feinabgestimmte lokale Spracherkennung (v5)</h2>
+        <p>Standardmäßig läuft Qwen3-ASR 1.7B (LokalBot v5, Apache-2.0, 52 Sprachen und Dialekte) lokal über llama.cpp auf deinem Gerät; v3, Parakeet und Whisper bleiben wählbar. Die App-Oberfläche ist vollständig auf Deutsch übersetzt.</p>
       </article>
       <article class="loc-tile">
         <p class="loc-tile__kicker">Obsidian &amp; Logseq</p>
@@ -230,7 +232,7 @@
       <article class="loc-tile">
         <p class="loc-tile__kicker">Diktat &amp; Tippen</p>
         <h2>Lokales Diktieren &amp; Gemma 4 E2B v4 Autocomplete</h2>
-        <p>Halte ⌥ Space (Mac) oder Alt+Space (Windows/Linux) für lokales Diktieren mit 100 % Fachbegriff-Trefferquote. Optional ergänzt Gemma 4 E2B (LokalBot v4, 56/56 Kontext-Grounding, 20,2 ms Boundary-Median) Sätze lokal mit Meeting-Wissen.</p>
+        <p>Halte ⌥ Space (Mac) oder Alt+Space (Windows/Linux) für lokales Diktieren. Optional ergänzt Gemma 4 E2B (LokalBot v4, i1-Q5_K_M, 3,02 GB, 55/56 Kontext-Grounding) Sätze lokal mit Meeting-Wissen.</p>
       </article>
       <article class="loc-tile">
         <p class="loc-tile__kicker">Coding-Agenten</p>
@@ -245,18 +247,18 @@
     </section>
 
     <section class="loc-panel" aria-labelledby="stack-heading">
-      <p class="eyebrow">Transparenz &amp; Messwerte (v0.14.0)</p>
+      <p class="eyebrow">Transparenz &amp; Messwerte (v0.18.0)</p>
       <h2 id="stack-heading">Was lokal auf deinem Rechner läuft</h2>
-      <p>Seit v0.14.0 sind vier offene Apache-2.0-Feintunings Standard. Alle Rohdaten und Testskripte liegen im offenen Local Desktop AI Leaderboard.</p>
+      <p>In v0.18.0 sind vier offene Apache-2.0-Feintunings Standard (~8,8 GB gesamt auf dem Mac, ~4 GB unter Windows und Linux). Alle offenen Messwerte und Testskripte liegen im Local Desktop AI Leaderboard.</p>
       <div class="guide-table-wrap">
         <table class="guide-table">
-          <thead><tr><th>Aufgabe</th><th>Standardmodell (lokal)</th><th>Gemessenes Ergebnis &amp; Größe</th></tr></thead>
+          <thead><tr><th>Aufgabe</th><th>Standardmodell (lokal)</th><th>Eckdaten &amp; Größe</th></tr></thead>
           <tbody>
-            <tr><td><strong>Transkription</strong></td><td>Qwen3-ASR 1.7B (LokalBot v3, GGUF Q8_0)</td><td>9,79 % AMI ihm · 12,81 % Code-Switch · 0 Stille-Halluzinationen · 2,52 GB</td></tr>
+            <tr><td><strong>Transkription</strong></td><td>Qwen3-ASR 1.7B (LokalBot v5, GGUF Q8_0)</td><td>52 Sprachen &amp; Dialekte · llama.cpp · Apache-2.0 · 2,52 GB</td></tr>
             <tr><td><strong>Sprechertrennung</strong></td><td>Nemotron 3 (Core ML, Mac)</td><td>14,56 % DER · 8/8 Sprecheranzahl korrekt · 500× Echtzeit · 0,20 GB</td></tr>
             <tr><td><strong>Notizen &amp; Speicher</strong></td><td>Qwen3.5 4B (LokalBot v4, Q4_K_M)</td><td>118/120 Memory120 · -60,6 % Validator-Ablehnungen · 13,64 s Median · 2,74 GB</td></tr>
             <tr><td><strong>Hybride Suche</strong></td><td>SQLite FTS5 + EmbeddingGemma 2 (Q8_0)</td><td>39 ms Median · 50 MB RAM · 0,595 R@10 auf 232 QMSum-Meetings · 0,31 GB</td></tr>
-            <tr><td><strong>Auto-Complete</strong></td><td>Gemma 4 E2B (LokalBot v4, i1-Q6_K)</td><td>56/56 Kontext-Grounding · 80,0 % E-Mail-Präzision · 20,2 ms Boundary · 3,85 GB</td></tr>
+            <tr><td><strong>Auto-Complete</strong></td><td>Gemma 4 E2B (LokalBot v4, i1-Q5_K_M)</td><td>55/56 Kontext-Grounding · 94,0 % FH2-Präzision · 0 unsichere Ausgaben · 3,02 GB</td></tr>
           </tbody>
         </table>
       </div>
@@ -355,7 +357,10 @@
       <a href="/blog">Blog</a>
       <a href="/benchmarks">Benchmarks</a>
       <a href="/claude-code-codex-meeting-notes">Meeting notes MCP</a>
+      <a href="/local-ai-meeting-notes-mac">Mac meeting notes</a>
       <a href="/granola-otter-alternatives-linux-windows">Linux &amp; Windows notes</a>
+      <a href="/open-source-ai-meeting-notes">Open-source checklist</a>
+      <a href="/bot-free-meeting-recorder-speaker-labels">Speaker diarization</a>
       <a href="/meeting-transcripts-obsidian-markdown">Obsidian Markdown</a>
       <a href="/ai-notetaker-bots-blocked-at-work">Bots blocked at work</a>
       <a href="/rewind-limitless-mac-alternatives">Rewind alternatives</a>
@@ -369,7 +374,7 @@
       <a href="/support">Support</a>
     </nav>
     <nav class="footer__legal" aria-label="Languages">
-      <strong>Languages:</strong> <a href="/" hreflang="en">English</a> &middot; <a href="/de" hreflang="de">Deutsch</a> &middot; <a href="/zh" hreflang="zh-Hans">中文</a> &middot; <a href="/ja" hreflang="ja">日本語</a> &middot; <a href="/ru" hreflang="ru">Русский</a> &middot; <a href="/fr" hreflang="fr">Français</a> &middot; <a href="/es" hreflang="es">Español</a> &middot; <a href="/ko" hreflang="ko">한국어</a> &middot; <a href="/pt" hreflang="pt">Português</a>
+      <strong>Languages:</strong> <a href="/" hreflang="en">English</a> &middot; <a href="/de" hreflang="de">Deutsch</a> &middot; <a href="/zh" hreflang="zh-Hans">中文</a> &middot; <a href="/ja" hreflang="ja">日本語</a> &middot; <a href="/ru" hreflang="ru">Русский</a> &middot; <a href="/fr" hreflang="fr">Français</a> &middot; <a href="/es" hreflang="es">Español</a> &middot; <a href="/ko" hreflang="ko">한국어</a> &middot; <a href="/pt" hreflang="pt">Português</a> &middot; <a href="/tr" hreflang="tr">Türkçe</a>
     </nav>
     <p class="footer__legal">Local by default. Record with consent. Your meetings are yours.</p>
   </footer>
