@@ -6,6 +6,7 @@ plugins {
 }
 
 val sampleLibrary = rootProject.layout.projectDirectory.file("../protocol/fixtures/sample-library.json")
+val summaryLibraries = rootProject.layout.projectDirectory.dir("../../Vendor/phone-summary/android")
 
 abstract class CopySampleLibrary : DefaultTask() {
     @get:InputFile
@@ -42,10 +43,17 @@ android {
         versionCode = 82
         versionName = "0.18.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "PHONE_SUMMARY", "false")
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
 
+    sourceSets.getByName("debug").jniLibs.directories.add(summaryLibraries.asFile.path)
+
     buildTypes {
+        debug {
+            val built = listOf("arm64-v8a", "x86_64").all { summaryLibraries.file("$it/liblb_summary.so").asFile.exists() }
+            buildConfigField("boolean", "PHONE_SUMMARY", built.toString())
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -60,6 +68,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

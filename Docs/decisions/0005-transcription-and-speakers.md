@@ -604,3 +604,11 @@ Decode the recorder's original mono ADTS AAC in small blocks, resample to 16 kHz
 The transcript is a local preview. Save it next to the audio, carry it along when pairing moves the recording to the upload queue and delete it on discard or confirmed receipt. Only the audio and existing metadata cross the encrypted link. Desktop transcription and summary settings stay authoritative. A cancelled job cannot recreate a deleted recording.
 
 The shared implementation lives in `LinuxWindows/crates/lokalbot-sync/src/phone_asr/`. The two screens are `PhoneTranscript.swift` and `PhoneTranscript.kt`.
+
+### Debug experiment for summaries after transcription
+
+The Companion prototype uses the [same 2B weights](../../Companion/summary/README.md) on both platforms. The user requests a download separately from speech packs. The apps keep the GGUF in private storage excluded from backups and check its size and SHA-256 before installation and each load. No transcript accompanies the request. The Rust transcription call returns and drops its recognizer before the recording exposes the summary action.
+
+The shared CPU runtime loads one model for one request and frees it when the request ends. Pass transcript text to the tokenizer with special tokens disabled. Use greedy decoding with thinking off. Keep the instructions brief. A longer prompt led the 2B model to copy its instructions into the notes for a repeated multilingual reminder.
+
+Reserve 3,584 of 4,096 tokens for each passage. Prefer breaks between lines or sentences and preserve the original UTF-8 bytes for review. Clear model state between passages. If the model reaches 192 output tokens without ending, retry that passage once with a one-sentence prompt. Reject an unfinished retry. The model can lose details across passages, so the screen exposes the source of each draft and keeps generated text out of the shared library and action queue.

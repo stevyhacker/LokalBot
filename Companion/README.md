@@ -124,6 +124,13 @@ Transcripts stay on this device until you delete the recording or the paired
 computer confirms receipt of its audio. Transfer still starts automatically
 when available. The computer generates its own meeting and summary.
 
+## Try local summaries in a debug build
+
+The [2B prototype](summary/README.md) adds **Summarize on device** to
+saved recordings that have a local transcript. It works before pairing.
+Drafts stay in memory until you close the summary screen. The prototype
+requires a separate build step and an optional 1.29 GB download.
+
 ## Share a meeting or Day Digest
 
 Open a meeting and tap **Share**. The preview starts with the recap. Choose

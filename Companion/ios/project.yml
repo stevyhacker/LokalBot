@@ -78,6 +78,11 @@ targets:
           - fetch
           - audio
     settings:
+      configs:
+        Debug:
+          SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/../../Vendor/phone-summary/$(PLATFORM_NAME)"
+          LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../Vendor/phone-summary/$(PLATFORM_NAME)"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.dotenv.LokalBot.companion
         PRODUCT_NAME: LokalBot
