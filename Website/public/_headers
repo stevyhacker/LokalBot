@@ -3,13 +3,28 @@
   Link: <https://www.lokalbot.com/llms.txt>; rel="llms-txt"
 
 /styles.css
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
 /icons.css
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
 /app.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/benchmarks.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/calculator.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/hardware.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/migrate.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/wrapped.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
 /assets/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

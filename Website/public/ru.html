@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>LokalBot (Русский): локальные AI-заметки встреч без ботов</title>
-  <meta name="description" content="Бесплатное GPLv3-приложение для локальной записи созвонов без ботов: Яндекс Телемост, МТС Линк, GigaAM, модели v0.14.0, Obsidian и MCP. Mac, Win, Linux." />
+  <meta name="description" content="Бесплатное GPLv3-приложение для локальной записи созвонов без ботов: Яндекс Телемост, МТС Линк, GigaAM, модели v0.18.0, Obsidian и MCP. Mac, Win, Linux." />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#f4f7f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0b1119" media="(prefers-color-scheme: dark)" />
@@ -19,20 +19,21 @@
   <link rel="alternate" hreflang="es" href="https://www.lokalbot.com/es" />
   <link rel="alternate" hreflang="ko" href="https://www.lokalbot.com/ko" />
   <link rel="alternate" hreflang="pt" href="https://www.lokalbot.com/pt" />
+  <link rel="alternate" hreflang="tr" href="https://www.lokalbot.com/tr" />
   <link rel="alternate" hreflang="x-default" href="https://www.lokalbot.com/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="LokalBot" />
   <meta property="og:locale" content="ru_RU" />
   <meta property="og:url" content="https://www.lokalbot.com/ru" />
   <meta property="og:title" content="LokalBot (Русский): локальные заметки встреч без облака (GPLv3)" />
-  <meta property="og:description" content="Без ботов и облачных API. Яндекс Телемост, МТС Линк, Zoom, Teams, GigaAM и Qwen3-ASR v3, экспорт в Obsidian и локальный MCP." />
+  <meta property="og:description" content="Без ботов и облачных API. Яндекс Телемост, МТС Линк, Zoom, Teams, GigaAM и Qwen3-ASR v5, экспорт в Obsidian и локальный MCP." />
   <meta property="og:image" content="https://www.lokalbot.com/assets/og-home.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="LokalBot: локальные AI-заметки встреч, поиск и диктовка без облака" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="LokalBot (Русский): локальные заметки встреч без облака (GPLv3)" />
-  <meta name="twitter:description" content="Без ботов и облачных API. Яндекс Телемост, МТС Линк, Zoom, Teams, GigaAM и Qwen3-ASR v3, экспорт в Obsidian и локальный MCP." />
+  <meta name="twitter:description" content="Без ботов и облачных API. Яндекс Телемост, МТС Линк, Zoom, Teams, GigaAM и Qwen3-ASR v5, экспорт в Obsidian и локальный MCP." />
   <meta name="twitter:image" content="https://www.lokalbot.com/assets/og-home.png" />
 
   <link rel="icon" href="/assets/lokalbot-icon.svg" type="image/svg+xml" />
@@ -40,7 +41,7 @@
 
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/icons.css" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.lokalbot.com/#website","url":"https://www.lokalbot.com/","name":"LokalBot","publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"Organization","@id":"https://www.lokalbot.com/#organization","name":"LokalBot","url":"https://www.lokalbot.com/","logo":{"@type":"ImageObject","url":"https://www.lokalbot.com/assets/lokalbot-icon-512.png"},"sameAs":["https://github.com/stevyhacker/LokalBot","https://huggingface.co/stevyhacker"]},{"@type":"Person","@id":"https://www.lokalbot.com/#author","name":"Stevan Bogosavljević","url":"https://bogosavljevic.me/","sameAs":["https://github.com/stevyhacker","https://huggingface.co/stevyhacker"]},{"@type":"SoftwareApplication","@id":"https://www.lokalbot.com/#software","name":"LokalBot","url":"https://www.lokalbot.com/","operatingSystem":"macOS 15+, Windows 10/11 (alpha), Linux x86_64 (alpha), iOS 18+, Android 10+","applicationCategory":"ProductivityApplication","softwareVersion":"0.14.0","license":"https://github.com/stevyhacker/LokalBot/blob/master/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://www.lokalbot.com/#author"}},{"@type":"WebPage","@id":"https://www.lokalbot.com/ru#page","url":"https://www.lokalbot.com/ru","name":"LokalBot (Русский): локальные AI-заметки встреч без ботов","description":"Бесплатное GPLv3-приложение для локальной записи созвонов без ботов: Яндекс Телемост, МТС Линк, GigaAM, модели v0.14.0, Obsidian и MCP. Mac, Win, Linux.","inLanguage":"ru","datePublished":"2026-11-20","dateModified":"2026-11-26","isPartOf":{"@id":"https://www.lokalbot.com/#website"},"about":{"@id":"https://www.lokalbot.com/#software"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://www.lokalbot.com/"},{"@type":"ListItem","position":2,"name":"Русский","item":"https://www.lokalbot.com/ru"}]},{"@type":"FAQPage","@id":"https://www.lokalbot.com/ru#faq","mainEntity":[{"@type":"Question","name":"Работает ли LokalBot полностью без интернета и VPN?","acceptedAnswer":{"@type":"Answer","text":"Да. После однократного скачивания открытых моделей запись, расшифровка, резюме, поиск и диктовка полностью работают офлайн. При необходимости модели можно скачать через зеркало HF-Mirror или ModelScope в настройках."}},{"@type":"Question","name":"Как обстоят дела с Windows и Linux?","acceptedAnswer":{"@type":"Answer","text":"Версии для Windows (x64) и Linux (.deb, .rpm, AUR, .tar.gz) выходят как нативная альфа на Rust + GPUI и используют ту же базу SQLite, что и macOS. Установщик Windows пока без цифровой подписи, а часть Mac-функций (например, Nemotron) ещё переносится."}},{"@type":"Question","name":"Какие российские сервисы и модели поддерживаются?","acceptedAnswer":{"@type":"Answer","text":"LokalBot умеет автоматически определять звонки в Яндекс Телемосте, МТС Линк и eXpress (помимо Zoom, Teams и Meet) и поддерживает встроенную русскую ASR-модель GigaAM наряду с Qwen3-ASR и Whisper large-v3 turbo."}},{"@type":"Question","name":"Есть ли подписки, лимиты минут или регистрация?","acceptedAnswer":{"@type":"Answer","text":"Нет. LokalBot распространяется бесплатно под лицензией GNU GPLv3 без аккаунта, без ограничений по длительности записей и без телеметрии."}}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.lokalbot.com/#website","url":"https://www.lokalbot.com/","name":"LokalBot","description":"Your personal context engine.","inLanguage":"en","publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"Organization","@id":"https://www.lokalbot.com/#organization","name":"LokalBot","url":"https://www.lokalbot.com/","logo":{"@type":"ImageObject","url":"https://www.lokalbot.com/assets/lokalbot-icon-512.png"},"slogan":"Your personal context engine.","sameAs":["https://github.com/stevyhacker/lokalbot","https://huggingface.co/stevyhacker"]},{"@type":"Person","@id":"https://www.lokalbot.com/#author","name":"Stevan Bogosavljević","url":"https://stevan.bogosavljevic.me/","sameAs":["https://github.com/stevyhacker","https://huggingface.co/stevyhacker"]},{"@type":"SoftwareApplication","@id":"https://www.lokalbot.com/#software","name":"LokalBot","url":"https://www.lokalbot.com/","operatingSystem":["macOS 15.0 or later on Apple Silicon","Windows 10 or 11, x64 (alpha)","Linux x86_64 (alpha)","iOS 18.0 or later","Android 10 or later"],"applicationCategory":"ProductivityApplication","applicationSubCategory":"Meeting notes and work memory","softwareVersion":"0.18.0","license":"https://www.gnu.org/licenses/gpl-3.0.en.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://www.lokalbot.com/#author"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"WebPage","@id":"https://www.lokalbot.com/ru#page","url":"https://www.lokalbot.com/ru","name":"LokalBot (Русский): локальные AI-заметки встреч без ботов","description":"Бесплатное GPLv3-приложение для локальной записи созвонов без ботов: Яндекс Телемост, МТС Линк, GigaAM, модели v0.18.0, Obsidian и MCP. Mac, Win, Linux.","inLanguage":"ru","datePublished":"2026-11-20","dateModified":"2026-12-31","isPartOf":{"@id":"https://www.lokalbot.com/#website"},"about":{"@id":"https://www.lokalbot.com/#software"},"publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://www.lokalbot.com/"},{"@type":"ListItem","position":2,"name":"Русский","item":"https://www.lokalbot.com/ru"}]},{"@type":"FAQPage","@id":"https://www.lokalbot.com/ru#faq","mainEntity":[{"@type":"Question","name":"Работает ли LokalBot полностью без интернета и VPN?","acceptedAnswer":{"@type":"Answer","text":"Да. После однократного скачивания открытых моделей запись, расшифровка, резюме, поиск и диктовка полностью работают офлайн. При необходимости модели можно скачать через зеркало HF-Mirror или ModelScope в настройках."}},{"@type":"Question","name":"Как обстоят дела с Windows и Linux?","acceptedAnswer":{"@type":"Answer","text":"Версии для Windows (x64) и Linux (.deb, .rpm, AUR, .tar.gz) выходят как нативная альфа на Rust + GPUI и используют ту же базу SQLite, что и macOS. Установщик Windows пока без цифровой подписи, а часть Mac-функций (например, Nemotron) ещё переносится."}},{"@type":"Question","name":"Какие российские сервисы и модели поддерживаются?","acceptedAnswer":{"@type":"Answer","text":"LokalBot умеет автоматически определять звонки в Яндекс Телемосте, МТС Линк и eXpress (помимо Zoom, Teams и Meet) и поддерживает встроенную русскую ASR-модель GigaAM наряду с Qwen3-ASR и Whisper large-v3 turbo."}},{"@type":"Question","name":"Есть ли подписки, лимиты минут или регистрация?","acceptedAnswer":{"@type":"Answer","text":"Нет. LokalBot распространяется бесплатно под лицензией GNU GPLv3 без аккаунта, без ограничений по длительности записей и без телеметрии."}}]}]}</script>
   <script src="/app.js" defer></script>
   <style>
     .loc-page {
@@ -197,18 +198,19 @@
       <a class="loc-lang" href="/es" hreflang="es">Español</a>
       <a class="loc-lang" href="/ko" hreflang="ko">한국어</a>
       <a class="loc-lang" href="/pt" hreflang="pt">Português</a>
+      <a class="loc-lang" href="/tr" hreflang="tr">Türkçe</a>
     </nav>
 
     <header class="loc-hero">
-      <p class="eyebrow">100% ЛОКАЛЬНО · GPLv3 · v0.14.0 · GIGAAM</p>
+      <p class="eyebrow">100% ЛОКАЛЬНО · GPLv3 · v0.18.0 · GIGAAM</p>
       <h1>Локальные заметки встреч без облака и без ботов.</h1>
-      <p class="loc-hero__lead">LokalBot: бесплатная open-source альтернатива Granola, Otter и Wispr Flow для macOS (Apple Silicon), Windows и Linux (альфа). В v0.14.0 встроены четыре дообученные Apache-2.0 модели: запись, расшифровка, резюме, поиск и диктовка работают на вашем компьютере без аккаунта и облака.</p>
+      <p class="loc-hero__lead">LokalBot: бесплатная open-source альтернатива Granola, Otter и Wispr Flow для macOS (Apple Silicon), Windows и Linux (альфа). В v0.18.0 встроены четыре дообученные Apache-2.0 модели (~8,8 ГБ на Mac): запись, расшифровка, резюме, поиск и диктовка работают на вашем компьютере без аккаунта и облака.</p>
       <div class="loc-hero__actions">
         <a class="btn btn--primary btn--lg" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac"><i class="ph ph-download-simple" aria-hidden="true"></i>Скачать бесплатно</a>
         <a class="btn btn--ghost btn--lg" href="/benchmarks">Открыть бенчмарки</a>
         <a class="btn btn--ghost btn--lg" href="/migrate">Перенести из Granola / Otter</a>
       </div>
-      <p class="loc-hero__meta">Обновлено 26 нояб. 2026 · v0.14.0 · GPLv3 · macOS 15+ · Windows и Linux альфа (Rust + GPUI) · iOS и Android E2E через LAN/Tailscale</p>
+      <p class="loc-hero__meta">Обновлено 31 дек. 2026 · v0.18.0 · GPLv3 · macOS 15+ · Windows и Linux альфа (Rust + GPUI) · iOS и Android E2E через LAN/Tailscale</p>
     </header>
 
     <section class="loc-grid" aria-label="Возможности LokalBot">
@@ -219,8 +221,8 @@
       </article>
       <article class="loc-tile">
         <p class="loc-tile__kicker">Русский ASR</p>
-        <h2>GigaAM, дообученный Qwen3-ASR v3 и Whisper</h2>
-        <p>Для русского языка доступны GigaAM, Qwen3-ASR 1.7B (LokalBot v3: 10,0% RU FLEURS WER, 0 галлюцинаций в тишине), Parakeet и Whisper large-v3 turbo. Интерфейс полностью переведён на русский язык.</p>
+        <h2>GigaAM, дообученный Qwen3-ASR v5 и Whisper</h2>
+        <p>Для русского языка доступны GigaAM, Qwen3-ASR 1.7B (LokalBot v5: 52 языка и диалекта на llama.cpp, Apache-2.0), v3, Parakeet и Whisper large-v3 turbo. Интерфейс полностью переведён на русский язык.</p>
       </article>
       <article class="loc-tile">
         <p class="loc-tile__kicker">Obsidian и Logseq</p>
@@ -230,7 +232,7 @@
       <article class="loc-tile">
         <p class="loc-tile__kicker">Диктовка и ввод</p>
         <h2>Локальная диктовка и Gemma 4 E2B v4</h2>
-        <p>Удерживайте ⌥ Space (Mac) или Alt+Space (Windows/Linux) для локального голосового ввода в любом приложении. Опционально Gemma 4 E2B (LokalBot v4, 56/56 контекстных тестов, 20,2 мс) подсказывает продолжение фраз локально.</p>
+        <p>Удерживайте ⌥ Space (Mac) или Alt+Space (Windows/Linux) для локального голосового ввода в любом приложении. Опционально Gemma 4 E2B (LokalBot v4, i1-Q5_K_M, 3,02 ГБ, 55/56 контекстных тестов) подсказывает продолжение фраз локально.</p>
       </article>
       <article class="loc-tile">
         <p class="loc-tile__kicker">Для разработчиков</p>
@@ -245,18 +247,18 @@
     </section>
 
     <section class="loc-panel" aria-labelledby="stack-heading">
-      <p class="eyebrow">Воспроизводимые замеры (v0.14.0)</p>
+      <p class="eyebrow">Локальный стек и замеры (v0.18.0)</p>
       <h2 id="stack-heading">Локальный стек моделей (Apache-2.0 дообучение)</h2>
-      <p>Каждый выбор модели по умолчанию подкреплён открытыми весами на Hugging Face, скриптами и отчётами в Local Desktop AI Leaderboard.</p>
+      <p>Веса по умолчанию на Mac занимают около 8,8 ГБ (около 4 ГБ на Windows и Linux). Открытые веса, скрипты и отчёты доступны на Hugging Face и в Local Desktop AI Leaderboard.</p>
       <div class="guide-table-wrap">
         <table class="guide-table">
-          <thead><tr><th>Задача</th><th>Модель по умолчанию</th><th>Результат замеров и размер</th></tr></thead>
+          <thead><tr><th>Задача</th><th>Модель по умолчанию</th><th>Параметры и размер</th></tr></thead>
           <tbody>
-            <tr><td><strong>Транскрибация</strong></td><td>Qwen3-ASR 1.7B (LokalBot v3) · GigaAM (RU)</td><td>9,79% AMI ihm · 10,0% RU FLEURS · 0 галлюцинаций в тишине · 2,52 ГБ</td></tr>
+            <tr><td><strong>Транскрибация</strong></td><td>Qwen3-ASR 1.7B (LokalBot v5) · GigaAM (RU)</td><td>52 языка и диалекта · llama.cpp · Apache-2.0 · 2,52 ГБ</td></tr>
             <tr><td><strong>Диаризация</strong></td><td>Nemotron 3 (Core ML, Mac)</td><td>14,56% DER · 8/8 точное число спикеров · 500× · 0,20 ГБ</td></tr>
             <tr><td><strong>Резюме и память</strong></td><td>Qwen3.5 4B (LokalBot v4, Q4_K_M)</td><td>118/120 Memory120 · -60,6% отклонений валидатора · 13,64 с · 2,74 ГБ</td></tr>
             <tr><td><strong>Гибридный поиск</strong></td><td>SQLite FTS5 + EmbeddingGemma 2 (Q8_0)</td><td>39 мс медиана · 50 МБ RAM · 0,595 R@10 на 232 встречах QMSum · 0,31 ГБ</td></tr>
-            <tr><td><strong>Автодополнение</strong></td><td>Gemma 4 E2B (LokalBot v4, i1-Q6_K)</td><td>56/56 контекстных тестов · 80,0% точность email · 20,2 мс · 3,85 ГБ</td></tr>
+            <tr><td><strong>Автодополнение</strong></td><td>Gemma 4 E2B (LokalBot v4, i1-Q5_K_M)</td><td>55/56 контекстных тестов · 94,0% точность FH2 · 0 небезопасных ответов · 3,02 ГБ</td></tr>
           </tbody>
         </table>
       </div>
@@ -355,7 +357,10 @@
       <a href="/blog">Blog</a>
       <a href="/benchmarks">Benchmarks</a>
       <a href="/claude-code-codex-meeting-notes">Meeting notes MCP</a>
+      <a href="/local-ai-meeting-notes-mac">Mac meeting notes</a>
       <a href="/granola-otter-alternatives-linux-windows">Linux &amp; Windows notes</a>
+      <a href="/open-source-ai-meeting-notes">Open-source checklist</a>
+      <a href="/bot-free-meeting-recorder-speaker-labels">Speaker diarization</a>
       <a href="/meeting-transcripts-obsidian-markdown">Obsidian Markdown</a>
       <a href="/ai-notetaker-bots-blocked-at-work">Bots blocked at work</a>
       <a href="/rewind-limitless-mac-alternatives">Rewind alternatives</a>
@@ -369,7 +374,7 @@
       <a href="/support">Support</a>
     </nav>
     <nav class="footer__legal" aria-label="Languages">
-      <strong>Languages:</strong> <a href="/" hreflang="en">English</a> &middot; <a href="/de" hreflang="de">Deutsch</a> &middot; <a href="/zh" hreflang="zh-Hans">中文</a> &middot; <a href="/ja" hreflang="ja">日本語</a> &middot; <a href="/ru" hreflang="ru">Русский</a> &middot; <a href="/fr" hreflang="fr">Français</a> &middot; <a href="/es" hreflang="es">Español</a> &middot; <a href="/ko" hreflang="ko">한국어</a> &middot; <a href="/pt" hreflang="pt">Português</a>
+      <strong>Languages:</strong> <a href="/" hreflang="en">English</a> &middot; <a href="/de" hreflang="de">Deutsch</a> &middot; <a href="/zh" hreflang="zh-Hans">中文</a> &middot; <a href="/ja" hreflang="ja">日本語</a> &middot; <a href="/ru" hreflang="ru">Русский</a> &middot; <a href="/fr" hreflang="fr">Français</a> &middot; <a href="/es" hreflang="es">Español</a> &middot; <a href="/ko" hreflang="ko">한국어</a> &middot; <a href="/pt" hreflang="pt">Português</a> &middot; <a href="/tr" hreflang="tr">Türkçe</a>
     </nav>
     <p class="footer__legal">Local by default. Record with consent. Your meetings are yours.</p>
   </footer>

@@ -40,6 +40,7 @@ SITE = "https://www.lokalbot.com"
 OG_IMAGE = f"{SITE}/assets/og-image.png"
 BLOG_ID = f"{SITE}/blog#blog"
 GUIDES_PUBLISHED = "2026-07-13"
+SOFTWARE_VERSION = "0.18.0"
 
 ORGANIZATION = {
     "@type": "Organization",
@@ -47,8 +48,9 @@ ORGANIZATION = {
     "name": "LokalBot",
     "url": f"{SITE}/",
     "logo": {"@type": "ImageObject", "url": f"{SITE}/assets/lokalbot-icon-512.png"},
+    "slogan": "Your personal context engine.",
     "sameAs": [
-        "https://github.com/stevyhacker/LokalBot",
+        "https://github.com/stevyhacker/lokalbot",
         "https://huggingface.co/stevyhacker",
     ],
 }
@@ -57,7 +59,7 @@ FOUNDER_AUTHOR = {
     "@type": "Person",
     "@id": f"{SITE}/#author",
     "name": "Stevan Bogosavljević",
-    "url": "https://bogosavljevic.me/",
+    "url": "https://stevan.bogosavljevic.me/",
     "sameAs": [
         "https://github.com/stevyhacker",
         "https://huggingface.co/stevyhacker",
@@ -69,6 +71,8 @@ WEBSITE_NODE = {
     "@id": f"{SITE}/#website",
     "url": f"{SITE}/",
     "name": "LokalBot",
+    "description": "Your personal context engine.",
+    "inLanguage": "en",
     "publisher": {"@id": f"{SITE}/#organization"},
 }
 
@@ -77,15 +81,136 @@ SOFTWARE_NODE = {
     "@id": f"{SITE}/#software",
     "name": "LokalBot",
     "url": f"{SITE}/",
-    "operatingSystem": "macOS 15+, Windows 10/11 (alpha), Linux x86_64 (alpha), iOS 18+, Android 10+",
+    "operatingSystem": [
+        "macOS 15.0 or later on Apple Silicon",
+        "Windows 10 or 11, x64 (alpha)",
+        "Linux x86_64 (alpha)",
+        "iOS 18.0 or later",
+        "Android 10 or later",
+    ],
     "applicationCategory": "ProductivityApplication",
-    "softwareVersion": "0.14.0",
-    "license": "https://github.com/stevyhacker/LokalBot/blob/master/LICENSE",
+    "applicationSubCategory": "Meeting notes and work memory",
+    "softwareVersion": SOFTWARE_VERSION,
+    "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
+    "isAccessibleForFree": True,
     "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
     "author": {"@id": f"{SITE}/#author"},
+    "publisher": {"@id": f"{SITE}/#organization"},
 }
 
 BASE_ENTITIES = [WEBSITE_NODE, ORGANIZATION, FOUNDER_AUTHOR, SOFTWARE_NODE]
+
+HOME_SOFTWARE_EXTRAS = {
+    "description": (
+        "Free, open-source (GPLv3) local AI meeting notes app for Mac, Windows, and Linux. "
+        "Records Zoom, Google Meet, Microsoft Teams, Slack, FaceTime, Discord, and Webex without a bot, "
+        "transcribes and summarizes on-device with llama.cpp, and searches your meetings, files, and opt-in screen recall."
+    ),
+    "featureList": [
+        "Bot-free meeting recording of Zoom, Google Meet, Microsoft Teams, Slack, FaceTime, Discord, and Webex on separate local audio tracks",
+        "On-device speech-to-text with Qwen3-ASR 1.7B LokalBot v5, Parakeet, Whisper, or Granite Speech on Mac",
+        "Local speaker diarization with Nemotron 3 on Mac and pyannote plus TitaNet on Windows and Linux",
+        "On-device meeting summaries, decisions, and action items running on llama.cpp with Qwen3.5 4B LokalBot v4",
+        "Import audio and video files as meetings",
+        "Hybrid keyword and semantic search across meetings, local files, and opt-in screen recall",
+        "Day tracking that starts with app and window activity only; screen text and encrypted screenshots are opt-in",
+        "Offline hold-to-talk dictation in any app",
+        "Optional local autocomplete with Gemma 4 E2B LokalBot v4 grounded in your meetings",
+        "Selection rewrite, Local Shadow hands-free voice guidance, and Obsidian or Logseq Markdown export",
+        "Personal Context: encrypted facts, preferences, goals, and principles that Ask uses and agents read only when shared",
+        "Read-only CLI and MCP server for Claude Code, Codex, Cursor, Windsurf, and other local agents",
+        "iPhone, iPad, and Android companion apps with offline on-device transcription and direct end-to-end encrypted sync",
+    ],
+    "downloadUrl": "https://github.com/stevyhacker/lokalbot/releases/latest",
+    "installUrl": "https://github.com/stevyhacker/lokalbot/releases/latest",
+    "releaseNotes": "https://github.com/stevyhacker/lokalbot/releases/latest",
+    "softwareHelp": f"{SITE}/support",
+    "image": f"{SITE}/assets/demos/meetings-wide-light.webp",
+    "screenshot": [
+        f"{SITE}/assets/demos/meetings-wide-light.webp",
+        f"{SITE}/assets/demos/search-wide-light.webp",
+        f"{SITE}/assets/screens/linux-meetings.webp",
+        f"{SITE}/assets/screens/windows-today.webp",
+    ],
+    "sameAs": [
+        "https://github.com/stevyhacker/lokalbot",
+        "https://huggingface.co/stevyhacker",
+        "https://glama.ai/mcp/servers/stevyhacker/LokalBot",
+        "https://www.producthunt.com/products/lokalbot",
+        "https://www.raycast.com/stevan_bogosavljevic/lokalbot",
+        "https://www.npmjs.com/package/lokalbot",
+        "https://apps.apple.com/app/id6836773709",
+        "https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion",
+        "https://github.com/stevyhacker/obsidian-lokalbot",
+        "https://github.com/stevyhacker/lokalbot-claude-plugin",
+        "https://huggingface.co/spaces/stevyhacker/lokalbot-benchmarks",
+        "https://huggingface.co/collections/stevyhacker/lokalbot-recommended-local-stack",
+    ],
+}
+
+HOME_COMPANION_AND_VIDEO = [
+    {
+        "@type": "MobileApplication",
+        "@id": f"{SITE}/#ios",
+        "name": "LokalBot for iPhone and iPad",
+        "url": f"{SITE}/#mobile",
+        "description": (
+            "The iPhone and iPad companion to LokalBot on Mac, Windows, and Linux: "
+            "an end-to-end encrypted copy of shared meetings, actions, and Day Digests, searchable offline, "
+            "plus on-device transcription of saved recordings and Ask answered by your computer."
+        ),
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "iOS 18.0 or later, iPadOS 18.0 or later",
+        "installUrl": "https://apps.apple.com/app/id6836773709",
+        "downloadUrl": "https://apps.apple.com/app/id6836773709",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
+        "isAccessibleForFree": True,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+        "author": {"@id": f"{SITE}/#author"},
+        "publisher": {"@id": f"{SITE}/#organization"},
+        "screenshot": f"{SITE}/assets/screens/ios-today.webp",
+        "sameAs": ["https://apps.apple.com/app/id6836773709"],
+    },
+    {
+        "@type": "MobileApplication",
+        "@id": f"{SITE}/#android",
+        "name": "LokalBot for Android",
+        "url": f"{SITE}/#mobile",
+        "description": (
+            "The Android companion to LokalBot on Mac, Windows, and Linux: "
+            "an end-to-end encrypted copy of shared meetings, actions, and Day Digests, searchable offline, "
+            "plus on-device transcription of saved recordings and Ask answered by your computer."
+        ),
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "Android 10 or later",
+        "installUrl": "https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion",
+        "downloadUrl": "https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
+        "isAccessibleForFree": True,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+        "author": {"@id": f"{SITE}/#author"},
+        "publisher": {"@id": f"{SITE}/#organization"},
+        "screenshot": f"{SITE}/assets/screens/android-today.webp",
+        "sameAs": ["https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion"],
+    },
+    {
+        "@type": "VideoObject",
+        "@id": f"{SITE}/#demo",
+        "name": "LokalBot in 43 seconds",
+        "description": (
+            "The real app on fictional data: a call recorded with no bot and its notes, "
+            "a search across meetings and screen, autocomplete, dictation, an Ask answer with a citation, "
+            "and Claude Code searching meetings through LokalBot's read-only MCP server."
+        ),
+        "thumbnailUrl": f"{SITE}/assets/demos/meetings-wide-light.webp",
+        "contentUrl": f"{SITE}/assets/demos/full-wide-light.mp4",
+        "uploadDate": "2026-11-05",
+        "duration": "PT43S",
+        "inLanguage": "en",
+        "about": {"@id": f"{SITE}/#software"},
+        "publisher": {"@id": f"{SITE}/#organization"},
+    },
+]
 
 BLOG_STUB = {
     "@type": "Blog",
@@ -163,9 +288,22 @@ HAND_WRITTEN_PAGES = {
 }
 
 PRIMARY_NAV = re.compile(r'<nav class="nav__links"[^>]*>.*?</nav>', re.S)
+FOOTER_BLOCK = re.compile(r'  <footer class="footer">.*?</footer>', re.S)
+HREFLANG_BLOCK = re.compile(
+    r'(?:^[ \t]*<link rel="alternate" hreflang="[^"]+" href="[^"]+" />\n?)+',
+    re.M,
+)
+JSON_LD_BLOCK = re.compile(
+    r'(<script type="application/ld\+json">).*?(</script>)',
+    re.S,
+)
+QA_ITEM = re.compile(
+    r'<details class="qa">\s*<summary>(.*?)</summary>\s*<p>(.*?)</p>\s*</details>',
+    re.S,
+)
 
 STATIC_PAGES = {
-    "": "2026-12-28",
+    "": "2026-12-31",
     "wrapped": "2026-12-14",
     "migrate": "2026-12-14",
     "calculator": "2026-12-14",
@@ -699,14 +837,56 @@ LATEST_POSTS_START = "<!-- LATEST-POSTS:START (generated by Website/generator/re
 LATEST_POSTS_END = "<!-- LATEST-POSTS:END -->"
 
 
-def render_home(index: str) -> str:
-    """The hand-written home page, with its "Latest from the blog" cards refreshed."""
+def extract_faq_entries(page: str, label: str) -> list[tuple[str, str]]:
+    """Visible FAQ question/answer pairs extracted from a page for JSON-LD sync."""
+
+    entries = [(q, a) for q, a in QA_ITEM.findall(page)]
+    if not entries:
+        raise SystemExit(f"{label} needs at least one <details class=\"qa\"> FAQ item.")
+    return entries
+
+
+def home_structured_data(index: str) -> str:
+    """Structured data for the home page, built from the shared entity graph and visible FAQ."""
+
+    home_software = {
+        **SOFTWARE_NODE,
+        **HOME_SOFTWARE_EXTRAS,
+        "dateModified": STATIC_PAGES[""],
+    }
+    graph = [
+        WEBSITE_NODE,
+        ORGANIZATION,
+        FOUNDER_AUTHOR,
+        home_software,
+        *HOME_COMPANION_AND_VIDEO,
+        faq_page(extract_faq_entries(index, "index.html"), f"{SITE}/"),
+    ]
+    return json_ld(graph)
+
+
+def render_home(index: str, footer: str) -> str:
+    """The hand-written home page, with latest posts, hreflang, JSON-LD, and footer synced."""
 
     start, end = index.find(LATEST_POSTS_START), index.find(LATEST_POSTS_END)
     if start == -1 or end < start:
         raise SystemExit("Website/public/index.html is missing the LATEST-POSTS markers.")
     cards = render_post_cards(POSTS[:3], summaries=False)
-    return index[: start + len(LATEST_POSTS_START)] + "\n" + cards + "\n        " + index[end:]
+    rendered = index[: start + len(LATEST_POSTS_START)] + "\n" + cards + "\n        " + index[end:]
+    if len(HREFLANG_BLOCK.findall(rendered)) != 1:
+        raise SystemExit("index.html needs exactly one hreflang alternate block.")
+    rendered = HREFLANG_BLOCK.sub(lambda _: render_hreflang_links() + "\n", rendered, count=1)
+    if len(JSON_LD_BLOCK.findall(rendered)) != 1:
+        raise SystemExit("index.html needs exactly one application/ld+json script block.")
+    rendered = JSON_LD_BLOCK.sub(
+        lambda m: f"{m.group(1)}{home_structured_data(rendered)}{m.group(2)}",
+        rendered,
+        count=1,
+    )
+    if len(FOOTER_BLOCK.findall(rendered)) != 1:
+        raise SystemExit("index.html needs exactly one <footer class=\"footer\"> block.")
+    rendered = FOOTER_BLOCK.sub(lambda _: footer, rendered, count=1)
+    return rendered
 
 
 def absolute_urls(fragment: str) -> str:
@@ -869,7 +1049,10 @@ def locale_structured_data(loc: dict) -> str:
             "name": loc["title"],
             "description": loc["description"],
             "inLanguage": loc["lang"],
-            "datePublished": "2026-11-20" if loc["slug"] in ("de", "zh", "ja", "ru") else "2026-11-26",
+            "datePublished": loc.get(
+                "published",
+                "2026-11-20" if loc["slug"] in ("de", "zh", "ja", "ru") else "2026-11-26",
+            ),
             "dateModified": loc["updated"],
             "isPartOf": {"@id": f"{SITE}/#website"},
             "about": {"@id": f"{SITE}/#software"},
@@ -1065,7 +1248,10 @@ def main() -> int:
             (web_dir / "blog" / "feed.xml", render_feed()),
             (
                 web_dir / "index.html",
-                with_primary_nav(render_home((web_dir / "index.html").read_text(encoding="utf-8")), "index.html"),
+                with_primary_nav(
+                    render_home((web_dir / "index.html").read_text(encoding="utf-8"), footer),
+                    "index.html",
+                ),
             ),
             (web_dir / "llms-full.txt", render_llms_full(web_dir)),
             (web_dir / "sitemap.xml", render_sitemap()),

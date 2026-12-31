@@ -363,3 +363,96 @@ test("sitemap.xml and blog/feed.xml parse as valid XML with canonical URLs", () 
   assert.ok(summary.items.length > 0);
   assert.ok(summary.items.every((url) => url.startsWith("https://www.lokalbot.com/")));
 });
+
+test("index.html SEO metadata, heading outline, hero alt, internal links, and JSON-LD entity parity", () => {
+  const pubDir = path.join(repoRoot, "Website", "public");
+  const indexHtml = fs.readFileSync(path.join(pubDir, "index.html"), "utf8");
+  const deHtml = fs.readFileSync(path.join(pubDir, "de.html"), "utf8");
+  const sitemapXml = fs.readFileSync(path.join(pubDir, "sitemap.xml"), "utf8");
+  const llmsTxt = fs.readFileSync(path.join(pubDir, "llms.txt"), "utf8");
+
+  const titleMatch = indexHtml.match(/<title>([^<]+)<\/title>/);
+  assert.ok(titleMatch);
+  const decodedTitle = titleMatch[1].replace(/&amp;/g, "&");
+  assert.ok(decodedTitle.length <= 65, `index.html title too long (${decodedTitle.length}): ${decodedTitle}`);
+
+  const descMatch = indexHtml.match(/<meta name="description" content="([^"]+)"/);
+  assert.ok(descMatch);
+  assert.ok(descMatch[1].length <= 160, `index.html description too long (${descMatch[1].length})`);
+
+  assert.ok(!indexHtml.includes("\u2014"), "index.html must not contain em-dashes");
+  assert.ok(!indexHtml.includes("\u2192"), "index.html must not contain arrow chains");
+
+  const heroImg = indexHtml.match(/<img[^>]*meetings-wide-light\.webp[^>]*>/);
+  assert.ok(heroImg, "missing hero LCP image");
+  const altMatch = heroImg[0].match(/alt="([^"]+)"/);
+  assert.ok(altMatch && altMatch[1].trim().length >= 20, "hero LCP image needs descriptive alt text");
+
+  let prevLevel = 0;
+  for (const match of indexHtml.matchAll(/<h([1-6])\b/g)) {
+    const level = Number(match[1]);
+    if (prevLevel > 0) {
+      assert.ok(level <= prevLevel + 1, `heading level skipped from h${prevLevel} to h${level}`);
+    }
+    prevLevel = level;
+  }
+
+  const internalRoutes = new Set();
+  for (const match of indexHtml.matchAll(/href="([^"]+)"/g)) {
+    const href = match[1];
+    if (
+      href.startsWith("http") ||
+      href.startsWith("#") ||
+      href.startsWith("mailto:") ||
+      href.startsWith("assets/") ||
+      href.startsWith("/assets/") ||
+      href === "styles.css" ||
+      href === "icons.css"
+    ) {
+      continue;
+    }
+    assert.ok(href.startsWith("/"), `index.html internal link should be root-relative: ${href}`);
+    const base = href.split("#")[0].split("?")[0];
+    assert.ok(!base.endsWith(".html"), `index.html internal link should be extensionless: ${href}`);
+    internalRoutes.add(base);
+  }
+  for (const entry of fs.readdirSync(pubDir)) {
+    if (entry.endsWith(".html") && entry !== "index.html" && entry !== "404.html") {
+      const route = "/" + entry.slice(0, -5);
+      assert.ok(internalRoutes.has(route), `index.html does not link to ${route}`);
+    }
+  }
+
+  const parseGraph = (html) => {
+    const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    assert.ok(ldMatch, "missing JSON-LD block");
+    return JSON.parse(ldMatch[1])["@graph"];
+  };
+  const homeById = new Map(parseGraph(indexHtml).map((node) => [node["@id"], node]));
+  const deById = new Map(parseGraph(deHtml).map((node) => [node["@id"], node]));
+
+  for (const id of [
+    "https://www.lokalbot.com/#organization",
+    "https://www.lokalbot.com/#author",
+    "https://www.lokalbot.com/#website",
+  ]) {
+    assert.deepEqual(homeById.get(id), deById.get(id), `entity drift on ${id}`);
+  }
+  const homeSw = homeById.get("https://www.lokalbot.com/#software");
+  const deSw = deById.get("https://www.lokalbot.com/#software");
+  for (const key of ["name", "url", "applicationCategory", "softwareVersion", "license", "author", "publisher", "offers"]) {
+    assert.deepEqual(homeSw[key], deSw[key], `software entity drift on ${key}`);
+  }
+  assert.ok(homeSw.sameAs.includes("https://glama.ai/mcp/servers/stevyhacker/LokalBot"));
+
+  const visibleFaqCount = [...indexHtml.matchAll(/<details class="qa">/g)].length;
+  assert.equal(homeById.get("https://www.lokalbot.com/#faq").mainEntity.length, visibleFaqCount);
+
+  for (const slug of ["de", "zh", "ja", "ru", "fr", "es", "ko", "pt", "tr"]) {
+    assert.ok(fs.existsSync(path.join(pubDir, `${slug}.html`)), `missing locale page ${slug}.html`);
+    assert.ok(indexHtml.includes(`href="https://www.lokalbot.com/${slug}"`), `missing hreflang for ${slug}`);
+    assert.ok(sitemapXml.includes(`https://www.lokalbot.com/${slug}`), `sitemap missing ${slug}`);
+  }
+  assert.ok(!llmsTxt.includes("v0.14.0"), "llms.txt should not reference stale v0.14.0");
+  assert.ok(llmsTxt.includes("https://www.lokalbot.com/tr"), "llms.txt should list /tr");
+});

@@ -2,23 +2,24 @@
 
 > Local AI meeting notes, screen recall, dictation, autocomplete, and read-only MCP. LokalBot is a free, open-source (GPLv3) app for macOS (Apple Silicon), Windows and Linux (native Rust + GPUI alpha), plus iOS and Android companion apps, that records meetings without a bot, transcribes and summarizes them on-device using Apache-2.0 fine-tuned models, and searches your meetings and opt-in screen memory. No account, no analytics, no hosted AI backend. Full benchmark tables, comparisons, and FAQs in one file: https://www.lokalbot.com/llms-full.txt
 
-Key facts (v0.14.0, updated 2026-11-26):
+Key facts (v0.18.0, updated 2026-12-31):
 
 - Platforms: macOS 15.0 or later on Apple Silicon (M1 or later). In alpha: Windows 10 or 11 (x64) and Linux (x86_64, glibc 2.39 or later), a native Rust + GPUI app reading the exact same SQLite library format. Companion apps are on the App Store for iPhone and iPad (iOS/iPadOS 18+, https://apps.apple.com/app/id6836773709) and on Google Play for Android (Android 10+, https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion). No Intel Mac or web version.
-- Price and license: free, GNU GPL v3 (Autocomplete files ported from Cotabby stay under AGPLv3). Source: https://github.com/stevyhacker/LokalBot (124 GitHub stars as of November 26, 2026).
+- Price and license: free, GNU GPL v3 (Autocomplete files ported from Cotabby stay under AGPLv3). Source: https://github.com/stevyhacker/lokalbot. MCP server listing: https://glama.ai/mcp/servers/stevyhacker/LokalBot.
 - Install: from https://github.com/stevyhacker/lokalbot/releases/latest download `LokalBot-<version>-macos-arm64.dmg` (or run `brew install --cask stevyhacker/tap/lokalbot`) on Mac, run `winget install LokalBot` or download `LokalBot-<version>-windows-x86_64-setup.exe` (per-user, no admin rights), Scoop (`scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket`, then `scoop install lokalbot/lokalbot`), or portable `.zip` on Windows (not code-signed yet), or `.deb`, `.rpm`, Arch `.pkg.tar.zst`, or `.tar.gz` (`./install.sh`) on Linux. The `.deb` and Fedora `.rpm` register `pkg.lokalbot.com` for `apt` / `dnf` upgrades.
-- Phones and tablets: the iOS and Android apps pair by QR code with LokalBot on Mac, Windows, or Linux (`Settings > Phones & tablets`, off by default). They keep an end-to-end encrypted copy of shared meetings, actions, Timeline, Day Digests, people, and projects, sync directly over local Wi-Fi or Tailscale with no LokalBot server, search offline, record in-person meetings for the computer to transcribe, and send Ask questions to the computer.
+- Phones and tablets: the iOS and Android apps pair by QR code with LokalBot on Mac, Windows, or Linux (`Settings > Phones & tablets`, off by default). They keep an end-to-end encrypted copy of shared meetings, actions, Timeline, Day Digests, people, and projects, sync directly over local Wi-Fi or Tailscale with no LokalBot server, search offline, transcribe saved recordings on-device in more than 70 languages offline (including multi-language switching), record in-person meetings for the computer to transcribe, and send Ask questions to the computer.
 - Meetings: records the microphone and meeting app audio on two synchronized local tracks without joining the call (on Windows and Linux, isolated per app where supported, otherwise system output). Detects Zoom, Teams, Meet, Slack, FaceTime, Discord, Webex, Tencent Meeting, Feishu, DingTalk, Yandex Telemost, MTS Link, eXpress, plus custom native call apps and opt-in browser sites. Fresh installs ask via notification before recording.
-- Local v0.14.0 Apache-2.0 fine-tuned default models:
-  - Think (notes, actions, Personal Context memory, Ask): `Qwen3.5 4B (LokalBot v4)` (`2.74 GB` Q4_K_M, https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF, `118/120` Memory120, `-60.6%` Blind21 Swift validator rejections, `1.78x` faster `13.64 s` latency).
-  - Transcription (Mac default): `Qwen3-ASR 1.7B (LokalBot v3)` (`2.52 GB` GGUF Q8_0 + fine-tuned top-4 `audio_tower` `mmproj`, https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF, `9.79%` AMI ihm WER, `12.81%` code-switch WER vs `37.12%` stock, `0` dictation silence hallucinations, `100%` custom vocab recall).
-  - Transcription (compact / fallback): `Qwen3-ASR 0.6B (LokalBot v1)` (`1.02 GB` Q8_0, https://huggingface.co/stevyhacker/Qwen3-ASR-0.6B-LokalBot-GGUF, `52.7x` RT on M4 Max), plus Parakeet, IBM Granite Speech (Mac), SenseVoice/GigaAM (Windows/Linux), and Whisper large-v3 turbo.
-  - Autocomplete (Cotyping): `Gemma 4 E2B (LokalBot v4)` (`3.85 GB` i1-Q6_K, https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF, `56/56` visible-window and saved-memory grounding, `80.0%` email precision, `20.2 ms` boundary / `56 ms` typing median on M4 Max), plus lightweight `LFM2.5 1.2B` (`0.73 GB`).
+- Local v0.18.0 Apache-2.0 fine-tuned default models (~8.8 GB total on Mac with every role enabled; ~5.3 GB at initial setup; ~4 GB default on Windows and Linux):
+  - Transcription (Mac default): `Qwen3-ASR 1.7B (LokalBot v5)` (`2.52 GB` GGUF Q8_0 on `llama.cpp`, https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF, 52 languages and dialects plus South Slavic; previous `v3` and stock checkpoints remain selectable).
+  - Transcription (compact / fallback): `Qwen3-ASR 0.6B (LokalBot v1)` (`1.02 GB` Q8_0, https://huggingface.co/stevyhacker/Qwen3-ASR-0.6B-LokalBot-GGUF, `52.7x` RT on M4 Max), plus Parakeet, Cohere Transcribe 2 Nano (Mac), IBM Granite Speech (Mac), SenseVoice/GigaAM (Windows/Linux), and Whisper large-v3 turbo.
+  - Think (notes, actions, Personal Context memory, Ask): `Qwen3.5 4B (LokalBot v4)` (`2.74 GB` Q4_K_M, https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF, `118/120` Memory120, `-60.6%` Blind21 Swift validator rejections, `1.78x` faster `13.64 s` latency). Lightweight preset uses `Qwen3.5 2B (LokalBot v4)`.
+  - Autocomplete (Cotyping): `Gemma 4 E2B (LokalBot v4)` (`3.02 GB` `i1-Q5_K_M` + PLE Q4_K, https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF, `55/56` memory and visible-context grounding, `94.0%` precision on blind FH2, `0` unsafe checks), plus lightweight `LFM2.5 1.2B` (`0.73 GB`).
   - Search & Diarization: `EmbeddingGemma 2` (`0.31 GB` Q8_0, `39 ms` / `50 MB` RAM on QMSum) + SQLite FTS5, and `Nemotron 3` Core ML (`0.20 GB`, `14.56%` DER on Mac; pyannote + TitaNet on Windows/Linux). Previous stock checkpoints remain selectable in `Settings > Models`.
+- Local Shadow: optional hands-free on-device voice and active-window assistant (`⌃⇧ S` on Mac, `Ctrl+Alt+J` on Windows and Linux X11) supporting screen questions, document edits, and meeting-grounded drafts with spoken confirmation before insertion.
 - Optional remote backends: Ollama, OpenAI-compatible servers, Anthropic Messages API, and the user's own ChatGPT, Claude, Antigravity (`agy`), or Gemini (`gemini`) plans on every platform, plus Apple Intelligence on Mac (macOS 26+). Every non-local server or plan requires explicit per-origin approval.
 - Imports & migration: built-in read-only importers for Granola, Otter, Fireflies, Fathom, Screenpipe, Zoom, Voice Memos, MacWhisper, and Wispr Flow (`flow.sqlite` meetings and personal dictionary, skipping snippets and deleted entries), plus offline browser converter at https://www.lokalbot.com/migrate.
 - Languages: Qwen3-ASR transcribes 52 languages and dialects; notes follow the detected meeting language; UI translated into 24 languages.
-- Workday memory & coding agents: day tracking starts with app names and window titles only; screen text and AES-GCM encrypted screenshots are opt-in (14-day default auto-delete). Includes hold-to-talk dictation, waveform zoom/trim/split (Mac), Obsidian/Logseq automatic Markdown export, open-source Obsidian plugin (https://github.com/stevyhacker/obsidian-lokalbot), Raycast extension (https://www.raycast.com/stevan_bogosavljevic/lokalbot), read-only stdio CLI/MCP (`lokalbot-cli mcp`) for Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity, local coding-agent session tracking (Claude Code, Codex, Antigravity, T3 Code), and `lokalbot-cli reprocess`.
+- Workday memory & coding agents: day tracking starts with app names and window titles only; screen text and AES-GCM encrypted screenshots are opt-in (14-day default auto-delete). Includes hold-to-talk dictation, waveform zoom/trim/split (Mac), Obsidian/Logseq automatic Markdown export, open-source Obsidian plugin (https://github.com/stevyhacker/obsidian-lokalbot), Raycast extension (https://www.raycast.com/stevan_bogosavljevic/lokalbot), Hermes Agent plugin (https://www.lokalbot.com/hermes), read-only stdio CLI/MCP (`lokalbot-cli mcp`) for Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity, local coding-agent session tracking (Claude Code, Codex, Antigravity, T3 Code), and `lokalbot-cli reprocess`.
 - [Raycast meeting guide](https://www.lokalbot.com/blog/raycast-extension): Quick Recall, Ask LokalBot, Draft Reply, and Recent Meetings on Apple silicon Macs; opt-in read-only meeting access, with on-device answers and drafts.
 - Mainland China: supports Tencent Meeting, VooV Meeting, Feishu, Lark, DingTalk, WeCom, CJK substring search, and HF-Mirror / ModelScope downloads (`Settings > Models`).
 - Not supported: cloud syncing between desktop computers.
@@ -96,10 +97,11 @@ Key facts (v0.14.0, updated 2026-11-26):
 
 ## Languages
 
-- [Deutsch (German)](https://www.lokalbot.com/de): DSGVO-freundliche lokale KI-Meeting-Notizen ohne Bot (v0.14.0)
+- [Deutsch (German)](https://www.lokalbot.com/de): DSGVO-freundliche lokale KI-Meeting-Notizen ohne Bot
 - [Français (French)](https://www.lokalbot.com/fr): Notes de réunion IA locales sans bot et compatibles RGPD
 - [Español (Spanish)](https://www.lokalbot.com/es): Notas de reunión IA locales, gratuitas y sin bots (GPLv3)
 - [Português (Portuguese)](https://www.lokalbot.com/pt): Notas de reunião com IA local sem bot e compatíveis com LGPD/GDPR
+- [Türkçe (Turkish)](https://www.lokalbot.com/tr): Bot olmadan ücretsiz, açık kaynaklı yerel yapay zeka toplantı notları (GPLv3)
 - [中文 (Simplified Chinese)](https://www.lokalbot.com/zh): 100% 本地开源会议纪要（支持腾讯会议/飞书/钉钉与 ModelScope）
 - [日本語 (Japanese)](https://www.lokalbot.com/ja): 完全ローカル・Bot不要の無料オープンソースAI議事録
 - [한국어 (Korean)](https://www.lokalbot.com/ko): 봇 없는 100% 로컬 오픈소스 AI 회의록 및 작업 메모리
@@ -501,7 +503,7 @@ Why not just use Apple Notes? On macOS 27 it records audio into a note, transcri
 | --- | --- | --- |
 | Audio it records | Your microphone + the meeting app's audio, so both sides of a Zoom, Teams, or Meet call are captured | Your microphone only: Notes can't capture what other apps play |
 | Starting a recording | Detects meetings and, on a fresh install, asks before recording | You start each recording by hand inside a note |
-| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your Mac, with Apple's speech model; needs M1 or later |
+| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your Mac, with Apple's speech model; needs M1 or later |
 | Transcription languages | On Mac: 52 languages and dialects with the default model; 99 with Whisper | 10, including English, Spanish, French, German, Japanese, and Chinese |
 | Meeting notes | Recap, decisions, action items, and open questions, with citations back to the discussion | An Apple Intelligence summary of each recording |
 | Where summaries run | On your Mac: llama.cpp built in; remote servers only if you approve them | Apple Intelligence, on your Mac or on Apple's Private Cloud Compute servers |
@@ -525,7 +527,7 @@ Otter is one of the best-known AI notetakers: its assistant joins Zoom, Microsof
 | Feature | LokalBot | Otter.ai |
 | --- | --- | --- |
 | How it captures a meeting | Microphone + system audio on your computer (just the selected app on Mac; on Windows and Linux, where it can be separated); source labels do not identify speakers | The Otter assistant joins Zoom, Teams, and Google Meet; its apps can also record directly |
-| Where transcription runs | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Otter's cloud |
+| Where transcription runs | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Otter's cloud |
 | Account required | None | Yes |
 | Works offline | After a one-time model download | Needs a connection |
 | Transcription languages | On Mac: 52 languages and dialects with the default model; 99 with Whisper | English, Spanish, French, German, Japanese, and Chinese |
@@ -550,7 +552,7 @@ Fireflies is built for teams: its notetaker joins your calls, transcribes in mor
 | Feature | LokalBot | Fireflies.ai |
 | --- | --- | --- |
 | How it captures a meeting | Mic + system audio on your computer: nothing joins the call | A notetaker joins Zoom, Google Meet, Teams, and more; the Mac and Windows desktop app and the Chrome extension can capture without it |
-| Where transcription runs | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Fireflies' cloud |
+| Where transcription runs | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Fireflies' cloud |
 | Account required | None | Yes |
 | Works offline | After a one-time model download | Needs a connection |
 | Transcription languages | On Mac: 52 languages and dialects with the default model; 99 with Whisper | 100+ |
@@ -575,7 +577,7 @@ Fathom is popular for a reason: its free plan includes unlimited basic recording
 | Feature | LokalBot | Fathom |
 | --- | --- | --- |
 | How it captures a meeting | Microphone + system audio on your computer (just the selected app on Mac; on Windows and Linux, where it can be separated); source labels do not identify speakers | A Fathom bot joins Zoom, Google Meet, and Microsoft Teams; a bot-free capture beta is available on Mac |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Fathom's cloud |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Fathom's cloud |
 | Account required | None | Yes |
 | Works offline | Fully, after a one-time model download | Needs a connection |
 | Transcription languages | On Mac: 52 languages and dialects with the default model; 99 with Whisper | 38 languages |
@@ -600,7 +602,7 @@ Notion AI Meeting Notes brings bot-free transcription right inside your workspac
 
 | Feature | LokalBot | Notion AI Meeting Notes |
 | --- | --- | --- |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | In the cloud via Notion and third-party AI subprocessors (such as OpenAI and Anthropic) |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | In the cloud via Notion and third-party AI subprocessors (such as OpenAI and Anthropic) |
 | Account & workspace lock-in | None: local library plus plain Markdown export | Notion account required; notes live in your Notion workspace |
 | Works offline | Fully, after a one-time model download | Needs a connection for AI transcription and summaries |
 | Bot-free meeting capture | Microphone + system audio on your computer (just the selected app on Mac; on Windows and Linux, where it can be separated); labels show capture source, not identity | Bot-free in the Mac and Windows desktop apps (browser captures mic only) |
@@ -626,7 +628,7 @@ Read.ai connects to your calendar and dispatches the Read Assistant bot into Zoo
 | --- | --- | --- |
 | How it captures a meeting | Microphone + system audio on your computer: no bot ever enters the call or posts in meeting chat; labels show capture source, not identity | Read Assistant bot joins Zoom, Teams, and Google Meet as a visible participant and posts chat notices |
 | Works when IT blocks meeting bots | Captures local audio directly: no external participant for hosts to admit or block | Blocked in many Zoom and Teams environments that restrict third-party bots |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Read.ai's cloud |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Read.ai's cloud |
 | Account required | None | Yes |
 | Works offline | Fully, after a one-time model download | Needs a connection |
 | Free plan limits | Unlimited: the entire app is free | 5 meeting transcripts per month |
@@ -650,7 +652,7 @@ Jamie (meetjamie.ai) is a popular European bot-free AI meeting assistant. It cap
 
 | Feature | LokalBot | Jamie (meetjamie.ai) |
 | --- | --- | --- |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Jamie cloud servers in Frankfurt (EEA); raw audio deleted after transcription |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Jamie cloud servers in Frankfurt (EEA); raw audio deleted after transcription |
 | Account required | None | Yes |
 | Works offline | Fully, after a one-time model download | Records offline, needs cloud connection for transcription and summaries |
 | Bot-free meeting capture | Microphone + system audio on your computer (just the selected app on Mac; where separable on Windows/Linux) | Yes, captures system audio without joining as a bot |
@@ -676,7 +678,7 @@ Krisp started as a best-in-class real-time noise cancellation app and expanded i
 | --- | --- | --- |
 | Real-time noise cancellation | No (uses your mic and call app's own audio) | Yes, real-time bidirectional noise and echo removal |
 | Bot-free meeting capture | Microphone + system audio on your computer | Yes, virtual audio device and desktop capture |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Krisp cloud servers |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Krisp cloud servers |
 | Account & cloud storage | No account; unlimited local disk storage | Account required; 10 GB storage on Core, 60 GB on Advanced |
 | Works offline | Fully, after a one-time model download | Noise cancellation works locally; AI notes require cloud |
 | Connect AI tools | Read-only CLI and MCP server, off until you turn them on in Settings | Salesforce, HubSpot, ConnectWise, Slack, and Zapier integrations |
@@ -699,7 +701,7 @@ tl;dv is built for sales, customer success, and product teams that want recorded
 | --- | --- | --- |
 | How it captures a meeting | Microphone + system audio on your computer; nothing joins the call | Automated tl;dv recording bot joins Zoom, Google Meet, and Teams |
 | Works when IT blocks bots | Yes, captures local audio with no external call participant | Blocked when hosts or IT restrict third-party meeting bots |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | tl;dv cloud servers (EU hosting option available) |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | tl;dv cloud servers (EU hosting option available) |
 | History & AI limits on Free | Unlimited meetings, unlimited local summaries, stored forever on disk | Free: ~10 AI summaries/mo and 3-month recording storage limit |
 | Video clips & sales coaching | Audio playback with timestamped citations and Markdown export | Video highlight reels, CRM sync, rep scorecards, playbook tracking |
 | Connect AI tools | Read-only CLI and MCP server, off until you turn them on in Settings | API, webhooks, Zapier, and MCP on Pro ($18-$29/mo) and up |
@@ -722,7 +724,7 @@ Tactiq avoids meeting bots by running as a Chrome extension that captures live c
 | --- | --- | --- |
 | How it captures a meeting | Native two-track audio (mic + call app) in any desktop or browser call | Chrome extension reading live platform captions in Google Meet, Zoom, and Teams |
 | Audio replay & verification | Local audio replay linked directly to every transcript line and citation | Core Chrome extension does not store raw audio by default |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Meeting platform captions + Tactiq cloud AI APIs (Azure OpenAI) |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Meeting platform captions + Tactiq cloud AI APIs (Azure OpenAI) |
 | Account required | None | Yes |
 | AI summary limits | Unlimited, running on your computer | Free: 10 transcripts & 5 AI credits/mo · Pro: unlimited transcripts, 10 AI credits/mo · Team+: unlimited |
 | Works offline & non-browser apps | Works offline and with native Zoom, Teams, Slack, Discord, FaceTime | Requires Chrome and an active internet connection |
@@ -747,7 +749,7 @@ Plaud combines dedicated recording hardware (Plaud Note at ~$159, NotePin at ~$1
 | Hardware required | None (uses your existing computer and phone) | Plaud hardware required ($159-$189) to unlock Plaud Desktop and ecosystem |
 | Virtual call capture | Native two-track capture (Zoom, Teams, Meet, Slack, FaceTime) on desktop | Plaud Desktop + magnetic phone-call vibration recording on Plaud Note |
 | In-person & phone capture | Free iOS & Android companion records locally and syncs E2EE over LAN or Tailscale | Dedicated slim hardware recorder / clip-on wearable with physical button |
-| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Plaud cloud servers |
+| Where transcription and AI run | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Plaud cloud servers |
 | Monthly minute limits | Unlimited, runs on your own computer | Starter: 300 min/mo · Pro: 1,200 min/mo · Unlimited: up to 24 hr/day |
 | Account required | None | Yes |
 | Connect AI tools | Read-only CLI and MCP server, off until you turn them on in Settings | Cloud app exports, Zapier/integrations, web templates |
@@ -767,7 +769,7 @@ Hyprnote is the closest cousin on this list: open-source, local-first meeting no
 | Feature | LokalBot | Anarlog (Hyprnote) |
 | --- | --- | --- |
 | Scope | Meetings, dictation, day timeline, autocomplete, and chat in one app | Meeting notetaker |
-| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On-device models on supported Macs, or a cloud provider you select |
+| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On-device models on supported Macs, or a cloud provider you select |
 | Summaries and chat | llama.cpp built in: works with no keys and no setup | Your choice: a local server such as Ollama or LM Studio, your own API key, Apple Intelligence, or optional hosted AI |
 | Cloud features | None: no account and no sync service; a remote inference server needs your approval | Opt-in hosted AI, encrypted CloudSync, and sharing |
 | Notes on disk | Local SQLite library with full-text and vector search; Markdown export | Local SQLite plus plain files; Markdown export |
@@ -790,7 +792,7 @@ Meetily is one of the most popular open-source meeting notetakers, with a large 
 | Feature | LokalBot | Meetily |
 | --- | --- | --- |
 | Meeting capture | Bot-free microphone + system audio; detects meetings and, on a fresh install, asks before recording | Bot-free microphone + system audio; automatic meeting detection is Pro only |
-| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your device: Whisper or Parakeet |
+| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your device: Whisper or Parakeet |
 | Summaries | llama.cpp built in: works with no keys and no setup | Built-in Qwen 3.5 models, Ollama, or your own Claude, OpenAI, Groq, or OpenRouter key |
 | Speaker separation | On your computer, on by default | Pro only |
 | Ask across meetings | Cited answers that link back to the transcript and audio | Not yet: listed as coming soon for Pro |
@@ -816,7 +818,7 @@ OpenWhispr is a popular open-source app for dictation and meeting notes, under t
 | --- | --- | --- |
 | Meeting capture | Bot-free microphone + system audio; detects meetings and asks before recording | Bot-free microphone + system audio; suggests recording on microphone activity or a calendar event, and asks first |
 | Default processing | On your computer; a remote server gets context only after you approve it | Setup recommends OpenWhispr Cloud; on-device transcription is an option you choose |
-| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your device with Orukeet (a Parakeet fine-tune), Whisper, and others, or cloud providers |
+| Transcription | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your device with Orukeet (a Parakeet fine-tune), Whisper, and others, or cloud providers |
 | Summaries | llama.cpp built in: works with no keys and no setup | Built-in llama.cpp models, a local server such as Ollama, your own keys, or OpenWhispr Cloud |
 | Speaker separation | On your computer, on by default; names carry into later meetings | On your device, up to 8 speakers; names carry into later meetings |
 | Ask across meetings | Cited answers that link back to the transcript and audio | A chat agent that searches, reads, and edits your notes |
@@ -842,7 +844,7 @@ MacWhisper is the go-to Mac app for transcribing files: drag in an interview, le
 | --- | --- | --- |
 | Transcribe existing files | Import audio and video recordings as meetings; no subtitle export | Drag and drop audio or video; export subtitles and documents |
 | Meeting capture | Auto-detected, bot-free microphone + system-audio tracks, summarized locally | Records Zoom, Teams, Webex, Skype, and Discord calls without a bot |
-| Where transcription runs | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your Mac, with a choice of local models |
+| Where transcription runs | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | On your Mac, with a choice of local models |
 | AI summaries | llama.cpp built in; Ollama or OpenAI-compatible servers only if you approve them | Connects to OpenAI, Anthropic, Google Gemini, xAI, Ollama, and other providers |
 | Dictation | Hold ⌥ Space (Alt+Space on Windows and Linux) in any app | Real-time dictation in any app |
 | Transcription languages | On Mac: 52 languages and dialects with the default model; 99 with Whisper | 100+ |
@@ -863,7 +865,7 @@ Superwhisper started as a dictation app and is now a cross-platform voice tool: 
 | Feature | LokalBot | Superwhisper |
 | --- | --- | --- |
 | Dictation | Hold or toggle ⌥ Space (Alt+Space on Windows and Linux), live transcript pill, pastes at the cursor | Deeper: custom modes, AI text processing, per-app behavior |
-| Where speech runs | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Local models such as Whisper and Cohere Transcribe, with optional cloud models |
+| Where speech runs | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Local models such as Whisper and Cohere Transcribe, with optional cloud models |
 | Cloud path | None by default; remote inference only for servers you approve | Optional cloud models and AI processing |
 | Dictation audio | Scratch recording deleted after transcription by default | Kept by default; Settings sets how long recordings stay |
 | Meeting notes | Bot-free microphone + system-audio capture, local summaries, searchable library | On Mac: bot-free meeting recording with speaker labels and automatic summaries |
@@ -883,7 +885,7 @@ Wispr Flow is a popular cloud dictation app across Mac, Windows, iPhone, and And
 
 | Feature | LokalBot | Wispr Flow |
 | --- | --- | --- |
-| Where speech runs | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Wispr's cloud; there is no on-device mode |
+| Where speech runs | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Wispr's cloud; there is no on-device mode |
 | Works offline | After a one-time model download | Needs a connection |
 | Account required | None | Yes |
 | Migration from Wispr Flow | Reads flow.sqlite read-only to import meetings and personal dictionary words (skipping snippets and deleted entries) | N/A |
@@ -931,7 +933,7 @@ People searching for an open-source Wispr Flow replacement usually land on three
 
 | Feature | LokalBot | Handy / VoiceInk / Voicenotes |
 | --- | --- | --- |
-| Where speech runs | On your computer: fine-tuned Qwen3-ASR by default (v3 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Handy & VoiceInk: local Whisper / Parakeet (VoiceInk also supports cloud APIs) · Voicenotes: cloud |
+| Where speech runs | On your computer: fine-tuned Qwen3-ASR by default (v5 1.7B on Mac, v1 0.6B compact), with Parakeet and Whisper as alternatives, plus Granite Speech on Mac | Handy & VoiceInk: local Whisper / Parakeet (VoiceInk also supports cloud APIs) · Voicenotes: cloud |
 | Silence & vocab accuracy | Fine-tuned Qwen3-ASR 1.7B v3: 100% clean silence (0 ghosts), 100% custom vocab recall | Stock Whisper / Parakeet models (Handy uses Silero VAD; VoiceInk supports custom vocab/modes) |
 | Bot-free meeting notes | Two-track capture, speaker diarization, local Qwen3.5 4B v4 summaries, citations | Handy: no · VoiceInk: audio transcription focus · Voicenotes: cloud meeting notes & voice memos |
 | Search & Ask across history | 39 ms SQLite FTS5 + EmbeddingGemma 2 hybrid search, cited local Ask | Handy: no library · VoiceInk: transcript history · Voicenotes: cloud Ask AI second brain |
