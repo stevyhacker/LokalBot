@@ -811,9 +811,9 @@ fn upsert(tx: &Transaction<'_>, envelope: &Envelope) -> Result<bool> {
         envelope.body.clone()
     };
     if envelope.kind == MEETING {
-        if envelope.deleted {
+        if envelope.deleted || !body["mergedInto"].is_null() {
             tx.execute(
-                "DELETE FROM ops WHERE meeting_id = ?1 AND json_extract(body, '$.type') = 'meeting.rename'",
+                "DELETE FROM ops WHERE meeting_id = ?1 AND json_extract(body, '$.type') IN ('meeting.rename', 'action.setStatus')",
                 [&envelope.key],
             )?;
         } else if let Some(title) = pending_title(tx, &envelope.key)? {
@@ -847,7 +847,7 @@ fn upsert(tx: &Transaction<'_>, envelope: &Envelope) -> Result<bool> {
             tx,
             &envelope.key,
             envelope.version,
-            (!envelope.deleted).then_some(&body),
+            (!envelope.deleted && body["mergedInto"].is_null()).then_some(&body),
         )?;
     }
     Ok(true)

@@ -441,6 +441,15 @@ impl Drop for EisKeyboard {
 
 #[test]
 #[ignore]
+fn plasma_input_method_host() {
+    if std::env::var_os("WAYLAND_SOCKET").is_some() {
+        let _ = env_logger::builder().is_test(false).try_init();
+        std::process::exit(lokalbot_platform::autocomplete::run_kwin_input_method());
+    }
+}
+
+#[test]
+#[ignore]
 fn kwin_input_method_shows_accepts_and_stays_out_of_passwords() {
     let _ = env_logger::builder().is_test(false).try_init();
     let (focus_tx, focus) = channel();

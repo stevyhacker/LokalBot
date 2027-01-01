@@ -1,5 +1,5 @@
 use lokalbot_core::Library;
-use lokalbot_core::model::{ActionReference, ActionStatus};
+use lokalbot_core::model::{ActionReference, ActionStatus, Meeting};
 use lokalbot_sync::OpOutcome;
 use uuid::Uuid;
 
@@ -88,22 +88,24 @@ enum TitleOp {
     },
 }
 
+fn shared_meeting(library: &Library, sharing: &Sharing, id: Uuid) -> Result<Meeting, Outcome> {
+    if !sharing.enabled || !sharing.data_classes.meetings {
+        return Err(Outcome::rejected("Meetings are not shared."));
+    }
+    super::library::read_all_meetings(library)
+        .into_iter()
+        .find(|meeting| meeting.id == id)
+        .filter(|m| super::library::is_shared(m, sharing.history, chrono::Utc::now()))
+        .ok_or_else(|| {
+            Outcome::for_meeting("unmatched", Some("This meeting is no longer shared."), id)
+        })
+}
+
 pub fn apply(library: &Library, sharing: &Sharing, json: &str) -> Outcome {
     if let Ok(TitleOp::Rename { meeting_id, title }) = serde_json::from_str(json) {
-        if !sharing.enabled || !sharing.data_classes.meetings {
-            return Outcome::rejected("Meetings are not shared.");
-        }
-        let meeting = library
-            .meeting(meeting_id)
-            .ok()
-            .flatten()
-            .filter(|m| super::library::is_shared(m, sharing.history, chrono::Utc::now()));
-        let Some(meeting) = meeting else {
-            return Outcome::for_meeting(
-                "unmatched",
-                Some("This meeting is no longer shared."),
-                meeting_id,
-            );
+        let meeting = match shared_meeting(library, sharing, meeting_id) {
+            Ok(meeting) => meeting,
+            Err(outcome) => return outcome,
         };
         if let Err(err) = library.rename_meeting(&meeting, &title) {
             log::warn!("companion could not rename meeting: {err:#}");
@@ -126,17 +128,9 @@ pub fn apply(library: &Library, sharing: &Sharing, json: &str) -> Outcome {
     let Ok(meeting_id) = Uuid::parse_str(&op.meeting_id) else {
         return Outcome::rejected("The change names no meeting.");
     };
-    let meeting = library
-        .meeting(meeting_id)
-        .ok()
-        .flatten()
-        .filter(|meeting| meeting.is_own_work());
-    let Some(meeting) = meeting else {
-        return Outcome::for_meeting(
-            "unmatched",
-            Some("This meeting is no longer on your computer."),
-            meeting_id,
-        );
+    let meeting = match shared_meeting(library, sharing, meeting_id) {
+        Ok(meeting) => meeting,
+        Err(outcome) => return outcome,
     };
     let Some(projection) = library.outcome_projection(&meeting).ok().flatten() else {
         return Outcome::for_meeting(

@@ -242,6 +242,8 @@ Where: `LinuxWindows/crates/lokalbot-sync/src/server/resume.rs`, `LinuxWindows/c
 
 ### A phone's action op is matched by its text snapshot, never guessed
 
+The sync server checks that the meeting is still published and has not been merged. Before matching an action or renaming a meeting, the desktop checks the current sharing settings, history window and meeting eligibility. This covers offline edits queued before the user withdrew access.
+
 Action ids are content hashes, so reprocessing a meeting can change them while the phone still holds the old one. The op's text snapshot then finds the action when exactly one matches; anything else is reported back as unmatched.
 
 Where: `LinuxWindows/crates/lokalbot-engine/src/companion/ops.rs` (`match_action`), `LokalBot/Services/Companion/CompanionOpApplier.swift` (`CompanionOpMatcher`).

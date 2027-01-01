@@ -1,4 +1,6 @@
 use std::io::{self, Read as _, Write as _};
+use std::os::fd::AsRawFd as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
@@ -11,6 +13,43 @@ pub(super) const SOCKET_NAME: &str = "kwin-input-method.sock";
 pub(super) const VERSION: u32 = 2;
 const MAX_LINE: usize = 64 * 1024;
 const MAX_OUTBOX: usize = 1024 * 1024;
+
+pub(super) fn authenticate(stream: &UnixStream) -> io::Result<()> {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = std::mem::size_of_val(&cred) as libc::socklen_t;
+    let got = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    };
+    if got != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len as usize != std::mem::size_of_val(&cred)
+        || cred.uid != unsafe { libc::geteuid() }
+        || cred.pid <= 0
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    check_executable(cred.pid)
+}
+
+fn check_executable(pid: libc::pid_t) -> io::Result<()> {
+    let ours = std::fs::metadata("/proc/self/exe")?;
+    let peer = std::fs::metadata(format!("/proc/{pid}/exe"))?;
+    if ours.dev() != peer.dev() || ours.ino() != peer.ino() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
 
 pub(super) fn socket_path() -> io::Result<PathBuf> {
     Ok(crate::instance::private_runtime_dir()?.join(SOCKET_NAME))
@@ -223,6 +262,21 @@ impl Outbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_must_run_the_same_executable() {
+        let (stream, _other) = UnixStream::pair().unwrap();
+        authenticate(&stream).unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("20")
+            .spawn()
+            .unwrap();
+        let result = check_executable(child.id() as libc::pid_t);
+        let _ = child.kill();
+        child.wait().unwrap();
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(check_executable(-1).is_err());
+    }
 
     fn pair() -> (UnixStream, UnixStream) {
         let (a, b) = UnixStream::pair().unwrap();

@@ -86,10 +86,10 @@ fn serve() -> anyhow::Result<()> {
     let result = (|| -> anyhow::Result<()> {
         loop {
             helper.accept(&listener);
-            helper.read_app();
             queue
                 .dispatch_pending(&mut helper)
                 .context("the input method connection failed")?;
+            helper.read_app();
             helper.deliver_pending();
             match conn.flush() {
                 Ok(()) | Err(WaylandError::Io(_)) => {}
@@ -160,25 +160,6 @@ fn listen(path: &std::path::Path) -> anyhow::Result<UnixListener> {
     Ok(listener)
 }
 
-fn same_user(stream: &UnixStream) -> bool {
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: u32::MAX,
-        gid: u32::MAX,
-    };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    let got = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut len,
-        )
-    };
-    got == 0 && cred.uid == unsafe { libc::getuid() }
-}
-
 pub(super) fn content_v3(purpose: u32, hint: u32) -> (u32, u32) {
     let purpose = match purpose {
         0..=8 => purpose,
@@ -200,7 +181,39 @@ struct App {
     stream: UnixStream,
     inbox: Inbox,
     outbox: Outbox,
+    ready: bool,
     reading: bool,
+}
+
+impl App {
+    fn connect(stream: UnixStream, occupied: bool) -> Option<Self> {
+        if occupied {
+            return None;
+        }
+        kwin_wire::authenticate(&stream).ok()?;
+        stream.set_nonblocking(true).ok()?;
+        Some(Self {
+            stream,
+            inbox: Inbox::default(),
+            outbox: Outbox::default(),
+            ready: false,
+            reading: false,
+        })
+    }
+
+    fn accepts(&mut self, request: &Request) -> bool {
+        if let Request::Hello { version } = request {
+            if self.ready || *version != VERSION {
+                return false;
+            }
+            self.ready = true;
+        }
+        self.ready
+    }
+}
+
+fn field_allowed(content: Option<(u32, u32)>) -> bool {
+    content.is_some_and(|(purpose, hint)| super::Content { purpose, hint }.refusal().is_none())
 }
 
 struct Helper {
@@ -224,7 +237,9 @@ struct Helper {
 
 impl Helper {
     fn send(&mut self, event: &Event) {
-        if let Some(app) = &mut self.app {
+        if let Some(app) = &mut self.app
+            && (app.ready || matches!(event, Event::Hello { .. }))
+        {
             app.outbox.push(event);
         }
     }
@@ -233,26 +248,11 @@ impl Helper {
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if !same_user(&stream) || stream.set_nonblocking(true).is_err() {
+                    let Some(app) = App::connect(stream, self.app.is_some()) else {
                         continue;
-                    }
-                    self.drop_app();
-                    log::info!("kwin input method: LokalBot connected");
-                    self.app = Some(App {
-                        stream,
-                        inbox: Inbox::default(),
-                        outbox: Outbox::default(),
-                        reading: false,
-                    });
+                    };
+                    self.app = Some(app);
                     self.send(&Event::Hello { version: VERSION });
-                    if self.context.is_some() {
-                        self.send(&Event::Field);
-                        let content = self.content;
-                        self.send(&Event::State {
-                            content,
-                            surrounding: None,
-                        });
-                    }
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => break,
@@ -307,13 +307,19 @@ impl Helper {
     }
 
     fn request(&mut self, request: Request) {
+        if !self.app.as_mut().is_some_and(|app| app.accepts(&request)) {
+            self.drop_app();
+            return;
+        }
         match request {
-            Request::Hello { version } => {
-                if version != VERSION {
-                    log::warn!(
-                        "kwin input method: LokalBot speaks version {version}, this helper {VERSION}"
-                    );
-                    self.drop_app();
+            Request::Hello { .. } => {
+                log::info!("kwin input method: LokalBot connected");
+                if self.context.is_some() {
+                    self.send(&Event::Field);
+                    self.send(&Event::State {
+                        content: self.content,
+                        surrounding: None,
+                    });
                 }
             }
             Request::Reading { on } => {
@@ -322,6 +328,8 @@ impl Helper {
                 }
                 if !on {
                     self.pending.surrounding = None;
+                    self.set_grab(false);
+                    self.hide_ghost();
                 }
             }
             Request::Keys {
@@ -329,6 +337,8 @@ impl Helper {
                 full,
                 picker_count,
             } => self.accept = kwin_wire::accept_keys(accept, full, picker_count),
+            _ if !self.app.as_ref().is_some_and(|app| app.reading)
+                || !field_allowed(self.content) => {}
             Request::Grab { on } => self.set_grab(on),
             Request::Ghost {
                 text,
@@ -418,10 +428,12 @@ impl Helper {
 
     fn deliver_pending(&mut self) {
         let pending = std::mem::take(&mut self.pending);
-        let Some(app) = &self.app else {
+        let Some(app) = self.app.as_ref().filter(|app| app.ready) else {
             return;
         };
-        let surrounding = pending.surrounding.filter(|_| app.reading);
+        let surrounding = pending
+            .surrounding
+            .filter(|_| app.reading && field_allowed(self.content));
         if pending.left {
             self.send(&Event::NoField);
         }
@@ -448,7 +460,8 @@ impl Helper {
                     .as_ref()
                     .and_then(|keymap| keymap.key(scancode))
                     .filter(|key| self.accept.takes(*key));
-                if self.wants_grab
+                if field_allowed(self.content)
+                    && self.wants_grab
                     && self.app.is_some()
                     && self.modifiers.plain()
                     && let Some(key) = bound
@@ -511,6 +524,9 @@ impl Dispatch<ZwpInputMethodV1, ()> for Helper {
         );
         match event {
             zwp_input_method_v1::Event::Activate { id } => {
+                state.set_grab(false);
+                state.pending.surrounding = None;
+                state.pending.content = None;
                 if let Some(old) = state.context.replace(id) {
                     old.destroy();
                 }
@@ -573,7 +589,12 @@ impl Dispatch<ZwpInputMethodContextV1, ()> for Helper {
                 cursor,
                 anchor,
             } => {
-                if state.app.as_ref().is_some_and(|app| app.reading) {
+                if state
+                    .app
+                    .as_ref()
+                    .is_some_and(|app| app.ready && app.reading)
+                    && (state.content.is_none() || field_allowed(state.content))
+                {
                     state.pending.surrounding = Some(Surrounding {
                         text,
                         cursor,
@@ -582,6 +603,10 @@ impl Dispatch<ZwpInputMethodContextV1, ()> for Helper {
                 }
             }
             E::Reset => {
+                state.set_grab(false);
+                state.content = None;
+                state.pending.content = None;
+                state.pending.surrounding = None;
                 state.hide_ghost();
                 state.pending.field = true;
             }
@@ -589,6 +614,11 @@ impl Dispatch<ZwpInputMethodContextV1, ()> for Helper {
                 let content = content_v3(purpose, hint);
                 state.content = Some(content);
                 state.pending.content = Some(content);
+                if !field_allowed(state.content) {
+                    state.pending.surrounding = None;
+                    state.set_grab(false);
+                    state.hide_ghost();
+                }
             }
             E::CommitState { serial } => state.serial = serial,
             _ => {}
@@ -746,8 +776,27 @@ mod tests {
     }
 
     #[test]
-    fn this_users_own_connection_counts_as_the_same_user() {
+    fn an_active_connection_cannot_be_replaced_and_requires_a_matching_hello() {
         let (a, _b) = UnixStream::pair().unwrap();
-        assert!(same_user(&a));
+        let mut app = App::connect(a, false).unwrap();
+        assert!(!app.accepts(&Request::Reading { on: true }));
+        assert!(!app.accepts(&Request::Hello {
+            version: VERSION + 1
+        }));
+        assert!(app.accepts(&Request::Hello { version: VERSION }));
+        assert!(app.accepts(&Request::Reading { on: true }));
+        assert!(!app.accepts(&Request::Hello { version: VERSION }));
+        let (c, _d) = UnixStream::pair().unwrap();
+        assert!(App::connect(c, true).is_none());
+    }
+
+    #[test]
+    fn only_known_prose_fields_allow_text_and_editing() {
+        assert!(field_allowed(Some(content_v3(0, 0))));
+        assert!(field_allowed(Some(content_v3(7, 0x200))));
+        assert!(!field_allowed(None));
+        for field in [(8, 0), (9, 0), (0, 0x40), (0, 0x80), (13, 0)] {
+            assert!(!field_allowed(Some(field)));
+        }
     }
 }

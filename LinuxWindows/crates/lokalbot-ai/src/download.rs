@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -1188,6 +1188,9 @@ const MAX_ENTRIES: usize = 200_000;
 pub fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     let name = file_name(archive).to_ascii_lowercase();
     fs::create_dir_all(dest).with_context(|| format!("creating {}", dest.display()))?;
+    if !safe_metadata(dest)?.is_dir() {
+        bail!("Expected an archive destination directory.");
+    }
     let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
     if name.ends_with(".zip") {
         extract_zip(file, dest)
@@ -1206,7 +1209,15 @@ fn safe_relative(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(part) => out.push(part),
+            Component::Normal(part) => {
+                #[cfg(windows)]
+                if part.to_string_lossy().contains(':')
+                    || part.to_string_lossy().ends_with(['.', ' '])
+                {
+                    return None;
+                }
+                out.push(part);
+            }
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
@@ -1236,6 +1247,7 @@ fn link_inside(entry: &Path, target: &Path) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
+#[derive(Default)]
 struct Budget {
     bytes: u64,
     entries: usize,
@@ -1244,6 +1256,10 @@ struct Budget {
 impl Budget {
     fn charge(&mut self, bytes: u64) -> Result<()> {
         self.entries += 1;
+        self.add_bytes(bytes)
+    }
+
+    fn add_bytes(&mut self, bytes: u64) -> Result<()> {
         self.bytes = self.bytes.saturating_add(bytes);
         if self.entries > MAX_ENTRIES || self.bytes > MAX_EXTRACTED_BYTES {
             bail!("The archive expands beyond the allowed size.");
@@ -1252,143 +1268,194 @@ impl Budget {
     }
 }
 
-fn copy_limited(
-    reader: &mut dyn Read,
-    target: &Path,
-    budget: &mut Budget,
-    declared: u64,
-) -> Result<()> {
-    budget.charge(declared)?;
-    let mut out = File::create(target).with_context(|| format!("creating {}", target.display()))?;
-    let copied = io::copy(&mut reader.take(declared.saturating_add(1)), &mut out)?;
-    if copied > declared {
-        bail!("An archive entry is larger than it declares.");
+fn safe_metadata(path: &Path) -> Result<fs::Metadata> {
+    let metadata = fs::symlink_metadata(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if metadata.file_attributes() & 0x400 != 0 {
+            bail!("Archive path is a reparse point: {}", path.display());
+        }
+    }
+    if metadata.is_symlink() {
+        bail!("Archive path is a symlink: {}", path.display());
+    }
+    Ok(metadata)
+}
+
+fn ensure_directory(dest: &Path, relative: &Path) -> Result<()> {
+    let mut path = dest.to_path_buf();
+    for part in relative {
+        path.push(part);
+        match fs::create_dir(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if !safe_metadata(&path)?.is_dir() {
+                    bail!("Expected an archive directory: {}", path.display());
+                }
+            }
+            Err(err) => return Err(err.into()),
+        }
     }
     Ok(())
 }
 
+fn copy_limited(
+    reader: &mut dyn Read,
+    target: &Path,
+    declared: u64,
+    mode: Option<u32>,
+) -> Result<()> {
+    if fs::symlink_metadata(target).is_ok() {
+        if !safe_metadata(target)?.is_file() {
+            bail!("Expected a regular file: {}", target.display());
+        }
+        fs::remove_file(target)?;
+    }
+    let mut out =
+        File::create_new(target).with_context(|| format!("creating {}", target.display()))?;
+    let copied = io::copy(&mut reader.take(declared.saturating_add(1)), &mut out)?;
+    if copied != declared {
+        bail!("An archive entry does not match its declared size.");
+    }
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt as _;
+        out.set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
+}
+
+#[derive(Default)]
+struct ArchiveFiles {
+    budget: Budget,
+    files: BTreeMap<PathBuf, (u64, Option<u32>)>,
+    links: BTreeMap<PathBuf, PathBuf>,
+}
+
+impl ArchiveFiles {
+    fn file(
+        &mut self,
+        dest: &Path,
+        relative: PathBuf,
+        reader: &mut dyn Read,
+        size: u64,
+        mode: Option<u32>,
+    ) -> Result<()> {
+        self.budget.charge(size)?;
+        if self.links.contains_key(&relative) || self.files.contains_key(&relative) {
+            bail!("Duplicate archive entry: {}", relative.display());
+        }
+        ensure_directory(dest, relative.parent().unwrap_or(Path::new("")))?;
+        copy_limited(reader, &dest.join(&relative), size, mode)?;
+        self.files.insert(relative, (size, mode));
+        Ok(())
+    }
+
+    fn link(&mut self, relative: PathBuf, inside: Option<PathBuf>) -> Result<()> {
+        let Some(inside) = inside else {
+            bail!(
+                "The archive contains a link that points outside it: {}",
+                relative.display()
+            );
+        };
+        self.budget.charge(0)?;
+        if self.files.contains_key(&relative) || self.links.insert(relative, inside).is_some() {
+            bail!("Duplicate archive link.");
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, dest: &Path) -> Result<()> {
+        for (alias, first) in &self.links {
+            let mut source = first;
+            for _ in 1..40 {
+                let Some(next) = self.links.get(source) else {
+                    break;
+                };
+                source = next;
+            }
+            let Some(&(size, mode)) = self.files.get(source) else {
+                bail!(
+                    "Expected a link to a file in this archive: {}",
+                    alias.display()
+                );
+            };
+            self.budget.add_bytes(size)?;
+            ensure_directory(dest, alias.parent().unwrap_or(Path::new("")))?;
+            let mut file = File::open(dest.join(source))?;
+            copy_limited(&mut file, &dest.join(alias), size, mode)?;
+        }
+        Ok(())
+    }
+}
+
 fn extract_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
     let mut archive = tar::Archive::new(reader);
-    let mut budget = Budget {
-        bytes: 0,
-        entries: 0,
-    };
-    let mut deferred_copies: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut files = ArchiveFiles::default();
     for entry in archive.entries()? {
         let mut entry = entry?;
         let raw = entry.path()?.into_owned();
         let Some(relative) = safe_relative(&raw) else {
             bail!("The archive contains an unsafe path: {}", raw.display());
         };
-        let target = dest.join(&relative);
         let kind = entry.header().entry_type();
         if kind.is_dir() {
-            fs::create_dir_all(&target)?;
-            continue;
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if kind.is_symlink() || kind.is_hard_link() {
+            files.budget.charge(0)?;
+            ensure_directory(dest, &relative)?;
+        } else if kind.is_symlink() || kind.is_hard_link() {
             let link = entry
                 .link_name()?
-                .ok_or_else(|| anyhow!("a link in the archive has no target"))?
-                .into_owned();
+                .ok_or_else(|| anyhow!("a link in the archive has no target"))?;
             let inside = if kind.is_hard_link() {
                 safe_relative(&link)
             } else {
                 link_inside(&relative, &link)
             };
-            let Some(inside) = inside else {
-                bail!(
-                    "The archive contains a link that points outside it: {}",
-                    raw.display()
-                );
-            };
-            budget.charge(0)?;
-            #[cfg(unix)]
-            if kind.is_symlink() {
-                let _ = fs::remove_file(&target);
-                std::os::unix::fs::symlink(&link, &target)
-                    .with_context(|| format!("linking {}", target.display()))?;
-                continue;
-            }
-            deferred_copies.push((dest.join(inside), target));
-            continue;
-        }
-        if !(kind.is_file()
+            files.link(relative, inside)?;
+        } else if kind.is_file()
             || kind == tar::EntryType::Continuous
-            || kind == tar::EntryType::GNUSparse)
+            || kind == tar::EntryType::GNUSparse
         {
-            continue;
-        }
-        let size = entry.header().size()?;
-        let mode = entry.header().mode().ok();
-        let _ = fs::remove_file(&target);
-        copy_limited(&mut entry, &target, &mut budget, size)?;
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))?;
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
-    }
-    for (source, target) in deferred_copies {
-        if source.is_file() {
-            fs::copy(&source, &target).with_context(|| format!("copying {}", target.display()))?;
+            let size = entry.size();
+            let mode = entry.header().mode().ok();
+            files.file(dest, relative, &mut entry, size, mode)?;
+        } else {
+            bail!("Unsupported archive entry: {}", raw.display());
         }
     }
-    Ok(())
+    files.finish(dest)
 }
 
 fn extract_zip(file: File, dest: &Path) -> Result<()> {
     let mut archive =
         zip::ZipArchive::new(io::BufReader::new(file)).context("reading the zip archive")?;
-    let mut budget = Budget {
-        bytes: 0,
-        entries: 0,
-    };
+    let mut files = ArchiveFiles::default();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
-        let name = entry.name().map(|n| n.into_owned()).unwrap_or_default();
         let Some(relative) = entry.enclosed_name().and_then(|p| safe_relative(&p)) else {
-            bail!("The archive contains an unsafe path: {name}");
+            bail!("The archive contains an unsafe path: {:?}", entry.name());
         };
-        let target = dest.join(&relative);
-        if entry.is_dir() {
-            fs::create_dir_all(&target)?;
-            continue;
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
         if entry.is_symlink() {
             let mut link = String::new();
-            entry.read_to_string(&mut link)?;
-            if link_inside(&relative, Path::new(&link)).is_none() {
-                bail!("The archive contains a link that points outside it: {name}");
+            entry.take(4097).read_to_string(&mut link)?;
+            if link.len() > 4096 || link.is_empty() {
+                bail!("Invalid archive link target.");
             }
-            budget.charge(0)?;
-            #[cfg(unix)]
-            {
-                let _ = fs::remove_file(&target);
-                std::os::unix::fs::symlink(&link, &target)?;
-            }
-            continue;
+            let inside = link_inside(&relative, Path::new(&link));
+            files.link(relative, inside)?;
+        } else if entry.is_dir() {
+            files.budget.charge(0)?;
+            ensure_directory(dest, &relative)?;
+        } else {
+            let size = entry.size();
+            let mode = entry.unix_mode();
+            files.file(dest, relative, &mut entry, size, mode)?;
         }
-        let size = entry.size();
-        let mode = entry.unix_mode();
-        copy_limited(&mut entry, &target, &mut budget, size)?;
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))?;
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
     }
-    Ok(())
+    files.finish(dest)
 }
 
 #[cfg(test)]
@@ -2182,6 +2249,145 @@ mod tests {
                 0o111
             );
         }
+    }
+
+    #[test]
+    fn archive_guard_resolves_library_aliases_only_to_extracted_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("runtime.tar.gz");
+        let out = dir.path().join("out");
+        fs::write(
+            &archive,
+            tar_gz(
+                &[("lib.so.1", b"library")],
+                &[("lib", "lib.so"), ("lib.so", "lib.so.1")],
+            ),
+        )
+        .unwrap();
+        extract_archive(&archive, &out).unwrap();
+        assert_eq!(fs::read(out.join("lib")).unwrap(), b"library");
+        assert!(fs::symlink_metadata(out.join("lib")).unwrap().is_file());
+        fs::write(out.join("existing"), b"existing").unwrap();
+        for links in [
+            vec![("alias", "existing")],
+            vec![("a", "b"), ("b", "a")],
+            vec![("alias", "dir"), ("alias/child", "../lib")],
+        ] {
+            fs::write(&archive, tar_gz(&[], &links)).unwrap();
+            assert!(extract_archive(&archive, &out).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archive_guard_rejects_existing_links_at_each_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let other = dir.path().join("other");
+        fs::create_dir(&other).unwrap();
+        fs::create_dir(&out).unwrap();
+        let marker = other.join("marker");
+        fs::write(&marker, b"unchanged").unwrap();
+        std::os::unix::fs::symlink(&other, out.join("linked")).unwrap();
+        std::os::unix::fs::symlink(&marker, out.join("marker")).unwrap();
+        let tar = dir.path().join("runtime.tar.gz");
+        let zip_path = dir.path().join("runtime.zip");
+        for path in ["linked/marker", "marker"] {
+            fs::write(&tar, tar_gz(&[(path, b"sample")], &[])).unwrap();
+            let mut zip = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+            zip.start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"sample").unwrap();
+            zip.finish().unwrap();
+            for archive in [&tar, &zip_path] {
+                assert!(extract_archive(archive, &out).is_err());
+                assert_eq!(fs::read(&marker).unwrap(), b"unchanged");
+            }
+        }
+        assert!(extract_archive(&tar, &out.join("linked")).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn archive_guard_rejects_windows_directory_junctions() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let other = dir.path().join("other");
+        fs::create_dir(&out).unwrap();
+        fs::create_dir(&other).unwrap();
+        let marker = other.join("marker");
+        fs::write(&marker, b"unchanged").unwrap();
+        let junction = std::process::Command::new("cmd.exe")
+            .current_dir(dir.path())
+            .args(["/D", "/C", "mklink", "/J", r"out\linked", "other"])
+            .output()
+            .unwrap();
+        assert!(junction.status.success());
+        assert_eq!(fs::read(out.join("linked/marker")).unwrap(), b"unchanged");
+        let archive = dir.path().join("runtime.tar.gz");
+        fs::write(&archive, tar_gz(&[("linked/marker", b"sample")], &[])).unwrap();
+        assert!(extract_archive(&archive, &out).is_err());
+        assert!(extract_archive(&archive, &out.join("linked")).is_err());
+        assert_eq!(fs::read(marker).unwrap(), b"unchanged");
+    }
+
+    #[test]
+    fn archive_guard_limits_the_entire_alias_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        for count in [40, 41] {
+            let mut files = ArchiveFiles::default();
+            files
+                .file(dir.path(), "0".into(), &mut &b"x"[..], 1, None)
+                .unwrap();
+            for n in 1..=count {
+                files
+                    .link(n.to_string().into(), Some((n - 1).to_string().into()))
+                    .unwrap();
+            }
+            assert_eq!(files.finish(dir.path()).is_ok(), count == 40);
+        }
+    }
+
+    #[test]
+    fn archive_guard_allows_forward_zip_aliases_and_counts_their_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("runtime.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_symlink("bin/alias", "../lib/file", options)
+            .unwrap();
+        zip.start_file("lib/file", options).unwrap();
+        zip.write_all(b"library").unwrap();
+        zip.finish().unwrap();
+        let out = dir.path().join("out");
+        extract_archive(&archive, &out).unwrap();
+        assert_eq!(fs::read(out.join("bin/alias")).unwrap(), b"library");
+        assert!(
+            fs::symlink_metadata(out.join("bin/alias"))
+                .unwrap()
+                .is_file()
+        );
+        let mut files = ArchiveFiles::default();
+        files
+            .file(&out, "file".into(), &mut &b"x"[..], 1, None)
+            .unwrap();
+        files.link("alias".into(), Some("file".into())).unwrap();
+        files.budget.bytes = MAX_EXTRACTED_BYTES;
+        assert!(files.finish(&out).is_err());
+        assert!(!out.join("alias").exists());
+    }
+
+    #[test]
+    fn archive_guard_requires_a_regular_zip_link_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("runtime.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_symlink("alias", "folder", options).unwrap();
+        zip.start_file("alias/entry", options).unwrap();
+        zip.write_all(b"fixture").unwrap();
+        zip.finish().unwrap();
+        assert!(extract_archive(&archive, &dir.path().join("out")).is_err());
     }
 
     #[test]

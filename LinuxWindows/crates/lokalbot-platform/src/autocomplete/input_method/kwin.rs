@@ -97,13 +97,14 @@ fn run(mut route: Route, commands: Receiver<Command>, mut wake: UnixStream) {
 #[derive(Default)]
 struct Link {
     stream: Option<UnixStream>,
+    ready: bool,
     inbox: Inbox,
     outbox: Outbox,
 }
 
 impl Link {
     fn push(&mut self, request: &Request) {
-        if self.stream.is_some() {
+        if self.stream.is_some() && (self.ready || matches!(request, Request::Hello { .. })) {
             self.outbox.push(request);
         }
     }
@@ -217,9 +218,18 @@ impl Route {
     fn connect(&mut self) {
         let stream = kwin_wire::socket_path()
             .and_then(UnixStream::connect)
-            .and_then(|stream| stream.set_nonblocking(true).map(|()| stream));
+            .and_then(|stream| {
+                kwin_wire::authenticate(&stream)?;
+                stream.set_nonblocking(true)?;
+                Ok(stream)
+            });
         let stream = match stream {
             Ok(stream) => stream,
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                self.retry_at = Some(Instant::now() + RETRY_MISMATCHED);
+                self.core.set_limitation(Some(mismatched_text()));
+                return;
+            }
             Err(_) => {
                 self.retry_at = Some(Instant::now() + RETRY_EVERY);
                 self.core.set_limitation(Some(not_chosen_text()));
@@ -230,8 +240,6 @@ impl Route {
         self.retry_at = None;
         self.link.stream = Some(stream);
         self.link.push(&Request::Hello { version: VERSION });
-        self.link.push(&Request::Reading { on: self.reading });
-        self.link.push(&Request::keys(self.accept_keys));
         self.core
             .set_limitation(super::module_override(|name| std::env::var(name).ok()));
     }
@@ -243,6 +251,7 @@ impl Route {
         if let Some(mut stream) = self.link.stream.take() {
             let _ = self.link.outbox.flush(&mut stream);
         }
+        self.link.ready = false;
         self.link.inbox.clear();
         self.link.outbox.clear();
         self.core.deactivate(&mut self.link);
@@ -285,14 +294,22 @@ impl Route {
     }
 
     fn event(&mut self, event: Event) {
+        if !self.link.ready && !matches!(event, Event::Hello { .. }) {
+            self.lost(RETRY_MISMATCHED, mismatched_text());
+            return;
+        }
         match event {
             Event::Hello { version } => {
-                if version != VERSION {
+                if self.link.ready || version != VERSION {
                     log::warn!(
                         "autocomplete: the KWin input method speaks version {version}, LokalBot {VERSION}"
                     );
                     self.lost(RETRY_MISMATCHED, mismatched_text());
+                    return;
                 }
+                self.link.ready = true;
+                self.link.push(&Request::Reading { on: self.reading });
+                self.link.push(&Request::keys(self.accept_keys));
             }
             Event::Field => self.core.activate(&mut self.link),
             Event::NoField => self.core.deactivate(&mut self.link),

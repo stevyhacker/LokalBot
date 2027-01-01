@@ -53,14 +53,22 @@ final class CompanionOpApplier {
         let title: String
     }
 
-    func apply(_ json: String, sharing: CompanionSharing? = nil) -> Outcome {
+    private func sharedMeeting(_ id: UUID, sharing: CompanionSharing) -> Meeting? {
+        meetings().first {
+            $0.id == id && CompanionLibrary.isShared($0, history: sharing.history, now: Date(), calendar: .current)
+        }
+    }
+
+    func apply(_ json: String, sharing: CompanionSharing?) -> Outcome {
+        guard let sharing, sharing.enabled, sharing.dataClasses.meetings else {
+            return Outcome(result: .init(status: .rejected, message: "Meetings are not shared."))
+        }
         let data = Data(json.utf8)
         if let op = try? JSONDecoder().decode(RenameOp.self, from: data), op.type == "meeting.rename" {
-            guard let sharing, sharing.enabled, sharing.dataClasses.meetings, let rename else {
+            guard let rename else {
                 return Outcome(result: .init(status: .rejected, message: "Meetings are not shared."))
             }
-            guard let meeting = meetings().first(where: { $0.id == op.meetingId }),
-                  CompanionLibrary.isShared(meeting, history: sharing.history, now: Date(), calendar: .current) else {
+            guard let meeting = sharedMeeting(op.meetingId, sharing: sharing) else {
                 return Outcome(result: .init(status: .unmatched, message: "This meeting is no longer shared."))
             }
             do {
@@ -82,8 +90,8 @@ final class CompanionOpApplier {
         guard let meetingID = UUID(uuidString: op.meetingId) else {
             return Outcome(result: .init(status: .rejected, message: "The change names no meeting."))
         }
-        guard let meeting = meetings().first(where: { $0.id == meetingID }), meeting.isOwnWork else {
-            return Outcome(result: .init(status: .unmatched, message: "This meeting is no longer on your Mac."),
+        guard let meeting = sharedMeeting(meetingID, sharing: sharing) else {
+            return Outcome(result: .init(status: .unmatched, message: "This meeting is no longer shared."),
                            meetingID: meetingID)
         }
         if outcomes.projection(for: meetingID) == nil { outcomes.refresh(meeting: meeting) }

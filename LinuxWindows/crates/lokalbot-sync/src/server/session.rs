@@ -572,8 +572,7 @@ impl Worker<'_> {
             return Ok(());
         };
         let supported = match op["type"].as_str() {
-            Some("action.setStatus") => true,
-            Some("meeting.rename") => {
+            Some("action.setStatus" | "meeting.rename") => {
                 let key = op["meetingId"].as_str().unwrap_or_default();
                 self.inner
                     .store

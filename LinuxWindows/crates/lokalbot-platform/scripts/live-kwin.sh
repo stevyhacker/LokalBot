@@ -4,10 +4,15 @@ if [ -z "${LOKALBOT_LIVE_BUS:-}" ]; then
   exec env LOKALBOT_LIVE_BUS=1 dbus-run-session -- "$0" "$@"
 fi
 cd "$(dirname "$0")/../../.."
-cargo build -q -p lokalbot-platform --example kwin_input_method
-helper="$(realpath "${CARGO_TARGET_DIR:-target}/debug/examples/kwin_input_method")"
+binary="$(cargo test -q --locked -p lokalbot-platform --test live_input_method --no-run --message-format=json |
+  python3 -c 'import json, sys
+print(next(a["executable"] for a in map(json.loads, sys.stdin)
+           if a.get("executable") and a["target"]["name"] == "live_input_method"))')"
 runtime="$(mktemp -d)"
 chmod 700 "$runtime"
+helper="$runtime/input-method"
+printf '#!/usr/bin/env bash\nexec %q --ignored --exact plasma_input_method_host --test-threads=1 --nocapture\n' "$binary" >"$helper"
+chmod 700 "$helper"
 export XDG_RUNTIME_DIR="$runtime"
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
 export KWIN_COMPOSE=Q XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland
@@ -22,4 +27,4 @@ done
 [ -S "$runtime/lokalbot/kwin-input-method.sock" ] || { cat "$runtime/kwin.log" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-kwin GDK_BACKEND=wayland
 
-cargo test -p lokalbot-platform --test live_input_method -- --ignored --test-threads=1 --nocapture kwin
+"$binary" --ignored --test-threads=1 --nocapture kwin
