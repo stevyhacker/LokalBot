@@ -6,8 +6,11 @@ fi
 cd "$(dirname "$0")/../../.."
 binary="$(cargo test -q --locked -p lokalbot-platform --test live_input_method --no-run --message-format=json |
   python3 -c 'import json, sys
-print(next(a["executable"] for a in map(json.loads, sys.stdin)
-           if a.get("executable") and a["target"]["name"] == "live_input_method"))')"
+executables = [a["executable"] for a in map(json.loads, sys.stdin)
+               if a.get("executable") and a["target"]["name"] == "live_input_method"]
+if len(executables) != 1:
+    sys.exit(f"Expected one live_input_method executable, found {len(executables)}")
+print(executables[0])')"
 runtime="$(mktemp -d)"
 chmod 700 "$runtime"
 helper="$runtime/input-method"
