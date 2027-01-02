@@ -1880,14 +1880,16 @@ final class AppState: ObservableObject {
         loadLibraryInBackground()
     }
 
-    private func loadLibraryInBackground() {
+    func loadLibraryInBackground(
+        readMeetings: @escaping @Sendable (URL) async -> [Meeting] = { StorageManager(rootURL: $0).loadMeetings() }
+    ) {
         libraryLoadTask?.cancel()
         let rootURL = storage.rootURL
         libraryLoadTask = Task { @MainActor [weak self] in
             let worker = Task.detached(priority: .utility) {
                 guard !Task.isCancelled else { return ([Meeting](), Set<UUID>()) }
-                let workerStorage = StorageManager(rootURL: rootURL)
-                let loaded = workerStorage.loadMeetings()
+                let loaded = await readMeetings(rootURL)
+                guard !Task.isCancelled else { return ([Meeting](), Set<UUID>()) }
                 let restored = SearchIndex.clearStaleTombstones(
                     liveMeetingIDs: Set(loaded.map(\.id)),
                     databaseURL: rootURL.appendingPathComponent("lokalbotv3.sqlite"))
@@ -2154,6 +2156,8 @@ final class AppState: ObservableObject {
         let task = Task { @MainActor in
             guard prepareRecordingForTermination() else { return false }
             interactive = false
+            libraryLoadTask?.cancel()
+            libraryLoadTask = nil
             async let fileSearchStopped: Void? = cachedFileSearch?.stopForTermination()
             settingsStore.flush()
             meetingRadarFinishTask?.cancel()
@@ -2173,8 +2177,6 @@ final class AppState: ObservableObject {
             await pendingCotypingRuntimeTask?.value
             self.cotypingRuntimeTask = nil
             cotypingRuntimeTaskID = nil
-            libraryLoadTask?.cancel()
-            libraryLoadTask = nil
             outcomeRefreshTask?.cancel()
             outcomeRefreshTask = nil
             modelChecksRefreshTask?.cancel()
@@ -3315,7 +3317,7 @@ final class AppState: ObservableObject {
     }
 
     func applyFileSearchSetting() {
-        guard HeadlessCommand.requested == nil, !Self.isUITesting, libraryReady else { return }
+        guard interactive, HeadlessCommand.requested == nil, !Self.isUITesting, libraryReady else { return }
         filesAccess.refresh()
         guard settings.fileSearchEnabled || fileSearch.configuration.enabled else { return }
         fileSearch.apply(.init(enabled: settings.fileSearchEnabled, folders: settings.fileSearchFolders,

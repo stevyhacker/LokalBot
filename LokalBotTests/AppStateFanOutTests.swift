@@ -165,6 +165,34 @@ final class AppStateFanOutTests: XCTestCase {
         XCTAssertEqual(app.instantiatedTerminationServiceNamesForTesting, [])
     }
 
+    func testQuitCancelsLibraryLoadBeforeWaitingForMeetingDeletion() async {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("termination-load-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppState(storage: StorageManager(rootURL: root))
+        let deletion = AsyncStream<Void>.makeStream()
+        app.enqueueMeetingDeletion {
+            for await _ in deletion.stream {}
+        }
+        let started = expectation(description: "library load started")
+        let cancelled = expectation(description: "library load cancelled while deletion is pending")
+        app.loadLibraryInBackground { _ in
+            started.fulfill()
+            try? await Task.sleep(for: .seconds(30))
+            if Task.isCancelled { cancelled.fulfill() }
+            return []
+        }
+        await fulfillment(of: [started], timeout: 5)
+
+        let quit = Task { await app.prepareForTermination() }
+        await fulfillment(of: [cancelled], timeout: 2)
+        deletion.continuation.finish()
+        let finished = await quit.value
+        XCTAssertTrue(finished)
+        XCTAssertFalse(app.libraryReady)
+        XCTAssertFalse(app.instantiatedTerminationServiceNamesForTesting.contains("fileSearch"))
+    }
+
     func testPrepareForTerminationCancelsTrackedImportTask() async {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("termination-tasks-\(UUID().uuidString)", isDirectory: true)

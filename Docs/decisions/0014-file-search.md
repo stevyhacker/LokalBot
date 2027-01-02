@@ -65,7 +65,7 @@ While the helper is decoding, the app checks for cancellation, elapsed time and 
 
 Before decoding, the app marks the pending row `Reading media`. The helper clears that marker when it reaches embedding. A timeout, excessive memory use, decoder crash or marker left by an interrupted decode fails that file until it changes. A deliberate pause or a model failure leaves the file pending for another pass.
 
-On a normal quit, Files stops accepting passes and waits for the active media read to clear its marker. The worker registers each read before it checks the stop flag, so a quit cannot miss a read about to start. This runs alongside other cleanup within the existing ten-second deadline. Quit does not wait for a model download or an unrelated folder scan.
+On a normal quit, the app cancels the initial library load before its first wait. Otherwise the load could finish while a meeting deletion is pending and start Files after shutdown had already checked for it. Files stops accepting passes and waits for the active media read to clear its marker. The worker registers each read before it checks the stop flag, so a quit cannot miss a read about to start. This runs alongside other cleanup within the existing ten-second deadline. Quit does not wait for a model download or an unrelated folder scan.
 
 Where: `LokalBot/Services/FileSearch/` (`FileMediaReader`, `MediaReaderMain`, `MediaIndexJob`, `FileSearchService.index`, `FileSearchService.stopForTermination`), `LokalBot/AppState.swift` (`prepareForTermination`).
 
