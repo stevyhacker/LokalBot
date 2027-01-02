@@ -2154,6 +2154,7 @@ final class AppState: ObservableObject {
         let task = Task { @MainActor in
             guard prepareRecordingForTermination() else { return false }
             interactive = false
+            async let fileSearchStopped: Void? = cachedFileSearch?.stopForTermination()
             settingsStore.flush()
             meetingRadarFinishTask?.cancel()
             meetingRadarFinishTask = nil
@@ -2219,7 +2220,6 @@ final class AppState: ObservableObject {
             cachedMemoryRoutines?.stop()
             cachedDreaming?.stop()
             cachedEmail?.stop()
-            cachedFileSearch?.stop()
             cachedAgentNotes?.stop()
             cachedCodingAgentEvidence?.stop()
             cachedDayDigest?.stopAutomaticGeneration()
@@ -2237,6 +2237,7 @@ final class AppState: ObservableObject {
             await QwenASREngine.accuracy.shutdown()
             await QwenASREngine.compact.shutdown()
             await FileMediaEmbedderRuntime.shared.shutdown()
+            await fileSearchStopped
             return true
         }
         terminationCleanupTask = task

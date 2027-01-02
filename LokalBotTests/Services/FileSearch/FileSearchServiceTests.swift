@@ -489,6 +489,44 @@ final class FileSearchServiceTests: XCTestCase {
         XCTAssertEqual(try store.counts().vectors, 1)
     }
 
+    func testQuittingDuringMediaDecodingLeavesTheRecordingReadyToRetry() async throws {
+        try writeTone("retry.wav", seconds: 4)
+        let recording = chosen.appendingPathComponent("retry.wav")
+        let original = root.appendingPathComponent("original.wav")
+        let folder = root.appendingPathComponent(FileSearchService.indexFolderName)
+        let store = try IndexStore(directory: folder)
+        let service = FileSearchService(indexFolder: folder) { _ in
+            try FileManager.default.moveItem(at: recording, to: original)
+            XCTAssertEqual(mkfifo(recording.path, 0o600), 0)
+            return .init(source: FakeFileEmbedder.workerInfo.vectorSource,
+                         makeEmbedder: { FakeFileEmbedder() }, end: {})
+        }
+        defer { service.stop() }
+        service.apply(.init(enabled: true, folders: [chosen.path]))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while try store.pending(limit: 1).first?.detail != MediaIndexJob.reading {
+            guard ContinuousClock.now < deadline else { return XCTFail("Media read did not start") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        service.requestPass()
+        await service.stopForTermination()
+        let pending = try XCTUnwrap(store.pending(limit: 1).first)
+        XCTAssertNil(pending.detail)
+        await service.waitUntilIdle()
+        XCTAssertEqual(service.totals.pending, 1)
+        try FileManager.default.removeItem(at: recording)
+        try FileManager.default.moveItem(at: original, to: recording)
+
+        let restarted = makeService()
+        defer { restarted.stop() }
+        restarted.apply(.init(enabled: true, folders: [chosen.path]))
+        await restarted.waitUntilIdle()
+        XCTAssertEqual(restarted.totals.failed, 0)
+        XCTAssertEqual(restarted.totals.searchable, 1)
+        XCTAssertEqual(try segmentStarts(kind: "audio"), [0])
+    }
+
     func testAnInterruptedMediaReadIsSkippedAcrossLaunchesUntilTheRecordingChanges() async throws {
         try writeTone("interrupted.wav", seconds: 4)
         try writeTone("next.wav", seconds: 5)

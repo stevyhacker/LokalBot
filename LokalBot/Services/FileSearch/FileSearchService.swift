@@ -158,6 +158,7 @@ final class FileSearchService: ObservableObject {
     private let stopFlag = FileIndexStopFlag()
     private var passTask: Task<Void, Never>?
     private var passWanted = false
+    private var isTerminating = false
     private var changeTask: Task<Void, Never>?
     private var watcher: FileFolderWatcher?
     private var observers: [NSObjectProtocol] = []
@@ -202,9 +203,10 @@ final class FileSearchService: ObservableObject {
         return service
     }
 
-    var isAvailable: Bool { configuration.enabled && !configuration.folders.isEmpty }
+    var isAvailable: Bool { !isTerminating && configuration.enabled && !configuration.folders.isEmpty }
 
     func apply(_ next: Configuration) {
+        guard !isTerminating else { return }
         let previous = configuration
         configuration = next
         guard next.enabled else {
@@ -253,6 +255,14 @@ final class FileSearchService: ObservableObject {
         watcher = nil
         releaseTimer?.invalidate()
         releaseTimer = nil
+    }
+
+    func stopForTermination() async {
+        isTerminating = true
+        stop()
+        await withCheckedContinuation { continuation in
+            stopFlag.mediaReads.notify(queue: .main) { continuation.resume() }
+        }
     }
 
     var pauseReason: PauseReason? { PauseReason.current(isRecording: isRecording()) }
@@ -505,6 +515,8 @@ final class FileSearchService: ObservableObject {
                 }
             }
             for file in media {
+                stop.mediaReads.enter()
+                defer { stop.mediaReads.leave() }
                 if shouldStop() { break }
                 let start = Date()
                 guard try mediaReader.read(file, store: store, options: options, embedder: embedder,
