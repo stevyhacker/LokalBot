@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreServices
+import Darwin
 import DigUpKit
 import SQLite3
 import ImageIO
@@ -410,6 +411,155 @@ final class FileSearchServiceTests: XCTestCase {
         XCTAssertEqual(service.totals.byKind["doc"], 1)
     }
 
+    func testAStalledOggCannotHoldTheNextRecordingOrItsVectors() throws {
+        try writeTone("next.wav", seconds: 4)
+        let blocked = chosen.appendingPathComponent("stalled.ogg")
+        try write("stalled.ogg", String(repeating: "OggS", count: 256))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: blocked.path)
+        let store = try IndexStore(directory: root.appendingPathComponent(FileSearchService.indexFolderName))
+        _ = try FileSearchService.sync(store: store, roots: [chosen.path], options: .init())
+        XCTAssertTrue(try XCTUnwrap(store.pending(limit: 1).first).path.hasSuffix("/stalled.ogg"))
+        try FileManager.default.removeItem(at: blocked)
+        XCTAssertEqual(mkfifo(blocked.path, 0o600), 0)
+        let release = DispatchWorkItem {
+            let fd = open(blocked.path, O_RDWR | O_NONBLOCK)
+            if fd >= 0 { close(fd) }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: release)
+        defer { release.cancel() }
+
+        let result = try FileSearchService.index(
+            store: store, options: .init(),
+            session: .init(source: FakeFileEmbedder.workerInfo.vectorSource, makeEmbedder: { FakeFileEmbedder() }, end: {}),
+            stop: FileIndexStopFlag(), mediaReader: FileMediaReader(timeLimit: 2), progress: FilePassProgress { _ in })
+
+        let files = try store.files(under: [chosen.path])
+        let failed = try XCTUnwrap(files.first { $0.path.hasSuffix("/stalled.ogg") })
+        XCTAssertEqual(failed.state, "failed")
+        XCTAssertEqual(failed.detail, "It took too long to decode")
+        XCTAssertEqual(files.first { $0.path.hasSuffix("/next.wav") }?.state, "done")
+        XCTAssertEqual(result.left, 0)
+        XCTAssertEqual(result.filesRead, 2)
+        XCTAssertEqual(try store.counts().vectors, 1)
+        let audioCost = try XCTUnwrap(MeasuredCosts.load(from: store.directory).tallies["audioSecond"])
+        XCTAssertEqual(audioCost.units, 4, accuracy: 0.1)
+        XCTAssertGreaterThan(audioCost.seconds, 0)
+        let hits = try Searcher(store: store).search("next", queryVector: FakeFileEmbedder.vector(for: "sound"))
+        XCTAssertEqual(try XCTUnwrap(hits.first?.cosine), 1, accuracy: 0.001)
+        XCTAssertEqual(try segmentStarts(kind: "audio"), [0])
+    }
+
+    func testCancellationLeavesMediaPendingAndAMemoryLimitFailsOnlyThatFile() throws {
+        try write("retry.mp4", String(repeating: "video", count: 256))
+        let store = try IndexStore(directory: root.appendingPathComponent(FileSearchService.indexFolderName))
+        _ = try FileSearchService.sync(store: store, roots: [chosen.path], options: .init())
+        let file = try XCTUnwrap(store.pending(limit: 1).first)
+        XCTAssertEqual(file.kind, .video)
+        try FileManager.default.removeItem(atPath: file.path)
+        XCTAssertEqual(mkfifo(file.path, 0o600), 0)
+        var checks = 0
+        let finished = try FileMediaReader(timeLimit: 2).read(file, store: store, options: .init(), embedder: FakeFileEmbedder()) {
+            checks += 1
+            return checks > 1
+        }
+        XCTAssertFalse(finished)
+        let pending = try XCTUnwrap(store.pending(limit: 1).first)
+        XCTAssertNil(pending.detail)
+        XCTAssertTrue(try FileMediaReader(memoryLimit: 1).read(
+            pending, store: store, options: .init(), embedder: FakeFileEmbedder(), cancelled: { false }))
+        let failed = try XCTUnwrap(store.files(under: [chosen.path]).first)
+        XCTAssertEqual(failed.state, "failed")
+        XCTAssertEqual(failed.detail, "It exceeded the media decoder memory limit")
+    }
+
+    func testMediaStaysPendingWhenTheEmbedderFails() throws {
+        try writeTone("retry.wav", seconds: 4)
+        let store = try IndexStore(directory: root.appendingPathComponent(FileSearchService.indexFolderName))
+        _ = try FileSearchService.sync(store: store, roots: [chosen.path], options: .init())
+        let file = try XCTUnwrap(store.pending(limit: 1).first)
+        let embedder = FakeFileEmbedder()
+        embedder.audioError = WorkerError.died("test outage")
+        XCTAssertThrowsError(try FileMediaReader().read(file, store: store, options: .init(),
+                                                       embedder: embedder, cancelled: { false }))
+        let pending = try XCTUnwrap(store.pending(limit: 1).first)
+        XCTAssertNil(pending.detail)
+        XCTAssertEqual(try store.counts().vectors, 0)
+        XCTAssertTrue(try FileMediaReader().read(pending, store: store, options: .init(),
+                                                embedder: FakeFileEmbedder(), cancelled: { false }))
+        XCTAssertEqual(try store.counts().vectors, 1)
+    }
+
+    func testQuittingDuringMediaDecodingLeavesTheRecordingReadyToRetry() async throws {
+        try writeTone("retry.wav", seconds: 4)
+        let recording = chosen.appendingPathComponent("retry.wav")
+        let original = root.appendingPathComponent("original.wav")
+        let folder = root.appendingPathComponent(FileSearchService.indexFolderName)
+        let store = try IndexStore(directory: folder)
+        let service = FileSearchService(indexFolder: folder) { _ in
+            try FileManager.default.moveItem(at: recording, to: original)
+            XCTAssertEqual(mkfifo(recording.path, 0o600), 0)
+            return .init(source: FakeFileEmbedder.workerInfo.vectorSource,
+                         makeEmbedder: { FakeFileEmbedder() }, end: {})
+        }
+        defer { service.stop() }
+        service.apply(.init(enabled: true, folders: [chosen.path]))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while try store.pending(limit: 1).first?.detail != MediaIndexJob.reading {
+            guard ContinuousClock.now < deadline else { return XCTFail("Media read did not start") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        service.requestPass()
+        await service.stopForTermination()
+        let pending = try XCTUnwrap(store.pending(limit: 1).first)
+        XCTAssertNil(pending.detail)
+        await service.waitUntilIdle()
+        XCTAssertEqual(service.totals.pending, 1)
+        try FileManager.default.removeItem(at: recording)
+        try FileManager.default.moveItem(at: original, to: recording)
+
+        let restarted = makeService()
+        defer { restarted.stop() }
+        restarted.apply(.init(enabled: true, folders: [chosen.path]))
+        await restarted.waitUntilIdle()
+        XCTAssertEqual(restarted.totals.failed, 0)
+        XCTAssertEqual(restarted.totals.searchable, 1)
+        XCTAssertEqual(try segmentStarts(kind: "audio"), [0])
+    }
+
+    func testAnInterruptedMediaReadIsSkippedAcrossLaunchesUntilTheRecordingChanges() async throws {
+        try writeTone("interrupted.wav", seconds: 4)
+        try writeTone("next.wav", seconds: 5)
+        let folder = root.appendingPathComponent(FileSearchService.indexFolderName, isDirectory: true)
+        do {
+            let store = try IndexStore(directory: folder)
+            _ = try FileSearchService.sync(store: store, roots: [chosen.path], options: .init())
+            let file = try XCTUnwrap(store.pending(limit: nil).first { $0.path.hasSuffix("/interrupted.wav") })
+            try store.finish(file.id, state: "pending", detail: MediaIndexJob.reading)
+        }
+
+        let service = makeService()
+        defer { service.stop() }
+        service.apply(.init(enabled: true, folders: [chosen.path]))
+        await service.waitUntilIdle()
+        XCTAssertEqual(service.totals.pending, 0)
+        XCTAssertEqual(service.totals.failed, 1)
+        XCTAssertEqual(service.totals.searchable, 1)
+        XCTAssertEqual(try segmentStarts(kind: "audio"), [0])
+        let results = await service.search("next", queryVector: nil)
+        XCTAssertEqual(results.first?.name, "next.wav")
+        service.requestPass()
+        await service.waitUntilIdle()
+        XCTAssertEqual(starts, 1)
+
+        try writeTone("interrupted.wav", seconds: 6)
+        service.requestPass()
+        await service.waitUntilIdle()
+        XCTAssertEqual(service.totals.failed, 0)
+        XCTAssertEqual(service.totals.searchable, 2)
+        XCTAssertEqual(try segmentStarts(kind: "audio"), [0, 0])
+    }
+
     func testAPassFinishesWithoutTextRecognitionThatNeverAnswers() async throws {
         let screenshot = "Screenshot 2026-11-09 at 10.00.00.png"
         try writePicture(screenshot, width: 640, height: 480)
@@ -547,6 +697,7 @@ private final class BatteryFlag: @unchecked Sendable {
 }
 
 private final class FakeFileEmbedder: Embedder {
+    var audioError: WorkerError?
     static let workerInfo = WorkerInfo(model: "test/fake", revision: "0000000", runtime: "fake", dtype: "f32",
                                  dim: 768, textOnly: false, loadSeconds: nil)
     let info = FakeFileEmbedder.workerInfo
@@ -569,7 +720,8 @@ private final class FakeFileEmbedder: Embedder {
     }
 
     func embedAudio(_ paths: [String]) throws -> [Embedding] {
-        paths.map { _ in Embedding(vector: Self.vector(for: "sound"), error: nil) }
+        if let audioError { throw audioError }
+        return paths.map { _ in Embedding(vector: Self.vector(for: "sound"), error: nil) }
     }
 
     func close() {}

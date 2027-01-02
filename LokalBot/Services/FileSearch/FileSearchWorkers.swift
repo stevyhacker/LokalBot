@@ -3,6 +3,7 @@ import DigUpKit
 import Foundation
 
 final class FileIndexStopFlag: @unchecked Sendable {
+    let mediaReads = DispatchGroup()
     private let lock = NSLock()
     private var stopped = false
 

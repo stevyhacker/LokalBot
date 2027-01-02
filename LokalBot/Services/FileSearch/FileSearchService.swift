@@ -158,6 +158,7 @@ final class FileSearchService: ObservableObject {
     private let stopFlag = FileIndexStopFlag()
     private var passTask: Task<Void, Never>?
     private var passWanted = false
+    private var isTerminating = false
     private var changeTask: Task<Void, Never>?
     private var watcher: FileFolderWatcher?
     private var observers: [NSObjectProtocol] = []
@@ -202,9 +203,10 @@ final class FileSearchService: ObservableObject {
         return service
     }
 
-    var isAvailable: Bool { configuration.enabled && !configuration.folders.isEmpty }
+    var isAvailable: Bool { !isTerminating && configuration.enabled && !configuration.folders.isEmpty }
 
     func apply(_ next: Configuration) {
+        guard !isTerminating else { return }
         let previous = configuration
         configuration = next
         guard next.enabled else {
@@ -253,6 +255,14 @@ final class FileSearchService: ObservableObject {
         watcher = nil
         releaseTimer?.invalidate()
         releaseTimer = nil
+    }
+
+    func stopForTermination() async {
+        isTerminating = true
+        stop()
+        await withCheckedContinuation { continuation in
+            stopFlag.mediaReads.notify(queue: .main) { continuation.resume() }
+        }
     }
 
     var pauseReason: PauseReason? { PauseReason.current(isRecording: isRecording()) }
@@ -468,6 +478,7 @@ final class FileSearchService: ObservableObject {
                                   only: Set<Int64>? = nil, stop: FileIndexStopFlag,
                                   waitsForPower: @escaping @Sendable () -> Bool = { false },
                                   pacer: FileIndexPacer = FileIndexPacer(pacing: .unpaced),
+                                  mediaReader: FileMediaReader = FileMediaReader(),
                                   progress: FilePassProgress) throws -> FilePassOutcome {
         let indexer = try Indexer(store: store, options: options, makeEmbedder: session.makeEmbedder)
         defer { indexer.finish() }
@@ -484,12 +495,41 @@ final class FileSearchService: ObservableObject {
             pacer.restBetweenJobs { stop.isSet }
             return stop.isSet
         }
-        let read = try indexer.run(only: only, shouldStop: shouldStop) { event in
+        let (regular, media) = try mediaReader.splitQueue(store: store, only: only)
+        let read = try indexer.run(only: regular, shouldStop: shouldStop) { event in
             outcome.seconds += event.seconds
-            progress.files(done: event.done, total: event.total)
+            progress.files(done: event.done, total: event.total + media.count)
         }
         outcome.unanswered = read[Self.leftUnread] ?? 0
         outcome.filesRead = read.values.reduce(0, +) - outcome.unanswered
+        if !media.isEmpty, !stop.isSet {
+            let embedder = try session.makeEmbedder()
+            let total = outcome.filesRead + outcome.unanswered + media.count
+            var costs = MeasuredCosts()
+            defer {
+                embedder.close()
+                if !costs.tallies.isEmpty {
+                    var saved = MeasuredCosts.load(from: store.directory)
+                    for (name, tally) in costs.tallies { saved.add(name, units: tally.units, seconds: tally.seconds) }
+                    saved.save(to: store.directory)
+                }
+            }
+            for file in media {
+                stop.mediaReads.enter()
+                defer { stop.mediaReads.leave() }
+                if shouldStop() { break }
+                let start = Date()
+                guard try mediaReader.read(file, store: store, options: options, embedder: embedder,
+                                           cancelled: { stop.isSet || bigRead && waitsForPower() }) else { break }
+                let seconds = Date().timeIntervalSince(start)
+                if let duration = try? store.info(of: file.id)["duration"].flatMap(Double.init) {
+                    costs.add(file.kind == .audio ? "audioSecond" : "videoSecond", units: duration, seconds: seconds)
+                }
+                outcome.seconds += seconds
+                outcome.filesRead += 1
+                progress.files(done: outcome.filesRead + outcome.unanswered, total: total)
+            }
+        }
         if bigRead, !shouldStop() {
             try indexer.finishLongFiles(shouldStop: shouldStop) { step in
                 outcome.seconds += step.seconds
