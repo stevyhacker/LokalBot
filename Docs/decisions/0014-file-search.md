@@ -55,6 +55,18 @@ DigUp reads the words in screenshots and scanned PDF pages, and it used to ask V
 
 Where: `LokalBot/Services/FileSearch/FileTextRecognition.swift` (`FileTextRecognition`).
 
+### A stuck Mac decoder can only hold up one file
+
+In [#812](https://github.com/stevyhacker/LokalBot/issues/812), AVFoundation never returned from `copyNextSampleBuffer` on one Ogg recording. DigUp prepares the next job before it commits the current one. Even a timeout around the indexing call would leave that work running inside the app.
+
+The Mac now keeps audio and video out of the in-process queue. The app starts its bundled `lokalbot-media-reader` for one pending file ID at a time. The helper uses the same DigUp indexer, windowing, frame selection and SQLite transaction as before. It asks the app to embed each temporary WAV or JPEG over private pipes. The reader never receives the model server's token. DigUp leaves its first job out of its timing estimates, so the app records elapsed time for successfully indexed media.
+
+While the helper is decoding, the app checks for cancellation, elapsed time and physical footprint every 200 ms. Files smaller than 16 MiB get one minute. Larger files get 15 minutes to accommodate long videos. The helper gets up to 4 GiB. Time spent waiting for the model is separate. The app kills a stuck helper, removes its temporary files and moves on. The helper also exits if its parent disappears.
+
+Before decoding, the app marks the pending row `Reading media`. The helper clears that marker when it reaches embedding. A timeout, excessive memory use, decoder crash or marker left by an interrupted decode fails that file until it changes. A deliberate pause or a model failure leaves the file pending for another pass.
+
+Where: `LokalBot/Services/FileSearch/` (`FileMediaReader`, `MediaReaderMain`, `MediaIndexJob`, `FileSearchService.index`).
+
 ### Sound is embedded in 30-second windows
 
 The model silently ignores sound past 30 s of one input, so audio is cut into windows no longer than that.

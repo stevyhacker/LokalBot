@@ -79,6 +79,7 @@ targetTemplates:
     sources:
       - path: LokalBot
         excludes:
+          - Services/FileSearch/MediaReaderMain.swift
           - Resources/pi
           - Resources/ModelChecks
           - Resources/ModelAssets
@@ -167,6 +168,13 @@ targetTemplates:
       # dependency so it's built first; `link: false` because a tool is
       # copied, not linked into the app.
       - target: lokalbot-cli
+        link: false
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+      - target: lokalbot-media-reader
         link: false
         embed: true
         codeSign: true
@@ -478,6 +486,24 @@ targets:
         # Hosted CI still passes CODE_SIGNING_ALLOWED=NO in ui-tests.yml.
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 3N8B4562P4
+
+  lokalbot-media-reader:
+    type: tool
+    platform: macOS
+    sources:
+      - LokalBot/Services/FileSearch/MediaReaderMain.swift
+      - LokalBot/Services/FileSearch/MediaIndexJob.swift
+    dependencies:
+      - package: DigUp
+        product: DigUpKit
+    settings:
+      base:
+        SWIFT_VERSION: "5.10"
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: 3N8B4562P4
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
 
   lokalbot-cli:
     type: tool
