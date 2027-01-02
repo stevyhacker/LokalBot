@@ -93,8 +93,32 @@ final class CompanionOpApplierTests: XCTestCase {
         XCTAssertEqual(app.meetings.first { $0.id == meeting.id }?.title, "Team sync")
     }
 
+    func testStatusRequiresCurrentMeetingSharingBeforeMatchingAnAction() throws {
+        let change = try op(actionID: "act-deck")
+        let fallback = try op(actionID: "old-id", text: "Send the revised pricing deck to Maya")
+        XCTAssertEqual(applier.apply(change, sharing: nil).result.status, .rejected)
+        var sharing = CompanionSharing(enabled: false)
+        XCTAssertEqual(applier.apply(change, sharing: sharing).result.status, .rejected)
+        sharing.enabled = true
+        sharing.dataClasses.meetings = false
+        XCTAssertEqual(applier.apply(fallback, sharing: sharing).result.status, .rejected)
+        sharing.dataClasses.meetings = true
+        sharing.history = .days30
+        let old = try op(actionID: "act-deck", meetingID: fixture.olderMeeting.id)
+        let result = applier.apply(old, sharing: sharing).result
+        XCTAssertEqual(result.status, .unmatched)
+        XCTAssertEqual(result.message, "This meeting is no longer shared.")
+        XCTAssertNil(savedStatus("act-deck"))
+        XCTAssertEqual(outcomes.projection(for: fixture.designReview.id)?
+            .actionReferences.first { $0.action.id == "act-deck" }?.status, .open)
+    }
+
+    private func applyShared(_ operation: String) -> CompanionOpApplier.Outcome {
+        applier.apply(operation, sharing: CompanionSharing())
+    }
+
     func testSetStatusByID() throws {
-        let outcome = applier.apply(try op(actionID: "act-deck"))
+        let outcome = applyShared(try op(actionID: "act-deck"))
         XCTAssertEqual(outcome.result.status, .applied)
         XCTAssertEqual(outcome.meetingID, fixture.designReview.id)
         XCTAssertEqual(savedStatus("act-deck"), .done)
@@ -103,39 +127,39 @@ final class CompanionOpApplierTests: XCTestCase {
     }
 
     func testSetStatusFallsBackToTheTextSnapshot() throws {
-        let outcome = applier.apply(try op(actionID: "act-id-before-reprocessing",
+        let outcome = applyShared(try op(actionID: "act-id-before-reprocessing",
                                            text: "send the revised pricing deck to Maya!", status: "deferred"))
         XCTAssertEqual(outcome.result.status, .applied)
         XCTAssertEqual(savedStatus("act-deck"), .deferred)
     }
 
     func testUnknownActionIsUnmatchedAndChangesNothing() throws {
-        let outcome = applier.apply(try op(actionID: "act-gone", text: "Book the offsite venue"))
+        let outcome = applyShared(try op(actionID: "act-gone", text: "Book the offsite venue"))
         XCTAssertEqual(outcome.result.status, .unmatched)
         XCTAssertNotNil(outcome.result.message)
         XCTAssertNil(savedStatus("act-deck"))
 
-        let missingMeeting = applier.apply(try op(actionID: "act-deck", meetingID: UUID()))
+        let missingMeeting = applyShared(try op(actionID: "act-deck", meetingID: UUID()))
         XCTAssertEqual(missingMeeting.result.status, .unmatched)
     }
 
     func testDeviceCannotSubmitOrApproveDesktopCommands() throws {
         for type in ["shadow.run", "shadow.approve", "shadow.listen", "shadow.frame", "shadow.confirm"] {
             let operation = try op(actionID: "act-deck", text: "Click Bold", type: type)
-            XCTAssertEqual(applier.apply(operation).result.status, .rejected)
+            XCTAssertEqual(applyShared(operation).result.status, .rejected)
             XCTAssertNil(savedStatus("act-deck"))
         }
     }
 
     func testMalformedOpsAreRejected() throws {
-        XCTAssertEqual(applier.apply("{").result.status, .rejected)
-        XCTAssertEqual(applier.apply(try op(actionID: "act-deck", status: "archived")).result.status, .rejected)
-        XCTAssertEqual(applier.apply(try op(actionID: "act-deck", type: "action.delete")).result.status, .rejected)
+        XCTAssertEqual(applyShared("{").result.status, .rejected)
+        XCTAssertEqual(applyShared(try op(actionID: "act-deck", status: "archived")).result.status, .rejected)
+        XCTAssertEqual(applyShared(try op(actionID: "act-deck", type: "action.delete")).result.status, .rejected)
         XCTAssertNil(savedStatus("act-deck"))
     }
 
     func testSampleMeetingsCannotBeChangedFromADevice() throws {
-        let outcome = applier.apply(try op(actionID: "act-deck", meetingID: fixture.sampleMeeting.id))
+        let outcome = applyShared(try op(actionID: "act-deck", meetingID: fixture.sampleMeeting.id))
         XCTAssertEqual(outcome.result.status, .unmatched)
     }
 

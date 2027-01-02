@@ -242,6 +242,7 @@ impl SyncClient {
         let mut store = self.store.lock();
         let mut meeting = store
             .body(MEETING, &meeting_id)?
+            .filter(|body| body["mergedInto"].is_null())
             .ok_or_else(|| SyncError::invalid("There is no such meeting."))?;
         let action = meeting
             .get_mut("actions")

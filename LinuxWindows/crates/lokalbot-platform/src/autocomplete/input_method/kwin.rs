@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender};
 
 use super::super::policy::ReadPolicy;
 use super::super::{AcceptKeys, FocusHandler, InputSourceSteps};
-use super::kwin_wire::{self, Event, Inbox, Outbox, Request, VERSION};
+use super::kwin_wire::{self, Event, FieldAction, Inbox, Outbox, Request, VERSION};
 use super::surface::{self, Request as Question};
 use super::{Command, Content, Core, GhostStyle, Handle, Output, Surrounding};
 
@@ -97,14 +97,22 @@ fn run(mut route: Route, commands: Receiver<Command>, mut wake: UnixStream) {
 #[derive(Default)]
 struct Link {
     stream: Option<UnixStream>,
+    ready: bool,
+    field: Option<u64>,
     inbox: Inbox,
     outbox: Outbox,
 }
 
 impl Link {
     fn push(&mut self, request: &Request) {
-        if self.stream.is_some() {
+        if self.stream.is_some() && (self.ready || matches!(request, Request::Hello { .. })) {
             self.outbox.push(request);
+        }
+    }
+
+    fn send_to_field(&mut self, action: FieldAction) {
+        if let Some(generation) = self.field {
+            self.push(&Request::Field { generation, action });
         }
     }
 }
@@ -115,7 +123,7 @@ impl Output for Link {
     }
 
     fn ghost(&mut self, style: GhostStyle, text: &str) {
-        self.push(&Request::Ghost {
+        self.send_to_field(FieldAction::Ghost {
             text: text.into(),
             emphasis_chars: style.emphasis_chars,
             dark: style.dark,
@@ -123,7 +131,7 @@ impl Output for Link {
     }
 
     fn nudge(&mut self) {
-        self.push(&Request::Nudge);
+        self.send_to_field(FieldAction::Nudge);
     }
 
     fn commit(&mut self, removed_before: &str, removed_after: &str, text: &str, preedit: &str) {
@@ -144,7 +152,7 @@ impl Output for Link {
         next: &str,
         style: GhostStyle,
     ) {
-        self.push(&Request::Commit {
+        self.send_to_field(FieldAction::Commit {
             delete_before: u32::try_from(removed_before.len()).unwrap_or(u32::MAX),
             delete_after: u32::try_from(removed_after.len()).unwrap_or(u32::MAX),
             text: text.into(),
@@ -155,7 +163,7 @@ impl Output for Link {
     }
 
     fn release_keys(&mut self) {
-        self.push(&Request::Grab { on: false });
+        self.send_to_field(FieldAction::Grab { on: false });
     }
 }
 
@@ -182,10 +190,10 @@ impl Route {
                 self.accept_keys = keys;
                 self.link.push(&Request::keys(keys));
             }
-            Some(Command::Grab(on)) => self.link.push(&Request::Grab { on }),
-            Some(Command::PassThrough(key)) => {
-                self.link.push(&Request::PassThrough { key: key.into() })
-            }
+            Some(Command::Grab(on)) => self.link.send_to_field(FieldAction::Grab { on }),
+            Some(Command::PassThrough(key)) => self
+                .link
+                .send_to_field(FieldAction::PassThrough { key: key.into() }),
             Some(_) => {}
         }
         true
@@ -217,9 +225,18 @@ impl Route {
     fn connect(&mut self) {
         let stream = kwin_wire::socket_path()
             .and_then(UnixStream::connect)
-            .and_then(|stream| stream.set_nonblocking(true).map(|()| stream));
+            .and_then(|stream| {
+                kwin_wire::authenticate(&stream)?;
+                stream.set_nonblocking(true)?;
+                Ok(stream)
+            });
         let stream = match stream {
             Ok(stream) => stream,
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                self.retry_at = Some(Instant::now() + RETRY_MISMATCHED);
+                self.core.set_limitation(Some(mismatched_text()));
+                return;
+            }
             Err(_) => {
                 self.retry_at = Some(Instant::now() + RETRY_EVERY);
                 self.core.set_limitation(Some(not_chosen_text()));
@@ -230,8 +247,6 @@ impl Route {
         self.retry_at = None;
         self.link.stream = Some(stream);
         self.link.push(&Request::Hello { version: VERSION });
-        self.link.push(&Request::Reading { on: self.reading });
-        self.link.push(&Request::keys(self.accept_keys));
         self.core
             .set_limitation(super::module_override(|name| std::env::var(name).ok()));
     }
@@ -243,6 +258,8 @@ impl Route {
         if let Some(mut stream) = self.link.stream.take() {
             let _ = self.link.outbox.flush(&mut stream);
         }
+        self.link.ready = false;
+        self.link.field = None;
         self.link.inbox.clear();
         self.link.outbox.clear();
         self.core.deactivate(&mut self.link);
@@ -285,17 +302,31 @@ impl Route {
     }
 
     fn event(&mut self, event: Event) {
+        if !self.link.ready && !matches!(event, Event::Hello { .. }) {
+            self.lost(RETRY_MISMATCHED, mismatched_text());
+            return;
+        }
         match event {
             Event::Hello { version } => {
-                if version != VERSION {
+                if self.link.ready || version != VERSION {
                     log::warn!(
                         "autocomplete: the KWin input method speaks version {version}, LokalBot {VERSION}"
                     );
                     self.lost(RETRY_MISMATCHED, mismatched_text());
+                    return;
                 }
+                self.link.ready = true;
+                self.link.push(&Request::Reading { on: self.reading });
+                self.link.push(&Request::keys(self.accept_keys));
             }
-            Event::Field => self.core.activate(&mut self.link),
-            Event::NoField => self.core.deactivate(&mut self.link),
+            Event::Field { generation } => {
+                self.link.field = Some(generation);
+                self.core.activate(&mut self.link);
+            }
+            Event::NoField => {
+                self.link.field = None;
+                self.core.deactivate(&mut self.link);
+            }
             Event::State {
                 content,
                 surrounding,
@@ -420,6 +451,35 @@ fn exec_program(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_commits_keep_the_generation_at_the_time_of_the_edit() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let mut link = Link {
+            ready: true,
+            stream: Some(stream),
+            ..Link::default()
+        };
+        for field in [Some(41), Some(42), None] {
+            link.field = field;
+            link.commit("a", "", "b", "");
+        }
+        link.outbox.flush(link.stream.as_mut().unwrap()).unwrap();
+        let mut inbox = Inbox::default();
+        assert!(inbox.fill(&mut peer).unwrap());
+        for expected in [41, 42] {
+            let Request::Field {
+                generation,
+                action: FieldAction::Commit { .. },
+            } = inbox.next::<Request>().unwrap().unwrap()
+            else {
+                panic!("expected a field-bound commit");
+            };
+            assert_eq!(generation, expected);
+        }
+        assert!(inbox.next::<Request>().is_none());
+    }
 
     #[test]
     fn the_entry_puts_lokalbot_on_plasmas_virtual_keyboard_list_and_nowhere_else() {

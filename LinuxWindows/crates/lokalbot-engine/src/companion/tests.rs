@@ -1251,6 +1251,63 @@ fn rename_only_accepts_shared_completed_meetings() {
 }
 
 #[test]
+fn sharing_guard_checks_current_scope_before_matching_an_action() {
+    let fixture = fixture();
+    let meeting = &fixture.design_review;
+    let mut chosen = sharing();
+    let change = |sharing: &Sharing, meeting: &Meeting, id: &str| {
+        ops::apply(
+            &fixture.library,
+            sharing,
+            &set_status(
+                meeting,
+                id,
+                Some("Send the revised pricing deck to Maya"),
+                "done",
+            ),
+        )
+        .result
+    };
+    chosen.enabled = false;
+    assert_eq!(change(&chosen, meeting, "act-deck").status, "rejected");
+    chosen.enabled = true;
+    chosen.data_classes.meetings = false;
+    assert_eq!(change(&chosen, meeting, "old-id").status, "rejected");
+    chosen.data_classes.meetings = true;
+    chosen.history = HistoryWindow::Days30;
+    for blocked in [
+        &fixture.older,
+        &fixture.sample,
+        &fixture.live,
+        &fixture.merged_source,
+    ] {
+        let result = change(&chosen, blocked, "act-deck");
+        assert_eq!(result.status, "unmatched");
+        assert_eq!(
+            result.message.as_deref(),
+            Some("This meeting is no longer shared.")
+        );
+    }
+    assert_eq!(action_status(&fixture.library, meeting, "act-deck"), "open");
+}
+
+#[test]
+fn sharing_guard_uses_the_publishers_resolved_merge_membership() {
+    let fixture = fixture();
+    let meeting = &fixture.design_review;
+    let mut parent = fixture.merged_parent.clone();
+    parent.merged_source_meeting_ids = Some(vec![meeting.id]);
+    fixture.library.save_meeting(&parent).unwrap();
+    let outcome = ops::apply(
+        &fixture.library,
+        &sharing(),
+        &set_status(meeting, "act-deck", None, "done"),
+    );
+    assert_eq!(outcome.result.status, "unmatched");
+    assert_eq!(action_status(&fixture.library, meeting, "act-deck"), "open");
+}
+
+#[test]
 fn set_status_by_id() {
     let fixture = fixture();
     let meeting = &fixture.design_review;

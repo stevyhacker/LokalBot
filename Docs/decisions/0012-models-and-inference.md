@@ -586,7 +586,8 @@ Where: `LinuxWindows/crates/lokalbot-ai/src/download.rs` (`agent`).
 
 ### Archive extraction fails on any entry that escapes the destination
 
-`.zip`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2` and `.tar` archives are extracted into `dest`; an absolute path, `..` or a link pointing out fails the whole extraction.
+The Windows and Linux extractor accepts ZIP and tar archives, including gzip and bzip2 compressed tar. It checks each destination directory, writes regular files first and copies library aliases only from those files. Link chains must resolve to an extracted file within 40 hops. Copies count toward the size limit. Existing symlinks and Windows reparse points are refused.
+
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/download.rs` (`extract_archive`).
 
