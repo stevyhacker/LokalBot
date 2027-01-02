@@ -89,14 +89,14 @@ private struct PhoneTranscript: View {
                 } footer: {
                     Text("TinyASR downloads models from Hugging Face. The transcript stays here until the recording is transferred or deleted.")
                 }
-#if DEBUG && canImport(LokalBotPhoneSummary)
+#if !DEBUG || canImport(LokalBotPhoneSummary)
                 if work == nil, recording == nil || !transcript.isEmpty {
                     Section {
                         NavigationLink {
                             PhoneSummary(transcript: transcript)
                         } label: {
                             Label {
-                                Text(verbatim: recording == nil ? "Summary model" : "Summarize on device")
+                                if recording == nil { Text("Summary model") } else { Text("Summarize on device") }
                             } icon: {
                                 Image(systemName: "text.alignleft")
                             }
@@ -325,7 +325,7 @@ private struct PhoneTranscript: View {
     }
 }
 
-private struct SpeechLanguages: View {
+struct SpeechLanguages: View {
     let languages: [PhoneSpeechLanguage]
     let selection: String?
     let choose: (String) -> Void
@@ -372,7 +372,7 @@ private struct SpeechLanguages: View {
     }
 }
 
-private enum SpeechDownload {
+enum SpeechDownload {
     static func install(_ sources: [PhonePackSource], in directory: URL, language: String, token: CancelToken) async throws {
         let session = URLSession(configuration: .ephemeral)
         var downloads: [URL] = []

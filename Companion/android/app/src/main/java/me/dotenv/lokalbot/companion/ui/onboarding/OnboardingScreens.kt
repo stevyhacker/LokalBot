@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.ZoneId
 import me.dotenv.lokalbot.companion.R
+import me.dotenv.lokalbot.companion.ui.recording.DictationButton
 import me.dotenv.lokalbot.companion.ui.recording.PhoneTranscriptButton
 import me.dotenv.lokalbot.companion.data.DeviceRecording
 import me.dotenv.lokalbot.companion.data.RecordingState
@@ -141,6 +142,7 @@ fun WelcomeScreen(
             OutlinedButton(onClick = onTrySample, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.welcome_try_sample))
             }
+            DictationButton()
             PhoneTranscriptButton()
             Text(stringResource(R.string.welcome_requirement), style = LokalBotType.caption, color = LokalBotTheme.supportingText, textAlign = TextAlign.Center)
         }

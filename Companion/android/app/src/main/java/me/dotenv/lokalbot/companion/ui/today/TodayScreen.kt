@@ -53,6 +53,7 @@ import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.meetings.MeetingRow
 import me.dotenv.lokalbot.companion.ui.navigation.Destination
+import me.dotenv.lokalbot.companion.ui.recording.DictationButton
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTokens
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
@@ -117,6 +118,7 @@ fun TodayContent(
                                 IconButton(onClick = onAskAboutToday) {
                                     Icon(Icons.Outlined.AutoAwesome, stringResource(R.string.today_ask_about_today), tint = LokalBotTheme.palette.accentText)
                                 }
+                                DictationButton(icon = true)
                                 HeaderRecordButton()
                             },
                         )

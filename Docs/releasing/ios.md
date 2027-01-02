@@ -2,6 +2,11 @@
 
 Part of the [release runbook](../../RELEASING.md).
 
+The archive job builds the [local cleanup and summary runtime](../../Companion/summary/README.md)
+with CMake and verifies the unsigned app before signing. For a manual archive,
+run `Companion/summary/build.sh iphoneos` first. The 1.29 GB model is an
+optional download. Check both features on a physical device before distribution.
+
 The app is on the [App Store](https://apps.apple.com/app/id6836773709) as
 `me.dotenv.LokalBot.companion`, team `3N8B4562P4`. The tag that releases macOS
 also sends it to App Review, while the `APP_STORE_PUBLISH` repository variable is

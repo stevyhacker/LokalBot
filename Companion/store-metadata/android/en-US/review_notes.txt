@@ -15,6 +15,10 @@ Desktop pairing and Data Safety:
 - Camera permission is used only for QR pairing codes.
 - Optional model downloads let Hugging Face and its download hosts see the requested file and the device's IP address. They receive no recordings or transcripts.
 
+To test dictation without pairing, tap "Dictate" on the welcome screen. Select English, download TinyASR if prompted and tap "Start dictation". Allow microphone access, speak, then tap "Stop". Edit or copy the text. Closing the editor discards it. Dictation runs in the foreground and creates no saved recording.
+
 To try on-device transcription, save a short recording in English or Spanish. Tap "On-device transcription" below the recording. Select the language manually or turn on "Detect language automatically". If asked, tap "Download detector". Check the language and tap "Download TinyASR" if prompted. Once the pack is ready, tap "Transcribe". Transcription and search work offline without pairing.
 
 For a second test, record several sentences in English, pause and speak several sentences in Spanish. With the detector installed and automatic detection on, turn on "Multiple languages" below the recording. The app lists the languages it detects. Download any missing pack and tap "Transcribe". Both passages should appear in one transcript.
+
+For a summary, tap "Summarize on device" under a local transcript. For dictation cleanup, stop dictating and tap "Clean up on device". Both use one optional 1.29 GB download. Tap "Generate draft" and compare it with "View source passage". Summaries are in English. Tap "Use edit" to apply a correction. Both features work offline after download. "Remove model" frees the space.

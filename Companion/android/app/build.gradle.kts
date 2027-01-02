@@ -8,6 +8,48 @@ plugins {
 val sampleLibrary = rootProject.layout.projectDirectory.file("../protocol/fixtures/sample-library.json")
 val summaryLibraries = rootProject.layout.projectDirectory.dir("../../Vendor/phone-summary/android")
 
+abstract class BuildPhoneSummary @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val ndkProperties: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        val output = outputDir.get().asFile
+        exec.exec {
+            commandLine("bash", sources.file("build.sh").get().asFile, "arm64-v8a", "x86_64")
+            environment("ANDROID_NDK_HOME", ndkProperties.get().asFile.parent)
+            environment("SUMMARY_ANDROID_OUT", output)
+            environment("EMULATOR_AVX", "OFF")
+        }
+        for (abi in listOf("arm64-v8a", "x86_64")) {
+            check(output.resolve("$abi/liblb_summary.so").length() > 0)
+        }
+    }
+}
+
+val summaryNdk = listOf("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK_LATEST_HOME")
+    .map { name -> providers.environmentVariable(name).filter { it.isNotBlank() }.map { File(it) } }
+    .reduce { first, next -> first.orElse(next) }
+    .orElse(androidComponents.sdkComponents.sdkDirectory.map { sdk ->
+        sdk.dir("ndk").asFile.listFiles().orEmpty()
+            .filter { it.resolve("source.properties").isFile }
+            .maxByOrNull { it.name.split('.').joinToString(".") { part -> part.padStart(10, '0') } }
+            ?: error("Install the Android NDK or set ANDROID_NDK_HOME")
+    })
+
+val buildReleaseSummary = tasks.register<BuildPhoneSummary>("buildReleaseSummary") {
+    sources.set(rootProject.layout.projectDirectory.dir("../summary"))
+    ndkProperties.set(layout.file(summaryNdk.map { it.resolve("source.properties") }))
+}
+
 abstract class CopySampleLibrary : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -43,7 +85,6 @@ android {
         versionCode = 82
         versionName = "0.18.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("boolean", "PHONE_SUMMARY", "false")
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
 
@@ -55,6 +96,7 @@ android {
             buildConfigField("boolean", "PHONE_SUMMARY", built.toString())
         }
         release {
+            buildConfigField("boolean", "PHONE_SUMMARY", "true")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -103,6 +145,9 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        checkNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(buildReleaseSummary, BuildPhoneSummary::outputDir)
+    }
     onVariants { variant ->
         variant.sources.assets?.addStaticSourceDirectory("../../licenses")
         variant.sources.assets?.addGeneratedSourceDirectory(copySampleLibrary, CopySampleLibrary::outputDir)

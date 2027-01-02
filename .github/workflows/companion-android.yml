@@ -237,6 +237,12 @@ jobs:
         working-directory: Companion/android
         run: ./gradlew :app:assembleRelease :app:bundleRelease
 
+      - name: Verify the cleanup and summary runtime in both release packages
+        run: |
+          python3 Companion/summary/verify_release.py \
+            Companion/android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            Companion/android/app/build/outputs/bundle/release/app-release.aab
+
       - name: Wait for the stand-in computer
         wait: host
 

@@ -64,6 +64,7 @@ struct WelcomeScreen: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
+                    DictationButton()
                     PhoneTranscriptButton()
                     if let error {
                         Text(error).workspaceTextRole(.warning)

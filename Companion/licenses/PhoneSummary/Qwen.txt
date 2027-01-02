@@ -1,0 +1,12 @@
+Qwen3.5 2B LokalBot v4 (Q4_K_M)
+
+LokalBot fine-tuned and quantized Qwen/Qwen3.5-2B for local use.
+https://huggingface.co/Qwen/Qwen3.5-2B
+https://huggingface.co/stevyhacker/Qwen3.5-2B-LokalBot-GGUF/tree/4efd3b4d7fa1ac2cfea6b5e5bcbfec7d5ae87959
+
+The weights are available under the Apache License, Version 2.0.
+See TinyASR/Apache-2.0.txt for the full text. The app downloads the
+weights only on request.
+
+The bundled inference engine is llama.cpp (MIT, see llama.cpp.txt).
+https://github.com/ggml-org/llama.cpp/tree/b13604

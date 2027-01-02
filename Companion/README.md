@@ -69,6 +69,30 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    or dead battery loses only the last moments; a cut-short recording is
    recovered automatically at the next launch.
 
+## Dictate without saving a recording
+
+Open **Dictate** on the welcome screen, in Settings or from the waveform
+button in Today. No pairing is needed. Pick one spoken language. If you
+already downloaded its TinyASR pack for recordings, you can use it offline.
+Otherwise tap **Download TinyASR**. You can enter names or technical terms
+separated by commas to help the recognizer.
+
+Tap **Start dictation**, speak and tap **Stop**. The last few words may
+change as you speak. Edit the result, dictate more, copy it or share it.
+Closing the sheet discards the draft and vocabulary hints. No audio file
+or meeting is created. Switching apps interrupts the current take.
+
+The waveform in **Ask** or **Meetings** starts with a copy of your question
+or search. Tap **Use text** to put the edited draft back. Search updates
+immediately. Ask waits for you to send it. Dismiss the sheet to leave the
+original field unchanged.
+
+Dictation is available inside the app. Automatic detection and language
+changes are available for saved recordings.
+
+[Dictation checks and Android screenshots](../Docs/reports/validation/companion-dictation/README.md)
+include a repeatable test for both microphone formats.
+
 ## Transcribe a recording without a computer
 
 You can transcribe saved recordings in more than 70 languages. This also
@@ -124,12 +148,17 @@ Transcripts stay on this device until you delete the recording or the paired
 computer confirms receipt of its audio. Transfer still starts automatically
 when available. The computer generates its own meeting and summary.
 
-## Try local summaries in a debug build
+## Clean up dictation and summarize a recording
 
-The [2B prototype](summary/README.md) adds **Summarize on device** to
-saved recordings that have a local transcript. It works before pairing.
-Drafts stay in memory until you close the summary screen. The prototype
-requires a separate build step and an optional 1.29 GB download.
+After dictating, tap **Clean up on device**. For a recording with a local
+transcript, tap **Summarize on device**. Both use the same optional
+[1.29 GB model](summary/README.md). Download it once, then tap
+**Generate draft**. Both features work offline without pairing.
+
+Check **View source passage** before accepting an edit with **Use edit**.
+Cleanup keeps the original language. Summaries are in English, with separate
+drafts for longer recordings. Closing the screen discards the drafts.
+**Remove model** frees the space and keeps your recordings and transcripts.
 
 ## Share a meeting or Day Digest
 
@@ -160,6 +189,7 @@ cd LinuxWindows && cargo test --locked -p lokalbot-sync --features phone-asr --l
 
 # Swift package for the Mac app and the iOS app (writes Vendor/lokalbot-sync/)
 Scripts/build/build-sync-xcframework.sh
+Companion/summary/build.sh iphoneos iphonesimulator
 
 # Android native libraries and Kotlin bindings (needs the Android NDK)
 Scripts/build/build-sync-android.sh

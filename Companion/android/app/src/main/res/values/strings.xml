@@ -481,4 +481,32 @@
     <string name="asr_failure">Couldn’t finish. Try again.</string>
     <string name="asr_downloading">Downloading…</string>
     <string name="asr_transcribing">Transcribing…</string>
+    <string name="dictate">Dictate</string>
+    <string name="dictation_terms">Names and terms, separated by commas</string>
+    <string name="dictation_privacy">TinyASR downloads from Hugging Face. Dictation runs on this device without saving audio.</string>
+    <string name="dictation_use">Use text</string>
+    <string name="dictation_start">Start dictation</string>
+    <string name="dictation_listening">Listening…</string>
+
+    <string name="model_cleanup">Clean up on device</string>
+    <string name="model_title">Summary model</string>
+    <string name="model_summarize">Summarize on device</string>
+    <string name="model_summary">Local summary</string>
+    <string name="model_generate">Generate draft</string>
+    <string name="model_writing">Writing draft</string>
+    <string name="model_removing">Removing model</string>
+    <string name="model_download">Download model (1.29 GB)</string>
+    <string name="model_draft">Draft</string>
+    <string name="model_source">View source passage</string>
+    <string name="model_hide_source">Hide source passage</string>
+    <string name="model_apply">Use edit</string>
+    <string name="model_remove">Remove model</string>
+    <string name="model_confirm">Remove the model for summaries and cleanup?</string>
+    <string name="model_privacy">Hugging Face and its download hosts see your IP address. Your text stays on this device.</string>
+    <string name="model_cleanup_hint">Up to 768 tokens. Compare the edit with the original.</string>
+    <string name="model_summary_hint">Each section gets an English draft. Check names and dates. Closing this screen clears the draft.</string>
+    <string name="model_damaged">Model verification failed. Remove any installed copy and download it again.</string>
+    <string name="model_failure">Check free space and memory, then try again.</string>
+    <string name="model_unavailable">This device couldn’t load the model.</string>
+    <string name="model_elapsed">Generated on device in %1$s s</string>
 </resources>

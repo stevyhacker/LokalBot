@@ -55,7 +55,7 @@ for platform in "$@"; do
       cp Companion/summary/summary.h Companion/summary/module.modulemap "$root/src/LICENSE" "$out/"
       ;;
     arm64-v8a|x86_64)
-      out="$root/android/$platform"
+      out="${SUMMARY_ANDROID_OUT:-$root/android}/$platform"
       mkdir -p "$out"
       "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-unneeded \
         -o "$out/liblb_summary.so" "$build/liblb_summary.so"

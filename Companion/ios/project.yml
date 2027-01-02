@@ -27,6 +27,9 @@ targets:
       - path: ../licenses/TinyASR
         type: folder
         buildPhase: resources
+      - path: ../licenses/PhoneSummary
+        type: folder
+        buildPhase: resources
       - path: App
         excludes:
           - Info.plist
@@ -67,8 +70,8 @@ targets:
           LokalBot uses the camera to scan the pairing code your computer shows.
           Nothing is recorded or saved.
         NSMicrophoneUsageDescription: >-
-          LokalBot records meetings when you ask it to, and sends them only to
-          your own computer, which transcribes them.
+          LokalBot uses the microphone for on-device dictation and for meeting
+          recordings you can send to your computer.
         NSFaceIDUsageDescription: >-
           LokalBot can ask for Face ID before showing your meetings and
           actions, if you turn on App Lock.
@@ -80,10 +83,10 @@ targets:
     settings:
       configs:
         Debug:
-          SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/../../Vendor/phone-summary/$(PLATFORM_NAME)"
-          LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../Vendor/phone-summary/$(PLATFORM_NAME)"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
       base:
+        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/../../Vendor/phone-summary/$(PLATFORM_NAME)"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../Vendor/phone-summary/$(PLATFORM_NAME)"
         PRODUCT_BUNDLE_IDENTIFIER: me.dotenv.LokalBot.companion
         PRODUCT_NAME: LokalBot
         MARKETING_VERSION: "0.18.0"

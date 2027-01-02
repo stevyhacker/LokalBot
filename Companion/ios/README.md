@@ -22,7 +22,7 @@ on-device storage until you pair. See
 
 ## Prerequisites
 
-- Xcode 26.4 or later (CI pins 26.4.1) and XcodeGen: `brew install xcodegen`.
+- Xcode 26.4 or later (CI pins 26.4.1), XcodeGen and CMake 3.22 or later. Install the tools with `brew install xcodegen cmake`.
 - Rust through [rustup](https://rustup.rs). The build script installs the
   toolchain pinned in `LinuxWindows/rust-toolchain.toml` and the Apple
   targets.
@@ -31,12 +31,17 @@ on-device storage until you pair. See
 
   ```sh
   Scripts/build/build-sync-xcframework.sh        # writes Vendor/lokalbot-sync; --force rebuilds
+  Companion/summary/build.sh iphoneos iphonesimulator
   (cd Companion/ios && xcodegen generate)
   ```
 
   Run the script again after changing `LinuxWindows/crates/lokalbot-sync`.
   It does nothing while its inputs are unchanged. The package is arm64
   only, so the Simulator needs an Apple silicon Mac.
+
+  Release requires the [local model runtime](../summary/README.md) for the
+  target SDK. Rebuild it after changing `Companion/summary`. Debug can skip
+  this step if you do not need cleanup or local summaries.
 
 ## Build and test
 

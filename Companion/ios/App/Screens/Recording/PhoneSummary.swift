@@ -1,4 +1,4 @@
-#if DEBUG && canImport(LokalBotPhoneSummary)
+#if !DEBUG || canImport(LokalBotPhoneSummary)
 import CryptoKit
 import LokalBotCompanionKit
 import LokalBotPhoneSummary
@@ -54,10 +54,13 @@ private enum SummaryModel {
         guard digest == String(cString: lb_summary_digest()) else { throw Failure.damaged }
     }
 
-    static func summarize(_ transcript: String) throws -> [DraftPassage] {
+    static func generate(_ transcript: String, cleanup: Bool) throws -> [DraftPassage] {
         let url = try file()
         try verify(url)
-        guard let draft = lb_summary_run(url.path, transcript, { Task.isCancelled ? 1 : 0 }) else {
+        let draft = cleanup
+            ? lb_cleanup_run(url.path, transcript, { Task.isCancelled ? 1 : 0 })
+            : lb_summary_run(url.path, transcript, { Task.isCancelled ? 1 : 0 })
+        guard let draft else {
             throw Failure.generation
         }
         defer { lb_draft_free(draft) }
@@ -72,6 +75,8 @@ private enum SummaryModel {
 
 struct PhoneSummary: View {
     let transcript: String
+    var applyCleanup: ((String) -> Void)?
+    @Environment(\.dismiss) private var dismiss
     @State private var installed = SummaryModel.installed()
     @State private var job: Job?
     @State private var draft: [DraftPassage] = []
@@ -80,10 +85,16 @@ struct PhoneSummary: View {
     @State private var started = Date()
     @State private var elapsed = 0.0
 
-    private enum Job: String, Sendable {
-        case download = "Downloading 1.29 GB"
-        case summarize = "Writing draft"
-        case remove = "Removing model"
+    private enum Job: Sendable {
+        case download, summarize, remove
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .download: "Downloading…"
+            case .summarize: "Writing draft"
+            case .remove: "Removing model"
+            }
+        }
     }
 
     var body: some View {
@@ -93,49 +104,62 @@ struct PhoneSummary: View {
                 if let job {
                     HStack {
                         ProgressView()
-                        Text(verbatim: job.rawValue)
+                        Text(job.title)
                         Spacer()
                         Text(started, style: .timer).monospacedDigit()
                     }
                     Button("Cancel", role: .cancel) { self.job = nil }
                 } else if !installed {
-                    Text(verbatim: "Downloads from Hugging Face. The host sees your IP address. Your transcript stays on this device.")
-                    Button { start(.download) } label: { Text(verbatim: "Download model (1.29 GB)") }
+                    Text("Hugging Face and its download hosts see your IP address. Your text stays on this device.")
+                    Button("Download model (1.29 GB)") { start(.download) }
                 } else if transcript.isEmpty {
                     Label("Downloaded", systemImage: "checkmark.circle")
                 } else if draft.isEmpty {
-                    Button { start(.summarize) } label: { Text(verbatim: "Generate draft") }
+                    Button("Generate draft") { start(.summarize) }
                 }
                 if let error { Text(verbatim: error).foregroundStyle(.red) }
             } footer: {
-                Text(verbatim: "English notes run offline. Each section is summarized separately. Check names and dates against the transcript. Closing this screen clears the draft.")
+                if applyCleanup != nil {
+                    Text("Up to 768 tokens. Compare the edit with the original.")
+                } else {
+                    Text("Each section gets an English draft. Check names and dates. Closing this screen clears the draft.")
+                }
             }
             if !draft.isEmpty {
+                if let applyCleanup, let edit = draft.first?.text, !edit.isEmpty {
+                    Button("Use edit") { applyCleanup(edit); dismiss() }
+                }
                 ForEach(draft.indices, id: \.self) { index in
                     Section {
                         Text(verbatim: draft[index].text).textSelection(.enabled)
                         DisclosureGroup {
                             Text(verbatim: draft[index].source).textSelection(.enabled)
                         } label: {
-                            Text(verbatim: "View source passage")
+                            Text("View source passage")
                         }
                     } header: {
-                        Text(verbatim: draft.count == 1 ? "Draft" : "Draft · \(index + 1) of \(draft.count)")
+                        Text("Draft")
+                        if draft.count > 1 {
+                            Text(verbatim: "\(index + 1)/\(draft.count)")
+                        }
                     }
                 }
-                Text(verbatim: String(format: "Generated on device in %.1f s", elapsed))
+                let seconds = elapsed.formatted(.number.precision(.fractionLength(1)))
+                Text("Generated on device in \(seconds) s")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if job == nil, installed {
                 Section {
-                    Button(role: .destructive) { removing = true } label: { Text(verbatim: "Remove model (1.29 GB)") }
-                        .confirmationDialog(Text(verbatim: "Remove the summary model?"), isPresented: $removing) {
-                            Button(role: .destructive) { start(.remove) } label: { Text(verbatim: "Remove model") }
-                        }
+                    Button(role: .destructive) { removing = true } label: {
+                        Text(verbatim: String(localized: "Remove model") + " (1.29 GB)")
+                    }
+                    .confirmationDialog("Remove the model for summaries and cleanup?", isPresented: $removing, titleVisibility: .visible) {
+                        Button("Remove model", role: .destructive) { start(.remove) }
+                    }
                 }
             }
         }
-        .navigationTitle(Text(verbatim: "Local summary"))
+        .navigationTitle(applyCleanup == nil ? Text("Local summary") : Text("Clean up on device"))
         .task(id: job) { await perform() }
     }
 
@@ -148,11 +172,12 @@ struct PhoneSummary: View {
     private func perform() async {
         guard let job else { return }
         let text = transcript
+        let cleanup = applyCleanup != nil
         let worker = Task.detached(priority: .userInitiated) { () throws -> [DraftPassage] in
             try Task.checkCancellation()
             switch job {
             case .download: try await SummaryModel.download()
-            case .summarize: return try SummaryModel.summarize(text)
+            case .summarize: return try SummaryModel.generate(text, cleanup: cleanup)
             case .remove: try FileManager.default.removeItem(at: SummaryModel.file())
             }
             return []
@@ -165,9 +190,9 @@ struct PhoneSummary: View {
                 elapsed = Date().timeIntervalSince(started)
             }
         } catch SummaryModel.Failure.damaged {
-            if !Task.isCancelled { error = "Model verification failed. Remove the model if installed and download it again." }
+            if !Task.isCancelled { error = String(localized: "Model verification failed. Remove any installed copy and download it again.") }
         } catch {
-            if !Task.isCancelled { self.error = "Couldn’t finish. Check available storage and memory, then try again." }
+            if !Task.isCancelled { self.error = String(localized: "Check free space and memory, then try again.") }
         }
         installed = SummaryModel.installed()
         if !Task.isCancelled { self.job = nil }

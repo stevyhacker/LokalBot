@@ -521,3 +521,90 @@ fn language_changes_use_shared_packs_and_save_one_ordered_transcript() {
     assert!(result.transcribe(CancelToken::new()).is_err());
     assert!(phone_transcript(file).is_none());
 }
+
+#[test]
+fn live_dictation_requires_a_verified_pack_and_releases_the_speech_lock() {
+    let _guard = SPEECH_JOB.lock();
+    let root = tempdir().unwrap();
+    for language in ["en", "bad"] {
+        assert!(
+            PhoneDictation::new(
+                root.path().display().to_string(),
+                language.into(),
+                String::new()
+            )
+            .is_err()
+        );
+        assert!(acquire().is_ok());
+    }
+}
+
+#[test]
+#[ignore = "Needs en.aac with Friday and notebook, en-ru-uk.tzf.gz and silero_vad.onnx.gz"]
+fn live_dictation_streams_both_microphone_formats_without_saving_a_recording() {
+    let _guard = SPEECH_JOB.lock();
+    let fixture =
+        std::path::PathBuf::from(std::env::var_os("LOKALBOT_PHONE_ASR_FIXTURES").unwrap());
+    let temp = tempdir().unwrap();
+    let root = temp.path().display().to_string();
+    let pack = manual(root.clone(), "en").pack.unwrap();
+    let downloads = pack
+        .sources
+        .iter()
+        .map(|source| {
+            fixture
+                .join(source.url.rsplit('/').next().unwrap())
+                .display()
+                .to_string()
+        })
+        .collect();
+    install_phone_pack(root.clone(), pack.code, downloads, CancelToken::new()).unwrap();
+    let token = CancelToken::new();
+    let pcm = decode(File::open(fixture.join("en.aac")).unwrap(), &token)
+        .unwrap()
+        .collect::<Result<Vec<_>>>()
+        .unwrap()
+        .concat();
+    let start =
+        || PhoneDictation::new(root.clone(), "en".into(), "notebook, pencil".into()).unwrap();
+    for use_float in [false, true] {
+        let job = start();
+        assert!(acquire().is_err());
+        for block in pcm.chunks(8000) {
+            if use_float {
+                let samples = resample(block, 16000, 48000);
+                assert!(job.push_float32(
+                    samples.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    48000
+                ));
+            } else {
+                assert!(
+                    job.push_pcm16(
+                        block
+                            .iter()
+                            .flat_map(|v| ((*v * 32768.) as i16).to_le_bytes())
+                            .collect()
+                    )
+                );
+            }
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while job.preview().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!job.preview().is_empty());
+        let text = job.finish().unwrap().to_lowercase();
+        assert_eq!(text.matches("friday").count(), 1, "{text}");
+        assert!(text.contains("notebook"), "{text}");
+        assert!(!job.push_pcm16(vec![0; 320]));
+        assert!(job.finish().is_err());
+    }
+    let silence = start();
+    assert!(silence.push_pcm16(vec![0; 32000]));
+    assert!(silence.finish().unwrap().is_empty());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    let job = start();
+    job.cancel();
+    assert!(!job.push_pcm16(vec![0; 320]));
+    assert!(job.finish().is_err());
+}

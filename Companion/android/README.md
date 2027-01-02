@@ -159,6 +159,11 @@ under `uploads/` as `received-<id>.aac`. The stand-in makes no meeting, so the r
 
 ## Release
 
+Gradle builds the [local model runtime](../summary/README.md) for arm64-v8a
+and x86_64 with the NDK and CMake 3.22 or later on PATH. The first build
+fetches the pinned llama.cpp source. The 1.29 GB weights download only
+when the user requests them.
+
 - **Builds.** Release builds use R8; the JNA and UniFFI keep rules are in
   `sync/consumer-rules.pro`. Signing configuration stays out of the repository.
   Build with `./gradlew :app:bundleRelease` for Play.

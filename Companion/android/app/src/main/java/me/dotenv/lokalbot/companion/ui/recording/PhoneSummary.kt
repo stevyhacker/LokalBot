@@ -1,6 +1,7 @@
 package me.dotenv.lokalbot.companion.ui.recording
 
 import android.os.SystemClock
+import androidx.annotation.Keep
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,18 +28,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.sun.jna.Callback
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import me.dotenv.lokalbot.companion.R
+import me.dotenv.lokalbot.companion.recording.SummaryModelFiles
 import java.io.File
 import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
-import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,14 +51,17 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
+@Keep
 private fun interface Cancelled : Callback {
     fun invoke(): Int
 }
 
+@Keep
 private interface SummaryLibrary : Library {
     fun lb_summary_size(): Long
     fun lb_summary_url(): String
     fun lb_summary_digest(): String
+    fun lb_cleanup_run(path: String, transcript: String, cancelled: Cancelled): Pointer?
     fun lb_summary_run(path: String, transcript: String, cancelled: Cancelled): Pointer?
     fun lb_draft_count(draft: Pointer): Int
     fun lb_draft_source(draft: Pointer, index: Int): String
@@ -82,8 +89,8 @@ private suspend fun verify(model: File) {
     if (digest != library.lb_summary_digest()) throw DamagedModel()
 }
 
-private suspend fun download(model: File, progress: (Int) -> Unit) {
-    val temp = File.createTempFile("summary", ".partial", model.parentFile)
+private suspend fun download(files: SummaryModelFiles, progress: (Int) -> Unit) {
+    val temp = files.stagingFile()
     try {
         val connection = URL(library.lb_summary_url()).openConnection() as HttpsURLConnection
         try {
@@ -116,16 +123,20 @@ private suspend fun download(model: File, progress: (Int) -> Unit) {
         }
         verify(temp)
         currentCoroutineContext().ensureActive()
-        check(temp.renameTo(model))
+        check(temp.renameTo(files.model))
     } finally {
         temp.delete()
     }
 }
 
-private suspend fun summarize(model: File, transcript: String): List<DraftPassage> {
+private suspend fun generate(model: File, transcript: String, cleanup: Boolean): List<DraftPassage> {
     verify(model)
     val context = currentCoroutineContext()
-    val result = checkNotNull(library.lb_summary_run(model.absolutePath, transcript) { if (context.isActive) 0 else 1 })
+    val cancel = Cancelled { if (context.isActive) 0 else 1 }
+    val result = checkNotNull(
+        if (cleanup) library.lb_cleanup_run(model.absolutePath, transcript, cancel)
+        else library.lb_summary_run(model.absolutePath, transcript, cancel),
+    )
     try {
         return List(library.lb_draft_count(result)) { index ->
             DraftPassage(library.lb_draft_text(result, index).trim(), library.lb_draft_source(result, index))
@@ -138,29 +149,35 @@ private suspend fun summarize(model: File, transcript: String): List<DraftPassag
 private enum class SummaryWork { Download, Generate, Remove }
 
 @Composable
-internal fun PhoneSummaryButton(transcript: String) {
+internal fun PhoneSummaryButton(transcript: String, applyCleanup: ((String) -> Unit)? = null) {
     var visible by remember(transcript) { mutableStateOf(false) }
     TextButton(onClick = { visible = true }) {
-        Text(if (transcript.isBlank()) "Summary model" else "Summarize on device")
+        val label = when {
+            applyCleanup != null -> R.string.model_cleanup
+            transcript.isBlank() -> R.string.model_title
+            else -> R.string.model_summarize
+        }
+        Text(stringResource(label))
     }
     if (visible) {
         Dialog(onDismissRequest = { visible = false }) {
             Surface(shape = MaterialTheme.shapes.extraLarge) {
-                PhoneSummary(transcript) { visible = false }
+                PhoneSummary(transcript, applyCleanup) { visible = false }
             }
         }
     }
 }
 
 @Composable
-private fun PhoneSummary(transcript: String, close: () -> Unit) {
+private fun PhoneSummary(transcript: String, applyCleanup: ((String) -> Unit)?, close: () -> Unit) {
     val context = LocalContext.current
-    val model = remember { File(context.noBackupFilesDir, "Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf") }
+    val files = remember { SummaryModelFiles(context.noBackupFilesDir) }
+    val model = files.model
     var installed by remember { mutableStateOf(model.isFile) }
     var work by remember { mutableStateOf<SummaryWork?>(null) }
     var removing by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<Int?>(null) }
     var draft by remember { mutableStateOf(emptyList<DraftPassage>()) }
     var elapsed by remember { mutableLongStateOf(0L) }
     LaunchedEffect(work) {
@@ -171,8 +188,8 @@ private fun PhoneSummary(transcript: String, close: () -> Unit) {
         try {
             val parts = withContext(Dispatchers.IO) {
                 when (action) {
-                    SummaryWork.Download -> download(model) { progress = it }
-                    SummaryWork.Generate -> return@withContext summarize(model, transcript)
+                    SummaryWork.Download -> download(files) { progress = it }
+                    SummaryWork.Generate -> return@withContext generate(model, transcript, applyCleanup != null)
                     SummaryWork.Remove -> check(model.delete())
                 }
                 emptyList()
@@ -184,18 +201,18 @@ private fun PhoneSummary(transcript: String, close: () -> Unit) {
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: DamagedModel) {
-            error = "Model verification failed. Remove the model if installed and download it again."
+            error = R.string.model_damaged
         } catch (_: Exception) {
-            error = "Couldn’t finish. Check available storage and memory, then try again."
+            error = R.string.model_failure
         } catch (_: LinkageError) {
-            error = "The summary runtime could not load on this device."
+            error = R.string.model_unavailable
         } finally {
             installed = model.isFile
             if (isActive) work = null
         }
     }
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Local summary", style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(if (applyCleanup == null) R.string.model_summary else R.string.model_cleanup), style = MaterialTheme.typography.titleLarge)
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -203,58 +220,63 @@ private fun PhoneSummary(transcript: String, close: () -> Unit) {
             Text("Qwen3.5 2B · LokalBot v4", style = MaterialTheme.typography.titleMedium)
             when {
                 work == SummaryWork.Download -> {
-                    Text("Downloading 1.29 GB · $progress%")
+                    Text(stringResource(R.string.asr_downloading) + " $progress%")
                     LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
                 }
                 work != null -> {
-                    Text(if (work == SummaryWork.Remove) "Removing model" else "Writing draft")
+                    Text(stringResource(if (work == SummaryWork.Remove) R.string.model_removing else R.string.model_writing))
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 !installed -> {
-                    Text("Downloads from Hugging Face. The host sees your IP address. Your transcript stays on this device.")
-                    Button(onClick = { work = SummaryWork.Download }) { Text("Download model (1.29 GB)") }
+                    Text(stringResource(R.string.model_privacy))
+                    Button(onClick = { work = SummaryWork.Download }) { Text(stringResource(R.string.model_download)) }
                 }
-                transcript.isBlank() -> Text("Downloaded")
-                draft.isEmpty() -> Button(onClick = { work = SummaryWork.Generate }) { Text("Generate draft") }
+                transcript.isBlank() -> Text(stringResource(R.string.asr_downloaded))
+                draft.isEmpty() -> Button(onClick = { work = SummaryWork.Generate }) { Text(stringResource(R.string.model_generate)) }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
             Text(
-                "English notes run offline. Each section is summarized separately. Check names and dates against the transcript. Closing this screen clears the draft.",
+                stringResource(if (applyCleanup != null) R.string.model_cleanup_hint else R.string.model_summary_hint),
                 style = MaterialTheme.typography.bodySmall,
             )
             draft.forEachIndexed { index, part ->
                 key(index) {
                     var expanded by remember { mutableStateOf(false) }
                     HorizontalDivider()
-                    Text(if (draft.size == 1) "Draft" else "Draft · ${index + 1} of ${draft.size}", style = MaterialTheme.typography.titleMedium)
+                    val suffix = if (draft.size == 1) "" else " · ${index + 1}/${draft.size}"
+                    Text(stringResource(R.string.model_draft) + suffix, style = MaterialTheme.typography.titleMedium)
                     SelectionContainer { Text(part.text) }
                     TextButton(onClick = { expanded = !expanded }) {
-                        Text(if (expanded) "Hide source passage" else "View source passage")
+                        Text(stringResource(if (expanded) R.string.model_hide_source else R.string.model_source))
                     }
                     if (expanded) SelectionContainer { Text(part.source) }
                 }
             }
+            if (applyCleanup != null && draft.size == 1 && draft.first().text.isNotBlank()) {
+                Button(onClick = { applyCleanup(draft.first().text); close() }) { Text(stringResource(R.string.model_apply)) }
+            }
             if (draft.isNotEmpty()) {
-                Text(String.format(Locale.US, "Generated on device in %.1f s", elapsed / 1000.0), style = MaterialTheme.typography.bodySmall)
+                val seconds = String.format(LocalConfiguration.current.locales[0], "%.1f", elapsed / 1000.0)
+                Text(stringResource(R.string.model_elapsed, seconds), style = MaterialTheme.typography.bodySmall)
             }
             if (work == null && installed) {
                 TextButton(onClick = { removing = true }) {
-                    Text("Remove model (1.29 GB)", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.model_remove) + " (1.29 GB)", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = close) { Text(if (work == null) "Done" else "Cancel") }
+            TextButton(onClick = close) { Text(stringResource(if (work == null) R.string.done else R.string.cancel)) }
         }
     }
     if (removing) {
         AlertDialog(
             onDismissRequest = { removing = false },
-            title = { Text("Remove the summary model?") },
+            title = { Text(stringResource(R.string.model_confirm)) },
             confirmButton = {
-                TextButton(onClick = { removing = false; work = SummaryWork.Remove }) { Text("Remove model") }
+                TextButton(onClick = { removing = false; work = SummaryWork.Remove }) { Text(stringResource(R.string.model_remove)) }
             },
-            dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { removing = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }

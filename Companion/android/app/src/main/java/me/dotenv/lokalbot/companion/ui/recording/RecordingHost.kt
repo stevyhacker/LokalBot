@@ -37,6 +37,7 @@ import me.dotenv.lokalbot.companion.recording.RecorderState
 import me.dotenv.lokalbot.companion.recording.RecordingService
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 
+internal val LocalMeetingRecording = staticCompositionLocalOf { false }
 val LocalRecordAction = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 enum class MicrophonePrompt { Explain, OpenSettings }
@@ -103,7 +104,12 @@ private fun RecordingAccess(recorder: MeetingRecorder?, content: @Composable () 
             }
         }
     }
-    CompositionLocalProvider(LocalRecordAction provides record, content = content)
+    val recording by recorder.state.collectAsStateWithLifecycle()
+    CompositionLocalProvider(
+        LocalRecordAction provides record,
+        LocalMeetingRecording provides (recording !is RecorderState.Idle),
+        content = content,
+    )
 
     when (prompt) {
         MicrophonePrompt.Explain -> AlertDialog(

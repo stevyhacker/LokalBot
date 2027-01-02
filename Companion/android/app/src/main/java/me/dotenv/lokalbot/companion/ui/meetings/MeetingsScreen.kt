@@ -54,6 +54,7 @@ import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
 import me.dotenv.lokalbot.companion.ui.components.EmptyState
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.SectionHeader
+import me.dotenv.lokalbot.companion.ui.recording.DictationButton
 import me.dotenv.lokalbot.companion.ui.recording.DeleteRecordingDialog
 import me.dotenv.lokalbot.companion.ui.recording.DeviceRecordingRow
 import me.dotenv.lokalbot.companion.ui.recording.LocalRecordAction
@@ -106,6 +107,7 @@ private fun MeetingList(repository: CompanionRepository, pane: ListPaneState) {
                     subtitle = if (state.hasMore) stringResource(R.string.meetings_count_more, state.total)
                     else pluralStringResource(R.plurals.meetings_count, state.total, state.total),
                     actions = {
+                        DictationButton(icon = true, initial = query, insert = viewModel::setQuery)
                         HeaderRecordButton()
                     },
                 )
