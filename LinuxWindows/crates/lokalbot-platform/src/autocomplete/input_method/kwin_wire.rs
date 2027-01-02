@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::super::{AcceptKeys, InterceptedKey};
 
 pub(super) const SOCKET_NAME: &str = "kwin-input-method.sock";
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
 const MAX_LINE: usize = 64 * 1024;
 const MAX_OUTBOX: usize = 1024 * 1024;
 
@@ -107,7 +107,9 @@ pub(super) enum Event {
     Hello {
         version: u32,
     },
-    Field,
+    Field {
+        generation: u64,
+    },
     NoField,
     State {
         content: Option<(u32, u32)>,
@@ -141,6 +143,16 @@ pub(super) enum Request {
         #[serde(default)]
         picker_count: u8,
     },
+    Field {
+        generation: u64,
+        #[serde(flatten)]
+        action: FieldAction,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub(super) enum FieldAction {
     Grab {
         on: bool,
     },
@@ -341,31 +353,26 @@ mod tests {
     #[test]
     fn requests_name_their_kind() {
         let mut outbox = Outbox::default();
-        outbox.push(&Request::Commit {
-            delete_before: 3,
-            delete_after: 0,
-            text: " up".into(),
-            next: " on it".into(),
-            next_emphasis_chars: 3,
-            dark: true,
-        });
-        let line = String::from_utf8(outbox.buf.clone()).unwrap();
-        assert!(line.contains("\"request\":\"commit\""), "{line}");
-        assert!(line.ends_with('\n'));
-        let mut inbox = Inbox {
-            buf: outbox.buf.clone(),
-        };
-        assert_eq!(
-            inbox.next::<Request>().unwrap().unwrap(),
-            Request::Commit {
+        let sent = Request::Field {
+            generation: 42,
+            action: FieldAction::Commit {
                 delete_before: 3,
                 delete_after: 0,
                 text: " up".into(),
                 next: " on it".into(),
                 next_emphasis_chars: 3,
                 dark: true,
-            }
-        );
+            },
+        };
+        outbox.push(&sent);
+        let line = String::from_utf8(outbox.buf.clone()).unwrap();
+        assert!(line.contains("\"request\":\"field\""), "{line}");
+        assert!(line.contains("\"action\":\"commit\""), "{line}");
+        assert!(line.ends_with('\n'));
+        let mut inbox = Inbox {
+            buf: outbox.buf.clone(),
+        };
+        assert_eq!(inbox.next::<Request>().unwrap().unwrap(), sent);
     }
 
     #[test]

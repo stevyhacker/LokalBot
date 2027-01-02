@@ -377,6 +377,47 @@ fn withdrawn_meetings_cannot_be_renamed_and_sample_renames_stay_local() {
 }
 
 #[test]
+fn a_withdrawal_or_merge_drops_queued_edits_without_a_server_reply() {
+    for deleted in [true, false] {
+        let phone = Phone::new();
+        phone.client.pair_with_key(&[1; 32], 1).unwrap();
+        let mut meeting = serde_json::from_str::<Vec<Envelope>>(super::FIXTURE)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.kind == "meeting" && item.key == DESIGN_REVIEW)
+            .unwrap();
+        phone
+            .client
+            .apply_batch(std::slice::from_ref(&meeting), None)
+            .unwrap();
+        phone
+            .client
+            .rename_meeting(DESIGN_REVIEW.into(), "Offline".into())
+            .unwrap();
+        phone
+            .client
+            .set_action_status(DESIGN_REVIEW.into(), DECK.into(), "done".into())
+            .unwrap();
+        assert_eq!(phone.client.status().unwrap().pending_ops, 2);
+
+        meeting.version += 1;
+        meeting.seq += 1;
+        if deleted {
+            meeting.deleted = true;
+            meeting.body = json!({});
+        } else {
+            meeting.body["mergedInto"] = STANDUP.into();
+        }
+        phone.client.apply_batch(&[meeting], None).unwrap();
+        assert_eq!(
+            phone.client.status().unwrap().pending_ops,
+            0,
+            "deleted={deleted}"
+        );
+    }
+}
+
+#[test]
 fn sharing_guard_drops_offline_status_after_a_meeting_is_withdrawn() {
     let host = Host::new();
     let phone = Phone::paired(&host);

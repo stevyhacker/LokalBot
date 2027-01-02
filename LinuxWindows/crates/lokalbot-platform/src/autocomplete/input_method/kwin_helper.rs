@@ -27,7 +27,7 @@ use wayland_protocols::wp::viewporter::client::{
 };
 
 use super::super::AcceptKeys;
-use super::kwin_wire::{self, Event, Inbox, Outbox, Request, Surrounding, VERSION};
+use super::kwin_wire::{self, Event, FieldAction, Inbox, Outbox, Request, Surrounding, VERSION};
 use super::overlay_pill::OverlayPill;
 use super::wlroots::{Keymap, Modifiers, clipped};
 
@@ -71,8 +71,7 @@ fn serve() -> anyhow::Result<()> {
         overlay,
         context: None,
         serial: 0,
-        content: None,
-        pending: Pending::default(),
+        field: Field::default(),
         keyboard: None,
         wants_grab: false,
         keymap: None,
@@ -177,6 +176,50 @@ struct Pending {
     surrounding: Option<Surrounding>,
 }
 
+#[derive(Default)]
+struct Field {
+    generation: u64,
+    content: Option<(u32, u32)>,
+    pending: Pending,
+}
+
+impl Field {
+    fn activate(&mut self) {
+        self.content = None;
+        self.reset();
+    }
+
+    fn reset(&mut self) {
+        self.generation += 1;
+        self.pending.field = true;
+        self.pending.content = self.content;
+        self.pending.surrounding = None;
+    }
+
+    fn deactivate(&mut self) {
+        self.content = None;
+        self.pending = Pending {
+            left: true,
+            ..Pending::default()
+        };
+    }
+
+    fn set_content(&mut self, content: (u32, u32)) {
+        let previous = self.content.replace(content);
+        let allowed = field_allowed(self.content);
+        self.pending.content = self.content;
+        if previous.is_some() && field_allowed(previous) != allowed {
+            self.reset();
+        } else if !allowed {
+            self.pending.surrounding = None;
+        }
+    }
+
+    fn allows(&self, generation: u64) -> bool {
+        self.generation == generation && field_allowed(self.content)
+    }
+}
+
 struct App {
     stream: UnixStream,
     inbox: Inbox,
@@ -222,8 +265,7 @@ struct Helper {
     overlay: Option<OverlayPill>,
     context: Option<ZwpInputMethodContextV1>,
     serial: u32,
-    content: Option<(u32, u32)>,
-    pending: Pending,
+    field: Field,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     wants_grab: bool,
     keymap: Option<Keymap>,
@@ -270,7 +312,7 @@ impl Helper {
         self.set_grab(false);
         self.hide_ghost();
         self.accept = AcceptKeys::default();
-        self.pending.surrounding = None;
+        self.field.pending.surrounding = None;
     }
 
     fn read_app(&mut self) {
@@ -315,11 +357,8 @@ impl Helper {
             Request::Hello { .. } => {
                 log::info!("kwin input method: LokalBot connected");
                 if self.context.is_some() {
-                    self.send(&Event::Field);
-                    self.send(&Event::State {
-                        content: self.content,
-                        surrounding: None,
-                    });
+                    self.field.pending.field = true;
+                    self.field.pending.content = self.field.content;
                 }
             }
             Request::Reading { on } => {
@@ -327,7 +366,7 @@ impl Helper {
                     app.reading = on;
                 }
                 if !on {
-                    self.pending.surrounding = None;
+                    self.field.pending.surrounding = None;
                     self.set_grab(false);
                     self.hide_ghost();
                 }
@@ -337,16 +376,25 @@ impl Helper {
                 full,
                 picker_count,
             } => self.accept = kwin_wire::accept_keys(accept, full, picker_count),
-            _ if !self.app.as_ref().is_some_and(|app| app.reading)
-                || !field_allowed(self.content) => {}
-            Request::Grab { on } => self.set_grab(on),
-            Request::Ghost {
+            Request::Field { generation, action } => {
+                if self.app.as_ref().is_some_and(|app| app.reading) && self.field.allows(generation)
+                {
+                    self.apply(action);
+                }
+            }
+        }
+    }
+
+    fn apply(&mut self, action: FieldAction) {
+        match action {
+            FieldAction::Grab { on } => self.set_grab(on),
+            FieldAction::Ghost {
                 text,
                 emphasis_chars,
                 dark,
             } => self.show(&text, emphasis_chars, dark),
-            Request::Nudge => self.nudge(),
-            Request::Commit {
+            FieldAction::Nudge => self.nudge(),
+            FieldAction::Commit {
                 delete_before,
                 delete_after,
                 text,
@@ -366,7 +414,7 @@ impl Helper {
                 }
                 self.show(&next, next_emphasis_chars, dark);
             }
-            Request::PassThrough { key } => {
+            FieldAction::PassThrough { key } => {
                 let scancode = self
                     .keymap
                     .as_ref()
@@ -427,18 +475,20 @@ impl Helper {
     }
 
     fn deliver_pending(&mut self) {
-        let pending = std::mem::take(&mut self.pending);
+        let pending = std::mem::take(&mut self.field.pending);
         let Some(app) = self.app.as_ref().filter(|app| app.ready) else {
             return;
         };
         let surrounding = pending
             .surrounding
-            .filter(|_| app.reading && field_allowed(self.content));
+            .filter(|_| app.reading && field_allowed(self.field.content));
         if pending.left {
             self.send(&Event::NoField);
         }
         if pending.field {
-            self.send(&Event::Field);
+            self.send(&Event::Field {
+                generation: self.field.generation,
+            });
         }
         if pending.content.is_some() || surrounding.is_some() {
             self.send(&Event::State {
@@ -460,7 +510,7 @@ impl Helper {
                     .as_ref()
                     .and_then(|keymap| keymap.key(scancode))
                     .filter(|key| self.accept.takes(*key));
-                if field_allowed(self.content)
+                if field_allowed(self.field.content)
                     && self.wants_grab
                     && self.app.is_some()
                     && self.modifiers.plain()
@@ -525,29 +575,22 @@ impl Dispatch<ZwpInputMethodV1, ()> for Helper {
         match event {
             zwp_input_method_v1::Event::Activate { id } => {
                 state.set_grab(false);
-                state.pending.surrounding = None;
-                state.pending.content = None;
+                state.field.activate();
                 if let Some(old) = state.context.replace(id) {
                     old.destroy();
                 }
-                state.content = None;
                 state.hide_ghost();
-                state.pending.field = true;
             }
             zwp_input_method_v1::Event::Deactivate { context } => {
                 if state.context.as_ref() != Some(&context) {
                     context.destroy();
                     return;
                 }
-                state.end_grab();
+                state.set_grab(false);
                 state.context = None;
                 context.destroy();
-                state.content = None;
+                state.field.deactivate();
                 state.hide_ghost();
-                state.pending = Pending {
-                    left: true,
-                    ..Pending::default()
-                };
             }
             _ => {}
         }
@@ -593,9 +636,9 @@ impl Dispatch<ZwpInputMethodContextV1, ()> for Helper {
                     .app
                     .as_ref()
                     .is_some_and(|app| app.ready && app.reading)
-                    && (state.content.is_none() || field_allowed(state.content))
+                    && (state.field.content.is_none() || field_allowed(state.field.content))
                 {
-                    state.pending.surrounding = Some(Surrounding {
+                    state.field.pending.surrounding = Some(Surrounding {
                         text,
                         cursor,
                         anchor,
@@ -604,18 +647,12 @@ impl Dispatch<ZwpInputMethodContextV1, ()> for Helper {
             }
             E::Reset => {
                 state.set_grab(false);
-                state.content = None;
-                state.pending.content = None;
-                state.pending.surrounding = None;
+                state.field.reset();
                 state.hide_ghost();
-                state.pending.field = true;
             }
             E::ContentType { hint, purpose } => {
-                let content = content_v3(purpose, hint);
-                state.content = Some(content);
-                state.pending.content = Some(content);
-                if !field_allowed(state.content) {
-                    state.pending.surrounding = None;
+                state.field.set_content(content_v3(purpose, hint));
+                if !field_allowed(state.field.content) {
                     state.set_grab(false);
                     state.hide_ghost();
                 }
@@ -788,6 +825,73 @@ mod tests {
         assert!(!app.accepts(&Request::Hello { version: VERSION }));
         let (c, _d) = UnixStream::pair().unwrap();
         assert!(App::connect(c, true).is_none());
+    }
+
+    #[test]
+    fn queued_edits_expire_even_when_the_next_field_is_also_prose() {
+        let mut field = Field::default();
+        field.activate();
+        field.set_content(content_v3(0, 0));
+        let first = field.generation;
+        assert!(field.allows(first));
+
+        field.activate();
+        assert!(!field.allows(field.generation));
+        field.set_content(content_v3(0, 0));
+        assert!(!field.allows(first));
+        assert!(field.allows(field.generation));
+
+        let second = field.generation;
+        field.deactivate();
+        assert!(!field.allows(second));
+        field.activate();
+        field.set_content(content_v3(0, 0));
+        assert!(field.pending.left && field.pending.field);
+        assert!(!field.allows(second));
+    }
+
+    #[test]
+    fn resetting_the_same_context_reannounces_its_type_but_discards_text_and_edits() {
+        for content in [None, Some(content_v3(0, 0)), Some(content_v3(8, 0))] {
+            let mut field = Field::default();
+            field.activate();
+            if let Some(content) = content {
+                field.set_content(content);
+            }
+            let old = field.generation;
+            field.pending = Pending {
+                surrounding: Some(Surrounding {
+                    text: "earlier".into(),
+                    cursor: 7,
+                    anchor: 7,
+                }),
+                ..Pending::default()
+            };
+            field.reset();
+            assert!(field.pending.field);
+            assert_eq!(field.pending.content, content);
+            assert!(field.pending.surrounding.is_none());
+            assert!(!field.allows(old));
+            assert_eq!(field.allows(field.generation), field_allowed(content));
+        }
+    }
+
+    #[test]
+    fn a_content_change_before_reset_keeps_the_new_restriction() {
+        let mut field = Field::default();
+        field.activate();
+        field.set_content(content_v3(0, 0));
+        let prose = field.generation;
+        field.set_content(content_v3(8, 0));
+        assert_ne!(field.generation, prose);
+        field.reset();
+        assert_eq!(field.pending.content, Some(content_v3(8, 0)));
+        assert!(!field.allows(field.generation));
+        let restricted = field.generation;
+        field.set_content(content_v3(0, 0));
+        assert!(!field.allows(restricted));
+        assert!(!field.allows(prose));
+        assert!(field.allows(field.generation));
     }
 
     #[test]

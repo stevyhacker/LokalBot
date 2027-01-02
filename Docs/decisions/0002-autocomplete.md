@@ -675,6 +675,8 @@ KWin offers `zwp_input_method_v1` only to the program it started (`lokalbot --kw
 
 Both ends use Linux peer credentials and compare the device and inode of the peer executable with their own. The helper keeps its current connection and requires a matching protocol greeting before allowing access to a field. It drops surrounding text and disables edits and keyboard grabs in sensitive fields. If an update replaces the executable, log out and back in so Plasma starts the helper from the same build.
 
+Each activation and reset starts a new field generation. An edit or keyboard request queued for an earlier generation expires even when the next field also accepts prose. KWin can reset the current context without repeating its content type, so the helper carries that type across a reset while discarding pending text and releasing the keyboard. A newly activated context starts with an unknown type and stays blocked until KWin describes it.
+
 Where: `LinuxWindows/crates/lokalbot-platform/src/autocomplete/input_method/kwin_helper.rs` (`App::connect`, `field_allowed`), `kwin_wire.rs` (`authenticate`), `kwin.rs` (`Route::connect`).
 
 ### On KDE Plasma the ghost is an overlay pill, never preedit
